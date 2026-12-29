@@ -79,3 +79,11 @@ func TestReduceRefuses(t *testing.T) {
 		}
 	}
 }
+
+func TestAListWithoutDatesIsRefused(t *testing.T) {
+	s := `{"generated_at":"2026-12-29","result":[{"name":"ubuntu","releases":[{"name":"24.04","endOfLife":"2029-05-31"}]},
+		{"name":"debian","releases":[{"name":"12","eolFrom":"2028-06-30"}]},{"name":"docker-engine","releases":[{"name":"29","eolFrom":"2028-01-01"}]}]}`
+	if _, err := Reduce(strings.NewReader(s)); err == nil {
+		t.Fatal("no error")
+	}
+}

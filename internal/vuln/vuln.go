@@ -66,6 +66,8 @@ type Finding struct {
 	Priority string `json:"priority,omitempty"`
 	Pro      bool   `json:"pro,omitempty"` // the fix is in Ubuntu Pro
 	Kernel   bool   `json:"kernel,omitempty"`
+	// Flavour is the running kernel's, as "generic" or "amd64".
+	Flavour string `json:"flavour,omitempty"`
 	// Restart: a fixed kernel is installed and not running.
 	Restart bool   `json:"restart,omitempty"`
 	Summary string `json:"summary,omitempty"` // from outside: untrusted text
@@ -85,6 +87,8 @@ type Answer struct {
 	// NotChecked are packages from other repositories: at most 50 names, and the count.
 	NotChecked      []string `json:"not_checked,omitempty"`
 	NotCheckedCount int      `json:"not_checked_count,omitempty"`
+	// CISARead: the list of problems used in attacks was read and marked.
+	CISARead bool `json:"cisa_read,omitempty"`
 	// OtherUnknown: apt's lists could not be read, so other repositories are not known.
 	OtherUnknown bool   `json:"other_unknown,omitempty"`
 	ListDate     string `json:"list_date,omitempty"` // RFC 3339; the source's own time, when its file has one

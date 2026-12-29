@@ -6,7 +6,9 @@ import (
 	"compress/zlib"
 	"io"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -55,7 +57,8 @@ func TestUbuntu(t *testing.T) {
 	task := Task{Distro: "ubuntu", Release: "noble", Number: "24.04", List: "testdata/noble.xml.bz2", Kernel: "6.8.0-31-generic",
 		AptDir: t.TempDir(), Status: status(t,
 			"libssl3t64 3.0.13-0ubuntu3.4 openssl", "openssl 3.0.13-0ubuntu3.11",
-			"gcc-mingw-w64-base 13.2.0", "dmitry 1.3a-3ubuntu0", "linux-image-6.8.0-45-generic 6.8.0-45.45 linux-signed")}
+			"gcc-mingw-w64-base 13.2.0", "dmitry 1.3a-3ubuntu0", "linux-image-6.8.0-45-generic 6.8.0-45.45 linux-signed",
+			"linux-image-6.8.0-31-generic 6.8.0-31.31 linux-signed")}
 	a, err := Run(task)
 	if err != nil {
 		t.Fatal(err)
@@ -78,7 +81,7 @@ func TestUbuntu(t *testing.T) {
 	if x := got["CVE-2012-4542 linux"]; x.ID == "" || x.Fixed != "" || !x.Kernel {
 		t.Errorf("kernel without a fix: %+v", x)
 	}
-	if a.ListDate == "" || a.Packages != 5 || !a.OtherUnknown {
+	if a.ListDate == "" || a.Packages != 6 || !a.OtherUnknown {
 		t.Errorf("%+v", a)
 	}
 
@@ -93,7 +96,7 @@ func TestUbuntu(t *testing.T) {
 	}
 
 	// After the update, and on a new enough kernel, both are gone.
-	task.Status = status(t, "libssl3t64 3.0.13-0ubuntu3.11 openssl")
+	task.Status = status(t, "libssl3t64 3.0.13-0ubuntu3.11 openssl", "linux-image-6.8.0-45-generic 6.8.0-45.45 linux-signed")
 	task.Kernel = "6.8.0-45-generic"
 	a, err = Run(task)
 	if err != nil {
@@ -213,4 +216,91 @@ func FuzzDefinitions(f *testing.F) {
 			return nil
 		})
 	})
+}
+
+// A list whose form changed is an error, never a list without problems.
+func TestAListOfAnotherFormIsRefused(t *testing.T) {
+	raw, err := os.ReadFile("testdata/noble.xml.bz2")
+	if err != nil {
+		t.Fatal(err)
+	}
+	xml, err := io.ReadAll(bzip2.NewReader(bytes.NewReader(raw)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	st := status(t, "libssl3t64 3.0.13-0ubuntu3.4 openssl")
+	pack := func(b []byte) string {
+		cmd := exec.Command("bzip2", "-c")
+		cmd.Stdin = bytes.NewReader(b)
+		out, err := cmd.Output()
+		if err != nil {
+			t.Skip("no bzip2 program: ", err)
+		}
+		p := filepath.Join(t.TempDir(), "list")
+		if err := os.WriteFile(p, out, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		return p
+	}
+	renamed := func(old string) []byte { return bytes.ReplaceAll(xml, []byte(old), []byte("x_"+old)) }
+	end := bytes.Index(xml, []byte("</definitions>")) + len("</definitions>")
+	for name, body := range map[string][]byte{
+		"package tests renamed":   renamed("dpkginfo_"),
+		"kernel tests renamed":    renamed("uname_"),
+		"variables renamed":       renamed("constant_variable"),
+		"ends after definitions":  xml[:end],
+		"no definitions":          append([]byte(nil), bytes.ReplaceAll(xml, []byte("<definition "), []byte("<other "))...),
+		"the closing tag is gone": xml[:bytes.LastIndex(xml, []byte("</"))],
+	} {
+		a, err := Run(Task{Distro: "ubuntu", Release: "noble", List: pack(body), Status: st, AptDir: t.TempDir(), Kernel: "6.8.0-31-generic"})
+		if err == nil {
+			t.Errorf("%s: no error, %d findings, %d entries", name, len(a.Findings), a.Entries)
+		}
+	}
+	for name, body := range map[string]string{"empty sections": "VERSION 1\n\n\n\n", "no rows": "VERSION 1\nCVE-1,,x\n\n\n\n"} {
+		var b bytes.Buffer
+		z := zlib.NewWriter(&b)
+		_, _ = io.WriteString(z, body)
+		_ = z.Close()
+		p := filepath.Join(t.TempDir(), "list")
+		if err := os.WriteFile(p, b.Bytes(), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := Run(Task{Distro: "debian", Release: "bookworm", Number: "12", List: p, Status: st, AptDir: t.TempDir()}); err == nil {
+			t.Errorf("debian %s: no error", name)
+		}
+	}
+}
+
+// A kernel that is not one of the distribution's packages is said to be not checked.
+func TestAnotherKernelIsNotChecked(t *testing.T) {
+	for _, task := range []Task{
+		{Distro: "ubuntu", Release: "noble", Number: "24.04", List: "testdata/noble.xml.bz2"},
+		{Distro: "debian", Release: "bookworm", Number: "12", List: "testdata/bookworm.z"},
+	} {
+		task.Kernel, task.AptDir, task.Status = "6.8.12-4-pve", t.TempDir(), status(t, "openssl 3.0.13-0ubuntu3.4")
+		a, err := Run(task)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if a.NotCheckedCount != 1 || !slices.Contains(a.NotChecked, "the running kernel") {
+			t.Errorf("%s: %d %v", task.Distro, a.NotCheckedCount, a.NotChecked)
+		}
+	}
+}
+
+func TestUbuntuProIsTheDistribution(t *testing.T) {
+	dir := t.TempDir()
+	for name, body := range map[string]string{
+		"esm.ubuntu.com_apps_dists_noble-apps-security_InRelease":                  "Origin: UbuntuESMApps\n",
+		"esm.ubuntu.com_infra_dists_noble-infra-security_InRelease":                "Origin: UbuntuESM\n",
+		"esm.ubuntu.com_apps_dists_noble-apps-security_main_binary-amd64_Packages": "Package: bash\nVersion: 5.2\n",
+	} {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(body), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if names, ok := otherRepositories(dir, []Package{{Name: "bash", Version: "5.2"}}); !ok || len(names) != 0 {
+		t.Fatal(names, ok)
+	}
 }

@@ -10,7 +10,8 @@ import (
 
 // Plan 0059: the download and reading of the security lists. Plan 0061: the check of one
 // app's dependencies. Both are system jobs and long kinds; two waiting ones of one lock
-// key are one job.
+// key are one job. They are of low priority: a build or a backup that a person
+// started waits for at most the one that runs.
 const (
 	KindSecurityCheck = "security_check"
 	SecurityLockKey   = "install:security"
@@ -96,7 +97,7 @@ func (s *Scheduler) enqueueMerged(ctx context.Context, kind, lockKey string, tim
 			return err
 		}
 		_, err = tx.ExecContext(ctx, `INSERT INTO jobs(kind, lock_key, state, actor_kind, actor_id, actor_blob, enqueued_at, payload_json, attempt, max_attempts,
-			run_after, timeout_s, created_at) VALUES (?, ?, 'queued', ?, ?, ?, ?, ?, 1, 1, ?, ?, ?)`,
+			run_after, timeout_s, created_at, low_priority) VALUES (?, ?, 'queued', ?, ?, ?, ?, ?, 1, 1, ?, ?, ?, 1)`,
 			kind, lockKey, systemActor, systemActor, systemActor, FormatTime(now), string(raw), FormatTime(now), timeoutS, FormatTime(now))
 		return err
 	})

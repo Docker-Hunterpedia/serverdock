@@ -300,7 +300,7 @@ func (d *Deps) set(ctx context.Context, on bool) (Queued, error) {
 			return Queued{}, err
 		}
 	}
-	for _, k := range []string{metaReadError, metaReadMemory} {
+	for _, k := range []string{metaReadError, metaReadMemory, metaUsedAlert} {
 		if err := d.setMeta(ctx, k, ""); err != nil {
 			return Queued{}, err
 		}
@@ -315,6 +315,7 @@ func (d *Deps) set(ctx context.Context, on bool) (Queued, error) {
 // queues the job. It downloads nothing itself (a task is cut off after ten minutes).
 func (d *Deps) Task(ctx context.Context) (string, error) {
 	d.eolAlerts(ctx)
+	d.closeGone(ctx)
 	if !d.On(ctx) {
 		return "The daily check is off.", nil
 	}

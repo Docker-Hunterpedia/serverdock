@@ -4,7 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"os"
-	"strings"
+	"regexp"
 	"time"
 
 	"github.com/Docker-Hunterpedia/serverdock/internal/debver"
@@ -156,9 +156,9 @@ func action(f vuln.Finding, pending map[string]string, known bool) string {
 // a new name, so for the kernel any waiting image of the running flavour counts.
 func waiting(f vuln.Finding, pending map[string]string) bool {
 	if f.Kernel {
-		flavour := f.Installed[strings.LastIndexByte(f.Installed, '-')+1:]
+		image := regexp.MustCompile(`^linux-image-([0-9.]+-[0-9]+-)?` + regexp.QuoteMeta(f.Flavour) + `$`)
 		for name, to := range pending {
-			if strings.HasPrefix(name, "linux-image-") && strings.HasSuffix(name, "-"+flavour) && !debver.Less(to, f.Fixed) {
+			if image.MatchString(name) && !debver.Less(to, f.Fixed) {
 				return true
 			}
 		}
@@ -251,7 +251,7 @@ func (d *Deps) view(ctx context.Context) (view, error) {
 	v.Old = v.State != StateOK
 	v.ReadAt, v.ListDate, v.Packages = stamp(r.ReadAt), r.ListDate, a.Packages
 	v.NotChecked, v.NotCheckedCount, v.OtherUnknown = a.NotChecked, a.NotCheckedCount, a.OtherUnknown
-	v.UsedKnown = r.CISADate != "" && !older(cisa.contentDate, now, maxCISAAge)
+	v.UsedKnown = a.CISARead && r.CISADate != "" && !older(cisa.contentDate, now, maxCISAAge)
 	pending, known := d.pending()
 	v.UpdatesKnown, v.Pending = known, len(pending)
 	c := &Counts{Total: len(a.Findings) + a.More}

@@ -116,7 +116,7 @@ func debian(t Task, pkgs []Package, a *Answer) ([]Finding, error) {
 			return nil, ErrTooBig
 		}
 	}
-	if err := s.Err(); err != nil || lr.N <= 0 {
+	if err := s.Err(); err != nil || lr.N <= 0 || problems == 0 || a.Entries == 0 {
 		return nil, ErrFormat
 	}
 	// Read to the end: the checksum of the stream finds a cut file.

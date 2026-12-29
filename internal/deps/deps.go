@@ -265,11 +265,17 @@ func (d *Deps) read(ctx context.Context, a app) error {
 	}
 	base := filepath.Join(d.Data, "deps")
 	if err := os.MkdirAll(base, 0o700); err != nil {
-		return err
+		return readFailed{why: "disk"}
+	}
+	// One check runs at a time: what is there is left over from a crash.
+	if old, err := filepath.Glob(filepath.Join(base, "read-*")); err == nil {
+		for _, p := range old {
+			_ = os.RemoveAll(p)
+		}
 	}
 	dir, err := os.MkdirTemp(base, "read-*")
 	if err != nil {
-		return err
+		return readFailed{why: "disk"}
 	}
 	defer os.RemoveAll(dir)
 	if err := d.still(a.id)(ctx); err != nil {
@@ -392,10 +398,6 @@ func (d *Deps) ask(ctx context.Context, a app, r row) error {
 			modified[ref.ID] = ref.Modified
 		}
 	}
-	records, err := d.texts(ctx, modified, before)
-	if err != nil {
-		return fail(err)
-	}
 	now := jobs.FormatTime(d.now())
 	err = d.DB.WriteTx(ctx, func(tx *sql.Tx) error {
 		// An answer that is not complete never moves "asked": it cannot say "none". What is
@@ -438,68 +440,71 @@ func (d *Deps) ask(ctx context.Context, a app, r row) error {
 				return err
 			}
 		}
-		for _, rec := range records {
-			fixed, err := json.Marshal(rec.Fixed)
-			if err != nil {
-				return err
-			}
-			if _, err := tx.ExecContext(ctx, `INSERT INTO osv_records(osv_id, modified, cve, summary, severity, withdrawn, fixed) VALUES (?, ?, ?, ?, ?, ?, ?)
-				ON CONFLICT(osv_id) DO UPDATE SET modified = excluded.modified, cve = excluded.cve, summary = excluded.summary,
-				severity = excluded.severity, withdrawn = excluded.withdrawn, fixed = excluded.fixed`,
-				rec.ID, rec.Modified, rec.CVE, rec.Summary, rec.Severity, rec.Withdrawn, string(fixed)); err != nil {
-				return err
-			}
-		}
 		return nil
 	})
 	if err != nil {
+		return err
+	}
+	// The answer about the packages is stored; the texts come after, so a slow line or one
+	// bad text never costs the findings.
+	if err := d.texts(ctx, modified, before); err != nil {
 		return err
 	}
 	d.alert(ctx, a)
 	return nil
 }
 
-// texts reads the records that are new or changed, at most maxTexts in a run; the rest are
-// shown by id until a later day.
-func (d *Deps) texts(ctx context.Context, modified map[string]string, before func(context.Context) error) ([]Record, error) {
-	var out []Record
+// textsReserve is how long before the job's limit the reading of texts stops.
+const textsReserve = 30 * time.Second
+
+// texts reads and stores, one by one, the records that are new or changed, at most maxTexts
+// in a run. One that cannot be read is shown by its id and tried again the next day; the
+// next run goes on with the ones that are missing.
+func (d *Deps) texts(ctx context.Context, modified map[string]string, before func(context.Context) error) error {
 	ids := make([]string, 0, len(modified))
 	for id := range modified {
 		ids = append(ids, id)
 	}
 	slices.Sort(ids)
-	failed := 0 // texts in a row that could not be read
+	until := ctx
+	if end, ok := ctx.Deadline(); ok {
+		var cancel context.CancelFunc
+		until, cancel = context.WithDeadline(ctx, end.Add(-textsReserve))
+		defer cancel()
+	}
+	read := 0
 	for _, id := range ids {
+		if read == maxTexts || until.Err() != nil {
+			break
+		}
 		var have string
 		err := d.DB.R.QueryRowContext(ctx, `SELECT modified FROM osv_records WHERE osv_id = ?`, id).Scan(&have)
 		if err != nil && !errors.Is(err, sql.ErrNoRows) {
-			return nil, err
+			return err
 		}
 		if err == nil && have == modified[id] {
 			continue
 		}
-		if len(out) == maxTexts {
-			break
-		}
 		if err := before(ctx); err != nil {
-			return nil, err
+			return err
 		}
-		rec, err := d.OSV.Record(ctx, id)
+		read++
+		rec, err := d.OSV.Record(until, id)
 		if err != nil {
-			if ctx.Err() != nil {
-				return nil, ctx.Err()
-			}
-			// A removed or too large text hides no finding: it is shown by its id.
-			if failed++; failed == 5 {
-				break
-			}
 			continue
 		}
-		failed = 0
-		rec.Modified = modified[id]
-		out = append(out, rec)
+		fixed, err := json.Marshal(rec.Fixed)
+		if err != nil {
+			return err
+		}
+		if err := d.exec(ctx, `INSERT INTO osv_records(osv_id, modified, cve, summary, severity, withdrawn, fixed) VALUES (?, ?, ?, ?, ?, ?, ?)
+			ON CONFLICT(osv_id) DO UPDATE SET modified = excluded.modified, cve = excluded.cve, summary = excluded.summary,
+			severity = excluded.severity, withdrawn = excluded.withdrawn, fixed = excluded.fixed`,
+			rec.ID, modified[id], rec.CVE, rec.Summary, rec.Severity, rec.Withdrawn, string(fixed)); err != nil {
+			return err
+		}
 	}
-	return out, nil
+	return ctx.Err()
 }
 
 // AfterDeploy queues the check of the app whose deploy just ended well. It only queues, so

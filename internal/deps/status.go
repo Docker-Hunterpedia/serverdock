@@ -162,6 +162,8 @@ func problemWords(problem, dir string) string {
 		return "This app is built on another server, which is not checked yet."
 	case "git":
 		return "The repository could not be read."
+	case "disk":
+		return "The working files could not be written. Is the disk full?"
 	case "osv":
 		return "OSV.dev could not be reached."
 	case "nofile":
@@ -259,9 +261,22 @@ func (d *Deps) Status(ctx context.Context, project, name string) ([]AppStatus, e
 	if name != "" && len(l) == 0 {
 		return nil, errNoApp
 	}
+	// The list of problems used in attacks is read once for all apps.
+	once := *d
+	if d.Used != nil {
+		var used map[string]string
+		var known, got bool
+		once.Used = func(ctx context.Context) (map[string]string, bool) {
+			if !got {
+				used, known = d.Used(ctx)
+				got = true
+			}
+			return used, known
+		}
+	}
 	out := make([]AppStatus, 0, len(l))
 	for _, a := range l {
-		s, _, err := d.status(ctx, a)
+		s, _, err := once.status(ctx, a)
 		if err != nil {
 			return nil, err
 		}

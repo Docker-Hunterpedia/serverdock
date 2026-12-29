@@ -227,13 +227,13 @@ func (d *Deps) reader(ctx context.Context, sys system, list string) (vuln.Answer
 	return a, err
 }
 
-func (d *Deps) keep(ctx context.Context, sys system, a vuln.Answer, content string) error {
+func (d *Deps) keep(ctx context.Context, sys system, a vuln.Answer, content, packages string) error {
 	cisa, err := d.source(ctx, sourceCISA)
 	if err != nil {
 		return err
 	}
 	return d.writeJSON(fileResult, result{Release: sys.release, ListDate: content, CISADate: cisa.contentDate, ReadAt: d.now().UTC(),
-		Packages: d.packagesHash(), Answer: a})
+		Packages: packages, Answer: a})
 }
 
 // reread reads the kept list again. After a child killed for memory there is no second try
@@ -246,11 +246,12 @@ func (d *Deps) reread(ctx context.Context, sys system) error {
 	if _, serr := os.Stat(d.path(fileList)); serr != nil || s.release != sys.release || d.meta(ctx, metaReadMemory) != "" {
 		return nil
 	}
+	hash := d.packagesHash()
 	a, err := d.reader(ctx, sys, d.path(fileList))
 	if err != nil {
 		return nil // recorded
 	}
-	return d.keep(ctx, sys, a, s.contentDate)
+	return d.keep(ctx, sys, a, s.contentDate, hash)
 }
 
 // shorter refuses a list with under half the entries of the last good one of the same
@@ -312,6 +313,7 @@ func (d *Deps) fetchList(ctx context.Context, sys system) (fresh bool, err error
 		s.lastTry, s.err = now, ferr.Error()
 		return false, d.save(ctx, s)
 	}
+	hash := d.packagesHash() // before the reading: an update during it makes the result old
 	a, rerr := d.reader(ctx, sys, tmp)
 	if rerr != nil {
 		s.lastTry, s.err = now, "the new list was not read: "+rerr.Error()
@@ -337,10 +339,11 @@ func (d *Deps) fetchList(ctx context.Context, sys system) (fresh bool, err error
 		return false, d.save(ctx, s)
 	}
 	if err := os.Rename(tmp, d.path(fileList)); err != nil {
-		return false, err
+		s.lastTry, s.err = now, "the list could not be stored"
+		return false, d.save(ctx, s)
 	}
 	tmp = ""
-	if err := d.keep(ctx, sys, a, content); err != nil {
+	if err := d.keep(ctx, sys, a, content, hash); err != nil {
 		return false, err
 	}
 	s.lastTry, s.lastGood, s.lastModified, s.contentDate, s.entries, s.smallTries, s.err = now, now, modified, content, a.Entries, 0, ""
@@ -439,7 +442,11 @@ func (d *Deps) fetchEOL(ctx context.Context) error {
 		}
 		n := 0
 		for _, l := range dates.Products {
-			n += len(l)
+			for _, x := range l {
+				if x.End != "" {
+					n++
+				}
+			}
 		}
 		return dates, dates.Date + "T00:00:00Z", n, nil
 	})

@@ -2,10 +2,12 @@ package security
 
 import (
 	"context"
+	"os"
 	"slices"
 	"strconv"
 
 	"github.com/Docker-Hunterpedia/serverdock/internal/eol"
+	"github.com/Docker-Hunterpedia/serverdock/internal/vuln"
 )
 
 // Thing is one thing that runs here and until when it is supported.
@@ -69,7 +71,13 @@ func (d *Deps) hostThings(ctx context.Context, dates eol.Dates) ([]Thing, error)
 			docker.Version = cut(v, 32)
 		}
 	}
-	out = append(out, d.judge(dates, docker))
+	docker = d.judge(dates, docker)
+	// Ubuntu and Debian maintain their own docker.io after Docker's date.
+	if (docker.State == eol.Ended || docker.State == eol.Ending) && d.installed("docker.io") {
+		docker.State, docker.Date = eol.Unknown, ""
+		docker.Reason = "Your distribution maintains its own docker.io package: Docker's dates are not its dates."
+	}
+	out = append(out, docker)
 	rows, err := d.DB.R.QueryContext(ctx, `SELECT s.id, s.name, p.name, d.engine, ifnull(d.engine_version, '') FROM databases d
 		JOIN services s ON s.id = d.service_id JOIN projects p ON p.id = s.project_id WHERE p.server_name IS NULL ORDER BY p.name, s.name`)
 	if err != nil {
@@ -90,6 +98,17 @@ func (d *Deps) hostThings(ctx context.Context, dates eol.Dates) ([]Thing, error)
 		out = append(out, t)
 	}
 	return out, rows.Err()
+}
+
+// installed reports whether dpkg has the package.
+func (d *Deps) installed(name string) bool {
+	f, err := os.Open(d.Paths.Status)
+	if err != nil {
+		return false
+	}
+	defer f.Close()
+	l, err := vuln.ReadStatus(f)
+	return err == nil && slices.ContainsFunc(l, func(p vuln.Package) bool { return p.Name == name })
 }
 
 // things adds the apps: what each image says it runs, from the official image's own

@@ -403,3 +403,43 @@ func TestOwnerHasNoPort(t *testing.T) {
 		t.Error(got)
 	}
 }
+
+// Near the job's limit no text is asked for; the findings are stored all the same.
+func TestTextsStopBeforeTheJobsLimit(t *testing.T) {
+	r := newRig(t)
+	r.on()
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+	raw, _ := json.Marshal(jobs.DepsPayload{Service: 1, Read: true})
+	if err := r.d.Run(ctx, jobs.Job{Payload: raw}); err != nil {
+		t.Fatal(err)
+	}
+	if s := r.status(); s.State != StateOK || s.Counts.Total != 1 {
+		t.Fatalf("%+v", s)
+	}
+	for _, req := range r.sent {
+		if strings.HasPrefix(req, "/v1/vulns/") {
+			t.Fatal("a text was asked for", req)
+		}
+	}
+}
+
+// The daily task closes the alert of an app whose check was switched off.
+func TestSwitchingOffClosesTheAlert(t *testing.T) {
+	r := newRig(t)
+	r.on()
+	r.run(true)
+	if len(r.d.Episodes.Open()) != 1 {
+		t.Fatal("no episode")
+	}
+	r.exec(`DELETE FROM dependency_checks`)
+	for range 3 {
+		r.clock = r.clock.Add(24 * time.Hour)
+		if _, err := r.d.Task(context.Background()); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if n := len(r.d.Episodes.Open()); n != 0 {
+		t.Fatal(n)
+	}
+}

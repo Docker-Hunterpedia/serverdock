@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"syscall"
 	"time"
 
 	"github.com/Docker-Hunterpedia/serverdock/internal/netpolicy"
@@ -110,10 +111,13 @@ func ToTemp(ctx context.Context, c *http.Client, r Request, dir string, max int6
 	}
 	r.Max = max + 1
 	lastModified, err = Get(ctx, c, r, func(body io.Reader) error {
-		n, err := io.Copy(f, body)
+		w := &roomy{w: f, dir: dir}
+		n, err := io.Copy(w, body)
 		switch {
 		case n > max:
 			return ErrTooLarge
+		case errors.Is(err, errFull):
+			return errFull
 		case err != nil:
 			return Error("the list could not be stored")
 		}
@@ -140,8 +144,36 @@ func RemoveTemps(dir string) {
 	}
 }
 
-// IsFixed reports whether err's text may be shown.
-func IsFixed(err error) bool {
-	var e Error
-	return errors.As(err, &e)
+const (
+	// reserve stays free for the apps and the logs.
+	reserve   = 64 << 20
+	lookEvery = 4 << 20
+	errFull   = Error("too little free disk space")
+)
+
+// free is the space left for the panel in dir; known false when it cannot be asked.
+var free = func(dir string) (uint64, bool) {
+	var st syscall.Statfs_t
+	if syscall.Statfs(dir, &st) != nil {
+		return 0, false
+	}
+	return uint64(st.Bavail) * uint64(st.Bsize), true
+}
+
+// roomy writes while the reserve stays free.
+type roomy struct {
+	w    io.Writer
+	dir  string
+	next int // bytes until the disk is looked at again
+}
+
+func (r *roomy) Write(p []byte) (int, error) {
+	if r.next <= 0 {
+		if n, ok := free(r.dir); ok && n < reserve+lookEvery {
+			return 0, errFull
+		}
+		r.next = lookEvery
+	}
+	r.next -= len(p)
+	return r.w.Write(p)
 }

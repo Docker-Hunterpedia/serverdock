@@ -141,6 +141,12 @@ func Reduce(r io.Reader) (Dates, error) {
 			}
 		}
 	}
+	// A renamed date field would call every release supported.
+	for _, name := range []string{"ubuntu", "debian", "docker-engine"} {
+		if !slices.ContainsFunc(out.Products[name], func(r Release) bool { return r.End != "" }) {
+			return out, errForm
+		}
+	}
 	if _, err := d.Token(); err != nil || out.Date == "" || len(out.Products) < 3 {
 		return out, errForm
 	}

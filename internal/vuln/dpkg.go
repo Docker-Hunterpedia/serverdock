@@ -52,14 +52,15 @@ func stanzas(r io.Reader, keys []string, fn func(v []string)) error {
 	return s.Err()
 }
 
-// ReadStatus reads dpkg's status file: the packages that are installed ("install ok
-// installed", or held), with the source each was built from.
+// ReadStatus reads dpkg's status file: the packages that are installed (held ones too,
+// and ones whose setup did not finish: their files are there), with the source each was
+// built from.
 func ReadStatus(r io.Reader) ([]Package, error) {
 	lr := &io.LimitedReader{R: r, N: maxStatus + 1}
 	var out []Package
 	err := stanzas(lr, []string{"Package", "Status", "Version", "Source"}, func(v []string) {
 		f := strings.Fields(v[1])
-		if len(f) != 3 || f[2] != "installed" || v[0] == "" || v[2] == "" || len(out) >= maxPackages {
+		if len(f) != 3 || !onDisk[f[2]] || v[0] == "" || v[2] == "" || len(out) >= maxPackages {
 			return
 		}
 		p := Package{Name: v[0], Version: v[2], Source: v[0], SourceVersion: v[2]}
@@ -76,6 +77,9 @@ func ReadStatus(r io.Reader) ([]Package, error) {
 	}
 	return out, err
 }
+
+// onDisk are dpkg's states of a package whose files are unpacked.
+var onDisk = map[string]bool{"installed": true, "half-configured": true, "triggers-pending": true, "triggers-awaited": true}
 
 // Newest is the newest installed version among names that begin with prefix, without them "".
 func newest(pkgs []Package, match func(Package) bool) string {
@@ -128,7 +132,8 @@ func otherRepositories(dir string, pkgs []Package) (names map[string]bool, ok bo
 		}
 		_ = f.Close()
 		seen = true
-		if o := strings.ToLower(origin); o != "ubuntu" && !strings.HasPrefix(o, "debian") {
+		// Ubuntu Pro's two origins are Canonical's own.
+		if o := strings.ToLower(origin); o != "ubuntu" && o != "ubuntuesm" && o != "ubuntuesmapps" && !strings.HasPrefix(o, "debian") {
 			others = append(others, prefix+"_")
 		}
 	}

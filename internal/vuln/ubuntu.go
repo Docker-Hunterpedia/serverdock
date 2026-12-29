@@ -46,7 +46,22 @@ func openList(path string) (*os.File, io.Reader, error) {
 	if err != nil {
 		return nil, nil, err
 	}
-	return f, io.LimitReader(bzip2.NewReader(f), maxUnpacked), nil
+	return f, &capped{r: bzip2.NewReader(f), left: maxUnpacked}, nil
+}
+
+// capped is a reader that fails past its limit: a list cut off there must not look whole.
+type capped struct {
+	r    io.Reader
+	left int64
+}
+
+func (c *capped) Read(p []byte) (int, error) {
+	if c.left <= 0 {
+		return 0, ErrTooBig
+	}
+	n, err := c.r.Read(p)
+	c.left -= int64(n)
+	return n, err
 }
 
 // seek reads until marker and returns a reader that begins with it. head, when not nil, is
@@ -140,6 +155,10 @@ func ovalTables(t Task, pkgs []Package, a *Answer) (map[string]ovalRef, error) {
 	d := xml.NewDecoder(lim)
 	var id, capture string
 	var text []byte
+	// What a list of the known form must hold; without all of it a problem could be
+	// missed without a word.
+	var pkgTests, unameTests, objectRefs, versions int
+	whole := false
 	for {
 		lim.left = maxToken
 		tok, err := d.RawToken()
@@ -157,6 +176,12 @@ func ovalTables(t Task, pkgs []Package, a *Answer) (map[string]ovalRef, error) {
 				id = attr(e, "id")
 				if len(tests) >= maxTests {
 					return nil, ErrTooBig
+				}
+				switch name {
+				case "dpkginfo_test":
+					pkgTests++
+				case "uname_test":
+					unameTests++
 				}
 				x := ovalTest{uname: name == "uname_test", kver: name == "variable_test"}
 				if x.uname {
@@ -177,6 +202,7 @@ func ovalTables(t Task, pkgs []Package, a *Answer) (map[string]ovalRef, error) {
 				id = attr(e, "id")
 			case "name":
 				objects[id] = attr(e, "var_ref")
+				objectRefs++
 			case "evr", "value", "os_release":
 				capture, text = name, text[:0]
 			}
@@ -185,6 +211,7 @@ func ovalTables(t Task, pkgs []Package, a *Answer) (map[string]ovalRef, error) {
 				text = append(text, e...)
 			}
 		case xml.EndElement:
+			whole = whole || e.Name.Local == "oval_definitions"
 			if capture == "" || e.Name.Local != capture {
 				continue
 			}
@@ -195,6 +222,7 @@ func ovalTables(t Task, pkgs []Package, a *Answer) (map[string]ovalRef, error) {
 				unames[id] = err == nil && re.MatchString(t.Kernel)
 			case capture == "evr":
 				states[id] = v
+				versions++
 			case strings.Contains(id, ":var:"):
 				if p, ok := installed[v]; ok {
 					vars[id] = append(vars[id], p)
@@ -205,6 +233,9 @@ func ovalTables(t Task, pkgs []Package, a *Answer) (map[string]ovalRef, error) {
 			capture = ""
 		}
 	}
+	if !whole || pkgTests == 0 || unameTests == 0 || objectRefs == 0 || versions == 0 || len(vars) == 0 {
+		return nil, ErrFormat
+	}
 	running := kernelVersion(t.Kernel)
 	// Several flavours share one release pattern (linux and linux-riscv both end in
 	// -generic): the source of the running image settles it.
@@ -213,7 +244,7 @@ func ovalTables(t Task, pkgs []Package, a *Answer) (map[string]ovalRef, error) {
 	for id, ts := range tests {
 		switch {
 		case ts.uname:
-			if unames[ts.state] && (mine == "" || ts.flavour == mine) {
+			if unames[ts.state] && ts.flavour == mine {
 				refs[id] = ovalRef{kind: 'u'}
 			}
 		case ts.kver:
@@ -243,7 +274,7 @@ func ovalTables(t Task, pkgs []Package, a *Answer) (map[string]ovalRef, error) {
 // is not installed. Signed images name "linux-signed-x" for the source "linux-x".
 func kernelSource(pkgs []Package, release string) string {
 	for _, p := range pkgs {
-		if p.Name == "linux-image-"+release || p.Name == "linux-image-unsigned-"+release {
+		if (p.Name == "linux-image-"+release || p.Name == "linux-image-unsigned-"+release) && strings.HasPrefix(p.Source, "linux") {
 			return strings.Replace(p.Source, "linux-signed", "linux", 1)
 		}
 	}
@@ -420,6 +451,9 @@ func ubuntu(t Task, pkgs []Package, a *Answer) ([]Finding, error) {
 		}
 		return nil
 	})
+	if err == nil && a.Entries == 0 {
+		err = ErrFormat
+	}
 	return out, err
 }
 

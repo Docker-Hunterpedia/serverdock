@@ -10,7 +10,9 @@ import (
 )
 
 // vulnAlerts keeps one episode for the server: loud when a problem is used in attacks, or
-// is high or critical and a waiting update fixes it. "Unknown" neither opens nor closes it.
+// is high or critical and a fix is published (without Ubuntu Pro). It does not look at the
+// waiting updates: those are only known after somebody asked for them, and the alert would
+// close by itself a day later. "Unknown" neither opens nor closes it.
 func (d *Deps) vulnAlerts(ctx context.Context) {
 	if d.Episodes == nil {
 		return
@@ -27,7 +29,7 @@ func (d *Deps) vulnAlerts(ctx context.Context) {
 			used++
 			hit = true
 		}
-		if (it.Priority == "critical" || it.Priority == "high") && it.Action == ActUpdate {
+		if (it.Priority == "critical" || it.Priority == "high") && it.Fixed != "" && !it.Pro {
 			urgent++
 			hit = true
 		}
@@ -40,7 +42,7 @@ func (d *Deps) vulnAlerts(ctx context.Context) {
 		parts = append(parts, strconv.Itoa(used)+" used in attacks")
 	}
 	if urgent > 0 {
-		parts = append(parts, strconv.Itoa(urgent)+" high or critical with an update waiting")
+		parts = append(parts, strconv.Itoa(urgent)+" high or critical with a fix")
 	}
 	bad := used+urgent > 0
 	title := "Known problems: " + strings.Join(parts, ", ") + " (" + strings.Join(names, ", ") + ")"
@@ -66,6 +68,27 @@ func (d *Deps) vulnAlerts(ctx context.Context) {
 	}
 	if err != nil {
 		d.log().Warn("security: the alert state was not stored", "err", err.Error())
+	}
+}
+
+// closeGone says "good" for open episodes that nothing looks at any more: the check of
+// vulnerabilities is off, or a database is deleted. Two daily runs close one.
+func (d *Deps) closeGone(ctx context.Context) {
+	if d.Episodes == nil {
+		return
+	}
+	things, err := d.hostThings(ctx, d.dates())
+	if err != nil {
+		d.log().Warn("security: the end of support could not be read", "err", err.Error())
+		return
+	}
+	on := d.On(ctx)
+	for _, e := range d.Episodes.Open() {
+		gone := e.Source == SourceVuln && !on ||
+			e.Source == SourceEOL && !slices.ContainsFunc(things, func(t Thing) bool { return t.key == e.Key })
+		if gone {
+			d.Episodes.Observe(ctx, e.Source, e.Key, "", false)
+		}
 	}
 }
 

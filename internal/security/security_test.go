@@ -57,7 +57,7 @@ func newRig(t *testing.T) *rig {
 	r := &rig{clock: time.Date(2026, 12, 29, 10, 0, 0, 0, time.UTC), modified: "Mon, 28 Dec 2026 06:09:07 GMT", files: map[string][]byte{
 		"/noble": list,
 		"/cisa":  []byte(`{"dateReleased":"2026-12-28T18:50:00.000Z","vulnerabilities":[{"cveID":"CVE-2020-12351","vulnerabilityName":"Linux Bluetooth"}]}`),
-		"/eol":   []byte(`{"generated_at":"2026-12-29T00:00:00Z","result":[{"name":"ubuntu","releases":[{"name":"24.04","eolFrom":"2029-05-31"}]},{"name":"debian","releases":[]},{"name":"docker-engine","releases":[{"name":"29","eolFrom":null}]}]}`),
+		"/eol":   []byte(`{"generated_at":"2026-12-29T00:00:00Z","result":[{"name":"ubuntu","releases":[{"name":"24.04","eolFrom":"2029-05-31"}]},{"name":"debian","releases":[{"name":"12","eolFrom":"2028-06-30"}]},{"name":"docker-engine","releases":[{"name":"29","eolFrom":null},{"name":"28","eolFrom":"2025-11-10"}]}]}`),
 	}}
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, q *http.Request) {
 		r.mu.Lock()
@@ -86,7 +86,7 @@ func newRig(t *testing.T) *rig {
 		URLs: URLs{Ubuntu: srv.URL + "/%s", Debian: srv.URL + "/%s", CISA: srv.URL + "/cisa", EOL: srv.URL + "/eol"},
 		Read: func(_ context.Context, task vuln.Task) (vuln.Answer, error) { return vuln.Run(task) },
 		Paths: Paths{
-			Status:    write("status", "Package: libssl3t64\nStatus: install ok installed\nVersion: 3.0.13-0ubuntu3.4\nSource: openssl\n"),
+			Status:    write("status", "Package: libssl3t64\nStatus: install ok installed\nVersion: 3.0.13-0ubuntu3.4\nSource: openssl\n\nPackage: linux-image-6.8.0-31-generic\nStatus: install ok installed\nVersion: 6.8.0-31.31\nSource: linux-signed\n"),
 			AptDir:    t.TempDir(),
 			Unit:      write("unit", "[Service]\nOOMScoreAdjust=-500\nOOMPolicy=continue\n"),
 			Cgroup:    write("cgroup", "0::/system.slice/serverdock.service\n"),
@@ -187,7 +187,7 @@ func TestCheckFindsAndSaysWhatToDo(t *testing.T) {
 	r.alerts = nil
 	r.run(t, true)
 	r.run(t, true)
-	if n := len(r.alerts); n > 1 {
+	if n := len(r.alerts); n != 0 {
 		t.Fatalf("%d alerts: %+v", n, r.alerts)
 	}
 	if len(r.d.Episodes.Open()) == 0 {
@@ -230,6 +230,11 @@ func TestNeverNoneWithoutAGoodList(t *testing.T) {
 			if name == "304 for eight days" || name == "download fails for four days" {
 				v = r.run(t, true)
 			}
+			for range 3 {
+				r.clock = r.clock.Add(24 * time.Hour)
+				r.d.vulnAlerts(context.Background())
+			}
+			v = r.status(t).Vulns
 			if v.State == StateOK || v.Reason == "" || (v.Counts != nil && !v.Old) {
 				t.Fatalf("%+v", v)
 			}
@@ -341,5 +346,94 @@ func TestAListFromTheFutureIsRefused(t *testing.T) {
 	r.on(t)
 	if v := r.run(t, true); v.State == StateOK {
 		t.Fatalf("%+v", v)
+	}
+}
+
+func (r *rig) episodes(source string) (n int) {
+	for _, e := range r.d.Episodes.Open() {
+		if e.Source == source {
+			n++
+		}
+	}
+	return n
+}
+
+// daily runs the housekeeping task on three days.
+func (r *rig) daily(t *testing.T) {
+	t.Helper()
+	for range 3 {
+		r.clock = r.clock.Add(24 * time.Hour)
+		if _, err := r.d.Task(context.Background()); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+// A high problem with a published fix alerts without anybody having pressed "check for
+// updates", and stays open while the problem is there.
+func TestTheAlertNeedsNoUpdateCheck(t *testing.T) {
+	r := newRig(t)
+	r.d.Updates = func() (*checks.HostUpdates, error) { return &checks.HostUpdates{}, nil }
+	r.on(t)
+	v := r.run(t, true)
+	if v.State != StateOK || r.episodes(SourceVuln) == 0 {
+		t.Fatalf("%+v, %d episodes", v, r.episodes(SourceVuln))
+	}
+	open := r.episodes(SourceVuln)
+	for range 3 {
+		r.clock = r.clock.Add(24 * time.Hour)
+		r.run(t, true)
+	}
+	if r.episodes(SourceVuln) != open {
+		t.Fatal("it closed by itself")
+	}
+}
+
+func TestSwitchingOffClosesTheAlert(t *testing.T) {
+	r := newRig(t)
+	r.on(t)
+	r.run(t, true)
+	if r.episodes(SourceVuln) == 0 {
+		t.Fatal("no episode")
+	}
+	if _, err := r.d.set(context.Background(), false); err != nil {
+		t.Fatal(err)
+	}
+	r.daily(t)
+	if n := r.episodes(SourceVuln); n != 0 || r.d.meta(context.Background(), metaUsedAlert) != "" {
+		t.Fatal(n, r.d.meta(context.Background(), metaUsedAlert))
+	}
+}
+
+func TestADeletedDatabaseClosesItsAlert(t *testing.T) {
+	r := newRig(t)
+	r.d.Episodes.Observe(context.Background(), SourceEOL, "database:99", "gone: support has ended", true)
+	r.daily(t)
+	if n := r.episodes(SourceEOL); n != 0 {
+		t.Fatal(n)
+	}
+}
+
+// The distribution maintains its own docker.io after Docker's date.
+func TestTheDistributionsDockerHasNoDate(t *testing.T) {
+	r := newRig(t)
+	r.d.Docker = func(context.Context) (string, bool) { return "28.0.1", true }
+	s := r.status(t)
+	if s.Support[1].State != "ended" {
+		t.Fatalf("%+v", s.Support[1])
+	}
+	if err := os.WriteFile(r.d.Paths.Status, []byte("Package: docker.io\nStatus: install ok installed\nVersion: 28.0.1\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	r.on(t)
+	if s := r.status(t); s.Support[1].State != "unknown" {
+		t.Fatalf("%+v", s.Support[1])
+	}
+}
+
+func TestAKernelUpdateIsWaiting(t *testing.T) {
+	f := vuln.Finding{Kernel: true, Installed: "6.1.119-1", Fixed: "6.1.128-1", Flavour: "amd64"}
+	if !waiting(f, map[string]string{"linux-image-amd64": "6.1.128-1"}) {
+		t.Fatal("the waiting kernel is not seen")
 	}
 }

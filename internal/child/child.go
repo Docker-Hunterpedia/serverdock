@@ -89,7 +89,7 @@ func Run(ctx context.Context, arg string, task, out any, maxAnswer int) error {
 	case err != nil || answer.over:
 		return ErrEnded
 	}
-	d := json.NewDecoder(bytes.NewReader(answer.Bytes()))
+	d := json.NewDecoder(bytes.NewReader(answer.buf.Bytes()))
 	d.DisallowUnknownFields()
 	if d.Decode(out) != nil {
 		return ErrEnded
@@ -97,18 +97,20 @@ func Run(ctx context.Context, arg string, task, out any, maxAnswer int) error {
 	return nil
 }
 
+// capped keeps the buffer in a field: an embedded one brings ReadFrom, which copying uses
+// and which knows no limit.
 type capped struct {
-	bytes.Buffer
+	buf  bytes.Buffer
 	max  int
 	over bool
 }
 
 func (c *capped) Write(p []byte) (int, error) {
-	if c.Len()+len(p) > c.max {
+	if c.buf.Len()+len(p) > c.max {
 		c.over = true
 		return 0, errors.New("the answer is too large")
 	}
-	return c.Buffer.Write(p)
+	return c.buf.Write(p)
 }
 
 // Private is a process's private memory in bytes (RssAnon), 0 when it is not known.
