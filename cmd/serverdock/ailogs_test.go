@@ -72,6 +72,8 @@ func sealedEveryColumn(t *testing.T, st *store.Store, box *secretbox.Box) (map[s
 		seal("service_env_versions.ciphertext", "service_env_versions/1/v1", `{"v":1,"vars":[{"name":"TOKEN","value":"env-value-sentinel","secret":true}]}`, "env-value-sentinel"))
 	exec(`INSERT INTO service_file_versions(id, service_id, version, ciphertext, paths_json, actor_kind, actor_id, created_at) VALUES (1, 1, 1, ?, '["/etc/s"]', 'user', '1', 'x')`,
 		seal("service_file_versions.ciphertext", "service_file_versions/1/v1", `{"v":1,"files":[{"path":"/etc/s","mode":292,"content":"[db]\nkey = file-value-sentinel\n","secret":true}]}`, "file-value-sentinel"))
+	exec(`INSERT INTO shared_env_versions(id, project_id, scope, ciphertext, names_json, actor_kind, actor_id, created_at) VALUES (1, 1, 'project', ?, '["PW"]', 'user', '1', 'x')`,
+		seal("shared_env_versions.ciphertext", "shared_env_versions/1/project", `{"v":1,"vars":[{"name":"PW","value":"shared-value-sentinel","secret":true}]}`, "shared-value-sentinel"))
 	// A version from before a change: no service and no deploy names it.
 	exec(`INSERT INTO service_env_versions(id, service_id, version, ciphertext, names_json, actor_kind, actor_id, created_at) VALUES (2, 1, 2, ?, '["TOKEN"]', 'user', '1', 'x')`,
 		seal("service_env_versions.ciphertext", "service_env_versions/1/v2", `{"v":1,"vars":[{"name":"TOKEN","value":"older-value-sentinel","secret":true}]}`, "older-value-sentinel"))
