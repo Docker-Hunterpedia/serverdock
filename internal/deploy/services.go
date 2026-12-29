@@ -920,7 +920,8 @@ const serviceCols = `s.id, p.name, s.name, s.image_ref, s.container_port, s.publ
 	(SELECT m.id FROM app_moves m WHERE m.from_service_id = s.id AND (m.state = 'switched' AND m.mode = 'move' OR m.state = 'failed' AND m.reason_code = 'restored')
 		OR m.to_service_id = s.id AND m.state = 'failed' ORDER BY m.id DESC LIMIT 1),
 	s.stopped_at, s.stopped_by_admin, s.refused_push_stopped, ` + restoredStop + `,
-	(SELECT j.kind || char(31) || j.state || char(31) || COALESCE(j.error, '') FROM jobs j WHERE j.lock_key = 'service:' || s.id
+	(SELECT j.kind || char(31) || j.state || char(31) || EXISTS(SELECT 1 FROM jobs k WHERE k.lock_key = j.lock_key AND k.id > j.id
+		AND k.state = 'succeeded' AND k.kind IN ('deploy', 'restart', 'data_deploy')) || char(31) || COALESCE(j.error, '') FROM jobs j WHERE j.lock_key = 'service:' || s.id
 		AND j.kind IN ('service_stop', 'service_start') ORDER BY j.id DESC LIMIT 1),
 	(SELECT j.kind FROM jobs j WHERE j.lock_key = 'service:' || s.id AND j.state = 'running' LIMIT 1),
 	EXISTS(SELECT 1 FROM jobs j WHERE j.lock_key = 'service:' || s.id AND j.kind = 'deploy' AND j.state IN ('queued', 'running') AND j.id > s.stop_job_id)`
