@@ -94,7 +94,6 @@ test.describe('Uptime', () => {
 		allow5xx();
 		await fake(page);
 		await signIn(page, server, admin);
-		await callAction(page, server, 'projects.create', { name: 'shop' });
 		await callAction(page, server, 'services.create', { project: 'shop', name: 'web', image_ref: 'nginx:1.27', container_port: 80 });
 		await page.goto(`${server.baseURL}/services/shop/web`);
 		const card = page.getByTestId('card-uptime');
