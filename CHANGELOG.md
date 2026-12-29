@@ -14,6 +14,7 @@ All notable changes are listed here. Each release has an honest **Breaking chang
 - Linux updates moved from Settings › Updates to the server's **Updates** tab. The server's name is not typed any more; a two-factor code is asked instead when the last one is too old.
 - The terminal on the server can be turned on and off in the dashboard, with a code. Turned off at the server, only the server turns it on again.
 - New guide: [Manage your server from the dashboard](docs/guides/your-server.md).
+- The panel stays up when only a helper process of it is stopped for lack of memory (`OOMPolicy=continue`). Installed servers get it with `sudo serverdock upgrade --reinstall`.
 
 ### Fixes
 - Adding a new subdomain offers **Create record** when its zone is stored.
