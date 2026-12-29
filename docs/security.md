@@ -375,6 +375,16 @@ Tried by hand as the account on PostgreSQL 17 and 18, outside a read-only transa
 - Turning off never raises rights: nothing the reader owns is given to another role. If it owns something it is shut (no login, no password, no memberships in either direction, no role attributes) and keeps it.
 - Redis has no transactions, limits or connection limit for one user: the account's command list holds no write command.
 
+## Load data (plan 0057)
+
+An uploaded dump is a program. It can run commands in the database's container, and the dialog says so. Signed-in admins only; no token and no AI client; a fresh two-factor code unless the database is empty.
+
+- The file is checked before anything changes. SQL text that runs a shell command, switches or creates a database, or (Postgres) is not from a `pg_dump` with `\restrict` is refused. Custom-format Postgres is restored as the database's own role, not as a superuser.
+- A backup is taken first. Access from outside is turned off and is not turned on by ServerDock again. New and changed accounts and new databases are listed; a dump that ran with all rights can hide from this list.
+- What the database program says is not passed on, because it can quote rows. The page gets a fixed sentence.
+- The upload lies on the server's disk unencrypted until the load ends, or for an hour without use.
+- A load says "done" only when the database holds something from a file that had something in it, or says that it cannot tell. Once a load is written down as complete, no restart empties the database.
+
 ## Rules (non-negotiable)
 
 1. **No shell strings.** Use the Docker API and compose-go only. Exec takes argv arrays. ServerDock never builds a command line from text; in the web terminal (plan 0047) every argv is a constant, and what a person types is bytes that ServerDock neither parses, repeats, stores nor logs. Use strict validators for names, image refs, domains, ports, git refs and paths, and fuzz them. *(Built so far: container id, agent id, tail and op-line validation (M1); **M3a adds, in `internal/policy`, `internal/agent` and `internal/agent/dockerapi`, each with a fuzz target whose seeds run in CI:** project and service names (`FuzzName`), image references and registry hosts (`FuzzImageRef`), the same-repository comparison (`FuzzSameRepository`), the health path (`FuzzHealthPath`), public ports, the numeric ranges and the app subnet, the create body down to every leaf (`FuzzCheckCreate`, run in both processes), the agent's request line and the hub's response, progress and event lines (`FuzzParseV1Request`, `FuzzParseAgentLine`, and `FuzzCheckKeys` for exact key matching), Docker's pull and events JSON lines (`FuzzPullLines`, `FuzzEventLines`), the 64-hex container id on every ownership op, and the deploy-log path (an absolute root, a positive id, exactly one level). Not yet fuzzed: the `deploys.log` gzip reader (bounded by a 1 MiB `LimitReader` and tested with a bomb instead).)*

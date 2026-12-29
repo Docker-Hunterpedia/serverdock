@@ -5,6 +5,7 @@ All notable changes are listed here. Each release has an honest **Breaking chang
 ## Unreleased
 
 ### Added
+- **Load a dump or files.** Bring a Postgres, MySQL, MongoDB or Redis dump into a managed database, or a `.tar` of files into a new volume, from the dashboard. A backup is taken first, access from outside is turned off, and a file that leaves nothing behind is reported as failed. [Guide](https://serverdock.oday-bakkour.com/docs/guides/loading-data/).
 - **Stop and start a service.** A stopped service keeps its settings, data and domains, answers 503 "This service is stopped", and nothing starts it by itself. An administrator's Stop needs an administrator to start it, and an API token has to say `start: true` to deploy a stopped service. [Guide](https://serverdock.oday-bakkour.com/docs/guides/stop-and-start/).
 
 ### Breaking changes

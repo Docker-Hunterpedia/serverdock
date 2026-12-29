@@ -31,6 +31,14 @@ const main = (p) => [p.locator('main')];
 const press = (name, role = 'button') => (p) => p.getByRole(role, { name }).first().click();
 
 /** name (the file), path, what to click first, and what to crop to. A list of targets is cropped as one box. */
+/** "Load a dump" up to the checked file; the upload itself is answered here, the demo has no route for it. */
+const loadChecked = async (p) => {
+	await p.route('**/api/v1/loads/*', (r) => r.fulfill({ status: 200, json: {} }));
+	await press('Load a dump')(p);
+	await p.getByLabel('Dump file').setInputFiles({ name: 'shop.pgc', mimeType: 'application/octet-stream', buffer: Buffer.from('PGDMP') });
+	await p.getByRole('button', { name: 'Upload and check' }).click();
+	await p.getByRole('heading', { name: 'The file was checked' }).waitFor();
+};
 const SHOTS = [
 	['first-deploy-panel-address', '/settings/panel', null, panel('Panel domain')],
 	['first-deploy-new-service', '/services/new', null, panel('Image and name')],
@@ -85,6 +93,8 @@ const SHOTS = [
 	['workers-and-copies-card', '/services/shop/web/settings?part=resources', null, panel('Copies and workers')],
 	['add-a-server-dialog', '/servers', press(/Add server/), dialog],
 	['add-a-server-list', '/servers', null, main],
+	['loading-data-dialog', '/databases/shop/db', press('Load a dump'), dialog],
+	['loading-data-ready', '/databases/shop/db', loadChecked, dialog],
 ].filter(([name]) => only.length === 0 || only.includes(name));
 
 /** PNG -> WebP, at most MAX_WIDTH wide, without metadata, at a quality that keeps it under MAX_BYTES. */
