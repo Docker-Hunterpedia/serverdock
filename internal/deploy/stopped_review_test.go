@@ -3,11 +3,14 @@ package deploy
 import (
 	"context"
 	"errors"
+	"io"
+	"log/slog"
 	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
 
+	"github.com/Docker-Hunterpedia/serverdock/internal/audit"
 	"github.com/Docker-Hunterpedia/serverdock/internal/jobs"
 	"github.com/Docker-Hunterpedia/serverdock/internal/statebackup"
 )
@@ -166,5 +169,48 @@ func TestTheNewestStopOrStartIsFoundByIndex(t *testing.T) {
 	}
 	if !strings.Contains(strings.Join(plan, "\n"), "jobs_power") {
 		t.Errorf("the plan:\n%s", strings.Join(plan, "\n"))
+	}
+}
+
+// The containers of an app that is wanted stopped are stopped side by side: each may take its
+// whole grace time, and the resync waits.
+func TestTheResyncStopsContainersSideBySide(t *testing.T) {
+	g := newRecRig(t, nil)
+	g.routes.px = rulesProxy{g.px}
+	d, _ := g.activeDeploy(g.svc, 1, "10.250.0.2", true)
+	g.put(g.svc, d, 2, "10.250.0.3", true)
+	markStopped(t, g.st, g.svc)
+	var waiting atomic.Int32
+	both := make(chan struct{})
+	g.ops.stopGraceFn = func(int) {
+		if waiting.Add(1) == 2 {
+			close(both)
+		}
+		select {
+		case <-both:
+		case <-time.After(5 * time.Second):
+			t.Error("one stop waited for the other")
+		}
+	}
+	g.resync(true)
+}
+
+// A Stop or a Start that a kill cut off gets an outcome in the audit log, as the other jobs do.
+func TestAnInterruptedStopOrStartIsAuditedToItsEnd(t *testing.T) {
+	st := openStore(t)
+	al, err := audit.New(st, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, action := range []string{"jobs.run_stop", "jobs.run_start"} {
+		id, err := al.Append(context.Background(), audit.Entry{ActorKind: "user", ActorID: "1", Action: action, Target: "p/web", Risk: "mutate", Phase: audit.PhaseIntent, ArgsJSON: "{}", Result: audit.ResultOK, RequestID: action})
+		if err != nil {
+			t.Fatal(err)
+		}
+		resolveIntent(context.Background(), st, al, settledJob{reqID: action, errText: "interrupted"})
+		var n int
+		if err := st.R.QueryRow(`SELECT COUNT(*) FROM audit_log WHERE intent_id = ?`, id).Scan(&n); err != nil || n != 1 {
+			t.Errorf("%s: %d outcomes (%v)", action, n, err)
+		}
 	}
 }

@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"strconv"
+	"sync"
 	"time"
 
 	"github.com/Docker-Hunterpedia/serverdock/internal/actions"
@@ -306,28 +307,35 @@ func (rc *Reconciler) stopStopped(ctx context.Context, in StopStoppedIn) (StopSt
 		return out, fmt.Errorf("listing containers: %s", serviceOpText(ctx, rc.cfg.ServiceSecrets, in.Service, err, "Docker did not answer"))
 	}
 	svc := strconv.FormatInt(in.Service, 10)
-	var failed error
+	var ids []string
 	for _, c := range list.Containers {
-		if c.Unowned || c.Labels.Service != svc || c.Labels.Deploy == "" {
-			continue
+		if !c.Unowned && c.Labels.Service == svc && c.Labels.Deploy != "" {
+			ids = append(ids, c.ID)
 		}
-		st, err := rc.cfg.Ops.ContainerInspect(ctx, c.ID)
+	}
+	// Side by side: each may take its whole grace time, and the full resync waits for this.
+	var mu sync.Mutex
+	var failed error
+	inParallel(len(ids), func(i int) {
+		st, err := rc.cfg.Ops.ContainerInspect(ctx, ids[i])
 		if agentops.IsCode(err, agent.CodeNotFound) || err == nil && !st.Running && !st.Restarting {
-			continue
+			return
 		}
 		if err == nil {
 			sctx, cancel := context.WithTimeout(ctx, time.Duration(graceS)*time.Second+StopExtra)
-			err = rc.cfg.Ops.ContainerStop(sctx, c.ID, graceS)
+			err = rc.cfg.Ops.ContainerStop(sctx, ids[i], graceS)
 			cancel()
 		}
+		mu.Lock()
+		defer mu.Unlock()
 		if err != nil {
 			if failed == nil {
 				failed = fmt.Errorf("a container could not be stopped: %s", serviceOpText(ctx, rc.cfg.ServiceSecrets, in.Service, err, "Docker did not answer"))
 			}
-			continue
+			return
 		}
 		out.Stopped++
-	}
+	})
 	return out, failed
 }
 
