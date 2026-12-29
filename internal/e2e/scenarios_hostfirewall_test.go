@@ -250,6 +250,57 @@ systemd-run --unit fw-echo python3 /usr/local/lib/fw-echo.py
 		h.expectText(h.sd("firewall", "status"), "status", "on")
 	})
 
+	h.sub("ufw-stays-on-until-keep", func() {
+		if a := set("off", "everybody", ""); a.State != "succeeded" {
+			h.t.Fatalf("%+v", a)
+		}
+		h.must(h.rootSh("ufw allow 22/tcp && ufw allow 2222/tcp && ufw allow 80/tcp && ufw allow 443/tcp && ufw --force enable"), "ufw")
+		forward := h.rootSh("iptables -S FORWARD | head -1; ip6tables -S FORWARD | head -1").Out
+		replace := func() {
+			h.t.Helper()
+			var data struct {
+				UFW struct {
+					Seen  string
+					Lost  []string
+					Ports []struct {
+						Port      string
+						Everybody bool
+					}
+				}
+			}
+			a := ask(readSocket, "firewall.read", nil)
+			if err := json.Unmarshal(a.Data, &data); err != nil || data.UFW.Seen == "" {
+				h.t.Fatalf("read: %v %+v %s", err, a, a.Data)
+			}
+			var wider []string
+			for _, p := range data.UFW.Ports {
+				if !p.Everybody {
+					wider = append(wider, p.Port)
+				}
+			}
+			v := map[string]string{"state": "on", "ssh": "everybody", "session": "s1", "ufw": "yes", "ufw_seen": data.UFW.Seen, "ufw_lost": strconv.Itoa(len(data.UFW.Lost))}
+			if len(wider) > 0 {
+				v["ufw_wider"] = strings.Join(wider, ",")
+			}
+			if a := ask(jobSocket, "firewall.set", v); a.State != "succeeded" {
+				h.t.Fatalf("%+v", a)
+			}
+			h.expectText(h.rootSh("ufw status"), "ufw while it waits", "Status: active")
+		}
+		replace()
+		h.must(h.rootSh("systemctl restart serverdock-firewall.service"), "a restart before Keep")
+		h.expectText(h.rootSh("ufw status"), "ufw after the restart", "Status: active")
+		replace()
+		if a := ask(jobSocket, "firewall.keep", map[string]string{"id": changeID(), "session": "s1"}); a.State != "succeeded" {
+			h.t.Fatalf("keep: %+v", a)
+		}
+		h.expectText(h.rootSh("ufw status"), "ufw after Keep", "Status: inactive")
+		if got := h.rootSh("iptables -S FORWARD | head -1; ip6tables -S FORWARD | head -1").Out; got != forward {
+			h.t.Errorf("FORWARD was %q and is %q", forward, got)
+		}
+		reach("after ufw", guarded)
+	})
+
 	h.sub("uninstall-removes-it", func() {
 		h.expectCode(h.sd("uninstall", "--yes"), 0, "uninstall")
 		if table().Code == 0 || h.exists(fwDir) || h.exists(unitDir+"serverdock-firewall.service") {
