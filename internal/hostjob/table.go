@@ -112,6 +112,25 @@ var readTable = []Job{
 	{Name: ReadKeyUses, Timeout: 5 * time.Second, values: noValues},
 }
 
+// JobHelperUpdate fetches the newest serverdock-host (plan 0062 D3). Only that program has
+// it; on the panel's server it is unknown.
+const JobHelperUpdate = "helper.update"
+
+var hostTable = []Job{
+	{Name: JobHelperUpdate, Timeout: 30 * time.Minute, values: noValues},
+}
+
+// CheckHostJob is serverdock-host's CheckJob: the table's jobs and its own. What a connected
+// server allows of them is its own list, asked first (hostroot.Gate).
+func CheckHostJob(r Request) (Job, map[string]string, error) {
+	return check(slices.Concat(jobTable, hostTable), r)
+}
+
+// knownJob says a record may name this job.
+func knownJob(name string) bool {
+	return slices.Contains(Jobs(), name) || slices.Contains(names(hostTable), name)
+}
+
 // strs reads every value as a text, and accepts no key that is not listed.
 func strs(v map[string]json.RawMessage, keys ...string) (map[string]string, bool) {
 	out := map[string]string{}

@@ -69,7 +69,7 @@ func (d *Deps) askAt(ctx context.Context, socket, read string, values map[string
 	case res.State != StateSucceeded:
 		return actions.Conflict("%s", reasonText(read, res.Reason))
 	}
-	if json.Unmarshal(res.Data, into) != nil {
+	if decodeAnswer(res.Data, into) != nil {
 		return actions.Unavailable(TextReadFailed)
 	}
 	return nil

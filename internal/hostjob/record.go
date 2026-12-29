@@ -38,6 +38,8 @@ type Entry struct {
 	State  string `json:"state"`
 	Reason string `json:"reason,omitempty"`
 	Detail string `json:"detail,omitempty"`
+	// Hash stands for the job and its values (RequestHash).
+	Hash string `json:"hash,omitempty"`
 	// Found are the parts a repair found different, written before it changes them.
 	Found      []string  `json:"found,omitempty"`
 	StartedAt  time.Time `json:"started_at"`
@@ -236,7 +238,11 @@ func (w Writer) Begin(e Entry) error {
 	if len(r.Jobs) > maxEntries {
 		r.Jobs = r.Jobs[len(r.Jobs)-maxEntries:]
 	}
-	return w.write(RecordFile, r)
+	if err := w.write(RecordFile, r); err != nil {
+		return err
+	}
+	w.pruneResults(r)
+	return nil
 }
 
 // End writes a job's end state.
@@ -283,6 +289,11 @@ func (w Writer) WriteSetup(s Setup) error {
 // gid with modes 0750 and 0640, and the content is one JSON value. A field that a
 // later version adds is passed over: after going back to this version the rest still counts.
 func read(fsys checks.FS, dir, name string, uid, gid uint32, v any) error {
+	return readLimited(fsys, dir, name, uid, gid, maxFile, v)
+}
+
+// readLimited is read with another largest size.
+func readLimited(fsys checks.FS, dir, name string, uid, gid uint32, limit int, v any) error {
 	for path, mode := range map[string]os.FileMode{dir: 0o750, dir + "/" + name: 0o640} {
 		st, err := fsys.Lstat(path)
 		if err != nil {
@@ -292,7 +303,7 @@ func read(fsys checks.FS, dir, name string, uid, gid uint32, v any) error {
 			return errors.New("the record of the server's jobs is not what root writes")
 		}
 	}
-	b, err := fsys.ReadFileNoFollow(dir+"/"+name, maxFile)
+	b, err := fsys.ReadFileNoFollow(dir+"/"+name, limit)
 	if err != nil {
 		return err
 	}
