@@ -99,9 +99,9 @@
 		<ul class="items" role="list">
 			{#each free.items as i (i.id)}
 				<li>
-					<span class="what"><b>{i.label}</b><span class="small">{i.detail}{i.why && i.bytes !== 0 ? ` ${i.why}` : ''}</span></span>
+					<span class="what"><b>{i.label}</b><span class="small">{i.detail}{#if i.why}{' '}<span id="why-{i.id}">{i.why}</span>{/if}</span></span>
 					<span class="size">{freeSize(i)}</span>
-					<button type="button" onclick={() => space?.clean(i.id)} disabled={!canFree(i)}>Free<span class="sr"> {i.label.toLowerCase()}</span></button>
+					<button type="button" onclick={() => space?.clean(i.id)} disabled={!canFree(i)} aria-describedby={i.why ? `why-${i.id}` : undefined}>Free<span class="sr"> {i.label.toLowerCase()}</span></button>
 				</li>
 			{/each}
 		</ul>
@@ -185,6 +185,13 @@
 		display: flex;
 		align-items: center;
 		gap: 0.5rem;
+	}
+	/* Forced colours paint every part alike: the list alone says it. */
+	@media (forced-colors: active) {
+		.bar,
+		.k {
+			display: none;
+		}
 	}
 	.items {
 		margin: 0;

@@ -31,6 +31,13 @@
 	] as const;
 	const rows = $derived((list ?? []).filter((u) => FILTERS.find((f) => f[0] === show)![2](u) && `${u.name} ${u.description}`.toLowerCase().includes(query.trim().toLowerCase())));
 
+	// How many are left is said a moment after the typing or the press, not at every letter.
+	let count: ReturnType<typeof setTimeout> | undefined;
+	function sayCount() {
+		clearTimeout(count);
+		said = '';
+		count = setTimeout(() => list && (said = `${rows.length} ${rows.length === 1 ? 'service' : 'services'} shown.`), 600);
+	}
 	async function load(announce = false) {
 		ctrl?.abort();
 		const c = (ctrl = new AbortController());
@@ -60,7 +67,10 @@
 		const f = new URLSearchParams(location.search).get('show');
 		if (f === 'failed' || f === 'all') show = f;
 	});
-	onDestroy(() => ctrl?.abort());
+	onDestroy(() => {
+		ctrl?.abort();
+		clearTimeout(count);
+	});
 
 	const stateWord = (u: HostService) => (u.active === 'active' ? (u.sub === 'exited' ? 'Done' : u.sub === 'waiting' ? 'Waiting' : 'Running') : u.active === 'failed' ? 'Failed' : u.active === 'activating' ? 'Starting' : u.active === 'deactivating' ? 'Stopping' : u.active === 'inactive' ? 'Stopped' : u.active);
 	const boot = (u: HostService) => (/^enabled/.test(u.file_state ?? '') ? 'Yes' : /^(disabled|masked)/.test(u.file_state ?? '') ? 'No' : u.file_state === 'static' || u.file_state === 'indirect' ? 'When needed' : 'Not known');
@@ -120,10 +130,10 @@
 <JobsGate>
 	<div class="tools">
 		<label class="sr" for="unit-q">Search services</label>
-		<input class="search" id="unit-q" type="search" placeholder="Search services" bind:value={query} autocomplete="off" spellcheck="false" />
+		<input class="search" id="unit-q" type="search" placeholder="Search services" bind:value={query} oninput={sayCount} autocomplete="off" spellcheck="false" />
 		<ul class="chips" role="list" aria-label="Show">
 			{#each FILTERS as [id, label, test] (id)}
-				<li><button type="button" class="chip" aria-pressed={show === id} onclick={() => (show = id)}>{label} <span class="n">{list ? list.filter(test).length : '…'}</span></button></li>
+				<li><button type="button" class="chip" aria-pressed={show === id} onclick={() => { show = id; sayCount(); }}>{label} <span class="n">{list ? list.filter(test).length : '…'}</span></button></li>
 			{/each}
 		</ul>
 	</div>

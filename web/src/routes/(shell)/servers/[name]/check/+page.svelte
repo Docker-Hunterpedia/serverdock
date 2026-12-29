@@ -144,17 +144,17 @@
 		error = '';
 		ctrl?.abort();
 		const c = (ctrl = new AbortController());
-		try {
-			const [h, mine] = await Promise.all([runAction<HostCheck>('host.check', {}, c.signal), panelLines(c.signal)]);
-			if (c !== ctrl) return;
-			out = h;
-			own = mine;
-			at = h.at;
-		} catch (e) {
-			if (c === ctrl) error = (await loadErrorMessage(e)) ?? '';
-		} finally {
-			if (c === ctrl) checking = false;
+		// One that fails does not take the other with it: what the panel knows itself is shown also then.
+		const [h, mine] = await Promise.allSettled([runAction<HostCheck>('host.check', {}, c.signal), panelLines(c.signal)]);
+		if (c !== ctrl) return;
+		if (mine.status === 'fulfilled') own = mine.value;
+		if (h.status === 'fulfilled') {
+			out = h.value;
+			at = h.value.at;
 		}
+		const failed = [h, mine].find((x) => x.status === 'rejected');
+		if (failed) error = (await loadErrorMessage(failed.reason)) ?? '';
+		if (c === ctrl) checking = false;
 	}
 	const again = () => void check();
 	const on = $derived(srv.jobs?.state === 'on');
@@ -166,7 +166,8 @@
 	});
 
 	const lines = $derived([...own, ...(out?.lines ?? []).map(fromServer)]);
-	const count = (s: State) => (out ? String(lines.filter((l) => l.state === s).length) : '…');
+	// Without the server's own answer no number would be true.
+	const count = (s: State) => (out ? String(lines.filter((l) => l.state === s).length) : error ? 'Unknown' : '…');
 	const ORDER: Record<State, number> = { problem: 0, warning: 1, unknown: 2, ok: 3 };
 	const inGroup = (id: string) => lines.filter((l) => l.group === id).sort((a, b) => ORDER[a.state] - ORDER[b.state]);
 	const nothing = $derived(out?.repair.known && out.repair.differs.length === 0);
@@ -182,7 +183,7 @@
 		</div>
 		<button type="button" class="primary" onclick={check} aria-disabled={checking ? 'true' : undefined}>Check again</button>
 	</div>
-	<div role="alert">{#if error}<p><StatusIcon name="error" /> {error}{out ? ' What you see is from the check before.' : ''}</p>{/if}</div>
+	<div role="alert">{#if error}<p><StatusIcon name="error" /> {error}{out ? ' What you see of the server is from the check before.' : ' The server could not be checked: below is only what ServerDock knows itself.'}</p>{/if}</div>
 
 	<dl class="strip" data-testid="check-counts">
 		<div><dt>Problems</dt><dd><span class={['fig', { bad: lines.some((l) => l.state === 'problem') }]}>{count('problem')}</span></dd></div>

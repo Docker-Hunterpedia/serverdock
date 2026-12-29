@@ -7,8 +7,8 @@
 	import { terminalOff, terminalOn } from './switches';
 	import { loadErrorMessage } from '../services';
 
-	type Props = { on: boolean; account?: string; id: string; /** Read already, or none: it is read here. */ accounts?: HostKeys['accounts']; primary?: boolean; onchange: () => void };
-	let { on, account, id, accounts, primary = false, onchange }: Props = $props();
+	type Props = { on: boolean; account?: string; id: string; /** Read already, or none: it is read here. */ accounts?: HostKeys['accounts']; primary?: boolean; /** Why the accounts given are none yet. */ why?: string; onchange: () => void };
+	let { on, account, id, accounts, primary = false, why = '', onchange }: Props = $props();
 	let run: HostRun | undefined = $state();
 	let own: HostKeys['accounts'] | undefined = $state();
 	let error = $state('');
@@ -18,6 +18,7 @@
 	const user = $derived(chosen || account || (list.find((a) => !a.can_become_root) ?? list[0])?.name || '');
 	const picked = $derived(list.find((a) => a.name === user));
 	const host = $derived(srv.host?.hostname ?? '');
+	const reason = $derived(list.length || error ? '' : why || (accounts || own ? 'No Linux user was found, so the terminal cannot be turned on.' : 'Reading the Linux users…'));
 
 	async function read() {
 		error = '';
@@ -39,12 +40,13 @@
 	{#if error}<p role="alert"><StatusIcon name="error" /> {error} <button type="button" onclick={read}>Try again</button></p>{/if}
 	<div class="field">
 		<label for={id}>Linux user it runs as</label>
-		<select {id} value={user} onchange={(e) => (chosen = e.currentTarget.value)} disabled={!list.length} aria-describedby={picked?.can_become_root ? `${id}-root` : undefined}>
+		<select {id} value={user} onchange={(e) => (chosen = e.currentTarget.value)} disabled={!list.length} aria-describedby={picked?.can_become_root ? `${id}-root` : reason ? `${id}-why` : undefined}>
 			{#each list as a (a.name)}<option value={a.name}>{a.name}{a.can_become_root ? ' (root)' : ''}</option>{/each}
 		</select>
+		{#if reason}<p class="hint" id="{id}-why">{reason}</p>{/if}
 		{#if picked?.can_become_root}<p class="hint" id="{id}-root">This user is root or can become root without a password.</p>{/if}
 	</div>
-	<button type="button" class={{ primary }} disabled={!picked || (picked.can_become_root && !host)} onclick={() => picked && run?.ask(terminalOn(picked.name, picked.can_become_root, host, onchange))}>{#if primary}Turn on terminal{:else}Turn on<span class="sr"> the terminal</span>{/if}</button>
+	<button type="button" class={{ primary }} disabled={!picked || (picked.can_become_root && !host)} aria-describedby={reason ? `${id}-why` : undefined} onclick={() => picked && run?.ask(terminalOn(picked.name, picked.can_become_root, host, onchange))}>{#if primary}Turn on terminal{:else}Turn on<span class="sr"> the terminal</span>{/if}</button>
 {/if}
 
 <style>
