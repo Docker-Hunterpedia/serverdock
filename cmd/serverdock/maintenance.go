@@ -248,18 +248,25 @@ func (m *maintenance) checkUpdate(ctx context.Context) (availableUpdate, error) 
 	a := availableUpdate{Version: man.Version, CheckedAt: m.now().UTC()}
 	if c, err := release.CompareVersions(man.Version, m.version); err == nil && c > 0 {
 		a.Newer = true
-		a.News = m.fetchNews(ctx, base, man.Version, keys)
+		// One short limit for both news files: a host that stalls them holds up nothing for long.
+		nctx, cancel := context.WithTimeout(ctx, newsLimit)
+		a.News = m.fetchNews(nctx, base, man.Version, keys)
+		cancel()
 	}
 	b, _ := json.Marshal(a)
-	if err := m.setMeta(ctx, metaUpdateAvail, string(b)); err != nil {
+	// What was found is kept even when the request that asked has ended meanwhile.
+	if err := m.setMeta(context.WithoutCancel(ctx), metaUpdateAvail, string(b)); err != nil {
 		return a, err
 	}
 	return a, nil
 }
 
+// newsLimit bounds the download of the news file and its signature together.
+const newsLimit = 10 * time.Second
+
 // fetchNews reads the release's news file (plan 0054 D10). The update does not depend on it: a
-// release without one, or with one that is too large, badly signed, of another version or not plain
-// text, shows no list.
+// release without one, or with one that is too large, badly signed, signed by a key that is retired
+// or unknown on this host, of another version or not plain text, shows no list.
 func (m *maintenance) fetchNews(ctx context.Context, base, ver string, keys *release.KeySet) []string {
 	nb, err := fetchCapped(ctx, m.upd.HTTP, downloadURL(base, ver, release.NewsName), release.MaxNewsSize)
 	if err != nil {
@@ -271,7 +278,11 @@ func (m *maintenance) fetchNews(ctx context.Context, base, ver string, keys *rel
 		m.log.Debug("update: no signature for this release's news", "err", err.Error())
 		return nil
 	}
-	got, lines, err := release.CheckNews(nb, sb, keys)
+	got, lines, keyID, err := release.CheckNews(nb, sb, keys)
+	if err == nil {
+		// As for the program itself: a key retired on this host signs nothing that is shown.
+		err = rootTrusts(m.upd.RootKeys, keyID)
+	}
 	if err != nil || got != ver {
 		m.log.Warn("update: the release's news file was not used: it could not be verified or is for another version", "version", ver)
 		return nil
@@ -338,12 +349,13 @@ func (m *maintenance) finish(ctx context.Context, s *update.State) error {
 	}
 	was, ended := s.Phase, s.EndedAt
 	if err := mark(m.data, s); err != nil {
-		if on, rerr := update.Read(m.data); rerr != nil || on == nil || on.Phase != update.PhaseDone {
+		on, rerr := update.Read(m.data)
+		if (rerr != nil || on == nil || on.Phase != update.PhaseDone) && !update.SnapshotGone(m.data, s) {
 			s.Phase, s.EndedAt = was, ended
-			return fmt.Errorf("the update could not be recorded as done: %w", err)
+			return fmt.Errorf("the update could not be recorded as done (if the disk is full, free space, then run: sudo systemctl restart serverdock): %w", err)
 		}
-		// Recorded; only the rollback snapshot could not be deleted.
-		m.log.Warn("update: could not delete the rollback snapshot", "err", err.Error())
+		// Done is on disk, or the snapshot is gone, which the next start reads as done.
+		m.log.Warn("update: the update passed, but it could not be completely recorded; free disk space, then run: sudo systemctl restart serverdock", "err", err.Error())
 	}
 	if s.JobID > 0 {
 		if _, err := m.jobs.SettleRunning(ctx, s.JobID, jobs.StateSucceeded, ""); err != nil {
@@ -412,11 +424,19 @@ func (m *maintenance) settleOrphanUpdates(ctx context.Context) {
 	}
 	rows.Close()
 	for _, id := range ids {
-		if s := m.boot.State; s != nil && s.JobID == id && !s.Terminal() {
+		s := m.boot.State
+		if s != nil && s.JobID == id && !s.Terminal() {
 			continue
 		}
 		state, msg := jobs.StateFailed, "interrupted by restart"
-		if s, err := update.FindArchived(m.data, id); err == nil && s != nil {
+		// What this start read knows the result even when it could not be recorded and archived.
+		if s == nil || s.JobID != id {
+			var err error
+			if s, err = update.FindArchived(m.data, id); err != nil {
+				s = nil
+			}
+		}
+		if s != nil {
 			if st, mm, ok := update.Outcome(s); ok {
 				state, msg = st, mm
 			}

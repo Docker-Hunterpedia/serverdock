@@ -229,7 +229,7 @@ The dialog asks every 2 seconds while it is open. The session survives an update
 ### D13. As built (U1, U2; after the security and systems reviews)
 
 - The news file holds its header line, the version and 1 to 6 lines of printable ASCII. `reltool news` takes the list under **What you get.** in the changelog, or else the sentences of that paragraph, and fails when they do not fit. A section without the part has no news file, so a release candidate still builds. No release fails to update without it.
-- The update trial had the flaw of the systems review's change 1: when `done` could not be written, the gate opened anyway. Fixed for the update: nothing opens and the start counts as a failed try.
+- The update trial had the flaw of the systems review's change 1: when `done` could not be written, the gate opened anyway. Fixed for the update: nothing opens and the start counts as a failed try. The full disk (systems review of the code, change 1): the update sets 4 MB aside in `DATA/update.reserve`, given up in parts when a write of `update.json` finds no space; `MarkDone` removes the snapshot when `done` does not fit, and a trial without its snapshot counts as passed; a start on a full disk waits 3 minutes and exits 1, never 78.
 - The step `jobs` is also where a put-off for a running adoption stops.
 - The shell's read of `system.maintenance` shares the request of a page that is already asking, so a load still asks once.
 - "v0.2.0 updates to a release with the two extra files" was proven with the code of the v0.2.0 commit and a throwaway key.

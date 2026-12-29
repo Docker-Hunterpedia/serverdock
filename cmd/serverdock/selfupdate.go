@@ -268,7 +268,13 @@ func (u *updater) run(ctx context.Context, j jobs.Job) error {
 		return fmt.Errorf("the new manifest could not be written: %v; nothing was changed", err)
 	}
 	st := &update.State{Format: 1, From: u.Version, To: m.Version, Phase: update.PhaseTrial, Snapshot: snapName, StartedAt: started, JobID: j.ID}
-	if err := update.Write(u.Data, st); err != nil {
+	// Room for the way back, set aside while there still is some.
+	err = update.Reserve(u.Data)
+	if err == nil {
+		err = update.Write(u.Data, st)
+	}
+	if err != nil {
+		update.Release(u.Data)
 		if pairWritten {
 			removeManifestPair(bin, m.Version)
 		}
@@ -276,6 +282,7 @@ func (u *updater) run(ctx context.Context, j jobs.Job) error {
 	}
 	if err := update.Swap(u.Data); err != nil {
 		_ = os.Remove(update.Path(u.Data))
+		update.Release(u.Data)
 		if pairWritten {
 			removeManifestPair(bin, m.Version)
 		}

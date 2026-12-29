@@ -15,7 +15,7 @@ The window says which version you run and, for some releases, what is new. **Rel
 ![The update window: what is new, what happens during the update, and Update now.](images/update-serverdock-dialog.webp)
 
 - Your apps keep running. The proxy and the dashboard are away while ServerDock restarts, usually under a minute. A change to the database can make it longer.
-- ServerDock first waits for running jobs, such as a deploy or a backup, for up to 10 minutes.
+- After the new program is downloaded and checked, ServerDock waits for running jobs, such as a deploy or a backup, for up to 10 minutes.
 - Open terminals end.
 - Connected servers keep working. Update their agents afterwards on the **Servers** page.
 
@@ -41,7 +41,7 @@ It says **ServerDock is updated** only when the new version answers and has pass
 | The update did not start. Nothing was changed. | Something was wrong before the program was replaced. The reason is under it. |
 | Not updated: a job was still running | ServerDock waited 10 minutes. Try again when the job has ended. |
 | A version did not start properly | ServerDock put the version you had back by itself. Changes made in ServerDock during the try are gone. Your apps were not touched. |
-| ServerDock does not answer yet | No answer for 5 minutes. On the server, run `sudo serverdock status`. |
+| ServerDock does not answer yet | No answer for 5 minutes. On the server, run `sudo serverdock status`. If the disk is full, free space, then run `sudo systemctl restart serverdock`. |
 
 ## If the window says this install cannot update itself
 

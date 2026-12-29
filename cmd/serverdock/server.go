@@ -450,6 +450,29 @@ func capMessage(limit time.Duration, mc *store.MigrationCanceled) string {
 	return b.String()
 }
 
+// diskFullAction is what a person does about a full disk during an update.
+const diskFullAction = "the disk is full: free disk space, then run: sudo systemctl restart serverdock"
+
+// retryFullDisk runs step again while the disk is full, for tune.DiskRetry: space may come back,
+// and quick exits would reach the unit's start limit, which leaves ServerDock down for good.
+// Starts that each wait this long never reach it.
+func retryFullDisk(ctx context.Context, tune startTuning, status func(string) error, log *slog.Logger, step func() error) error {
+	end := time.Now().Add(tune.DiskRetry)
+	for {
+		err := step()
+		if !errors.Is(err, syscall.ENOSPC) || time.Now().After(end) {
+			return err
+		}
+		_ = status(diskFullAction)
+		log.Error("update: "+diskFullAction+" (ServerDock also tries again by itself)", "err", err.Error())
+		select {
+		case <-ctx.Done():
+			return err
+		case <-time.After(tune.DiskPause):
+		}
+	}
+}
+
 func plural(n int, one, many string) string {
 	if n == 1 {
 		return one
@@ -493,9 +516,17 @@ func runServer(ctx context.Context, cfg serverConfig, log *slog.Logger, ready fu
 	// update.json; when it is addressed to this binary, count the attempt, roll back at
 	// attempt 3, or finish an interrupted rollback (those exit so systemd starts the
 	// old binary).
-	upd, err := update.Boot(cfg.Data, version)
+	var upd update.Decision
+	err := retryFullDisk(ctx, tune, notify.Status, log, func() (err error) {
+		upd, err = update.Boot(cfg.Data, version)
+		return err
+	})
 	if err != nil {
-		return refuse(fmt.Errorf("%s could not be used, so it is not known whether an update is under way (look at it, and see docs/install.md): %w", update.Path(cfg.Data), err))
+		if ctx.Err() != nil {
+			return nil
+		}
+		// A full disk or another I/O error is not a refusal: exit 78 would keep ServerDock down.
+		return refuseUnlessIO(fmt.Errorf("%s could not be used, so it is not known whether an update is under way (look at it, and see docs/install.md; after a full disk, free space, then run: sudo systemctl restart serverdock): %w", update.Path(cfg.Data), err))
 	}
 	if upd.Mode == update.Exit {
 		log.Warn("update: the trial failed; the previous version was put back and starts next", "from", upd.State.From, "to", upd.State.To, "attempts", upd.State.Attempts)
@@ -536,8 +567,8 @@ func runServer(ctx context.Context, cfg serverConfig, log *slog.Logger, ready fu
 			// its trial: roll back now, as a failed trial does, and restart into the
 			// previous version (exit 75).
 			log.Error("update: the candidate's database step was refused; rolling back to the previous version", "err", err.Error())
-			if rerr := update.Rollback(cfg.Data, upd.State); rerr != nil {
-				return refuse(fmt.Errorf("update: the candidate's database step was refused (%v) and the rollback failed: %w", err, rerr))
+			if rerr := retryFullDisk(ctx, tune, notify.Status, log, func() error { return update.Rollback(cfg.Data, upd.State) }); rerr != nil {
+				return refuseUnlessIO(fmt.Errorf("update: the candidate's database step was refused (%v) and the rollback failed: %w", err, rerr))
 			}
 			return errRestartForRollback
 		case errors.As(err, &mc) && errors.Is(err, context.DeadlineExceeded):

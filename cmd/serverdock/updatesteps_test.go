@@ -4,10 +4,16 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
+	"io/fs"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
+	"sync/atomic"
+	"syscall"
 	"testing"
 	"time"
 
@@ -30,6 +36,7 @@ func TestUpdateNews(t *testing.T) {
 		sig   func([]byte) []byte
 		wants []string
 	}{
+		{"a retired key", good, func(b []byte) []byte { return f.key.Sign(t, b) }, nil},
 		{"good", good, func(b []byte) []byte { return f.key.Sign(t, b) }, []string{"Server tasks have buttons."}},
 		{"none", "", nil, nil},
 		{"no signature", good, nil, nil},
@@ -49,6 +56,16 @@ func TestUpdateNews(t *testing.T) {
 				sig := c.sig([]byte(c.news))
 				mux.HandleFunc("/download/v"+suNew+"/"+release.NewsSigName, func(w http.ResponseWriter, _ *http.Request) { w.Write(sig) })
 			}
+			rootKeys := f.rootKeys
+			if c.name == "a retired key" {
+				rootKeys = t.TempDir()
+				if err := os.CopyFS(rootKeys, os.DirFS(f.rootKeys)); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.WriteFile(filepath.Join(rootKeys, "retired"), []byte(f.keys.Keys[0].ID+"\n"), 0o644); err != nil {
+					t.Fatal(err)
+				}
+			}
 			srv := httptest.NewServer(mux)
 			defer srv.Close()
 			data := newData(t)
@@ -58,7 +75,7 @@ func TestUpdateNews(t *testing.T) {
 			}
 			defer st.Close()
 			m := &maintenance{data: data, version: suOld, st: st, jobs: jobs.NewStore(st, time.Now), log: quietLog(), now: time.Now,
-				upd: &updater{BaseURL: srv.URL, HTTP: srv.Client(), Keys: func() (*release.KeySet, error) { return f.keys, nil }}}
+				upd: &updater{BaseURL: srv.URL, HTTP: srv.Client(), RootKeys: rootKeys, Keys: func() (*release.KeySet, error) { return f.keys, nil }}}
 			a, err := m.checkUpdate(context.Background())
 			if err != nil || !a.Newer || !slices.Equal(a.News, c.wants) {
 				t.Fatalf("%+v %v, want news %v", a, err, c.wants)
@@ -131,5 +148,104 @@ func TestTrialThatCannotRecordDoneDoesNotOpen(t *testing.T) {
 	}
 	if s, err := update.Read(data); err != nil || s == nil || s.Phase != update.PhaseTrial || s.Attempts != 1 {
 		t.Fatalf("%+v %v", s, err)
+	}
+}
+
+// A news file that never comes does not lose the result: the newer version is kept, also when the
+// request that asked for the check has ended.
+func TestUpdateCheckIsKeptWhenTheNewsStalls(t *testing.T) {
+	f := newRelFixture(t, suNew, newBinary, nil)
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	mux := http.NewServeMux()
+	mux.Handle("/", f.srv.Config.Handler)
+	mux.HandleFunc("/download/v"+suNew+"/"+release.NewsName, func(_ http.ResponseWriter, r *http.Request) {
+		cancel() // the person who asked leaves
+		<-r.Context().Done()
+	})
+	srv := httptest.NewServer(mux)
+	defer srv.Close()
+	st, err := store.Open(context.Background(), newData(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	m := &maintenance{version: suOld, st: st, log: quietLog(), now: time.Now,
+		upd: &updater{BaseURL: srv.URL, HTTP: srv.Client(), RootKeys: f.rootKeys, Keys: func() (*release.KeySet, error) { return f.keys, nil }}}
+	if _, err := m.checkUpdate(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if v, ok, err := m.getMeta(context.Background(), metaUpdateAvail); err != nil || !ok || !strings.Contains(v, suNew) {
+		t.Fatalf("not kept: %q %v", v, err)
+	}
+}
+
+// A full disk while the trial's start is counted is not a refusal (exit 78 would keep ServerDock
+// down for good): the start waits, and goes on by itself when there is space again.
+func TestTrialOnAFullDiskWaitsAndIsNotARefusal(t *testing.T) {
+	for _, freed := range []bool{false, true} {
+		t.Run(fmt.Sprint("freed=", freed), func(t *testing.T) {
+			data := installedData(t)
+			withVersion(t, suNew)
+			if err := update.Write(data, &update.State{Format: 1, From: suOld, To: suNew, Phase: update.PhaseTrial, StartedAt: time.Now().UTC()}); err != nil {
+				t.Fatal(err)
+			}
+			f := newRelFixture(t, suNew, newBinary, nil)
+			cfg := suConfig(t, data, f, selfCheckOK(suNew))
+			cfg.tune.DiskPause = 10 * time.Millisecond
+			cfg.tune.DiskRetry = 200 * time.Millisecond
+			if freed {
+				cfg.tune.DiskRetry = startWait
+			}
+			was := update.WriteFile
+			t.Cleanup(func() { update.WriteFile = was })
+			var tries atomic.Int32
+			update.WriteFile = func(path string, b []byte, mode os.FileMode) error {
+				if n := tries.Add(1); freed && n > 40 {
+					return was(path, b, mode)
+				}
+				return &fs.PathError{Op: "write", Path: path, Err: syscall.ENOSPC}
+			}
+			ready, done, _ := runUntilExit(t, cfg)
+			select {
+			case <-ready:
+				if !freed {
+					t.Fatal("ready with a full disk")
+				}
+			case err := <-done:
+				if freed || err == nil || serverExitCode(err) == exitConfig {
+					t.Fatalf("%v (exit %d)", err, serverExitCode(err))
+				}
+			case <-time.After(startWait):
+				t.Fatal("no end")
+			}
+		})
+	}
+}
+
+// After a rollback whose record failed (no audit row, no archived file), the job still ends as
+// rolled back, not as "interrupted": the dashboard must not say that nothing was changed.
+func TestOrphanedJobOfARollbackSaysRolledBack(t *testing.T) {
+	st, err := store.Open(context.Background(), newData(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	now := jobs.FormatTime(time.Now())
+	if _, err := st.W.Exec(`INSERT INTO jobs(id, kind, lock_key, state, actor_kind, actor_id, actor_blob, enqueued_at, payload_json, attempt, max_attempts, run_after, timeout_s, created_at, low_priority)
+		VALUES (9, ?, 'install:update', 'running', 'user', '1', '{}', ?, '{}', 1, 1, ?, 60, ?, 0)`, jobs.KindUpdate, now, now, now); err != nil {
+		t.Fatal(err)
+	}
+	js := jobs.NewStore(st, time.Now)
+	sched, err := jobs.NewScheduler(jobs.Config{Store: js, Run: func(context.Context, jobs.Job) error { return nil }})
+	if err != nil {
+		t.Fatal(err)
+	}
+	m := &maintenance{data: t.TempDir(), st: st, jobs: js, sched: sched, log: quietLog(),
+		boot: update.Decision{State: &update.State{Format: 1, From: suOld, To: suNew, Phase: update.PhaseRolledBack, StartedAt: time.Now(), JobID: 9}}}
+	m.settleOrphanUpdates(context.Background())
+	var state, msg string
+	if err := st.R.QueryRow(`SELECT state, COALESCE(error, '') FROM jobs WHERE id = 9`).Scan(&state, &msg); err != nil || state != jobs.StateFailed || !strings.HasPrefix(msg, "rolled back") {
+		t.Fatalf("%v %v %q", err, state, msg)
 	}
 }

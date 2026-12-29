@@ -37,11 +37,16 @@ const (
 	healthDeadline = 30 * time.Second
 	healthPause    = 100 * time.Millisecond
 	healthTimeout  = 5 * time.Second
+	// diskRetry is how long a start waits for space on a full disk before it exits, and
+	// diskPause the wait between two tries. Longer than the unit's start limit can count
+	// five starts in.
+	diskRetry = 3 * time.Minute
+	diskPause = 5 * time.Second
 )
 
 // startTuning holds the start-up durations; tests shorten them.
 type startTuning struct {
-	MigrationCap, Interval, Window, Tail, HealthDeadline time.Duration
+	MigrationCap, Interval, Window, Tail, HealthDeadline, DiskRetry, DiskPause time.Duration
 }
 
 func (t startTuning) withDefaults() startTuning {
@@ -55,6 +60,8 @@ func (t startTuning) withDefaults() startTuning {
 	def(&t.Window, heartbeatWindow)
 	def(&t.Tail, heartbeatTail)
 	def(&t.HealthDeadline, healthDeadline)
+	def(&t.DiskRetry, diskRetry)
+	def(&t.DiskPause, diskPause)
 	return t
 }
 
