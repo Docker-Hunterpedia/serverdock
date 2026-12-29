@@ -77,6 +77,21 @@ type firewallSide struct {
 	again   bool
 	stopped bool
 	wg      sync.WaitGroup
+	state   string // what root last read, "" after a change until the next read
+}
+
+// FirewallState is what root last read of the firewall, "" when nothing was read since it
+// was changed.
+func (d *Deps) FirewallState() string {
+	d.fw.mu.Lock()
+	defer d.fw.mu.Unlock()
+	return d.fw.state
+}
+
+func (d *Deps) firewallSaw(state string) {
+	d.fw.mu.Lock()
+	d.fw.state = state
+	d.fw.mu.Unlock()
 }
 
 func (d *Deps) mono() int64 {
@@ -251,6 +266,7 @@ func (d *Deps) firewallRead(ctx context.Context, c actions.Call, _ actions.None)
 		if err := d.askRoot(ctx, RootReadFirewall, &data); err != nil {
 			return FirewallOut{}, err
 		}
+		d.firewallSaw(data.State)
 		d.firewallAlert(data.State)
 	}
 	out := FirewallOut{State: data.State, On: data.On, SSH: data.SSH, Addresses: data.Address, Keep: data.Keep,
@@ -474,6 +490,7 @@ func (d *Deps) settleChange(id string) {
 
 // watchApplied follows a change that the job just made.
 func (d *Deps) watchApplied() {
+	d.firewallSaw("")
 	if change, _, waiting, err := d.fwPending(); err == nil && waiting {
 		d.watchChange(change.ID)
 	} else {
@@ -493,6 +510,7 @@ func (d *Deps) StartFirewall(ctx context.Context) {
 	}
 	var data hostfw.Data
 	if d.askRoot(ctx, RootReadFirewall, &data) == nil {
+		d.firewallSaw(data.State)
 		d.firewallAlert(data.State)
 	}
 }

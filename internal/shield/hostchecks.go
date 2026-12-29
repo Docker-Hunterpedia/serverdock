@@ -63,6 +63,8 @@ type HostChecksDeps struct {
 	Now           func() time.Time
 	// InContainer: ServerDock runs in a container, so the host's restart flag is out of sight.
 	InContainer bool
+	// FirewallState is what root last read of ServerDock's firewall, "" before a read.
+	FirewallState func() string
 }
 
 // HostChecks answers the host checks with a 60-second lazy cache.
@@ -297,8 +299,23 @@ func portsCheck(ok bool, unexpected []int) HostCheck {
 // firewall says so when ServerDock's own firewall is on, by what root saved (plan 0050 D8).
 // status.json gets no new value, so older readers keep working.
 func (h *HostChecks) firewall(c HostCheck) HostCheck {
-	if s, err := hostfw.ReadSettings(h.d.FS, 0, uint32(os.Getegid())); err == nil && s.On {
-		c.State, c.Detail, c.Source = "ok", "ServerDock's firewall is on.", "service"
+	s, err := hostfw.ReadSettings(h.d.FS, 0, uint32(os.Getegid()))
+	if err != nil || !s.On {
+		return c
+	}
+	read := ""
+	if h.d.FirewallState != nil {
+		read = h.d.FirewallState()
+	}
+	// The saved settings alone are not the server's state.
+	c.Source = "service"
+	switch read {
+	case hostfw.StateOn:
+		c.State, c.Detail = "ok", "ServerDock's firewall is on."
+	case hostfw.StateRemoved, hostfw.StateNotLoaded, hostfw.StateRestoreFailed:
+		c.State, c.Detail = "warning", "ServerDock's firewall is turned on and its rules are not loaded. Open the Firewall tab."
+	default:
+		c.State, c.Detail = "unknown", "ServerDock's firewall is turned on; open the Firewall tab to see whether its rules are loaded."
 	}
 	return c
 }

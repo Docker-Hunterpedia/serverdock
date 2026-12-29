@@ -1065,7 +1065,12 @@ func runServer(ctx context.Context, cfg serverConfig, log *slog.Logger, ready fu
 	// the end of an update trial, with the scheduler below: no Docker action in a trial.
 	github.RegisterActions(reg, builds.github)
 	// ShieldDock (plan 0015 Phase 1): host checks, the panel IP allowlist, alert episodes.
-	shieldDeps := newShield(ctx, &cfg, st, auditLog, log, shieldNotifier(alertEngine))
+	shieldDeps := newShield(ctx, &cfg, st, auditLog, log, shieldNotifier(alertEngine), func() string {
+		if hostJobs == nil {
+			return ""
+		}
+		return hostJobs.FirewallState()
+	})
 	var guardSync atomic.Pointer[deploy.GuardDeps] // plan 0040, set below
 	shieldDeps.AppProtection = func(ctx context.Context) string {
 		if g := guardSync.Load(); g != nil {
