@@ -415,7 +415,7 @@ On the risks page: [Open items from the Phase 0 review](security-risks.md#open-i
 
 On the evidence page: [Server updates from the panel](security-evidence.md#server-updates-from-the-panel-plan-0030-adr-0028).
 
-### SSH protection from the panel (plan 0060, ADR 0057)
+### SSH protection from the panel (plan 0060, ADR 0060)
 
 A signed-in administrator, with a code from the last 5 minutes, can turn password sign-in off and limit root's sign-in. No API token, AI client or webhook can.
 

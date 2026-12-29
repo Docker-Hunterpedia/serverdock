@@ -1,4 +1,4 @@
-# 0057 — SSH sign-in is made stricter by button, with a way back
+# 0060 — SSH sign-in is made stricter by button, with a way back
 
 **Status:** accepted with plan [0060](../plans/0060-ssh-protection.md). **Date:** 2026-12-29. **Changes:** point 4 of [0019](0019-abuse-and-host-protection.md) (the deadman) and D14 and D15 of [plan 0015](../plans/0015-abuse-and-host-protection.md) (`serverdock ssh` commands). Builds on [0054](0054-root-helper-for-buttons.md).
 
