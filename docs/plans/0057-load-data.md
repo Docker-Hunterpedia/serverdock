@@ -1,6 +1,6 @@
 # Plan 0057 — Load data: a dump into a database, files into a volume (Phase 3B: B3)
 
-**Status:** revision 2. Approved with changes by `systems` and `security`; all required changes are in (see [Review changes](#review-changes)). Nothing built. **Author:** AI · **Date:** 2026-12-29
+**Status:** revision 3. Revision 2 was approved with changes by `systems` and `security`, all in (see [Review changes](#review-changes)). Revision 3 adds what the lab showed ([research 11](../research/11-move-proof.md), E2): see [What the lab changed](#what-the-lab-changed). Being built. **Author:** AI · **Date:** 2026-12-29
 **Parent:** [plan 0048](0048-phase-3.md), B3. **Used by:** [plan 0056](0056-guest-install-and-check-step.md), D11. **Does not need B0.** It is useful without a move.
 **Needs:** Stop and Start ([plan 0052](0052-stop-and-start.md), S1 and S2) for steps L3 and L3b only.
 **Decisions:** [ADR 0055](../decisions/0055-moving-in-beside-the-old-panel.md) point 7. **Screens:** none in the approved preview; see [Screens](#screens).
@@ -115,8 +115,16 @@ The job `database_load`, under the app's lock, with a time of its own: 13 hours 
      - Drop `<db>_sdold` last.
      - Refused before all this: a replication slot, a subscription or a prepared transaction in the old database, because they stop the rename. Settings made with `ALTER DATABASE … SET` are named before the button; they are not carried over.
    - **MySQL and MongoDB, in place.** First the job stops the apps that use the database (below). Then `DROP DATABASE` and `CREATE DATABASE` with the same character set; MongoDB `dropDatabase`. Then load.
-   - **Redis.** The apps are stopped too. Then as a restore does: stop, put the file, start.
-9. **Look again.** Tables, collections or keys are counted. The app's own password still opens it and a wrong one does not (`databases.Deps.Open`). Accounts and databases are compared (D4).
+     - **MySQL loads as `root` of the database**, never as the app's user: a view, routine or trigger that belongs to `root` is refused for the app's user (`ERROR 1227`, seen in the lab). This is the account inside MySQL. The program in the container still runs as the user `mysql` (D2).
+   - **Redis.** The apps are stopped too. Then:
+     1. Note whether `appendonly` is on now (`CONFIG GET appendonly`).
+     2. Stop, put the file, start **with `appendonly no`**. A managed Redis always starts like that (`deploy.RedisCommand`). Started with `appendonly yes`, Redis ignores `dump.rdb`, has 0 keys and **gives no error** (seen in the lab).
+     3. Wait until it has read the file. Ask again that `appendonly` is `no`. If not: the load failed.
+     4. Count the keys (step 9).
+     5. Only then, if it was on before: `CONFIG SET appendonly yes`, and wait until its first file is written (`aof_rewrite_in_progress` and `aof_rewrite_scheduled` are 0, `aof_last_bgrewrite_status` is `ok`). The page says that this holds until the next start, as before the load, because the saved command says `no`.
+9. **Look again.** Tables, collections or keys are counted, **and the count decides**: nothing there although the file holds something is a failed load, never "done".
+   - Redis: the first reading adds up the key numbers that the RDB file states for each database (its `RESIZEDB` marks). They are compared with `INFO keyspace`, which has every numbered database; `DBSIZE` sees only the first. 0 keys and the file states some: failed, unless the file states that all of them expire. Fewer than stated: "done", with both numbers, because expired keys are left out. A file without these marks: the page says "ServerDock cannot tell how many keys it should have".
+   - The others: 0 tables or collections, and the first reading found some: failed. The app's own password still opens it and a wrong one does not (`databases.Deps.Open`). Accounts and databases are compared (D4).
 10. Start the stopped apps, delete the file, write the activity entry.
 
 **The apps that are stopped** (MySQL, MongoDB, Redis). An app that runs its migrations at start would make its tables between emptying and loading. So this is not an offer:
@@ -266,8 +274,8 @@ There is no approved mock for this. It is small and uses known parts, so the pla
 | L1 (M) | `loads` table, `internal/loads` (begin, receive, limits, all deletes of D1), the route | stall, too large, full disk, other session, revoked session, refused file, restart with a file without a row. The 1-hour delete without any further call. 5 GB file **under the unit's limits**: memory flat, the panel answers |
 | L2 (M) | The shared frame; op `database_load_in` with `User` and `watchDisk`; "empty"; accounts (D4); outside access off; Postgres custom format beside the old data; the Postgres rows of D6 | real containers 14 to 18: over a full database with a client that reconnects in a loop; a database called `postgres`; data only in another schema, only large objects; full disk: stopped, `<db>_sdload` gone, other apps answer; kill at each point of the exchange; `runRestore`'s commands pinned; all restore tests unchanged |
 | L2b (S) | Postgres text: first reading, `\restrict`, end of the file | `-C` dump, `pg_dumpall`, cut between two statements; hostile: `\!`, `commit;` with `create database`, a new superuser. Nothing runs as root, everything left behind is named, the port stays closed |
-| L3 (M) | MySQL; stopping and starting apps (needs plan 0052 S1, S2) | an app that makes its tables at start; `--databases`; two databases; a **current** and an old MariaDB dump; all forms of `USE`; `` `other`.t ``; `\!`, `system`, `source`; a new account; the dump program killed at half; kill of ServerDock |
-| L3b (M) | Redis and MongoDB | an archive with several databases and users; a source name with `*`; wrong RDB checksum; the dump program killed at half; kill of ServerDock |
+| L3 (M) | MySQL; stopping and starting apps (needs plan 0052 S1, S2) | an app that makes its tables at start; `--databases`; two databases; a **current** and an old MariaDB dump; all forms of `USE`; a view and a procedure of `root`; `` `other`.t ``; `\!`, `system`, `source`; a new account; the dump program killed at half; kill of ServerDock |
+| L3b (M) | Redis and MongoDB | **`appendonly` switched on before the load: all keys are there afterwards and it is on again**; a Redis that is forced to start with `appendonly yes` gives "failed", not "done"; keys in database 0 and 3; a file whose keys all expired; an archive with several databases and users; a source name with `*`; wrong RDB checksum; the dump program killed at half; kill of ServerDock |
 | L4 (M) | `volumes.load`: first reading, top folder, owner, new volume, the index | odd owners, devices refused, 1 top folder and 2; `uploads//etc/x`, `uploads/../x`, a hard link to `uploads/a`; a load while a restore waits, and the other way round; a managed database refused; switch and back |
 | L5 (S) | Actions, roles, code, the two job lists, activity entries | roles and tokens pinned; database filled between press and job; role lost while waiting; **a kill test for each row of D6** |
 | L6 (M) | The two dialogs | browser tests with real files; axe; keyboard |
@@ -297,6 +305,18 @@ L1, L2, L2b and L4 can start now. L3 and L3b wait for plan 0052 S1 and S2. Plan 
 
 - A real dump of their own, of many GB, over a home connection.
 - Dumps of hosted databases, with extensions and roles of that provider.
+
+## What the lab changed
+
+[Research 11](../research/11-move-proof.md), E2, tried the loads by hand with dumps of a real Dokploy.
+
+| Seen | In this plan | In the code of the branch `wip/loaddata` (read on 2026-12-29, not run) |
+|---|---|---|
+| Postgres with `pg_restore`, MongoDB with `mongorestore`: everything arrives | as planned | there |
+| MySQL: objects of `root` need `root` | D3 step 8 | **there**: it loads with `-uroot`, and names other owners in a warning |
+| Redis with `appendonly yes`: 0 keys, no error | D3 steps 8 and 9 | **half there.** It asks before the load and refuses when `appendonly` is on, so this case cannot pass silently. **Missing:** the load itself (off, load, on again); the comparison, because it counts with `DBSIZE` and reports "done" with 0 keys too; the other numbered databases |
+
+**Not tested anywhere yet:** arm64; cgroup v2, which the lab did not have, so "stopped by its memory limit" is to be tried there (L2); a reboot of a whole machine during a load; MariaDB text into MySQL; `CONFIG SET appendonly yes` after a load with a large data set on a small server (it writes everything once more, so L3b looks at disk and memory).
 
 ## Review changes
 
