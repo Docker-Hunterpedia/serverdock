@@ -1,6 +1,7 @@
 // "Load data" (plan 0057): a dump into a database, or files into a volume.
 import { runAction } from './api';
 import type { components } from './api-types';
+import { absolute } from './time';
 
 export type Load = NonNullable<components['schemas']['LoadsGetOutput']['load']>;
 
@@ -35,6 +36,15 @@ export type Stopped = { service: number; ref: string };
 export const lastLoad = (service: string, volume: string | undefined, signal?: AbortSignal) =>
 	runAction<components['schemas']['LoadsGetOutput']>('loads.get', volume ? { service, volume } : { service }, signal).then((o) => o.load ?? undefined);
 
+/** How the load went, in one line: what a Refresh announces. */
+export function loadLine(l: Load): string {
+	if (l.put_back) return `The backup from ${absolute(l.put_back)} was put back.`;
+	if (l.state === 'running') return `${l.name} is still loading.`;
+	if (l.state === 'done') return `${l.name} was loaded.`;
+	if (l.state === 'incomplete') return `Loading ${l.name} failed. The database is incomplete.`;
+	return l.state === 'failed' && l.message !== 'cancelled' ? `Loading ${l.name} failed.` : '';
+}
+
 /** How to make the file, by engine. */
 export const DUMP_HELP: Record<string, string> = {
 	postgres: 'pg_dump -Fc -d <database> -f dump.pgc',
@@ -55,7 +65,6 @@ export function stageWords(stage: string | undefined): string {
 		case 'loading':
 			return 'Loading the file.';
 		case 'exchanging':
-		case 'exchanged':
 		case 'loaded':
 		case 'cleared':
 			return 'Finishing.';

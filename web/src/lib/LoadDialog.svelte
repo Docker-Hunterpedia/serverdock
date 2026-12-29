@@ -3,13 +3,17 @@
 	// say what happens. Closing the dialog before the button gives the file up. Nothing is ever said as done here: the
 	// button queues a job, and the page shows how it went.
 	import { onDestroy, tick } from 'svelte';
-	import { ApiError, Cancelled, giveUpAfter, putFile, runAction, withStepUp, type ActionInput } from './api';
+	import { beforeNavigate, goto } from '$app/navigation';
+	import { ApiError, Cancelled, giveUpAfter, putFile, runAction, setStepUpHandler, withStepUp, type ActionInput } from './api';
 	import type { components } from './api-types';
 	import { size } from './databases';
 	import Dialog from './Dialog.svelte';
+	import ConfirmDialog from './ConfirmDialog.svelte';
 	import Field from './Field.svelte';
 	import GuideLink from './GuideLink.svelte';
 	import { DUMP_HELP, lastLoad, type Findings } from './loads';
+	import StatusIcon from './StatusIcon.svelte';
+	import StepUpDialog from './StepUpDialog.svelte';
 	import { docUrl } from './site';
 
 	/** An app of the project, for a load that stops the apps that use the database. */
@@ -23,13 +27,15 @@
 		/** Asked when the file was checked: the apps that could use the database. */
 		apps?: () => Promise<App[]>;
 		onqueued: (message: string) => void;
+		/** What became of an upload that was given up: said on the page, the dialog is gone by then. */
+		oncancelled: (message: string) => void;
 	};
-	let { service, volume, engine = '', apps, onqueued }: Props = $props();
+	let { service, volume, engine = '', apps, onqueued, oncancelled }: Props = $props();
 
 	const uid = $props.id();
 	const stops = $derived(!volume && engine !== 'postgres');
 	let dialog: Dialog | undefined = $state();
-	let step: 'choose' | 'sending' | 'ready' = $state('choose');
+	let step = $state<'choose' | 'sending' | 'ready'>('choose');
 	let file: File | undefined = $state();
 	let sent = $state(0);
 	let said = $state('');
@@ -46,6 +52,14 @@
 	let owner = $state('archive');
 	let typed = $state('');
 	let alert: HTMLParagraphElement | undefined = $state();
+	let asking: ConfirmDialog | undefined = $state();
+	let stepUp: StepUpDialog | undefined = $state();
+	/** The field each error belongs to; the alert at the top is for what the server answered. */
+	let errors: { file?: string; source?: string; apps?: string; name?: string } = $state({});
+	/** A request is with the server and closing has to say what becomes of it. */
+	let queuing = $state(false);
+	/** The file is on its way: leaving, Escape and Cancel ask first. */
+	const sending = $derived(step === 'sending');
 
 	const percent = $derived(file?.size ? Math.min(100, Math.floor((sent / file.size) * 100)) : 0);
 
@@ -59,24 +73,98 @@
 		list = [];
 		chosen = [];
 		upload = '';
+		errors = {};
+		queuing = false;
+		// While this dialog is open, a new code is asked for in it; the page's own way comes back after.
+		if (!restore) {
+			const before = setStepUpHandler(() => stepUp!.ask('Loading needs a new code from your authenticator app.', 'Confirm'));
+			restore = () => setStepUpHandler(before);
+		}
 		dialog?.open();
 	}
+	let restore: (() => void) | undefined;
+	function release() {
+		restore?.();
+		restore = undefined;
+	}
 
+	/** Tells the server to give an upload up, and says on the page how that went. */
+	async function cancel(id: string, say: boolean) {
+		try {
+			await runAction('loads.cancel', { upload: id }, giveUpAfter(30_000));
+			if (say) oncancelled('Upload cancelled. The file was deleted. Nothing was changed.');
+		} catch {
+			if (say) oncancelled('Upload stopped. Nothing was changed. The server deletes what it got within an hour.');
+		}
+	}
 	/** Gives the file up: an upload that runs is cut, and the server is told. */
 	function drop() {
 		ctrl?.abort();
 		const id = upload;
 		upload = '';
-		if (id) void runAction('loads.cancel', { upload: id }, giveUpAfter(30_000)).catch(() => {});
+		if (id) void cancel(id, true);
 	}
-	onDestroy(drop);
+	function closed() {
+		release();
+		asking?.close();
+		drop();
+	}
+	onDestroy(closed);
+
+	/** Asks before a running upload is thrown away. */
+	async function askStop(): Promise<boolean> {
+		if (!sending) return true;
+		return !!(await asking?.ask({
+			title: `Stop the upload of ${file?.name}?`,
+			lines: [`${percent}% sent. What was sent is deleted, and nothing was changed.`],
+			confirm: 'Stop the upload',
+			danger: true
+		}));
+	}
+	async function stop() {
+		if ((await askStop()) && sending) dialog?.close();
+	}
+	/** Escape or Back while the dialog may not just close. */
+	function refused() {
+		if (queuing) said = 'The load is being queued. Wait for the answer.';
+		else void stop();
+	}
+
+	let leaving = false;
+	beforeNavigate((nav) => {
+		if (leaving || (!sending && !queuing)) return;
+		if (nav.willUnload) return nav.cancel(); // the browser asks by itself (beforeunload below)
+		const to = nav.to?.url;
+		nav.cancel();
+		if (!to || queuing) return void (said = 'The load is being queued. Wait for the answer.');
+		void (async () => {
+			if (!(await askStop())) return;
+			leaving = true;
+			dialog?.close();
+			await goto(to);
+			leaving = false;
+		})();
+	});
+	$effect(() => {
+		const warn = (e: BeforeUnloadEvent) => {
+			if (sending || queuing) e.preventDefault();
+		};
+		window.addEventListener('beforeunload', warn);
+		return () => window.removeEventListener('beforeunload', warn);
+	});
 
 	async function fail(message: string) {
 		error = message;
 		await tick();
 		alert?.focus();
 	}
-	const words = (e: unknown, fallback: string) => (e instanceof ApiError ? e.message : fallback);
+	/** One error at its field, which gets the focus. */
+	async function wrong(field: keyof typeof errors, id: string, message: string) {
+		errors = { [field]: message };
+		await tick();
+		document.getElementById(id)?.focus();
+	}
+	const words = (e: unknown, fallback: string) => (e instanceof ApiError ? e.message.charAt(0).toUpperCase() + e.message.slice(1) : fallback);
 
 	function progress(bytes: number) {
 		const before = percent;
@@ -90,14 +178,18 @@
 		e.preventDefault();
 		if (busy) return;
 		const chosenFile = file;
-		if (!chosenFile?.size) return fail('Choose a file that is not empty.');
+		if (!chosenFile?.size) return wrong('file', `${uid}-file`, 'Choose a file that is not empty.');
 		busy = true;
 		error = '';
+		errors = {};
 		sent = 0;
 		ctrl = new AbortController();
 		const signal = ctrl.signal;
+		said = 'Asking the server to take the file.';
 		try {
 			const out = await withStepUp(() => runAction<components['schemas']['LoadsBeginOutput']>('loads.begin', { service, name: chosenFile.name, bytes: chosenFile.size, ...(volume ? { volume } : {}) }, giveUpAfter(30_000)));
+			// Closed while the server answered: the id it gave is given back.
+			if (signal.aborted) return void cancel(out.upload, true);
 			upload = out.upload;
 			step = 'sending';
 			said = 'Sending the file.';
@@ -105,7 +197,8 @@
 			document.getElementById(`${uid}-sending`)?.focus();
 			await putFile(`/api/v1/loads/${out.upload}`, chosenFile, progress, signal);
 			const l = await lastLoad(service, volume);
-			if (l?.upload !== upload) return;
+			if (signal.aborted) return;
+			if (l?.upload !== upload || l.state !== 'ready') throw new ApiError(409, 'conflict', 'the server no longer has the file: send it again');
 			findings = (l.findings ?? {}) as Findings;
 			source = findings.databases?.length === 1 ? findings.databases[0] : '';
 			strip = !!findings.volume?.top;
@@ -114,16 +207,18 @@
 				list = await apps();
 				chosen = list.filter((a) => a.uses).map((a) => a.service);
 			}
+			asking?.close();
 			step = 'ready';
-			said = 'The file was checked. Nothing was changed yet.';
+			said = 'Nothing was changed yet.';
 			await tick();
 			document.getElementById(`${uid}-ready`)?.focus();
 		} catch (err) {
-			if (err instanceof Cancelled || signal.aborted) return;
+			if (signal.aborted) return;
 			drop();
+			asking?.close();
 			step = 'choose';
 			said = '';
-			await fail(words(err, 'The file could not be sent. Nothing was changed.'));
+			await fail(err instanceof Cancelled ? 'No code was given. Nothing was sent.' : words(err, 'The file could not be sent. Nothing was changed.'));
 		} finally {
 			busy = false;
 		}
@@ -132,39 +227,42 @@
 	async function load(e: SubmitEvent) {
 		e.preventDefault();
 		if (busy) return;
+		errors = {};
 		if (!volume) {
-			if (findings.databases && findings.databases.length > 1 && !source) return fail('Choose which database of the file to load.');
-			if (stops && !chosen.length && !none) return fail('Tick the apps that use the database, or confirm that no app does.');
-			if (typed !== service) return fail(`Type ${service} exactly as shown.`);
+			if (findings.databases && findings.databases.length > 1 && !source) return wrong('source', `${uid}-source`, 'Choose which database of the file to load.');
+			if (stops && !chosen.length && !none) return wrong('apps', `${uid}-apps`, 'Tick the apps that use the database, or confirm that no app does.');
+			if (typed !== service) return wrong('name', `${uid}-confirm`, `Type ${service} exactly as shown.`);
 		}
-		busy = true;
+		busy = queuing = true;
 		error = '';
+		said = 'Queuing the load...';
 		const id = upload;
 		try {
 			let job: number;
 			if (volume) {
 				const input: ActionInput<'volumes.load'> = { service, upload: id, strip_top: strip, owner };
-				job = (await runAction<components['schemas']['VolumesLoadOutput']>('volumes.load', input, giveUpAfter(60_000))).job;
+				job = (await withStepUp(() => runAction<components['schemas']['VolumesLoadOutput']>('volumes.load', input, giveUpAfter(60_000)))).job;
 			} else {
 				const input: ActionInput<'databases.load'> = { service, upload: id, ...(source ? { source } : {}), ...(stops ? { stop: chosen, no_other_apps: none } : {}) };
 				job = (await withStepUp(() => runAction<components['schemas']['DatabasesLoadOutput']>('databases.load', input, giveUpAfter(120_000), service))).job;
 			}
 			upload = '';
+			queuing = false;
 			dialog?.close();
 			onqueued(volume ? `Load queued (job ${job}). Nothing new is in use: choose Refresh to see the new volume.` : `Load queued (job ${job}). It has not happened yet: choose Refresh to follow it.`);
 		} catch (err) {
-			if (err instanceof Cancelled) return;
-			await fail(words(err, 'The load could not be queued.'));
+			said = '';
+			await fail(err instanceof Cancelled ? 'No code was given. Nothing was queued.' : words(err, 'The load could not be queued.'));
 		} finally {
-			busy = false;
+			busy = queuing = false;
 		}
 	}
 </script>
 
-<Dialog bind:this={dialog} title={volume ? `Load files into ${volume} of ${service}` : `Load a dump into ${service}`} onclose={drop} wide headingFirst>
+<Dialog bind:this={dialog} title={volume ? `Load files into ${volume} of ${service}` : `Load a dump into ${service}`} onclose={closed} dismissable={!sending && !queuing} onrefuse={refused} wide headingFirst>
 	<div class="guide"><GuideLink href={docUrl('guides/loading-data/')} about="loading data" /></div>
 	<div role="status" class="sr">{said}</div>
-	{#if error}<p class="urgent" role="alert" tabindex="-1" bind:this={alert}>{error}</p>{/if}
+	{#if error}<p class="error" role="alert" tabindex="-1" bind:this={alert}><StatusIcon name="error" /> {error}</p>{/if}
 
 	{#if step === 'choose'}
 		<form onsubmit={send} novalidate aria-busy={busy}>
@@ -177,7 +275,8 @@
 			{/if}
 			<p class="field">
 				<label for="{uid}-file">{volume ? 'Archive file' : 'Dump file'}</label>
-				<input id="{uid}-file" type="file" onchange={(e) => ((file = e.currentTarget.files?.[0]), (error = ''))} />
+				<input id="{uid}-file" type="file" aria-invalid={errors.file ? 'true' : undefined} aria-describedby={errors.file ? `${uid}-file-error` : undefined} onchange={(e) => ((file = e.currentTarget.files?.[0]), (errors = {}), (error = ''))} />
+				{#if errors.file}<span id="{uid}-file-error" class="error">{errors.file}</span>{/if}
 			</p>
 			<div class="actions">
 				<button type="button" onclick={() => dialog?.close()}>Cancel</button>
@@ -189,7 +288,7 @@
 		<p>{file?.name} ({size(file?.size)})</p>
 		<p><progress max="100" value={percent < 100 ? percent : undefined} aria-label={percent < 100 ? 'Sent' : 'Checking the file'}></progress> {percent < 100 ? `${percent}%` : ''}</p>
 		<p class="hint">Keep this page open. Nothing is changed by sending.</p>
-		<div class="actions"><button type="button" onclick={() => dialog?.close()}>Cancel the upload</button></div>
+		<div class="actions"><button type="button" onclick={stop}>Cancel the upload</button></div>
 	{:else}
 		<form onsubmit={load} novalidate aria-busy={busy}>
 			<h3 id="{uid}-ready" tabindex="-1">The file was checked</h3>
@@ -198,7 +297,8 @@
 				<p>{findings.volume.entries} {findings.volume.entries === 1 ? 'entry' : 'entries'}{findings.volume.entries > findings.volume.names.length ? `; the first ${findings.volume.names.length}` : ''}:</p>
 				<!-- svelte-ignore a11y_no_noninteractive_tabindex (a list that scrolls has to be reachable by keyboard) -->
 				<ul class="names" tabindex="0" aria-label="Names in the archive">
-					{#each findings.volume.names as n (n)}<li><code><bdi>{n}</bdi></code></li>{/each}
+					<!-- by place: an archive may hold a name twice -->
+					{#each findings.volume.names as n, i (i)}<li><code><bdi>{n}</bdi></code></li>{/each}
 				</ul>
 				{#if findings.volume.top}
 					<label class="opt"><input type="checkbox" bind:checked={strip} /> <span>Leave out the folder <code><bdi>{findings.volume.top}</bdi></code>, so its contents are at the top of the volume</span></label>
@@ -219,8 +319,11 @@
 				<ul>
 					{#if findings.empty}
 						<li>The database is empty. The file is loaded into it.</li>
+						<li>{engine === 'postgres' ? 'If loading fails, the database stays empty.' : 'If loading fails, the database is made empty again.'}</li>
 					{:else}
 						<li><strong>Everything in {service} is replaced by the file.</strong> A backup is taken first; if that fails, nothing is changed.</li>
+						<li>{engine === 'postgres' ? 'If loading fails, nothing is changed.' : 'If loading fails, the database is incomplete. Your apps stay stopped until you put the backup back.'}</li>
+						<li>To go back afterwards: under Backups, choose Restore on the backup taken just before the load.</li>
 					{/if}
 					<li>Access from outside is turned off before loading, and stays off.</li>
 					<li>A dump can run commands inside the database. Load only files you trust.</li>
@@ -229,31 +332,36 @@
 				{#if findings.databases && findings.databases.length > 1}
 					<p class="field">
 						<label for="{uid}-source">Which database of the file</label>
-						<select id="{uid}-source" bind:value={source}>
+						<select id="{uid}-source" bind:value={source} onchange={() => (errors = {})} aria-invalid={errors.source ? 'true' : undefined} aria-describedby={errors.source ? `${uid}-source-error` : undefined}>
 							<option value="">Choose one</option>
 							{#each findings.databases as d (d)}<option value={d}>{d}</option>{/each}
 						</select>
+						{#if errors.source}<span id="{uid}-source-error" class="error">{errors.source}</span>{/if}
 					</p>
 				{/if}
 				{#if stops}
-					<fieldset aria-describedby="{uid}-apps-hint">
+					<fieldset id="{uid}-apps" tabindex="-1" aria-describedby="{uid}-apps-hint{errors.apps ? ` ${uid}-apps-error` : ''}">
 						<legend>Apps that use this database</legend>
 						<p id="{uid}-apps-hint" class="hint">They are stopped while it is loaded, so that none writes into it in between.</p>
 						{#each list as a (a.service)}
-							<label class="opt"><input type="checkbox" value={a.service} bind:group={chosen} onchange={() => (none = false)} /> <span>{a.service}{a.unknown ? ' (not known: its variables could not be read)' : ''}</span></label>
+							<label class="opt"><input type="checkbox" value={a.service} bind:group={chosen} onchange={() => ((none = false), (errors = {}))} /> <span>{a.service}{a.unknown ? ' (not known: its variables could not be read)' : ''}</span></label>
 						{/each}
-						<label class="opt"><input type="checkbox" bind:checked={none} onchange={() => none && (chosen = [])} /> <span>No other app uses it</span></label>
+						<label class="opt"><input type="checkbox" bind:checked={none} onchange={() => ((errors = {}), none && (chosen = []))} /> <span>No other app of this project uses it</span></label>
+						{#if errors.apps}<p id="{uid}-apps-error" class="error">{errors.apps}</p>{/if}
 					</fieldset>
 				{/if}
-				<Field id="{uid}-confirm" label="Type {service} to confirm" bind:value={typed} autocomplete="off" />
+				<Field id="{uid}-confirm" label="Type {service} to confirm" bind:value={() => typed, (v) => ((typed = v), (errors = {}))} error={errors.name} autocomplete="off" />
 			{/if}
 			<div class="actions">
-				<button type="button" onclick={() => dialog?.close()}>Cancel</button>
-				<button type="submit" class={volume ? 'primary' : 'danger'} aria-disabled={busy ? 'true' : undefined}>{volume ? 'Load into a new volume' : 'Load the dump'}</button>
+				<button type="button" onclick={() => !queuing && dialog?.close()} aria-disabled={queuing ? 'true' : undefined}>Cancel</button>
+				<button type="submit" class={volume ? 'primary' : 'danger-confirm'} aria-disabled={busy ? 'true' : undefined}>{volume ? 'Load into a new volume' : 'Load the dump'}</button>
 			</div>
+			{#if queuing}<p>Queuing the load...</p>{/if}
 		</form>
 	{/if}
 </Dialog>
+<ConfirmDialog bind:this={asking} />
+<StepUpDialog bind:this={stepUp} />
 
 <style>
 	.guide {

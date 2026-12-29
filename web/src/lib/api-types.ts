@@ -13411,12 +13411,14 @@ export interface components {
                 name: string;
                 outside?: unknown;
                 pre_backup?: number;
+                put_back?: string;
                 result?: unknown;
                 stage?: string;
                 /** @description waiting, arriving, ready, running, done, incomplete or failed */
                 state: string;
                 stopped?: unknown;
                 upload: string;
+                waiting?: boolean;
             } | null;
         };
         LogsLiveInput: {

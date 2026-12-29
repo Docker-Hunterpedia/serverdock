@@ -21921,6 +21921,9 @@
               "pre_backup": {
                 "type": "integer"
               },
+              "put_back": {
+                "type": "string"
+              },
               "result": {},
               "stage": {
                 "type": "string"
@@ -21932,6 +21935,9 @@
               "stopped": {},
               "upload": {
                 "type": "string"
+              },
+              "waiting": {
+                "type": "boolean"
               }
             },
             "required": [

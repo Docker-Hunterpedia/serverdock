@@ -1,7 +1,7 @@
 <script lang="ts">
 	// One volume: its schedule, its copies and the volumes kept beside it (plan 0042, B). Every change is the server's answer:
 	// a restore or a switch is said as queued, never as done.
-	import { tick } from 'svelte';
+	import { tick, untrack } from 'svelte';
 	import { giveUpAfter, runAction, type ActionInput } from './api';
 	import type { components } from './api-types';
 	import ConfirmDialog from './ConfirmDialog.svelte';
@@ -9,7 +9,7 @@
 	import FormDialog from './FormDialog.svelte';
 	import LoadDialog from './LoadDialog.svelte';
 	import LoadStatus from './LoadStatus.svelte';
-	import { lastLoad, type Load } from './loads';
+	import { lastLoad, loadLine, type Load } from './loads';
 	import { isAdmin } from './me.svelte';
 	import StatusIcon from './StatusIcon.svelte';
 	import type { Targets } from './targets';
@@ -48,14 +48,18 @@
 	// an unread load keeps what was shown
 	const readLoad = (signal?: AbortSignal) =>
 		lastLoad(service, v.name, signal).then(
-			(l) => (loaded = l),
+			(l) => {
+				// a load that ran when it was last read and is over now is said
+				if (l && loaded?.state === 'running' && l.state !== 'running') say(`Updated. ${loadLine(l)}`);
+				loaded = l;
+			},
 			() => {}
 		);
 	$effect(() => {
 		void v;
 		if (!loadable) return;
 		const c = new AbortController();
-		void readLoad(c.signal);
+		untrack(() => void readLoad(c.signal));
 		return () => c.abort();
 	});
 
@@ -271,8 +275,8 @@
 		{#if !v.database}<p class="hint">Keeping it running: {LIVE_SAYS}</p>{/if}
 	{/if}
 	{#if loadable}
-		<div class="actions"><button type="button" onclick={() => loader?.open()} aria-disabled={loaded?.state === 'running' ? 'true' : undefined}>Load files<span class="sr"> into {v.name}</span></button></div>
-		{#if loaded}<LoadStatus load={loaded} />{/if}
+		<div class="actions"><button type="button" onclick={() => loaded?.state !== 'running' && loader?.open()} aria-disabled={loaded?.state === 'running' ? 'true' : undefined} aria-describedby={loaded?.state === 'running' ? `${uid}-load` : undefined}>Load files<span class="sr"> into {v.name}</span></button></div>
+		{#if loaded}<LoadStatus load={loaded} id="{uid}-load" />{/if}
 	{/if}
 
 	{#if panel === 'schedule'}
@@ -345,7 +349,7 @@
 
 <ConfirmDialog bind:this={confirm} />
 <FormDialog bind:this={typed} />
-{#if loadable}<LoadDialog bind:this={loader} {service} volume={v.name} onqueued={(m) => (say(m), void readLoad())} />{/if}
+{#if loadable}<LoadDialog bind:this={loader} {service} volume={v.name} onqueued={(m) => (say(m), void readLoad())} oncancelled={say} />{/if}
 
 <style>
 	/* volume names, paths and server texts may have nowhere to break */

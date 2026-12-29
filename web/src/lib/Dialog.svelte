@@ -103,7 +103,9 @@
 		gap: 0.5rem;
 	}
 	@media (max-width: 56.1875rem) {
-		dialog {
+		/* `.wide` as well: its own width above is more specific than `dialog` alone. */
+		dialog,
+		dialog.wide {
 			width: 100vw;
 			max-width: none;
 			height: 100dvh;

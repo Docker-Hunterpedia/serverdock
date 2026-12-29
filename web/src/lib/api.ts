@@ -263,8 +263,10 @@ let askStepUp: AskStepUp | undefined;
  * accepted. Those change how one signs in, who administers, the panel's address or the backup passphrase (ADR 0052).
  * Elsewhere a 403 "mfa_required" is shown in the server's words.
  */
-export function setStepUpHandler(fn: AskStepUp | undefined) {
+export function setStepUpHandler(fn: AskStepUp | undefined): AskStepUp | undefined {
+	const before = askStepUp;
 	askStepUp = fn;
+	return before;
 }
 
 /** Runs fn; on 403 mfa_required asks for a fresh code and retries once. Throws Cancelled if declined. */
@@ -293,6 +295,8 @@ export async function withStepUp<T>(fn: () => Promise<T>): Promise<T> {
  */
 export function putFile(path: string, file: Blob, sent: (bytes: number) => void, signal: AbortSignal): Promise<void> {
 	return new Promise((resolve, reject) => {
+		// An abort that happened before is not told to a listener added now.
+		if (signal.aborted) return reject(new Cancelled());
 		const x = new XMLHttpRequest();
 		const stop = () => x.abort();
 		x.open('PUT', path);

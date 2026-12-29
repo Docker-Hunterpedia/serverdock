@@ -82,12 +82,16 @@ type View struct {
 	Result   json.RawMessage `json:"result,omitempty"`
 	// Outside is what access from outside was before the load turned it off.
 	Outside json.RawMessage `json:"outside,omitempty"`
-	// Stopped are the apps the load stopped.
-	Stopped    json.RawMessage `json:"stopped,omitempty"`
-	Job        int64           `json:"job,omitempty"`
-	PreBackup  int64           `json:"pre_backup,omitempty"`
-	CreatedAt  string          `json:"created_at"`
-	FinishedAt string          `json:"finished_at,omitempty"`
+	// Stopped are the apps the load stopped that are still stopped by it.
+	Stopped json.RawMessage `json:"stopped,omitempty"`
+	// PutBack is when the backup was taken that was put back since the load ended.
+	PutBack string `json:"put_back,omitempty"`
+	// Waiting: the new volume of the load is beside the one in use, not switched to.
+	Waiting    bool   `json:"waiting,omitempty"`
+	Job        int64  `json:"job,omitempty"`
+	PreBackup  int64  `json:"pre_backup,omitempty"`
+	CreatedAt  string `json:"created_at"`
+	FinishedAt string `json:"finished_at,omitempty"`
 }
 
 // GetOut is the output of loads.get.
@@ -199,8 +203,55 @@ func (s *Store) Register(r *actions.Registry, volumes Volumes) {
 			}
 			v := &View{Upload: l.ID, State: l.State, Stage: l.Stage, Name: l.Name, Bytes: l.Bytes, Format: l.Format, Message: l.Error,
 				Mine:     l.CreatedBy == c.Actor.ID() && l.Session == c.Actor.SessionID(),
-				Findings: l.Findings, Result: l.Result, Outside: l.Outside, Stopped: l.Stopped, Job: l.Job, PreBackup: l.PreBackup, CreatedAt: l.CreatedAt, FinishedAt: l.FinishedAt}
+				Findings: l.Findings, Result: l.Result, Outside: l.Outside, Job: l.Job, PreBackup: l.PreBackup, CreatedAt: l.CreatedAt, FinishedAt: l.FinishedAt}
+			if err := s.asOfNow(ctx, l, v); err != nil {
+				return GetOut{}, err
+			}
 			return GetOut{Load: v}, nil
 		},
 	})
+}
+
+// asOfNow adds what a load left, as far as it is still so: the page does not repeat a
+// warning that a person has dealt with.
+func (s *Store) asOfNow(ctx context.Context, l Load, v *View) error {
+	r := s.cfg.DB.R
+	var stopped, still []struct {
+		Service int64  `json:"service"`
+		Ref     string `json:"ref"`
+		Job     int64  `json:"job,omitempty"`
+	}
+	if len(l.Stopped) > 0 {
+		if err := json.Unmarshal(l.Stopped, &stopped); err != nil {
+			return err
+		}
+	}
+	for _, a := range stopped {
+		var is bool
+		if err := r.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM services WHERE id = ? AND stopped_at IS NOT NULL AND (stop_job_id = ? OR ? = 0))`, a.Service, a.Job, a.Job).Scan(&is); err != nil {
+			return err
+		}
+		if is {
+			still = append(still, a)
+		}
+	}
+	if len(still) > 0 {
+		b, err := json.Marshal(still)
+		if err != nil {
+			return err
+		}
+		v.Stopped = b
+	}
+	if l.FinishedAt == "" {
+		return nil
+	}
+	if l.Kind == Volume {
+		return r.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM spare_volumes WHERE service_id = ? AND volume = ? AND reason = 'load' AND state = 'ready')`, l.Service, l.Volume).Scan(&v.Waiting)
+	}
+	err := r.QueryRowContext(ctx, `SELECT b.started_at FROM restores x JOIN backups b ON b.id = x.backup_id
+		WHERE x.service_id = ? AND x.state = 'succeeded' AND x.started_at >= ? ORDER BY x.id DESC LIMIT 1`, l.Service, l.FinishedAt).Scan(&v.PutBack)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil
+	}
+	return err
 }

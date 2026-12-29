@@ -16,9 +16,8 @@
 	import FormDialog from '../../../../../lib/FormDialog.svelte';
 	import LoadDialog, { type App } from '../../../../../lib/LoadDialog.svelte';
 	import LoadStatus from '../../../../../lib/LoadStatus.svelte';
-	import { lastLoad, type Load, type Stopped } from '../../../../../lib/loads';
-	import StepUpDialog from '../../../../../lib/StepUpDialog.svelte';
-	import { setStepUpHandler } from '../../../../../lib/api';
+	import { lastLoad, loadLine, type Load, type Stopped } from '../../../../../lib/loads';
+	import ConfirmDialog from '../../../../../lib/ConfirmDialog.svelte';
 	import { focusStatus } from '../../../../../lib/focus';
 	import TargetSelect from '../../../../../lib/TargetSelect.svelte';
 	import { leftWords, type Target, type Targets, type TargetUse } from '../../../../../lib/targets';
@@ -54,9 +53,16 @@
 	/** The newest "Load a dump" of this database (plan 0057). */
 	let loaded: Load | undefined = $state();
 	let loader: LoadDialog | undefined = $state();
-	let stepUp: StepUpDialog | undefined = $state();
+	let confirm: ConfirmDialog | undefined = $state();
+	let starting = $state(false);
+	// What was read of one database is not shown on another.
+	$effect.pre(() => {
+		void ref;
+		loaded = undefined;
+	});
 	const loadable = $derived(!!db && !db.on_another_server && !preview && ['postgres', 'mysql', 'redis', 'mongodb'].includes(db.engine));
-	const stillStopped = $derived((loaded?.stopped ?? []) as Stopped[]);
+	const incomplete = $derived(loaded?.state === 'incomplete' && !loaded.put_back);
+	const stillStopped = $derived(incomplete ? ((loaded?.stopped ?? []) as Stopped[]) : []);
 	const before = $derived(list?.backups.find((b) => b.id === loaded?.pre_backup && b.state === 'verified'));
 
 	/** The apps of the project a load stops: those whose variables point at this database are ticked. */
@@ -76,16 +82,33 @@
 	}
 
 	async function startAgain() {
-		status = 'Starting the apps…';
+		if (starting) return;
+		const apps = stillStopped.map((s) => s.ref);
+		const ok = await confirm?.ask({
+			title: `Start ${apps.join(', ')} on the incomplete database ${ref}?`,
+			lines: ['They can write into half a database.'],
+			confirm: 'Start them',
+			danger: true
+		});
+		if (!ok || starting) return;
+		starting = true;
+		status = 'Starting the apps...';
 		alert = null;
-		try {
-			for (const s of stillStopped) await runAction('services.start', { service: s.ref });
-			status = 'Start queued. An app is running once its health check passes.';
-			await load();
-		} catch (err) {
-			status = '';
-			await showAlert(err instanceof ApiError ? err.message : 'The apps could not be started.');
+		links = [];
+		const started: string[] = [];
+		const failed: string[] = [];
+		for (const app of apps) {
+			try {
+				await runAction('services.start', { service: app });
+				started.push(app);
+			} catch (err) {
+				failed.push(`${app} (${err instanceof ApiError ? err.message : 'no answer'})`);
+			}
 		}
+		await load();
+		starting = false;
+		if (failed.length) await showAlert(`Not started: ${failed.join(', ')}.${started.length ? ` Start queued for ${started.join(', ')}.` : ''}`);
+		else status = `Start queued for ${started.join(', ')}. An app is running once its health check passes.`;
 	}
 	let access: DatabaseAccess | undefined = $state();
 	/** A target was saved and could not be read back: the one shown before is not the truth. */
@@ -136,11 +159,15 @@
 				}
 			}
 			// an unread load keeps what was shown
-			if (may) loaded = await lastLoad(ref, undefined, c.signal).catch(() => loaded);
+			if (may) {
+				const now = await lastLoad(ref, undefined, c.signal).catch(() => loaded);
+				if (c !== ctrl) return;
+				loaded = now;
+			}
 			// only an administrator may read them; without them the choice is simply not offered
 			if (may) targets = await runAction<Targets>('backups.targets', {}, c.signal).then((t) => t.targets, () => []);
 			if (c !== ctrl) return;
-			if (announce) status = `Updated. ${upgradeNews(before, db)}${l.backups.length} ${l.backups.length === 1 ? 'backup' : 'backups'}. ${testWords(l.restore_test, loadedAt)}`;
+			if (announce) status = `Updated. ${upgradeNews(before, db)}${loaded ? `${loadLine(loaded)} ` : ''}${l.backups.length} ${l.backups.length === 1 ? 'backup' : 'backups'}. ${testWords(l.restore_test, loadedAt)}`;
 			return true;
 		} catch (e) {
 			if (c !== ctrl) return;
@@ -151,12 +178,10 @@
 	onMount(() => {
 		const made = takeDbCreated(ref);
 		if (made) status = `${ref} created. ${made}`;
-		setStepUpHandler(() => stepUp!.ask('Loading a dump needs a new code from your authenticator app.', 'Confirm'));
 		void load();
 	});
 	onDestroy(() => {
 		ctrl?.abort();
-		setStepUpHandler(undefined);
 	});
 
 	/** A card's refused or failed action: said and focused. */
@@ -428,17 +453,17 @@
 			{#if may && !preview}
 				<div class="actions">
 					<button type="button" onclick={() => queue('backups.test_restore')} aria-disabled={busy || !list.target ? 'true' : undefined}>Test a restore now</button>
-					{#if loadable}<button type="button" onclick={() => loader?.open()} aria-disabled={loaded?.state === 'running' ? 'true' : undefined}>Load a dump</button>{/if}
+					{#if loadable}<button type="button" onclick={() => loaded?.state !== 'running' && loader?.open()} aria-disabled={loaded?.state === 'running' ? 'true' : undefined} aria-describedby={loaded?.state === 'running' ? 'load-now' : undefined}>Load a dump</button>{/if}
 				</div>
 			{/if}
 			{#if loaded}
-				<LoadStatus load={loaded} database />
-				{#if loaded.state === 'incomplete' && before}
+				<LoadStatus load={loaded} database id="load-now" backup={!!before} />
+				{#if incomplete && before}
 					<div class="actions"><button type="button" onclick={() => restore(before!)}>Put back the backup from {absolute(before.started_at)}</button></div>
 				{/if}
-				{#if loaded.state !== 'running' && stillStopped.length}
+				{#if stillStopped.length}
 					<p class="wrap"><StatusIcon name="warn" /> Left stopped by the load: {stillStopped.map((s) => s.ref).join(', ')}.</p>
-					<div class="actions loadend"><button type="button" onclick={startAgain}>Start them anyway</button></div>
+					<div class="actions loadend"><button type="button" onclick={startAgain} aria-disabled={starting ? 'true' : undefined}>Start them anyway</button></div>
 				{/if}
 			{/if}
 			<ResponsiveTable
@@ -506,9 +531,9 @@
 
 <FormDialog bind:this={formDialog} />
 {#if loadable && db}
-	<LoadDialog bind:this={loader} service={ref} engine={db.engine} apps={appsOfProject} onqueued={(m) => ((alert = null), (status = m), void load())} />
+	<LoadDialog bind:this={loader} service={ref} engine={db.engine} apps={appsOfProject} onqueued={(m) => ((alert = null), (status = m), void load())} oncancelled={(m) => ((alert = null), (status = m))} />
 {/if}
-<StepUpDialog bind:this={stepUp} />
+<ConfirmDialog bind:this={confirm} />
 
 <style>
 	.when {

@@ -48,6 +48,12 @@ ServerDock only says a load is done when the database holds something from a fil
 
 For Redis: if you switched the append-only file on by hand, it is off after the load, as after every restart.
 
+## Go back
+
+The backup taken just before the load is in the list under **Backups**. To have the old data again after a load that worked, or after one that failed, choose **Restore** on it. After a failed load the page also offers it as **Put back the backup from** its time. Loading into an empty database takes no backup.
+
+For files there is nothing to go back from: the old volume is kept until you delete it, and you can switch back to it.
+
 ## After loading
 
 **Access from outside is off.** It was turned off before loading. Turn it on again under **Access** when you have looked at the data.
