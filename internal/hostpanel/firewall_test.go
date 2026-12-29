@@ -1,4 +1,4 @@
-package hostjob
+package hostpanel
 
 import (
 	"context"
@@ -17,6 +17,7 @@ import (
 	"github.com/Docker-Hunterpedia/serverdock/internal/actions"
 	"github.com/Docker-Hunterpedia/serverdock/internal/connproof"
 	"github.com/Docker-Hunterpedia/serverdock/internal/hostfw"
+	. "github.com/Docker-Hunterpedia/serverdock/internal/hostjob"
 )
 
 // waits lays down a change that waits for Keep, loaded at load.

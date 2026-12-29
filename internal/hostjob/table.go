@@ -188,12 +188,19 @@ func autoValues(v map[string]json.RawMessage) (map[string]string, bool) {
 	return nil, false
 }
 
+// newKey says a text is a key that may be added. internal/hostssh sets it; a program without
+// it (serverdock-host, the agent) cannot add keys.
+var newKey func(string) bool
+
+// SetNewKeyCheck is called once, by internal/hostssh when it is linked.
+func SetNewKeyCheck(f func(string) bool) { newKey = f }
+
 func keyAddValues(v map[string]json.RawMessage) (map[string]string, bool) {
 	out, ok := strs(v, "account", "key")
 	if !ok || !ValidAccount(out["account"]) {
 		return nil, false
 	}
-	if _, err := ParseNewKey(out["key"]); err != nil {
+	if newKey == nil || !newKey(out["key"]) {
 		return nil, false
 	}
 	return out, true

@@ -1,4 +1,4 @@
-package hostjob
+package hostpanel
 
 import (
 	"context"
@@ -18,6 +18,7 @@ import (
 	"github.com/Docker-Hunterpedia/serverdock/internal/cfranges"
 	"github.com/Docker-Hunterpedia/serverdock/internal/connproof"
 	"github.com/Docker-Hunterpedia/serverdock/internal/hostfw"
+	. "github.com/Docker-Hunterpedia/serverdock/internal/hostjob"
 	"github.com/Docker-Hunterpedia/serverdock/internal/jobs"
 )
 

@@ -16,6 +16,7 @@ import (
 	"github.com/Docker-Hunterpedia/serverdock/internal/connproof"
 	"github.com/Docker-Hunterpedia/serverdock/internal/hostfw"
 	"github.com/Docker-Hunterpedia/serverdock/internal/hostjob"
+	"github.com/Docker-Hunterpedia/serverdock/internal/hostpanel"
 	"github.com/Docker-Hunterpedia/serverdock/internal/store"
 )
 
@@ -244,9 +245,9 @@ func firewallStateText(s string) string {
 
 // firewallPortApps names the apps and databases behind ServerDock's public ports: what the
 // firewall page shows, and what "Close" closes.
-func firewallPortApps(st *store.Store) func(context.Context) map[string]hostjob.PortApp {
-	return func(ctx context.Context) map[string]hostjob.PortApp {
-		out := map[string]hostjob.PortApp{}
+func firewallPortApps(st *store.Store) func(context.Context) map[string]hostpanel.PortApp {
+	return func(ctx context.Context) map[string]hostpanel.PortApp {
+		out := map[string]hostpanel.PortApp{}
 		rows, err := st.R.QueryContext(ctx, `SELECT f.proto, f.public_port, p.name || '/' || s.name, f.mode != 'plain', 0
 				FROM port_forwards f JOIN services s ON s.id = f.service_id JOIN projects p ON p.id = s.project_id
 			UNION ALL SELECT 'tcp', s.public_port, p.name || '/' || s.name, 0, 1
@@ -260,7 +261,7 @@ func firewallPortApps(st *store.Store) func(context.Context) map[string]hostjob.
 			var port int
 			var database, web bool
 			if rows.Scan(&proto, &port, &service, &database, &web) == nil {
-				out[hostfw.PortName(proto, port)] = hostjob.PortApp{Service: service, Database: database, Web: web}
+				out[hostfw.PortName(proto, port)] = hostpanel.PortApp{Service: service, Database: database, Web: web}
 			}
 		}
 		return out

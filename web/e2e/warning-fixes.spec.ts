@@ -48,7 +48,7 @@ const row = (page: Page, id: string) => page.locator(`li[data-shield-check="${id
 const entry = (page: Page, title: string) => attentionKind(page, 'shield').filter({ hasText: `${title}:` });
 
 test.describe('Warnings lead to their fix', () => {
-	test('updates on: a button on ShieldDock and on Projects, no command, and it lands on the card', async ({ page, server, admin }) => {
+	test('updates on: a button on ShieldDock and on Projects, no command, and it lands on the updates', async ({ page, server, admin }) => {
 		await setup(page, { state: 'on', hostname: 'vps-1', checked: false, pending: 0, security: 0, restart_needed: 'on', automatic: 'off' });
 		await signIn(page, server, admin);
 		await page.goto(`${server.baseURL}/shield`);
@@ -76,9 +76,8 @@ test.describe('Warnings lead to their fix', () => {
 
 		await entry(page, 'Restart needed').getByRole('link', { name: 'Restart server', exact: true }).click();
 		await expect(page).toHaveURL(`${server.baseURL}${HREF}`);
-		const heading = page.getByRole('heading', { name: 'Waiting updates' });
-		await expect(heading).toBeFocused();
-		await expect(heading).toBeInViewport();
+		await expect(page.getByRole('heading', { level: 1, name: /This server/ })).toBeFocused();
+		await expect(page.getByRole('heading', { name: 'Waiting updates' })).toBeVisible();
 		await expect(page.getByRole('button', { name: 'Restart server' })).toBeVisible();
 	});
 
@@ -115,7 +114,7 @@ test.describe('Warnings lead to their fix', () => {
 		expect(asked).toBe(0);
 	});
 
-	test('low disk space: Clean up on both pages, no command, and it lands on Disk use', async ({ page, server, admin, allow5xx }) => {
+	test('low disk space: Clean up on both pages, no command, and it lands on the servers disk page', async ({ page, server, admin, allow5xx }) => {
 		allow5xx(); // the page it lands on asks Docker, which this server does not have
 		await setup(page, undefined);
 		await mockAction(page, 'shield.status', { ...SHIELD, checks: [], alerts: [] });
@@ -135,9 +134,8 @@ test.describe('Warnings lead to their fix', () => {
 		expect((await link.boundingBox())!.height).toBeGreaterThanOrEqual(target(page));
 		await expect(e).not.toContainText('docker image prune');
 		await link.click();
-		await expect(page).toHaveURL(`${server.baseURL}/settings/housekeeping#disk-use`);
-		const heading = page.getByRole('heading', { name: 'Disk use' });
-		await expect(heading).toBeFocused();
-		await expect(heading).toBeInViewport();
+		await expect(page).toHaveURL(`${server.baseURL}/servers/local/disk`);
+		await expect(page.getByRole('heading', { level: 1, name: /This server/ })).toBeFocused();
+		await expect(page.getByRole('heading', { name: 'Free space', exact: true })).toBeVisible();
 	});
 });

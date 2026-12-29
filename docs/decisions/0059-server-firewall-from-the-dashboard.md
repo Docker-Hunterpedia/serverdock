@@ -1,4 +1,4 @@
-# 0057 — The server's firewall is changed from the dashboard, with a go-back that needs nothing of ServerDock
+# 0059 — The server's firewall is changed from the dashboard, with a go-back that needs nothing of ServerDock
 
 **Status:** Accepted (plan [0050](../plans/0050-server-firewall.md)). Amends [ADR 0019](0019-shielddock-abuse-and-host-protection.md) points 3 and 4. · **Date:** 2026-12-29
 

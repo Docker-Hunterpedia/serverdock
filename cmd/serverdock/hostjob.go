@@ -16,6 +16,7 @@ import (
 	"github.com/Docker-Hunterpedia/serverdock/internal/checks"
 	"github.com/Docker-Hunterpedia/serverdock/internal/hostfw"
 	"github.com/Docker-Hunterpedia/serverdock/internal/hostjob"
+	"github.com/Docker-Hunterpedia/serverdock/internal/hostpanel"
 )
 
 // `serverdock host-job` and `serverdock host-read` (plan 0049 D1 to D3, ADR 0054): one
@@ -314,7 +315,7 @@ func runHostJob(ctx context.Context, h *hostJobEnv, conn net.Conn) int {
 	}
 
 	// A key to add is named by its fingerprint: its text and name stay out of the journal.
-	e.say("host-job: %s %s request %s: started", job.Name, valuesText(hostjob.Recorded(job.Name, values)), req.ID)
+	e.say("host-job: %s %s request %s: started", job.Name, valuesText(hostpanel.Recorded(job.Name, values)), req.ID)
 	answer.Step(hostjob.StepChecking)
 	var out hostjob.Output
 	jctx, cancel := context.WithTimeout(ctx, job.Timeout)
