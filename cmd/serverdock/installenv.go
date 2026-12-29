@@ -65,6 +65,7 @@ type installOpts struct {
 	Data            string
 	NoHostUpdates   bool // --no-host-updates: write the opt-out marker (plan 0030 D6)
 	NoHostJobs      bool // --no-host-jobs: write the opt-out marker (plan 0049 D13)
+	Beside          bool // --beside: install beside whoever holds ports 80 and 443 (plan 0056)
 }
 
 type userInfo struct {
@@ -74,6 +75,11 @@ type userInfo struct {
 
 // installEnv is everything the installer touches.
 type installEnv struct {
+	// Set by preflight (plan 0056): what the checks are told, what this server becomes,
+	// and who holds ports 80 and 443, in words.
+	beside, guest bool
+	holder        string
+
 	Root    string // "" on a real host; a temporary directory in a test
 	EUID    int
 	RootUID int // the uid root-owned files must have (0)
@@ -186,6 +192,7 @@ func realInstallEnv(out io.Writer, o installOpts) (*installEnv, error) {
 			}
 			env, closeDocker := systemEnv(checks.ModeInstall, instData, o.DockerGroup, o.Skip)
 			defer closeDocker()
+			env.Beside = e.beside
 			return checks.Run(ctx, env)
 		},
 		Compat: store.CheckCompatible, Schema: readSchemaNumber,

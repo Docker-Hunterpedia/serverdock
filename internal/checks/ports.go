@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io/fs"
 	"path"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -144,14 +145,8 @@ func (r *runner) checkPorts() []Result {
 		res.State, res.Detail = Unknown, "Could not read which programs listen on ports 80 and 443 (/proc/net/tcp)."
 		return []Result{res}
 	}
-	mainPID := 0
-	for _, port := range []int{80, 443} {
-		if len(owners[port]) > 0 {
-			mainPID = r.serviceMainPID()
-			break
-		}
-	}
-	var bad, own, nothing []string
+	mainPID := r.mainPIDOf(owners, 80, 443)
+	var programs, proxies, own, nothing []string
 	for _, port := range []int{80, 443} {
 		hs := owners[port]
 		sort.Slice(hs, func(i, j int) bool { return hs[i].pid < hs[j].pid })
@@ -160,14 +155,13 @@ func (r *runner) checkPorts() []Result {
 			nothing = append(nothing, strconv.Itoa(port))
 		}
 		for _, h := range hs {
-			if r.isServerDock(h, mainPID) {
+			switch {
+			case r.isServerDock(h, mainPID):
 				own = append(own, fmt.Sprintf("port %d is held by ServerDock (process %d)", port, h.pid))
-			} else {
-				name := clean(h.comm, 40)
-				if name == "" {
-					name = "a program"
-				}
-				bad = append(bad, fmt.Sprintf("port %d is held by %s (process %d)", port, name, h.pid))
+			case isDockerProxy(h):
+				proxies = append(proxies, holderText(port, h))
+			default:
+				programs = append(programs, holderText(port, h))
 			}
 		}
 	}
@@ -180,6 +174,7 @@ func (r *runner) checkPorts() []Result {
 
 	// Containers that publish either port. A failed look is "unknown", not "none".
 	published := ""
+	var containers, names []string
 	if r.env.Docker != nil && !r.dockerNonDefault() {
 		ctx, cancel := context.WithTimeout(r.ctx, r.dockerWait())
 		ps, perr := r.env.Docker.PublishedPorts(ctx)
@@ -190,7 +185,13 @@ func (r *runner) checkPorts() []Result {
 		default:
 			for _, p := range ps {
 				if (p.HostPort == 80 || p.HostPort == 443) && (p.Proto == "" || p.Proto == "tcp") {
-					bad = append(bad, fmt.Sprintf("the container %s publishes port %d", clean(p.Container, 60), p.HostPort))
+					line := fmt.Sprintf("the container %s publishes port %d", clean(p.Container, 60), p.HostPort)
+					if !slices.Contains(containers, line) {
+						containers = append(containers, line)
+					}
+					if !slices.Contains(names, p.Container) {
+						names = append(names, p.Container)
+					}
 				}
 			}
 		}
@@ -198,18 +199,39 @@ func (r *runner) checkPorts() []Result {
 		published = "unknown"
 	}
 
+	// Docker's own port programs count as the containers they serve. Without one (a Swarm
+	// service's routing mesh, or a Docker that could not be asked) they are just holders.
+	if len(containers) == 0 {
+		programs = append(programs, proxies...)
+		proxies = nil
+	}
+	guest := r.guest()
+	if len(containers) > 0 && len(programs) == 0 {
+		r.beside = r.besideOf(names)
+	}
+
 	switch {
-	case len(bad) > 0:
+	case len(programs) > 0:
 		res.State = Refuse
-		res.Detail = strings.Join(bad, "; ") + "."
-		res.Fix = "Stop that program or container, or move it to other ports. ServerDock needs ports 80 and 443 for its panel and for HTTPS certificates."
+		res.Detail = strings.Join(append(append(programs, proxies...), containers...), "; ") + "."
+		res.Fix = "Stop that program, or move it to other ports. ServerDock needs ports 80 and 443 for its panel and for HTTPS certificates."
+	case len(containers) > 0 && guest:
+		res.State = Ok
+		res.Detail = "Guest: " + r.beside.Who() + " holds ports 80 and 443. ServerDock leaves it alone."
+	case len(containers) > 0:
+		res.State, res.besideExit = Refuse, r.beside != nil
+		res.Detail = strings.Join(containers, "; ") + "."
+		res.Fix = "Install beside " + r.beside.Who() + " (--beside): the panel is then on port 8443 and nothing of it is changed. Or stop that container, or move it to other ports."
 	case len(hidden) > 0:
 		res.State = Unknown
 		res.Detail = "Something listens on port " + strings.Join(hidden, " and ") + ", but this user cannot see which program. Run as root."
 	case published == "unknown":
 		res.State = Unknown
 		res.Detail = "No program was found on ports 80 and 443, but Docker could not be asked whether a container publishes them."
-	case r.env.Mode == ModeDoctor && len(nothing) > 0:
+	case r.env.Mode == ModeDoctor && guest && len(own) == 0:
+		res.State = Warn
+		res.Detail = "This server runs as a guest, but nothing holds ports 80 and 443. The other panel's proxy seems to be stopped."
+	case r.env.Mode == ModeDoctor && len(nothing) > 0 && !guest:
 		res.State = Warn
 		res.Detail = "Nothing listens on port " + strings.Join(nothing, " or ") + ". If the service is running, ServerDock's proxy is not serving."
 		res.Fix = "Check: sudo serverdock status"

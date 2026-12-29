@@ -160,6 +160,12 @@ func (r *runner) checkMemory() []Result {
 		avail = "About " + mib(m.MemAvailable) + " is available now."
 	}
 	total := mib(m.MemTotal) + " of memory. " + avail
+	if r.env.Mode == ModeInstall && r.env.Beside && m.HasMemAvailable && m.MemAvailable < besideMinAvailable {
+		res.State = Refuse
+		res.Detail = total + " Installing beside another panel needs " + mib(besideMinAvailable) + " available now."
+		res.Fix = "Free some memory, or move to a server with more."
+		return []Result{res}
+	}
 	switch {
 	case m.MemTotal < memRefuse:
 		res.State = Refuse
@@ -307,6 +313,9 @@ func (r *runner) checkFirewall() []Result {
 		return []Result{res}
 	}
 	active, p80, p443, profile := parseUFW(string(out))
+	if active && r.guest() {
+		return []Result{guestFirewall(res, string(out))}
+	}
 	switch {
 	case !active:
 		res.State, res.Detail = Ok, "ufw is installed but not active."
@@ -340,6 +349,17 @@ func isNotFound(err error) bool {
 // parseUFW reads `ufw status`: whether it is active, whether ports 80 and 443 are
 // allowed in, and whether a rule is named by application profile.
 func parseUFW(s string) (active, p80, p443, profile bool) {
+	return readUFW(s, nil)
+}
+
+// ufwAllows says whether an incoming rule names the TCP port by its number.
+func ufwAllows(s string, port int) (allowed bool) {
+	readUFW(s, func(part string) { allowed = allowed || inPortSpec(part, port) })
+	return allowed
+}
+
+// readUFW is parseUFW, with extra called for every port entry of an incoming TCP rule.
+func readUFW(s string, extra func(part string)) (active, p80, p443, profile bool) {
 	for _, line := range strings.Split(s, "\n") {
 		line = strings.TrimSpace(line)
 		if v, ok := strings.CutPrefix(line, "Status:"); ok {
@@ -378,6 +398,9 @@ func parseUFW(s string) (active, p80, p443, profile bool) {
 			continue
 		}
 		for _, part := range strings.Split(spec, ",") {
+			if extra != nil {
+				extra(part)
+			}
 			if inPortSpec(part, 80) {
 				p80 = true
 			}

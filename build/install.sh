@@ -4,7 +4,7 @@
 # It downloads the release manifest and its signature, checks the signature with the keys stamped below,
 # downloads the binary, checks its size and SHA-256 against the manifest, and runs that verified binary.
 # Options: --version V  --yes  --install-docker  --reinstall  --downgrade-to V  --allow-below-floor
-#          --skip-check NAME  --docker-group NAME  --base-url URL
+#          --skip-check NAME  --docker-group NAME  --base-url URL  --beside
 # Agent mode (plan 0032, run by `serverdock servers install`): --agent [--proxy] --server URL --ca-fingerprint FP
 #          --enroll-token-file FILE --cleanup DIR [--force] [--docker-page own|view]. It installs the agent of a server that this hub manages.
 set -eu
@@ -417,7 +417,7 @@ agent_main() {
 usage() {
 	say "ServerDock installer. With options, end the command with: | sudo sh -s -- [options]"
 	say "Options: --version V --yes --install-docker --reinstall --downgrade-to V --allow-below-floor"
-	say "         --skip-check NAME --docker-group NAME --base-url URL --help"
+	say "         --skip-check NAME --docker-group NAME --base-url URL --beside --help"
 	say "Agent:   --agent [--proxy] --server URL --ca-fingerprint FP --enroll-token-file FILE --cleanup DIR [--force] [--docker-page own|view]"
 	say "Details: https://serverdock.oday-bakkour.com/install/"
 }
@@ -430,7 +430,7 @@ main() {
 		a=$1; shift; n=$((n - 1))
 		case $a in
 		--help | -h) HELP=1 ;;
-		--yes) MAIN_ONLY="$MAIN_ONLY $a"; set -- "$@" --yes ;;
+		--yes | --beside) MAIN_ONLY="$MAIN_ONLY $a"; set -- "$@" "$a" ;;
 		--install-docker) INSTALL_DOCKER=1 ;;
 		--agent) AGENT=1 ;;
 		--proxy) A_PROXY=1 ;;
@@ -485,7 +485,7 @@ main() {
 	if [ "$rc" -ne 0 ] && [ "$DOCKER_DONE" -eq 1 ]; then
 		die "the pre-flight checks refused ($rc). ServerDock was not installed. Docker Engine was installed from Docker's apt repository (/etc/apt/keyrings/docker.asc, /etc/apt/sources.list.d/docker.sources)."
 	fi
-	[ "$rc" -eq 0 ] || die "the pre-flight checks refused ($rc). Nothing was installed."
+	[ "$rc" -eq 0 ] || [ "$rc" -eq 11 ] || die "the pre-flight checks refused ($rc). Nothing was installed."
 	say "Installing ServerDock $RELVER ..."
 	if has_tty; then exec </dev/tty; else exec </dev/null; fi
 	exec "$STAGE/serverdock" install --stage "$STAGE" --manifest "$STAGE/serverdock-release.txt" --sig "$STAGE/serverdock-release.txt.sig" "$@"

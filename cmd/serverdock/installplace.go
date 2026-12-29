@@ -251,17 +251,8 @@ func runInstall(ctx context.Context, e *installEnv, o installOpts) int {
 	}
 
 	// The pre-flight checks. Exit 10 (Docker missing or too old) and any refusal stop here.
-	if _, rep, err := e.groupFromChecks(ctx); err != nil {
-		if rep != nil {
-			rep.WriteText(e.Out)
-			e.say("Nothing was changed.")
-			if rep.Exit != 0 {
-				return rep.Exit
-			}
-		} else {
-			e.say("serverdock install: %v. Nothing was changed.", err)
-		}
-		return 1
+	if code, done := e.preflight(ctx, pl, o); done {
+		return code
 	}
 	// The jobs, the operating rules and the DATA copy (D9, D10): before anything is changed.
 	// A fresh install has no jobs and no data to lose.
@@ -417,6 +408,7 @@ func (e *installEnv) place(ctx, sig context.Context, st hostState, pl plan, o in
 	pre := []step{
 		{"user", func() error { var err error; u, err = e.ensureUser(ctx); return err }},
 		{"data-dirs", func() error { return e.ensureDataDirs(u) }},
+		{"front", func() error { return e.ensureFront(u) }},
 		{"etc-dirs", func() error { return e.ensureEtcDirs() }},
 		{"keys", func() error { return e.ensureKeys() }},
 		{"cli-cache", func() error { return e.ensureCLICache() }},

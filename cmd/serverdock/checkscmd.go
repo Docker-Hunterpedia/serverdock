@@ -41,10 +41,26 @@ func (d dockerAdapter) PublishedPorts(ctx context.Context) ([]checks.Published, 
 	var out []checks.Published
 	for _, c := range cs {
 		for _, p := range c.Ports {
-			out = append(out, checks.Published{Container: c.Name, HostPort: p.HostPort, Proto: p.Proto})
+			out = append(out, checks.Published{Container: c.Name, HostIP: p.HostIP, HostPort: p.HostPort, Proto: p.Proto, Ours: c.Instance != ""})
 		}
 	}
 	return out, nil
+}
+
+func (d dockerAdapter) Names(ctx context.Context) ([]string, []string, error) {
+	cs, err := d.c.ContainerList(ctx, dockerapi.ListOptions{})
+	if err != nil {
+		return nil, nil, mapDockerErr(err)
+	}
+	var containers []string
+	for _, c := range cs {
+		containers = append(containers, c.Names...)
+	}
+	services, err := d.c.ServiceNames(ctx)
+	if err != nil {
+		return nil, nil, mapDockerErr(err)
+	}
+	return containers, services, nil
 }
 
 // mapDockerErr turns "this user may not open the socket" into checks.ErrPermission, so a
@@ -95,7 +111,7 @@ func systemEnv(mode checks.Mode, data, dockerGroup string, skip []string) (check
 // installMain implements `serverdock install --check [--json] [--data DIR]
 // [--docker-group NAME] [--skip-check NAME]...`: the pre-flight of plan 0009 D11.
 // It changes nothing. Exit codes: 0 nothing refused; 10 Docker missing or older than 25;
-// 1 any other refusal; 2 usage. Without --check it runs the guards, the prompts, the placement and the start.
+// 11 only containers hold ports 80 and 443 (--beside installs beside them); 1 any other refusal; 2 usage. Without --check it runs the guards, the prompts, the placement and the start.
 func installMain(args []string, stdout, stderr io.Writer) int {
 	fs := flag.NewFlagSet("install", flag.ContinueOnError)
 	fs.SetOutput(stderr)
@@ -105,6 +121,7 @@ func installMain(args []string, stdout, stderr io.Writer) int {
 	group := fs.String("docker-group", "", "the group the Docker socket belongs to, when it is not docker")
 	var skip stringList
 	var io_ installOpts
+	fs.BoolVar(&io_.Beside, "beside", false, "install beside another panel or container that holds ports 80 and 443: the panel is on port 8443 and nothing of it is changed")
 	fs.StringVar(&io_.Stage, "stage", "", "the staging directory of the verified release (install.sh and upgrade set it)")
 	fs.StringVar(&io_.Manifest, "manifest", "", "the release manifest to verify and keep")
 	fs.StringVar(&io_.Sig, "sig", "", "the manifest's signature")
@@ -145,6 +162,7 @@ func installMain(args []string, stdout, stderr io.Writer) int {
 	}
 	env, closeDocker := systemEnv(checks.ModeInstall, *data, *group, skip)
 	defer closeDocker()
+	env.Beside = io_.Beside
 	return printReport(checks.Run(context.Background(), env), *asJSON, stdout, stderr)
 }
 

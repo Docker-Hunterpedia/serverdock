@@ -93,14 +93,18 @@ type DockerFacts struct {
 // Published is a running container's published host port.
 type Published struct {
 	Container string
+	HostIP    string
 	HostPort  int
 	Proto     string
+	Ours      bool // the container carries an instance label of ServerDock
 }
 
 // Docker is the daemon, reached on the default socket only.
 type Docker interface {
 	Facts(ctx context.Context) (DockerFacts, error)
 	PublishedPorts(ctx context.Context) ([]Published, error)
+	// Names are the running containers and, on a Swarm manager, the services.
+	Names(ctx context.Context) (containers, services []string, err error)
 }
 
 // DBState is what a read-only look at the database found.
@@ -113,14 +117,17 @@ type DBState struct {
 // Env is everything a run reads. A zero field means "not available", and the checks
 // that need it say so (state "unknown"), never "ok".
 type Env struct {
-	Mode        Mode
-	FS          FS
-	Run         Runner
-	Docker      Docker                            // nil: not available
-	DB          func(dir string) (DBState, error) // opens DATA/serverdock.db read-only
-	Getenv      func(string) string
-	GOOS        string
-	GOARCH      string
+	Mode   Mode
+	FS     FS
+	Run    Runner
+	Docker Docker                            // nil: not available
+	DB     func(dir string) (DBState, error) // opens DATA/serverdock.db read-only
+	Getenv func(string) string
+	GOOS   string
+	GOARCH string
+	// Beside says that the install may go beside whoever holds ports 80 and 443 (--beside,
+	// or the answer at the terminal). DATA/front = guest says the same.
+	Beside      bool
 	Data        string   // DATA, "/var/lib/serverdock"
 	DockerGroup string   // --docker-group
 	Skip        []string // --skip-check

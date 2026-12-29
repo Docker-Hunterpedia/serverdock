@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/Docker-Hunterpedia/serverdock/internal/checks"
+	"github.com/Docker-Hunterpedia/serverdock/internal/front"
 	"github.com/Docker-Hunterpedia/serverdock/internal/release"
 	"github.com/Docker-Hunterpedia/serverdock/internal/store"
 )
@@ -471,7 +472,9 @@ func (e *installEnv) dataHoldsForeign() bool {
 	for {
 		names, err := d.Readdirnames(64)
 		for _, n := range names {
-			if n == "bin" || n == lifecycleFileName || strings.HasPrefix(n, instTempPrefix) {
+			// DATA/front is the installer's own: a guest install that stopped before the first
+			// start is finished like any fresh one.
+			if n == "bin" || n == front.Name || n == lifecycleFileName || strings.HasPrefix(n, instTempPrefix) {
 				continue
 			}
 			if n == hostRequestsName && emptyDirIn(r, n) {

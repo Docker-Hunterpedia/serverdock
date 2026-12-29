@@ -86,6 +86,9 @@ const (
 	// ExitDocker is "Docker is missing or too old" (D11): the installer offers to install it.
 	ExitDocker  = 10
 	ExitRefused = 1
+	// ExitBeside is "containers hold ports 80 and 443, and nothing else is refused": the
+	// installer can ask to install beside them (plan 0056 D1).
+	ExitBeside = 11
 )
 
 // Check ids. A name given to --skip-check is one of the install ids.
@@ -103,6 +106,8 @@ const (
 	IDDockerGroup  = "docker-group"
 	IDDocker       = "docker"
 	IDPorts        = "ports"
+	IDPanelPort    = "panel-port" // the guest's 8443
+	IDNeighbours   = "neighbours" // doctor, a guest: old containers on other ports
 	IDFirewall     = "firewall"
 	IDClock        = "clock"
 	IDRoute        = "ipv4-route"
@@ -151,6 +156,7 @@ type Result struct {
 	Fix    string `json:"fix,omitempty"`
 
 	dockerExit bool // a refusal that means "Docker is missing or too old" (exit 10)
+	besideExit bool // a refusal that installing beside the holder would clear (exit 11)
 }
 
 // ReportFormat is the "format" of the JSON report. A reader that finds a higher number
@@ -170,6 +176,8 @@ type Report struct {
 	// accepted it ("" otherwise): the installer's SupplementaryGroups=.
 	DockerGroup string   `json:"docker_group,omitempty"`
 	Notes       []string `json:"notes,omitempty"`
+	// Beside says who holds ports 80 and 443 when containers, and only containers, do.
+	Beside *Beside `json:"beside,omitempty"`
 
 	// What the doctor's host security checks found, for the host status file (never in
 	// the JSON report itself: the results already say it in words).
@@ -183,21 +191,25 @@ type Report struct {
 // one, since installing Docker would not clear it. For `doctor`: 0, or 1 when anything is
 // a problem.
 func (r *Report) ExitCode() int {
-	var refused, other bool
+	var docker, beside, other bool
 	for _, x := range r.Results {
-		if x.State != Refuse {
-			continue
-		}
-		refused = true
-		if !x.dockerExit {
+		switch {
+		case x.State != Refuse:
+		case x.dockerExit:
+			docker = true
+		case x.besideExit:
+			beside = true
+		default:
 			other = true
 		}
 	}
 	switch {
-	case !refused:
+	case !docker && !beside && !other:
 		return 0
-	case other || r.Mode == ModeDoctor:
+	case other || docker && beside || r.Mode == ModeDoctor:
 		return ExitRefused
+	case beside:
+		return ExitBeside
 	}
 	return ExitDocker
 }
@@ -368,6 +380,7 @@ func Run(ctx context.Context, env Env) *Report {
 		{[]string{IDDockerSocket, IDDockerGroup}, r.checkDockerSocket},
 		{[]string{IDDocker}, r.checkDocker},
 		{[]string{IDPorts}, r.checkPorts},
+		{[]string{IDPanelPort}, r.checkPanelPort},
 		{[]string{IDFirewall}, r.checkFirewall},
 		{[]string{IDClock}, r.checkClock},
 		{[]string{IDRoute}, r.checkRoute},
@@ -388,6 +401,7 @@ func Run(ctx context.Context, env Env) *Report {
 			step{[]string{IDSSHPassword}, r.checkSSHPassword},
 			step{[]string{IDHostFirewall}, r.checkHostFirewall},
 			step{[]string{IDBuildKitProfile}, r.checkBuildKitProfile},
+			step{[]string{IDNeighbours}, r.checkNeighbours},
 		)
 		rep.Notes = []string{
 			"This report reads files, the database (read-only) and Docker. It never contacts the running server, so counters that live only in its memory are not in it.",
@@ -421,6 +435,12 @@ func Run(ctx context.Context, env Env) *Report {
 		}
 	}
 	rep.DockerGroup = r.dockerGroup
+	rep.Beside = r.beside
+	if (r.guest() || r.beside != nil) && env.Mode == ModeInstall {
+		if m, ok := r.memory(); ok && m.HasMemTotal && m.MemTotal < besideSmall {
+			rep.Notes = append(rep.Notes, "This server is small. Testing copies beside the old panel will mostly be refused here. Think of a new server.")
+		}
+	}
 	rep.hostSSH, rep.hostFW = r.hostSSH, r.hostFW
 	rep.Exit = rep.ExitCode()
 	return rep
@@ -458,6 +478,10 @@ func titleOf(id string) string {
 		return "Docker"
 	case IDPorts:
 		return "Ports 80 and 443"
+	case IDPanelPort:
+		return "Port 8443"
+	case IDNeighbours:
+		return "Other apps on this address"
 	case IDFirewall:
 		return "Firewall"
 	case IDClock:
@@ -495,6 +519,9 @@ type runner struct {
 	showErr  error
 
 	installedVersion string // set by checkBinaryHash when the program matches a signed manifest
+
+	front  *bool   // read once: DATA/front says guest
+	beside *Beside // set by checkPorts
 
 	hostSSH Tri    // set by checkSSHPassword from sshd -T only
 	hostFW  string // set by checkHostFirewall

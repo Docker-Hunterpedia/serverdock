@@ -12,7 +12,7 @@ ServerDock is early software (pre-1.0). Use it only for apps whose data is dispo
 | Architecture | amd64 and arm64. The site lists only the pairs with a recorded real install. |
 | Docker | Docker Engine 25 or later, on the default socket. The installer offers to install it from Docker's own apt repository, only after asking. |
 | Tools on the server | `curl`, `openssl` (present wherever `ca-certificates` is), `sha256sum` |
-| Ports | 80 and 443 free |
+| Ports | 80 and 443 free, or held only by containers (see Beside another panel) |
 | Memory | 1 GB is the target host size; ServerDock itself uses about 50 to 60 MB |
 
 ## Install in one command
@@ -59,6 +59,23 @@ Open `https://SERVER-IP/setup` (a self-signed certificate: compare its fingerpri
 ### The panel domain
 
 To reach the panel at a name, point a DNS A (and, if you use IPv6, AAAA) record at the server and set the name in Settings > Panel address. Allow 80 and 443 in the firewall. Behind Cloudflare, use DNS only (grey cloud) until the certificate is issued, or upload a Cloudflare Origin CA certificate. Until passkeys arrive (M4b), prefer reaching the panel over an SSH tunnel (`ssh -L 8443:127.0.0.1:443 you@SERVER`) or allow 443 only from your own addresses.
+
+## Beside another panel
+
+When containers, and only containers, hold ports 80 and 443 (Dokploy, Coolify, your own proxy), the installer asks whether to install beside them. Without a terminal, add `--beside`:
+
+```sh
+curl -fsSL --proto '=https' https://serverdock.oday-bakkour.com/install.sh | sudo sh -s -- --beside
+```
+
+- Nothing of the other panel is changed. It keeps ports 80 and 443.
+- The panel is on port 8443, and port 80 is not opened. Use the SSH tunnel first: `ssh -L 8443:127.0.0.1:8443 you@SERVER`, then `https://localhost:8443/setup`. At `https://SERVER:8443` other apps of this server share the address with the panel.
+- ServerDock asks for no certificate. A domain you add shows "Waits for ports 80 and 443". Domains through a Cloudflare tunnel work.
+- It needs 250 MB of free memory.
+- A program on the host (not a container) on port 80 or 443 is refused as before.
+- `sudo serverdock doctor` shows who holds the ports and which other containers publish ports.
+
+Moving apps over is not built yet.
 
 ## Install the agent on another server
 

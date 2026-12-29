@@ -115,6 +115,7 @@ jobs:
         scenario:
           # 11a
           - TestE2EFreshInstallChecks
+          - TestE2EInstallBesideAnotherPanel
           - TestE2EUpgradeKeepsEverything
           - TestE2EInstallRepairAndTamper
           - TestE2EUpgradeRefusesOlderAndNewerSchema

@@ -207,6 +207,13 @@ type fakeDocker struct {
 	ports    []Published
 	portsErr error
 	calls    int
+
+	containers, services []string
+	namesErr             error
+}
+
+func (d *fakeDocker) Names(context.Context) ([]string, []string, error) {
+	return d.containers, d.services, d.namesErr
 }
 
 func (d *fakeDocker) Facts(context.Context) (DockerFacts, error) {

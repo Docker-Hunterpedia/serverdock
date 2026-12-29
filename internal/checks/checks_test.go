@@ -624,7 +624,8 @@ func TestPublishedContainerPortRefused(t *testing.T) {
 			r := runOK(t, env)
 			x := expectState(t, r, IDPorts, c.want)
 			if c.want == Refuse {
-				if !strings.Contains(x.Detail, "container /web publishes port") || r.Exit != 1 {
+				// On an install only containers hold the port: the installer may ask to go beside.
+				if !strings.Contains(x.Detail, "container /web publishes port") || r.Exit != ExitBeside {
 					t.Errorf("%q exit %d", x.Detail, r.Exit)
 				}
 			}

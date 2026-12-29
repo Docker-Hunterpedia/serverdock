@@ -11,12 +11,14 @@ import (
 	"os/signal"
 	"path/filepath"
 	"regexp"
+	"strconv"
 	"strings"
 	"sync"
 	"syscall"
 	"time"
 
 	"github.com/Docker-Hunterpedia/serverdock/internal/checks"
+	"github.com/Docker-Hunterpedia/serverdock/internal/front"
 	"github.com/Docker-Hunterpedia/serverdock/internal/installsteps"
 	"github.com/Docker-Hunterpedia/serverdock/internal/pki"
 )
@@ -164,8 +166,13 @@ func (e *installEnv) printUpdate(pl plan, tgt target, jobs jobsView) {
 	e.say("    (seconds, or up to 10 minutes if the database is migrated).")
 	e.say("  - Before updating: check free space (df -h), and prune old images by hand (docker image prune) if the disk")
 	e.say("    is filling, keeping the images of deploys you may roll back to.")
-	e.say("  - Until the panel has a domain with a trusted certificate, reach it over an SSH tunnel (ssh -L 8443:127.0.0.1:443 you@SERVER)")
-	e.say("    or allow port 443 only from your own addresses.")
+	if e.guest {
+		e.say("  - Reach the panel over an SSH tunnel (ssh -L 8443:127.0.0.1:8443 you@SERVER), or allow port 8443 only from")
+		e.say("    your own addresses.")
+	} else {
+		e.say("  - Until the panel has a domain with a trusted certificate, reach it over an SSH tunnel (ssh -L 8443:127.0.0.1:443 you@SERVER)")
+		e.say("    or allow port 443 only from your own addresses.")
+	}
 	if pl.Case != caseRepair { // a repair puts the same release in place again: there is no way back to speak of
 		e.say("  - %s", e.wayBack(pl))
 		e.say("  - If you restore an older copy, ServerDock removes the containers of apps deployed after that copy was made;")
@@ -383,6 +390,9 @@ func (e *installEnv) panelURLs() []string {
 		if a.Is6() {
 			host = "[" + host + "]"
 		}
+		if e.guest {
+			host += ":" + strconv.Itoa(front.GuestPanelPort)
+		}
 		urls = append(urls, "https://"+host+"/setup")
 		if len(urls) == 4 {
 			break
@@ -446,9 +456,21 @@ func (e *installEnv) completeFirstRunPointer() {
 	e.say("It lasts one hour; a restart writes a new one while no administrator exists. The first-run steps (the SSH tunnel, the panel's fingerprint) are at %s", installPageURL)
 }
 
+func (e *installEnv) sayFingerprint() {
+	if fp := e.panelFingerprint(); fp != "" {
+		e.say("    %s", fp)
+	} else {
+		e.say("    (not available yet; it is in the log: sudo journalctl -u serverdock | grep 'panel certificate')")
+	}
+}
+
 // firstRun is what a person needs after a fresh install. It never contains the setup
 // token; it says where the file is.
 func (e *installEnv) firstRun() {
+	if e.guest {
+		e.firstRunGuest()
+		return
+	}
 	e.say("")
 	e.say("First run")
 	e.say("  Safest: an SSH tunnel from your own computer:")
@@ -466,11 +488,7 @@ func (e *installEnv) firstRun() {
 	}
 	e.say("  Until the panel has a domain with a trusted certificate, prefer the tunnel or allow port 443 only from your own addresses.")
 	e.say("  The panel's own certificate is not trusted by browsers yet, so they will warn. Compare the SHA-256 fingerprint they show with:")
-	if fp := e.panelFingerprint(); fp != "" {
-		e.say("    %s", fp)
-	} else {
-		e.say("    (not available yet; it is in the log: sudo journalctl -u serverdock | grep 'panel certificate')")
-	}
+	e.sayFingerprint()
 	e.say("  The setup token is in a file, and is not printed here:")
 	e.say("    sudo cat %s/setup-token", instData)
 	e.say("  It lasts one hour; a restart writes a new one while no administrator exists.")
