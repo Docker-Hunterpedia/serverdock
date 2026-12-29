@@ -21,16 +21,17 @@ const (
 )
 
 // fwEcho listens on port 6379, on both families, and answers each line with the same line.
-const fwEcho = `import socketserver, socket
+const fwEcho = `import os, socketserver, socket
+six = os.path.exists("/proc/net/if_inet6")
 class H(socketserver.StreamRequestHandler):
     def handle(self):
         for line in self.rfile:
             self.wfile.write(line)
 class S(socketserver.ThreadingTCPServer):
-    address_family = socket.AF_INET6
+    address_family = socket.AF_INET6 if six else socket.AF_INET
     daemon_threads = True
     allow_reuse_address = True
-S(("::", 6379), H).serve_forever()
+S(("::" if six else "0.0.0.0", 6379), H).serve_forever()
 `
 
 // fwHold keeps one connection open and sends a line over it each time the file "say" is there.
@@ -93,13 +94,20 @@ func TestE2EHostFirewall(t *testing.T) {
 		}
 		h.summary("%s after %s", what, time.Since(start).Round(time.Second))
 	}
+	// A kernel without IPv6 is tested over IPv4 alone, and says so.
+	addresses := []string{"10.99.0.1"}
+	if h.exists("/proc/net/if_inet6") {
+		addresses = append(addresses, "fd99::1")
+	} else {
+		h.summary("this kernel has no IPv6: nothing is tested over IPv6")
+	}
 	table := func() result { return h.rootSh("nft list table inet serverdock") }
 	open := func(address string, port int) bool {
 		return h.rootSh(fwOutside+shq("exec 3<>/dev/tcp/"+address+"/"+strconv.Itoa(port))).Code == 0
 	}
 	reach := func(what string, want map[int]bool) {
 		h.t.Helper()
-		for _, address := range []string{"10.99.0.1", "fd99::1"} {
+		for _, address := range addresses {
 			for port, w := range want {
 				if got := open(address, port); got != w {
 					h.t.Errorf("%s: %s port %d reachable %v, want %v", what, address, port, got, w)
@@ -116,10 +124,10 @@ ip netns add out
 ip link add ext0 type veth peer name in0
 ip link set in0 netns out
 ip addr add 10.99.0.1/24 dev ext0
-ip -6 addr add fd99::1/64 dev ext0 nodad
+[ ! -e /proc/net/if_inet6 ] || ip -6 addr add fd99::1/64 dev ext0 nodad
 ip link set ext0 up
 ip -n out addr add 10.99.0.2/24 dev in0
-ip -n out -6 addr add fd99::2/64 dev in0 nodad
+[ ! -e /proc/net/if_inet6 ] || ip -n out -6 addr add fd99::2/64 dev in0 nodad
 ip -n out link set in0 up
 ip -n out link set lo up
 mkdir -p /etc/ssh/sshd_config.d
@@ -153,7 +161,9 @@ systemd-run --unit fw-echo python3 /usr/local/lib/fw-echo.py
 		}
 		h.expectText(table(), "the rules", "policy accept", "drop", "2222")
 		reach("while it waits", guarded)
-		h.must(h.rootSh("ip netns exec out ping -c1 -W3 10.99.0.1 && ip netns exec out ping -6 -c1 -W3 fd99::1"), "ping")
+		for _, address := range addresses {
+			h.must(h.rootSh("ip netns exec out ping -c1 -W3 "+address), "ping")
+		}
 		h.must(h.rootSh("timeout 3 bash -c 'exec 3<>/dev/tcp/127.0.0.1/6379'"), "the server itself")
 		h.must(h.rootSh("touch /tmp/fw-say"), "speak")
 		h.waitFor("the open connection to answer", 20*time.Second, time.Second, func() bool { return h.exists("/tmp/fw-heard") })
@@ -179,7 +189,7 @@ systemd-run --unit fw-echo python3 /usr/local/lib/fw-echo.py
 		}
 		time.Sleep(70 * time.Second)
 		reach("70 seconds after Keep", guarded)
-		a := ask(readSocket, "firewall.read", nil)
+		a := ask(jobSocket, "firewall.read", nil)
 		if a.State != "succeeded" || !strings.Contains(string(a.Data), `"state":"on"`) {
 			h.t.Errorf("read: %+v %s", a, a.Data)
 		}
@@ -268,7 +278,7 @@ systemd-run --unit fw-echo python3 /usr/local/lib/fw-echo.py
 					}
 				}
 			}
-			a := ask(readSocket, "firewall.read", nil)
+			a := ask(jobSocket, "firewall.read", nil)
 			if err := json.Unmarshal(a.Data, &data); err != nil || data.UFW.Seen == "" {
 				h.t.Fatalf("read: %v %+v %s", err, a, a.Data)
 			}
