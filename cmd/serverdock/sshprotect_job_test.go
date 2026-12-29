@@ -9,6 +9,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
@@ -16,30 +17,48 @@ import (
 	"github.com/Docker-Hunterpedia/serverdock/internal/hostjob"
 )
 
+// unitState is a unit as systemd knows it.
+type unitState struct{ active, enabled, failed bool }
+
 // sshRig drives the real jobs of SSH protection against a systemd and an sshd that are
-// played: socket activation, one timer, and the way back's own script.
+// played. They answer as the real ones do, and may fail as they do: a unit that died says
+// so, the way back takes the lock that the real one takes, and SSH may stay dead.
 type sshRig struct {
 	*accessRig
 	mono int64
-	// armed: the timer of the way back waits. dead: SSH does not answer.
-	armed, dead bool
-	// killAtLoad: SSH stops answering when it loads our limit.
-	killAtLoad bool
+	// armed: the timer of the way back waits.
+	armed bool
+	units map[string]*unitState
+	// wayFailed are units of the way back that failed.
+	wayFailed map[string]bool
+	// broken: sshd does not start. killAtLoad: it dies when it loads our limit, and stays
+	// dead after the old settings are back when staysDead.
+	broken, killAtLoad, staysDead bool
+	// restartFails: a reload or restart reports a failure and leaves the unit dead.
+	// wayFails: the way back's unit does not run at all (a time-out on D-Bus).
+	restartFails, wayFails bool
+	// lockedOut: the way back could not take the lock.
+	lockedOut bool
 	// loaded says the running SSH refuses passwords.
 	loaded bool
+	// own are sshd's settings from the server's own files.
+	ownRoot string
+	// onCall runs before systemd does a call.
+	onCall func(key string)
 }
 
 const sshSession = "session-1"
 
 func newSSHRig(t *testing.T) *sshRig {
 	t.Helper()
-	r := &sshRig{accessRig: newAccessRig(t), mono: int64(time.Hour)}
+	r := &sshRig{accessRig: newAccessRig(t), mono: int64(time.Hour), ownRoot: "without-password", wayFailed: map[string]bool{},
+		units: map[string]*unitState{"ssh.socket": {active: true, enabled: true}, "ssh.service": {active: true}}}
 	// The state is given to the service's group, which must be one this test may give to.
 	u := r.shell.users[serviceUser]
 	u.GID = os.Getegid()
 	r.shell.users[serviceUser] = u
 	r.env.Install.Mono = func() int64 { return r.mono }
-	r.env.Install.SSHBanner = func(context.Context, string) bool { return !r.dead }
+	r.env.Install.SSHBanner = func(context.Context, string) bool { return r.answering() }
 	r.env.Pause = func(context.Context, time.Duration) {}
 	line, _ := accessKey(1)
 	if err := os.MkdirAll(r.p("/home/me/.ssh"), 0o700); err != nil {
@@ -48,7 +67,30 @@ func newSSHRig(t *testing.T) *sshRig {
 	r.shell.file(myKeys, line+"\n", 0o600)
 	r.shell.file("/proc/301/comm", "sshd\n", 0o444)
 	r.prog.during = r.systemd
+	r.env.Install.Run = sshRunner{r}
 	return r
+}
+
+// sshRunner is the console's way to the same systemd.
+type sshRunner struct{ r *sshRig }
+
+func (s sshRunner) Run(ctx context.Context, name string, args ...string) ([]byte, error) {
+	argv := append([]string{name}, args...)
+	key := strings.Join(argv, " ")
+	if name != "systemctl" && name != "sshd" && name != "systemd-run" {
+		return s.r.shell.Run(ctx, name, args...)
+	}
+	s.r.prog.calls = append(s.r.prog.calls, progCall{argv: argv})
+	s.r.systemd(argv)
+	var err error
+	if s.r.prog.exit[key] != 0 {
+		err = errExit
+	}
+	return []byte(strings.Join(s.r.prog.out[key], "\n")), err
+}
+
+func (r *sshRig) answering() bool {
+	return !r.broken && (r.units["ssh.socket"].active || r.units["ssh.service"].active)
 }
 
 // ourFile is what the drop-in says; "" without one.
@@ -61,30 +103,81 @@ func (r *sshRig) ourFile() string {
 }
 
 func (r *sshRig) conf() []string {
-	password := "yes"
+	password, root := "yes", r.ownRoot
 	if strings.Contains(r.ourFile(), "PasswordAuthentication no") {
 		password = "no"
 	}
-	return []string{"pubkeyauthentication yes", "passwordauthentication " + password, "permitrootlogin without-password",
+	if strings.Contains(r.ourFile(), "PermitRootLogin prohibit-password") {
+		root = "without-password"
+	}
+	if strings.Contains(r.ourFile(), "PermitRootLogin no") {
+		root = "no"
+	}
+	return []string{"pubkeyauthentication yes", "passwordauthentication " + password, "permitrootlogin " + root,
 		"authorizedkeysfile .ssh/authorized_keys", "authorizedkeyscommand none", "kbdinteractiveauthentication no",
 		"strictmodes yes", "authenticationmethods any", "listenaddress 0.0.0.0:22"}
 }
 
-// undo is the undo unit: the restore unit's script on the fake root, then SSH reads again.
-func (r *sshRig) undo() {
-	script := strings.NewReplacer("/etc/ssh/", r.p("/etc/ssh")+"/", "/var/lib/serverdock-host/", r.p("/var/lib/serverdock-host")+"/").Replace(sshRestoreScript)
-	if out, err := exec.Command("/bin/sh", "-c", script).CombinedOutput(); err != nil {
-		r.t.Fatalf("the way back's script: %v %s", err, out)
-	}
-	r.load()
-	r.dead = false
-}
-
-func (r *sshRig) load() {
+// load is sshd reading its files.
+func (r *sshRig) load() bool {
 	r.loaded = slices.Contains(r.conf(), "passwordauthentication no")
 	if r.loaded && r.killAtLoad {
-		r.dead = true
+		r.broken = true
+		for _, u := range r.units {
+			u.active, u.failed = false, true
+		}
+		return false
 	}
+	return true
+}
+
+func (r *sshRig) start(unit string) bool {
+	u := r.units[unit]
+	if r.broken {
+		u.active, u.failed = false, true
+		return false
+	}
+	u.active, u.failed = true, false
+	return r.load()
+}
+
+// restore is the restore unit: the lock, and its own script on the fake root.
+func (r *sshRig) restore() bool {
+	if r.wayFails {
+		return false
+	}
+	lock, err := os.OpenFile(r.p(hostjob.SSHLockPath), os.O_RDONLY|os.O_CREATE, 0o600)
+	if err != nil {
+		r.t.Fatal(err)
+	}
+	defer lock.Close()
+	if syscall.Flock(int(lock.Fd()), syscall.LOCK_EX|syscall.LOCK_NB) != nil {
+		r.lockedOut, r.wayFailed[hostjob.SSHRestoreUnit] = true, true
+		return false
+	}
+	script := strings.NewReplacer("/etc/ssh/", r.p("/etc/ssh")+"/", "/var/lib/serverdock-host/", r.p("/var/lib/serverdock-host")+"/").Replace(sshRestoreScript)
+	if out, err := exec.Command("/bin/sh", "-c", script).CombinedOutput(); err != nil {
+		r.t.Logf("the way back's script: %v %s", err, out)
+		r.wayFailed[hostjob.SSHRestoreUnit] = true
+		return false
+	}
+	return true
+}
+
+// undo is the undo unit: restore, then SSH reads again.
+func (r *sshRig) undo() bool {
+	if !r.restore() {
+		r.wayFailed[hostjob.SSHUndoUnit] = true
+		return false
+	}
+	if !r.staysDead {
+		r.broken = false
+	}
+	if r.units["ssh.service"].active {
+		return r.load()
+	}
+	r.loaded = false
+	return true
 }
 
 // fire is the timer that ran out.
@@ -97,22 +190,82 @@ func (r *sshRig) fire() {
 
 func (r *sshRig) systemd(argv []string) {
 	key := strings.Join(argv, " ")
-	set := func(lines ...string) { r.prog.out[key] = lines }
+	if r.onCall != nil {
+		r.onCall(key)
+	}
+	set := func(exit int, lines ...string) { r.prog.out[key], r.prog.exit[key] = lines, exit }
+	done := func(ok bool) {
+		if ok {
+			set(0)
+		} else {
+			set(1)
+		}
+	}
+	unit := r.units[argv[len(argv)-1]]
 	switch {
 	case key == "sshd -T":
-		set(r.conf()...)
-	case key == "systemctl is-active ssh.socket" || key == "systemctl is-active ssh.service":
-		set("active")
-	case key == "systemctl show -p Listen ssh.socket":
-		set("Listen=0.0.0.0:22 (Stream)")
+		set(0, r.conf()...)
+	case key == "sshd -t":
+		set(0)
 	case argv[0] == "systemd-run":
 		r.armed = true
+		set(0)
+	case argv[0] != "systemctl":
+	case argv[1] == "is-active" && unit != nil:
+		switch {
+		case unit.active:
+			set(0, "active")
+		case unit.failed:
+			set(3, "failed")
+		default:
+			set(3, "inactive")
+		}
+	case argv[1] == "is-enabled" && unit != nil:
+		if unit.enabled {
+			set(0, "enabled")
+		} else {
+			set(1, "disabled")
+		}
+	case argv[1] == "is-failed":
+		if unit != nil && unit.failed || r.wayFailed[argv[2]] {
+			set(0, "failed")
+		} else {
+			set(1, "inactive")
+		}
+	case key == "systemctl show -p Listen ssh.socket":
+		set(0, "Listen=0.0.0.0:22 (Stream)")
 	case key == "systemctl stop "+hostjob.SSHTimer+".timer":
 		r.armed = false
-	case key == "systemctl restart ssh.service":
-		r.load()
-	case strings.HasPrefix(key, "systemctl start "+hostjob.SSHUndoUnit):
-		r.undo()
+		set(0)
+	case argv[1] == "reset-failed":
+		for _, u := range argv[2:] {
+			delete(r.wayFailed, u)
+			if r.units[u] != nil {
+				r.units[u].failed = false
+			}
+		}
+		set(0)
+	case key == "systemctl restart ssh.service" || key == "systemctl try-reload-or-restart ssh.service":
+		switch {
+		case argv[1] == "try-reload-or-restart" && !r.units["ssh.service"].active:
+			set(0)
+		case r.restartFails:
+			r.units["ssh.service"].active, r.units["ssh.service"].failed = false, true
+			set(1)
+		default:
+			done(r.start("ssh.service"))
+		}
+	case argv[1] == "start":
+		ok := true
+		for _, u := range argv[2:] {
+			switch {
+			case u == hostjob.SSHUndoUnit:
+				ok = r.undo() && ok
+			case r.units[u] != nil:
+				ok = r.start(u) && ok
+			}
+		}
+		done(ok)
 	}
 }
 
@@ -147,8 +300,8 @@ func (r *sshRig) open(when string) {
 	r.t.Helper()
 	_, waiting := r.change()
 	_, oldErr := os.Lstat(r.p(hostjob.SSHOldFile))
-	if waiting || r.loaded || r.dead || strings.Contains(r.ourFile(), "PasswordAuthentication") || !errors.Is(oldErr, fs.ErrNotExist) {
-		r.t.Errorf("%s: waiting %v, loaded %v, dead %v, old %v, file %q", when, waiting, r.loaded, r.dead, oldErr, r.ourFile())
+	if waiting || r.loaded || !r.answering() || strings.Contains(r.ourFile(), "PasswordAuthentication") || !errors.Is(oldErr, fs.ErrNotExist) {
+		r.t.Errorf("%s: waiting %v, loaded %v, answering %v, old %v, file %q", when, waiting, r.loaded, r.answering(), oldErr, r.ourFile())
 	}
 }
 
