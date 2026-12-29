@@ -95,7 +95,7 @@
 <ConfirmDialog bind:this={dialog} />
 <ConfirmDialog bind:this={detail} />
 
-<GuardShell bind:this={shell} title="Vulnerabilities" sub="Known security problems in this server's own packages." guide={{ href: docUrl('vulnerabilities'), about: 'vulnerabilities' }} onrefresh={() => load(true)}>
+<GuardShell bind:this={shell} title="Vulnerabilities" sub="Known security problems in this server's own packages." guide={{ href: docUrl('guides/vulnerabilities/'), about: 'vulnerabilities' }} onrefresh={() => load(true)}>
 	{#if me.role === 'member'}
 		<p class="note">Only an administrator can see this page.</p>
 	{:else if !v}

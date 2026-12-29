@@ -42,7 +42,7 @@
 
 <svelte:head><title>End of support · ShieldDock · ServerDock</title></svelte:head>
 
-<GuardShell bind:this={shell} title="End of support" sub="Software past its date gets no more security fixes. It keeps working, but new holes stay open." guide={{ href: docUrl('end-of-support'), about: 'end of support' }} onrefresh={() => load(true)}>
+<GuardShell bind:this={shell} title="End of support" sub="Software past its date gets no more security fixes. It keeps working, but new holes stay open." guide={{ href: docUrl('guides/end-of-support/'), about: 'end of support' }} onrefresh={() => load(true)}>
 	{#if me.role === 'member'}
 		<p class="note">Only an administrator can see this page.</p>
 	{:else if !data}
@@ -73,7 +73,7 @@
 						{#if t.state === 'unknown'}{t.reason}
 						{:else if !t.date}{t.state === 'ended' ? 'It has ended' : 'No date announced'}
 						{:else if t.regular}<span>Long-term support until {date(t.date)} <span class="small">Regular support ended or ends on {date(t.regular)}</span></span>
-						{:else}<span>{date(t.date)}{#if t.extended} <span class="small">Ubuntu Pro extends this</span>{/if}</span>{/if}
+						{:else}<span>{date(t.date)}{#if t.extended}{' '}<span class="small">Ubuntu Pro extends this</span>{/if}</span>{/if}
 					{:else if t.state === 'supported'}<Badge icon="ok" word={data?.dates_old ? `Supported, as of ${date(data.dates_from)}` : 'Supported'} />
 					{:else if t.state === 'ending'}<Badge icon="warn" word="Ends soon" />
 					{:else if t.state === 'ended'}<Badge icon="error" word="Ended" tone="strong" />

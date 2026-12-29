@@ -96,7 +96,7 @@
 
 <ConfirmDialog bind:this={dialog} />
 
-<GuardShell bind:this={shell} title="App dependencies" sub="Known security problems in the packages your apps use." guide={{ href: docUrl('app-dependencies'), about: 'app dependencies' }} onrefresh={() => load(true)}>
+<GuardShell bind:this={shell} title="App dependencies" sub="Known security problems in the packages your apps use." guide={{ href: docUrl('guides/app-dependencies/'), about: 'app dependencies' }} onrefresh={() => load(true)}>
 	<Card id="about" title="How this works" landmark={false}>
 		<p>For an app you switch on, ServerDock reads its lock file and sends the <b>names and versions of its packages</b> to <b>OSV.dev</b>, a public database run by Google. Your code, variables and logs are not sent.</p>
 		<p class="note">Off until an administrator switches it on, app by app. “No known problems” does not mean safe.</p>
@@ -123,14 +123,14 @@
 					empty="There are no apps yet."
 				>
 					{#snippet cell(a, key)}
-						{#if key === 'app'}<span><b>{a.service}</b>{#if a.file} <span class="small">{a.file}{a.whole_repo ? ', which covers the whole repository' : ''}</span>{/if}</span>
+						{#if key === 'app'}<span><b>{a.service}</b>{#if a.file}{' '}<span class="small">{a.file}{a.whole_repo ? ', which covers the whole repository' : ''}</span>{/if}</span>
 						{:else if key === 'state'}
 							<span>
 								{#if a.state === 'ok'}<Badge icon="ok" word={DEP_WORDS[a.state]} />
 								{:else if a.state === 'off' || a.state === 'unavailable'}<Badge symbol="○" word={DEP_WORDS[a.state]} tone="dashed" />
 								{:else}<Badge symbol="?" word={DEP_WORDS[a.state]} tone="dashed" />{/if}
-								{#if a.reason} <span class="small">{a.reason}</span>{/if}
-								{#if a.state === 'ok' && a.asked_at} <span class="small">Asked {absolute(a.asked_at)}{a.left_out ? `. ${a.left_out} packages were not checked` : ''}</span>{/if}
+								{#if a.reason}{' '}<span class="small">{a.reason}</span>{/if}
+								{#if a.state === 'ok' && a.asked_at}{' '}<span class="small">Asked {absolute(a.asked_at)}{a.left_out ? `. ${a.left_out} packages were not checked` : ''}</span>{/if}
 							</span>
 						{:else if key === 'found'}{a.on ? depProblems(a) : 'Unknown'}
 						{:else if a.state === 'unavailable'}<span class="small">–</span>
@@ -156,7 +156,7 @@
 		<ul class="found" role="list">
 			{#each open.items as f (`${f.id} ${f.ecosystem} ${f.package} ${f.version}`)}
 				<li>
-					<p><code>{f.package}</code> <code>{f.version}</code> <Badge symbol={f.harmful || f.used ? '!' : '·'} word={f.harmful ? 'Known to be harmful' : f.used ? 'Used in attacks' : severity(f.severity)} />{#if f.dev} <span class="small">Only for development</span>{/if}</p>
+					<p><code>{f.package}</code> <code>{f.version}</code> <Badge symbol={f.harmful || f.used ? '!' : '·'} word={f.harmful ? 'Known to be harmful' : f.used ? 'Used in attacks' : severity(f.severity)} />{#if f.dev}{' '}<span class="small">Only for development</span>{/if}</p>
 					{#if f.summary}<p>OSV says: {f.summary}</p>{/if}
 					<p class="small">{f.fixed?.length ? `Fixed in ${f.fixed.join(' or ')}` : 'No fixed version listed'} · {severity(f.severity)} · <a href={f.link} rel="noreferrer noopener" target="_blank">{f.id}<span class="sr"> (opens osv.dev)</span></a></p>
 				</li>
