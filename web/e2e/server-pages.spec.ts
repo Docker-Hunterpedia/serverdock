@@ -222,6 +222,29 @@ test.describe('The pages of the server: focus, announcements and a change that g
 		await expect(page.getByRole('heading', { level: 1 })).toBeFocused();
 	});
 
+	test('Closed while the server is still asked, then refused: the page says it was not started, and focus stays', async ({ page, server, admin }) => {
+		await fake(page);
+		let answer!: () => void;
+		const held = new Promise<void>((r) => (answer = r));
+		await page.route('**/api/v1/actions/host.swap_make', async (r) => {
+			await held;
+			await r.fulfill({ status: 409, contentType: 'application/json', body: JSON.stringify({ error: { code: 'conflict', message: 'The disk has no room.' } }) });
+		});
+		await signIn(page, server, admin);
+		await page.goto(local(server, '/settings'));
+		const opener = page.getByRole('button', { name: 'Make swap file' });
+		await opener.click();
+		const dlg = page.getByRole('dialog');
+		await dlg.getByRole('button', { name: 'Make swap file' }).click();
+		await page.keyboard.press('Escape');
+		await opener.click();
+		await expect(dlg.getByRole('alert').filter({ hasText: 'Not started' })).toBeVisible();
+		answer();
+		await expect(page.getByTestId('run-ended')).toContainText('Making the swap file: not started. The disk has no room.');
+		await expect(dlg).toHaveCount(0);
+		await expect(opener).toBeFocused();
+	});
+
 	test('Clean all: the steps still waiting run after the dialog is closed and the tab is left; a reason is shown where nothing can be freed', async ({ page, server, admin, allow5xx }) => {
 		allow5xx(); // a test server has no Docker
 		const h = await fake(page, { 'host.disk_clean_logs': queued, 'host.disk_clean_packages': queued, 'cleanup.run': () => ({ summary: 'Removed 2 images.' }), 'docker.prune': () => ({ summary: 'Removed 1 container.' }) });

@@ -172,7 +172,13 @@
 			first = await r.steps[0].go(c);
 		} catch (x) {
 			release(l);
-			if (mine !== turn) return;
+			const refusal = x instanceof ApiError ? mutationMessage(x) : '';
+			if (mine !== turn) {
+				// Closed and asked again meanwhile: a dialog that shows this one closes, and the refusal is said on the page.
+				if (shown === l) dialog?.close();
+				if (refusal) runs.ended = { ok: false, text: `${r.doing}: not started. ${refusal}` };
+				return;
+			}
 			said = '';
 			if (!(x instanceof ApiError)) throw x;
 			if (x.status === 401) {
@@ -180,7 +186,7 @@
 				return void (await signedOut(x, wantsCode));
 			}
 			// Closed while the server was asked: the refusal is said on the page.
-			if (!open || gone) runs.ended = { ok: false, text: `${r.doing}: not started. ${mutationMessage(x)}` };
+			if (!open || gone) runs.ended = { ok: false, text: `${r.doing}: not started. ${refusal}` };
 			if (!(await codeRefused(x))) await complain('form', mutationMessage(x));
 			return;
 		} finally {
@@ -191,8 +197,7 @@
 		}
 		if (r.hand) {
 			release(l);
-			if (mine !== turn) return;
-			dialog?.close();
+			if (mine === turn || shown === l) dialog?.close();
 			r.hand(first);
 			return;
 		}
