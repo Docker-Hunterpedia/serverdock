@@ -2,6 +2,7 @@
 	"(auth)/join": {"group": "out", "at": "/join"},
 	"(auth)/login": {"group": "out", "at": "/login"},
 	"(auth)/login/2fa": {"group": "out", "at": "/login/2fa"},
+	"(auth)/reset": {"group": "out", "at": "/reset"},
 	"(auth)/setup": {"group": "out", "at": "/setup"},
 	"(shell)": {"group": "server", "at": "/"},
 	"(shell)/adopt": {"group": "create", "at": "/adopt"},
