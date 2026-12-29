@@ -7,7 +7,7 @@ package installsteps
 // ones after it run only once the files are being replaced; on a fresh host "stop", "lifecycle",
 // "floor-lowered" and "old-pair-removed" have nothing to do and are still reported.
 var Place = []string{
-	"user", "data-dirs", "etc-dirs", "keys", "cli-cache", "server-env",
+	"user", "data-dirs", "front", "etc-dirs", "keys", "cli-cache", "server-env",
 	"sweep", "stop", "lifecycle", "floor-lowered", "manifest-pair", "binary", "old-pair-removed",
 	"unit", "wrapper", "host-units", "apparmor", "floor",
 }
