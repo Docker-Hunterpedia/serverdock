@@ -109,7 +109,7 @@ func TestOutsideDeployedSinceIsKept(t *testing.T) {
 	if err != nil || len(apps) != 1 || !apps[0].Known || !apps[0].Running {
 		t.Fatalf("outside apps: %+v %v", apps, err)
 	}
-	if _, err := o.r.removeOutside(o.g.ctx, o.svc, apps[0].Name); err == nil {
+	if _, _, err := o.r.removeOutside(o.g.ctx, o.svc, apps[0].Name); err == nil {
 		t.Error("an app ServerDock knows could be removed as unknown")
 	}
 }
@@ -242,10 +242,10 @@ func TestOutsideAddedSince(t *testing.T) {
 	if err != nil || len(unchecked) != 0 || len(apps) != 1 || apps[0].Known || apps[0].Service != o.svc || apps[0].Name == "" {
 		t.Fatalf("outside apps: %+v %v %v", apps, unchecked, err)
 	}
-	if _, err := o.r.removeOutside(o.g.ctx, o.svc, "something-else"); err == nil {
+	if _, _, err := o.r.removeOutside(o.g.ctx, o.svc, "something-else"); err == nil {
 		t.Error("removed with a wrong name")
 	}
-	if n, err := o.r.removeOutside(o.g.ctx, o.svc, apps[0].Name); err != nil || n != 1 {
+	if n, _, err := o.r.removeOutside(o.g.ctx, o.svc, apps[0].Name); err != nil || n != 1 {
 		t.Fatalf("remove: %d %v", n, err)
 	}
 	if itDocker(t, "ps", "-aq", "--filter", "id="+id) != "" {

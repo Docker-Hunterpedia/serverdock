@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"strconv"
+	"strings"
 	"testing"
 
 	"github.com/Docker-Hunterpedia/serverdock/internal/agent/dockerapi"
@@ -99,5 +100,15 @@ func TestOrphanNetworkOfAnOutsideProjectStays(t *testing.T) {
 	r.rc.removeOrphanNetworks(context.Background())
 	if len(r.ops.pnetRemoveSeq) != 1 || r.ops.pnetRemoveSeq[0] != new {
 		t.Errorf("removed %v, want only %s", r.ops.pnetRemoveSeq, new)
+	}
+}
+
+// Nothing of an app that is being deleted is started again.
+func TestStoppedOutsideStaysWhileTheAppIsBeingDeleted(t *testing.T) {
+	g := newRecRig(t, nil)
+	svc := addService(t, g.st, "going")
+	mustExec(t, g.st, `UPDATE services SET needs_attention = ? WHERE id = ?`, AttentionDeleteInterrupted, svc)
+	if _, err := g.rec.startOutside(context.Background(), StartOutsideIn{Service: svc}); err == nil || !strings.Contains(err.Error(), "deleted") {
+		t.Fatal(err)
 	}
 }

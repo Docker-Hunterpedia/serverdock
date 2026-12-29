@@ -2,9 +2,11 @@ package restore
 
 import (
 	"context"
+	"errors"
 	"log/slog"
 	"os"
 	"path/filepath"
+	"syscall"
 	"testing"
 	"time"
 
@@ -209,5 +211,46 @@ func TestExpire(t *testing.T) {
 	fi, err := os.Stat(filepath.Join(data, "backups", "audit-pre-restore-20260601T000000.000Z.jsonl"))
 	if err != nil || fi.Mode().Perm() != 0o600 {
 		t.Errorf("the audit file: %v %v", fi, err)
+	}
+}
+
+// A full disk: the reserve is given up and the journal is still written. When even that does
+// not help the start fails as an I/O error, never as a refusal, and nothing is lost.
+func TestAFullDiskStillReturnsTheOldState(t *testing.T) {
+	full := func(data string, _ *statebackup.Journal) error {
+		if _, err := os.Stat(filepath.Join(statebackup.RestoreDir(data), statebackup.ReserveFile)); err == nil {
+			return syscall.ENOSPC
+		}
+		return nil
+	}
+	defer func() { statebackup.JournalFault = nil }()
+	for _, booted := range []int{0, 1, 2} { // staged, the first try, the second
+		statebackup.JournalFault = nil
+		data := staged(t)
+		for range booted {
+			boot(t, data)
+		}
+		statebackup.JournalFault = full
+		d, err := Boot(context.Background(), data, time.Now(), quiet)
+		if err != nil {
+			t.Fatalf("after %d starts: %v", booted, err)
+		}
+		if booted == 2 && (d.Journal.Phase != statebackup.PhaseReturned || live(data) != "old-db old-key") {
+			t.Fatalf("%+v %q", d.Journal, live(data))
+		}
+	}
+	// No room at all.
+	statebackup.JournalFault = nil
+	data := staged(t)
+	boot(t, data)
+	statebackup.JournalFault = func(string, *statebackup.Journal) error { return &os.PathError{Op: "write", Err: syscall.ENOSPC} }
+	_, err := Boot(context.Background(), data, time.Now(), quiet)
+	if !errors.Is(err, syscall.ENOSPC) || errors.Is(err, ErrStuck) || errors.Is(err, statebackup.ErrJournal) {
+		t.Fatalf("%v", err)
+	}
+	statebackup.JournalFault = nil
+	boot(t, data)
+	if d := boot(t, data); d.Journal.Phase != statebackup.PhaseReturned || live(data) != "old-db old-key" {
+		t.Fatalf("%+v %q", d.Journal, live(data))
 	}
 }

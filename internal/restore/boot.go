@@ -10,10 +10,14 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"strings"
 	"time"
 
 	"github.com/Docker-Hunterpedia/serverdock/internal/statebackup"
 )
+
+// ErrStuck is a replaced state that could not be put back: it is not known what is in DATA.
+var ErrStuck = errors.New("the state from before the restore could not be put back")
 
 // Tries is how many starts the restored state gets before the old one returns.
 const Tries = 2
@@ -42,7 +46,8 @@ func Boot(ctx context.Context, data string, now time.Time, log *slog.Logger) (De
 		return Decision{}, err
 	}
 	if j == nil || j.Finished() {
-		return Decision{Journal: j}, sweep(data)
+		sweep(data, log)
+		return Decision{Journal: j}, nil
 	}
 	switch j.Phase {
 	case statebackup.PhaseStaged:
@@ -53,7 +58,8 @@ func Boot(ctx context.Context, data string, now time.Time, log *slog.Logger) (De
 			if err := end(data, j, statebackup.PhaseReturned, now); err != nil {
 				return Decision{}, err
 			}
-			return Decision{Journal: j}, sweep(data)
+			sweep(data, log)
+			return Decision{Journal: j}, nil
 		}
 		j.Old = without(j.Old, statebackup.ItemWAL)
 		j.Phase = statebackup.PhasePlacing
@@ -65,7 +71,7 @@ func Boot(ctx context.Context, data string, now time.Time, log *slog.Logger) (De
 		if err := statebackup.Place(data, j, nil); err != nil {
 			log.Error("restore: the restored state could not be put in place; the old one is returned", "err", err.Error())
 			j.Error = "the restored state could not be put in place"
-			return returnOld(data, j, now)
+			return returnOld(data, j, now, log)
 		}
 		if j.Source != statebackup.SourceConsole {
 			// The 7 days of what was replaced. A folder without the mark is never deleted.
@@ -84,7 +90,7 @@ func Boot(ctx context.Context, data string, now time.Time, log *slog.Logger) (De
 			if j.Error == "" {
 				j.Error = "ServerDock did not start with the restored state"
 			}
-			return returnOld(data, j, now)
+			return returnOld(data, j, now, log)
 		}
 		j.Attempts++
 		if err := statebackup.WriteJournal(data, j); err != nil {
@@ -92,29 +98,35 @@ func Boot(ctx context.Context, data string, now time.Time, log *slog.Logger) (De
 		}
 		return Decision{Mode: Trial, Journal: j}, nil
 	default: // returning
-		return returnOld(data, j, now)
+		return returnOld(data, j, now, log)
 	}
 }
 
 // returnOld puts the replaced state back. When that cannot be done, nothing is deleted and the
 // start is refused with what to do.
-func returnOld(data string, j *statebackup.Journal, now time.Time) (Decision, error) {
+func returnOld(data string, j *statebackup.Journal, now time.Time, log *slog.Logger) (Decision, error) {
 	stuck := func(err error) (Decision, error) {
-		return Decision{}, fmt.Errorf("the state from before the restore could not be put back: %w. Nothing was deleted: it is in %s. "+
+		return Decision{}, fmt.Errorf("%w: %w. Nothing was deleted: it is in %s. "+
 			"With ServerDock stopped, run `sudo serverdock state back`, or `sudo serverdock state restore` with a backup",
-			err, filepath.Join(data, "backups", j.Kept))
+			ErrStuck, err, filepath.Join(data, "backups", j.Kept))
 	}
 	j.Phase = statebackup.PhaseReturning
 	if err := statebackup.WriteJournal(data, j); err != nil {
-		return stuck(err)
+		return Decision{}, err // nothing was tried: a later start may write it
 	}
 	if err := statebackup.Return(data, j, nil); err != nil {
 		return stuck(err)
 	}
 	if err := end(data, j, statebackup.PhaseReturned, now); err != nil {
-		return stuck(err)
+		return Decision{}, err
 	}
-	return Decision{Journal: j}, sweep(data)
+	// The kept folder is empty now, but for the dashboard's mark.
+	if kept, err := statebackup.CheckKept(data, j.Kept); err == nil {
+		_ = os.Remove(filepath.Join(kept, markFile))
+		_ = os.Remove(kept) // only when empty
+	}
+	sweep(data, log)
+	return Decision{Journal: j}, nil
 }
 
 func end(data string, j *statebackup.Journal, phase string, now time.Time) error {
@@ -135,24 +147,24 @@ func GiveUp(data string, j *statebackup.Journal, why string) error {
 	return statebackup.WriteJournal(data, j)
 }
 
-// sweep deletes what a restore leaves in DATA/restore, except the journal: the prepared state
-// (a decrypted database and keys) and uploaded or fetched files. Never a kept folder.
-func sweep(data string) error {
+// sweep deletes what a restore leaves in DATA/restore, except the journal and one set aside
+// for a person to look at: the prepared state (a decrypted database and keys), uploaded or
+// fetched files, the reserve. Never a kept folder. What cannot be deleted is only said: it
+// must not stop a start.
+func sweep(data string, log *slog.Logger) {
 	dir := statebackup.RestoreDir(data)
 	entries, err := os.ReadDir(dir)
 	if errors.Is(err, os.ErrNotExist) {
-		return nil
+		return
 	}
-	if err != nil {
-		return err
-	}
-	var failed error
 	for _, e := range entries {
-		if e.Name() != "journal.json" {
-			failed = errors.Join(failed, os.RemoveAll(filepath.Join(dir, e.Name())))
+		if !strings.HasPrefix(e.Name(), "journal.json") {
+			err = errors.Join(err, os.RemoveAll(filepath.Join(dir, e.Name())))
 		}
 	}
-	return failed
+	if err != nil {
+		log.Warn("restore: some left-over files could not be deleted", "dir", dir, "err", err.Error())
+	}
 }
 
 func without(list []string, item string) []string {

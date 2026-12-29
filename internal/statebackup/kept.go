@@ -12,6 +12,9 @@ import (
 	"slices"
 	"strings"
 	"time"
+
+	"github.com/Docker-Hunterpedia/serverdock/internal/audit"
+	"github.com/Docker-Hunterpedia/serverdock/internal/store"
 )
 
 // SourceConsole is the journal's source of a restore made with a console command.
@@ -73,6 +76,9 @@ func StageKept(ctx context.Context, cfg RestoreConfig, name string) (Restored, e
 	if _, err := spaceFor(cfg.Data, size, cfg.FreeSpace); err != nil {
 		return Restored{}, err
 	}
+	if err := sameFileSystem(cfg.Data); err != nil {
+		return Restored{}, err
+	}
 	src := NewDir(cfg.Data)
 	if err := os.RemoveAll(src); err != nil {
 		return Restored{}, err
@@ -92,9 +98,18 @@ func StageKept(ctx context.Context, cfg RestoreConfig, name string) (Restored, e
 		return Restored{}, err
 	}
 	at, _ := time.Parse(nameTime, strings.TrimPrefix(name, keptPrefix))
+	// The same two checks as of an archive: the kept state is often the broken one that was
+	// the reason for the restore, and the console has no trial.
+	facts, err := keptFacts(ctx, src, at)
+	if err != nil {
+		return Restored{}, fmt.Errorf("statebackup: the kept database: %w; nothing was changed", err)
+	}
+	if facts.Schema > cfg.KnownSchema {
+		return Restored{}, fmt.Errorf("%w (kept schema %d, this ServerDock knows %d)", ErrNewerSchema, facts.Schema, cfg.KnownSchema)
+	}
 	// The counters go on from the database's own and the live one's: a time of zero adds nothing.
-	out, err := prepareStaged(ctx, cfg, src, time.Unix(0, 0))
-	out.Facts = Facts{Created: at}
+	cfg.Archive = kept
+	out, err := prepareStaged(ctx, cfg, src, time.Unix(0, 0), facts)
 	if err != nil {
 		return out, fmt.Errorf("statebackup: preparing the kept database: %w; nothing was changed", err)
 	}
@@ -136,4 +151,46 @@ func copyTree(from, to string) error {
 		}
 		return fmt.Errorf("%s is not a plain file", rel)
 	})
+}
+
+// keptFacts is what an archive says about itself, read from a kept database instead.
+func keptFacts(ctx context.Context, dir string, at time.Time) (Facts, error) {
+	ro, err := store.OpenReadOnly(dir, store.ReadOnlyOptions{})
+	if err != nil {
+		return Facts{}, err
+	}
+	defer func() { _ = ro.Close() }()
+	var qc string
+	if err := ro.DB.QueryRowContext(ctx, `PRAGMA quick_check`).Scan(&qc); err != nil || qc != "ok" {
+		return Facts{}, fmt.Errorf("it failed its integrity check (%s %v)", qc, err)
+	}
+	f := Facts{Created: at}
+	if err := ro.DB.QueryRowContext(ctx, `SELECT ifnull(max(version), 0) FROM schema_migrations`).Scan(&f.Schema); err != nil {
+		return Facts{}, err
+	}
+	if head, err := audit.ReadHead(ctx, ro.DB); err == nil {
+		f.AuditHead, f.AuditRows = head.HashHex(), head.Count
+	}
+	return f, nil
+}
+
+// ListIncomplete names the kept folders that hold no database.
+func ListIncomplete(data string) ([]string, error) {
+	entries, err := os.ReadDir(filepath.Join(data, "backups"))
+	if errors.Is(err, os.ErrNotExist) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	var out []string
+	for _, e := range entries {
+		if !e.IsDir() || !keptName(e.Name()) {
+			continue
+		}
+		if there, err := exists(filepath.Join(data, "backups", e.Name(), ItemDB)); err == nil && !there {
+			out = append(out, e.Name())
+		}
+	}
+	return out, nil
 }

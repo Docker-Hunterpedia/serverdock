@@ -459,41 +459,50 @@ func (r *Runner) enrolled(ctx context.Context) ([]string, error) {
 
 // removeOutside takes away the containers of one app ServerDock does not know. Each one is
 // checked here: of this installation, from before the restore, and without a row. Volumes stay.
-func (r *Runner) removeOutside(ctx context.Context, service int64, confirm string) (int, error) {
+func (r *Runner) removeOutside(ctx context.Context, service int64, confirm string) (int, []string, error) {
 	var known bool
 	if err := r.cfg.DB.R.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM services WHERE id = ?)`, service).Scan(&known); err != nil {
-		return 0, err
+		return 0, nil, err
 	}
 	if known {
-		return 0, errOutsideKnown
+		return 0, nil, errOutsideKnown
 	}
 	servers := []string{""}
 	more, err := r.enrolled(ctx)
 	if err != nil {
-		return 0, err
+		return 0, nil, err
 	}
 	servers = append(servers, more...)
+	// Twice: every name is checked before the first container is stopped.
+	var unchecked []string
 	removed, matched := 0, false
-	for _, server := range servers {
-		rr, release := r, func() {}
-		if server != "" {
-			rr, release = r.pick(ctx, Server{Name: server})
-		}
-		if rr.pickErr != nil {
+	for _, remove := range []bool{false, true} {
+		unchecked, matched = nil, false
+		for _, server := range servers {
+			rr, release := r, func() {}
+			if server != "" {
+				rr, release = r.pick(ctx, Server{Name: server})
+			}
+			if rr.pickErr != nil {
+				unchecked = append(unchecked, server)
+				release()
+				continue
+			}
+			n, found, err := rr.removeOutsideHere(rr.leaseCtx(ctx), service, confirm, remove)
 			release()
-			continue
+			removed, matched = removed+n, matched || found
+			if err != nil {
+				return removed, unchecked, err
+			}
 		}
-		n, found, err := rr.removeOutsideHere(rr.leaseCtx(ctx), service, confirm)
-		release()
-		removed, matched = removed+n, matched || found
-		if err != nil {
-			return removed, err
+		if !matched {
+			if len(unchecked) > 0 {
+				return 0, unchecked, fmt.Errorf("%w; these servers could not be asked: %s", errOutsideName, strings.Join(unchecked, ", "))
+			}
+			return 0, nil, errOutsideName
 		}
 	}
-	if !matched {
-		return 0, errOutsideName
-	}
-	return removed, nil
+	return removed, unchecked, nil
 }
 
 var (
@@ -501,7 +510,7 @@ var (
 	errOutsideName  = errors.New("no app that runs outside ServerDock has this id and name")
 )
 
-func (r *Runner) removeOutsideHere(ctx context.Context, service int64, confirm string) (removed int, found bool, err error) {
+func (r *Runner) removeOutsideHere(ctx context.Context, service int64, confirm string, remove bool) (removed int, found bool, err error) {
 	cs, err := serviceContainers(ctx, r.cfg.Ops, r.cfg.DB.R, service)
 	if err != nil {
 		return 0, false, err
@@ -521,6 +530,9 @@ func (r *Runner) removeOutsideHere(ctx context.Context, service int64, confirm s
 			return removed, found, errOutsideName
 		}
 		found = true
+		if !remove {
+			continue
+		}
 		sctx, cancel := context.WithTimeout(ctx, outsideStopGrace*time.Second+StopExtra)
 		err = r.cfg.Ops.ContainerStop(sctx, c.id, outsideStopGrace)
 		cancel()
@@ -562,6 +574,8 @@ func (in OutsideRemoveIn) Validate() error {
 // OutsideRemoveOut is its output.
 type OutsideRemoveOut struct {
 	Removed int `json:"removed" doc:"how many containers were removed; volumes stay"`
+	// Unchecked are the servers that did not answer: the app may still run there.
+	Unchecked []string `json:"unchecked,omitempty" doc:"servers that could not be asked"`
 }
 
 // RegisterOutsideActions registers state.outside_remove.
@@ -571,14 +585,14 @@ func RegisterOutsideActions(reg *actions.Registry, r *Runner) {
 		Risk: actions.RiskDestructive, Scope: actions.ScopeAdmin, Sensitive: true, SessionOnly: true,
 		Target: func(in OutsideRemoveIn) string { return in.Name },
 		Execute: func(ctx context.Context, _ actions.Call, in OutsideRemoveIn) (OutsideRemoveOut, error) {
-			n, err := r.removeOutside(ctx, in.ID, in.Name)
+			n, unchecked, err := r.removeOutside(ctx, in.ID, in.Name)
 			switch {
 			case errors.Is(err, errOutsideKnown), errors.Is(err, errOutsideName):
-				return OutsideRemoveOut{Removed: n}, actions.Conflict("%s", err.Error())
+				return OutsideRemoveOut{Removed: n, Unchecked: unchecked}, actions.Conflict("%s", err.Error())
 			case err != nil:
-				return OutsideRemoveOut{Removed: n}, errors.New(agent.CleanText(err.Error(), 240))
+				return OutsideRemoveOut{Removed: n, Unchecked: unchecked}, errors.New(agent.CleanText(err.Error(), 240))
 			}
-			return OutsideRemoveOut{Removed: n}, nil
+			return OutsideRemoveOut{Removed: n, Unchecked: unchecked}, nil
 		},
 	})
 }

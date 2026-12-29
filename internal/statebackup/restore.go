@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"log/slog"
 	"math/big"
 	"net/url"
 	"os"
@@ -23,6 +24,7 @@ import (
 	"github.com/Docker-Hunterpedia/serverdock/internal/audit"
 	"github.com/Docker-Hunterpedia/serverdock/internal/domainstore"
 	"github.com/Docker-Hunterpedia/serverdock/internal/jobs"
+	"github.com/Docker-Hunterpedia/serverdock/internal/secretbox"
 	"github.com/Docker-Hunterpedia/serverdock/internal/store"
 )
 
@@ -350,7 +352,8 @@ func copyFile(src, dst string) error {
 		out.Close()
 		return err
 	}
-	return out.Close()
+	// Synced here: syncTree syncs folders only, and a kept state is copied with this.
+	return errors.Join(out.Sync(), out.Close())
 }
 
 // ErrNewerSchema is returned by Restore for an archive whose schema is newer than
@@ -366,6 +369,8 @@ type RestoreConfig struct {
 	KnownSchema int
 	Now         func() time.Time
 	FreeSpace   func(string) (uint64, error)
+	// By is the person who asked, for the audit row; "" is the console.
+	By string
 	// LiveIsHealthy is set by the running server: a failed read of the live database then
 	// stops the restore. The console, which also restores over a broken one, leaves it off.
 	LiveIsHealthy bool
@@ -402,6 +407,10 @@ type Restored struct {
 	// Unchecked the enrolled ones when it did not.
 	ServersChecked     bool
 	Revoked, Unchecked []RevokedServer
+	// Retired are the replaced master keys that were kept, AuditID the audit row.
+	Retired     []string
+	RetireError string
+	AuditID     int64
 
 	// What RaiseNewIDs needs: the times of the first pass and the counters it set.
 	now, created time.Time
@@ -548,6 +557,9 @@ func Stage(ctx context.Context, cfg RestoreConfig) (Restored, error) {
 	if err != nil {
 		return Restored{}, err
 	}
+	if err := sameFileSystem(cfg.Data); err != nil {
+		return Restored{}, err
+	}
 	src := NewDir(cfg.Data)
 	if err := os.RemoveAll(src); err != nil {
 		return Restored{}, err
@@ -572,7 +584,7 @@ func Stage(ctx context.Context, cfg RestoreConfig) (Restored, error) {
 	if qerr != nil || qc != "ok" {
 		return Restored{Facts: facts}, fmt.Errorf("statebackup: the archived database failed its integrity check (%s %v)", qc, qerr)
 	}
-	out, err := prepareStaged(ctx, cfg, src, facts.Created)
+	out, err := prepareStaged(ctx, cfg, src, facts.Created, facts)
 	out.Facts = facts
 	if err != nil {
 		return out, fmt.Errorf("statebackup: preparing the archived database: %w; nothing was changed", err)
@@ -580,9 +592,12 @@ func Stage(ctx context.Context, cfg RestoreConfig) (Restored, error) {
 	return out, nil
 }
 
-// prepareStaged makes the database in src, a private copy, safe to serve beside the live state
-// in cfg.Data. created is when the state in src was made.
-func prepareStaged(ctx context.Context, cfg RestoreConfig, src string, created time.Time) (Restored, error) {
+// prepareStaged finishes the state in src, a private copy, so that putting it in place is all
+// that is left (plan 0054 D1 step 3): the database is made safe to serve beside the live state
+// in cfg.Data and migrated, the id counters are raised, the replaced master keys are kept as
+// retired ones, and the restore is written into its audit log. created is when the state in
+// src was made, facts what is recorded about it.
+func prepareStaged(ctx context.Context, cfg RestoreConfig, src string, created time.Time, facts Facts) (Restored, error) {
 	now := cfg.Now()
 	current, checked, rerr := currentCerts(ctx, cfg.Data, src)
 	if rerr != nil && cfg.LiveIsHealthy {
@@ -590,8 +605,13 @@ func prepareStaged(ctx context.Context, cfg RestoreConfig, src string, created t
 		// must not let a revoked server's old certificate back in.
 		return Restored{}, fmt.Errorf("which server certificates are current could not be read: %w", rerr)
 	}
+	floor, ferr := liveCounters(ctx, cfg.Data)
+	if ferr != nil && cfg.LiveIsHealthy {
+		return Restored{}, fmt.Errorf("the id counters of the current database could not be read: %w", ferr)
+	}
 	var revoked, unchecked []RevokedServer
-	ended, raised, err := prepareRestored(ctx, filepath.Join(src, dbName), now, created, func(tx *sql.Tx) (err error) {
+	db := filepath.Join(src, dbName)
+	ended, raised, err := prepareRestored(ctx, db, now, created, func(tx *sql.Tx) (err error) {
 		named, err := checkServers(ctx, tx, current, checked, now)
 		if checked {
 			revoked = named
@@ -599,14 +619,102 @@ func prepareStaged(ctx context.Context, cfg RestoreConfig, src string, created t
 			unchecked = named
 		}
 		return err
-	}, liveCounters(ctx, cfg.Data))
+	}, floor)
 	if err != nil {
 		return Restored{}, err
 	}
-	return Restored{Ended: ended, ServersChecked: checked, Revoked: revoked, Unchecked: unchecked, now: now, created: created, raised: raised}, nil
+	out := Restored{now: now, created: created, raised: raised, Facts: facts, Ended: ended, ServersChecked: checked, Revoked: revoked, Unchecked: unchecked}
+
+	st, err := store.OpenWith(ctx, src, store.Options{SkipPreMigrateBackup: true, FreeSpace: cfg.FreeSpace})
+	if err != nil {
+		return out, fmt.Errorf("bringing the database to this version: %w", err)
+	}
+	defer func() { _ = st.Close() }()
+	if err := out.RaiseNewIDs(ctx, st.W); err != nil {
+		return out, fmt.Errorf("raising the id counters of new tables: %w", err)
+	}
+	// Plan 0033 D8: what was sealed with the replaced key stays readable.
+	if there, err := exists(filepath.Join(cfg.Data, ItemKeys)); err == nil && there {
+		if out.Retired, err = secretbox.RetireReplacedKeys(src, filepath.Join(cfg.Data, ItemKeys)); err != nil {
+			// The console also restores over a broken install; the server over a healthy one.
+			if cfg.LiveIsHealthy {
+				return out, fmt.Errorf("keeping the current master key: %w", err)
+			}
+			out.RetireError = err.Error()
+		}
+	}
+	if out.AuditID, err = recordRestore(ctx, st, cfg, out); err != nil {
+		return out, fmt.Errorf("writing the audit row: %w", err)
+	}
+	if err := st.Close(); err != nil {
+		return out, err
+	}
+	if err := MergeWAL(ctx, src); err != nil {
+		return out, err
+	}
+	return out, nil
 }
 
-// syncTree syncs every folder under dir, and dir: writeEntry syncs the files, not their names.
+// restoreRecord is what the audit row of a restore says.
+type restoreRecord struct {
+	Archive   string    `json:"archive"`
+	Created   time.Time `json:"created"`
+	Version   string    `json:"version"`
+	Schema    int       `json:"schema"`
+	AuditHead string    `json:"audit_head"`
+	AuditRows int64     `json:"audit_rows"`
+	// The head and length of the log that was replaced, when it could be read.
+	ReplacedHead string `json:"replaced_audit_head,omitempty"`
+	ReplacedRows int64  `json:"replaced_audit_rows,omitempty"`
+	Ended        Ended  `json:"ended"`
+	// Why servers are revoked afterwards, or why none was.
+	ServersChecked bool     `json:"server_certs_checked"`
+	ServersRevoked []string `json:"servers_revoked,omitempty"`
+}
+
+// ActionRecorded is the audit row's action.
+const ActionRecorded = "state.restore_recorded"
+
+// recordRestore writes the restore into the restored database's audit log, before it is put
+// in place: a restore that is in place is a restore that is recorded.
+func recordRestore(ctx context.Context, st *store.Store, cfg RestoreConfig, r Restored) (int64, error) {
+	name := filepath.Base(cfg.Archive)
+	rec := restoreRecord{Archive: name, Created: r.Facts.Created, Version: r.Facts.Version, Schema: r.Facts.Schema,
+		AuditHead: r.Facts.AuditHead, AuditRows: r.Facts.AuditRows, Ended: r.Ended, ServersChecked: r.ServersChecked}
+	for _, s := range r.Revoked {
+		rec.ServersRevoked = append(rec.ServersRevoked, s.Name)
+	}
+	if ro, err := store.OpenReadOnly(cfg.Data, store.ReadOnlyOptions{}); err == nil {
+		if head, err := audit.ReadHead(ctx, ro.DB); err == nil {
+			rec.ReplacedHead, rec.ReplacedRows = head.HashHex(), head.Count
+		}
+		_ = ro.Close()
+	}
+	args, err := json.Marshal(rec)
+	if err != nil {
+		return 0, err
+	}
+	log, err := audit.New(st, slog.New(slog.DiscardHandler))
+	if err != nil {
+		return 0, err
+	}
+	kind, actor := "system", "system"
+	if cfg.By != "" {
+		kind, actor = "user", cfg.By
+	}
+	e := audit.Entry{ActorKind: kind, ActorID: actor, Action: ActionRecorded, Target: "state archive " + name,
+		Risk: "mutate", Phase: audit.PhaseIntent, ArgsJSON: string(args), Result: audit.ResultPending}
+	id, err := log.Append(ctx, e)
+	if err != nil {
+		return 0, err
+	}
+	e.Phase, e.IntentID, e.Result, e.ArgsJSON = audit.PhaseOutcome, id, audit.ResultOK, ""
+	_, err = log.Append(ctx, e)
+	return id, err
+}
+
+// syncTree syncs every folder under dir, and dir. It syncs no file: whatever writes a file into
+// a prepared state (writeEntry, copyFile, SQLite) must have synced it itself.
 func syncTree(dir string) error {
 	return filepath.WalkDir(dir, func(p string, d fs.DirEntry, err error) error {
 		if err != nil || !d.IsDir() {
@@ -640,6 +748,10 @@ func prepareRestored(ctx context.Context, path string, now, created time.Time, m
 	defer func() { _ = tx.Rollback() }()
 	if raised, err = raiseIDs(ctx, tx, now, created, nil, floor); err != nil {
 		return ended, nil, fmt.Errorf("raising the id counters: %w", err)
+	}
+	// Containers that the archive's database had noted as stopped by a deploy are not today's.
+	if _, err := tx.ExecContext(ctx, `DELETE FROM meta WHERE key LIKE 'restore_stopped:%'`); err != nil {
+		return ended, nil, err
 	}
 	if err := markOutside(ctx, tx, raised); err != nil {
 		return ended, nil, fmt.Errorf("marking what was made before the restore: %w", err)
@@ -963,4 +1075,37 @@ func endOldAccess(ctx context.Context, tx *sql.Tx, now time.Time) (ended Ended, 
 		}
 	}
 	return ended, nil
+}
+
+// sameFileSystem refuses before anything is prepared when a folder that placing renames into
+// or out of is its own file system: every such rename would fail after the restart.
+func sameFileSystem(data string) error {
+	dev := func(p string) (uint64, bool, error) {
+		fi, err := os.Stat(p)
+		if errors.Is(err, os.ErrNotExist) {
+			return 0, false, nil
+		}
+		if err != nil {
+			return 0, false, err
+		}
+		sys, ok := fi.Sys().(*syscall.Stat_t)
+		if !ok {
+			return 0, false, nil
+		}
+		return uint64(sys.Dev), true, nil //nolint:unconvert // the field's type differs per OS
+	}
+	root, _, err := dev(data)
+	if err != nil {
+		return err
+	}
+	for _, n := range []string{"backups", ItemKeys, ItemPKI, "restore"} {
+		d, there, err := dev(filepath.Join(data, n))
+		if err != nil {
+			return err
+		}
+		if there && d != root {
+			return fmt.Errorf("statebackup: DATA/%s is on another file system than DATA, so a restore cannot put files in place; nothing was changed", n)
+		}
+	}
+	return nil
 }

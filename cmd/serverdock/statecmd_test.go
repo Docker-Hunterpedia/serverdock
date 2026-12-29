@@ -297,16 +297,18 @@ func TestStateRestoreRaisesTheCountersOfLaterTables(t *testing.T) {
 	}
 }
 
-// What the restore has already ended is said even when a later step fails.
-func TestStateRestoreSaysWhatEndedWhenAMigrationFails(t *testing.T) {
+// The copy is migrated before anything is moved, so a migration that fails changes nothing
+// (plan 0054 D1 step 3). Before, the restore was done and the server then did not start.
+func TestAMigrationThatFailsStopsTheRestore(t *testing.T) {
 	// The table migration 0023 makes is already there, so that migration fails.
 	arch := archiveWith(t, 22, `CREATE TABLE member_invites (x INTEGER)`)
-	code, out, errs := runState(t, testPass+"\n", "restore", "--data", newData(t), "--yes", arch)
-	if code != 1 || !strings.Contains(errs, "could not be opened") {
-		t.Fatalf("%d %q", code, errs)
+	data := newData(t)
+	code, out, errs := runState(t, testPass+"\n", "restore", "--data", data, "--yes", arch)
+	if code != 1 || !strings.Contains(errs, "nothing was changed") || strings.Contains(out, "revoked") {
+		t.Fatalf("%d %q %q", code, out, errs)
 	}
-	if !strings.Contains(out, "Every API token was revoked") || !strings.Contains(out, "recovery codes") {
-		t.Errorf("output %q", out)
+	if _, err := os.Stat(filepath.Join(data, store.FileName)); err == nil {
+		t.Error("a database was put in place")
 	}
 }
 

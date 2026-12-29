@@ -114,6 +114,13 @@ type StartOutsideOut struct {
 }
 
 func (rc *Reconciler) startOutside(ctx context.Context, in StartOutsideIn) (StartOutsideOut, error) {
+	var attention sql.NullString
+	if err := rc.cfg.DB.R.QueryRowContext(ctx, `SELECT needs_attention FROM services WHERE id = ?`, in.Service).Scan(&attention); err != nil {
+		return StartOutsideOut{}, errors.New("the service could not be read")
+	}
+	if attention.String == AttentionDeleteInterrupted || rc.cfg.Routes.State().DeleteFailed(in.Service) {
+		return StartOutsideOut{}, errors.New("the service is being deleted")
+	}
 	n, err := startStoppedOutside(ctx, rc.cfg.Ops, splitDB{rc.cfg.DB.R, rc.cfg.DB.W}, in.Service)
 	if err != nil {
 		err = errors.New(serviceOpText(ctx, rc.cfg.ServiceSecrets, in.Service, err, "the containers could not be started"))

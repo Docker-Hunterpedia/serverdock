@@ -348,7 +348,9 @@ Order: U1, U2 at any time. S3 → S1 → S2 → S4 → S5 → S6 → S7 → S8. 
 | `state.outside_remove` | Takes `{id, name}` | The typed name of D8 |
 | Code | `internal/restore` (boot, expiry) on top of `internal/statebackup` (journal, staging, placing, kept states) | Boot is small and runs before the store |
 | `state back` with an unfinished journal | Returns the replaced state at once; a journal that cannot be read is renamed to `journal.json.unreadable` and a kept state is chosen | The console takes over |
-| 7 days | A file `made-by-dashboard` in the kept folder holds the date; a folder without it is never deleted. Deleted by the daily state backup task. The audit rows go to `DATA/backups/audit-<folder>.jsonl` | No new task |
+| `state.restore_recorded` | Written by `Stage` into the prepared database, with the head and row count of the replaced log. No longer a console action |
+| Full disk | A 1 MiB reserve in `DATA/restore/`, given up when the journal cannot be written |
+| 7 days | A file `made-by-dashboard` in the kept folder holds the date; a folder without it is never deleted. Deleted by the daily housekeeping run, whatever tasks are on. The audit rows go to `DATA/backups/audit-<folder>.jsonl` | No new task |
 
 ## Test plan
 

@@ -58,28 +58,28 @@ func markOutside(ctx context.Context, tx *sql.Tx, raised map[string]int64) error
 // liveCounters are the id counters of the database that is being replaced, nil when it cannot
 // be read (a restore is also for a database that is lost). The restored counters are raised past
 // them, so that nothing made before the restore is above a mark, whatever the clock says.
-func liveCounters(ctx context.Context, data string) map[string]int64 {
+func liveCounters(ctx context.Context, data string) (map[string]int64, error) {
 	ro, err := store.OpenReadOnly(data, store.ReadOnlyOptions{})
 	if err != nil {
-		return nil
+		return nil, err
 	}
 	defer func() { _ = ro.Close() }()
 	rows, err := ro.DB.QueryContext(ctx, `SELECT name, seq FROM sqlite_sequence`)
 	if err != nil {
-		return nil
+		return nil, err
 	}
 	defer func() { _ = rows.Close() }()
 	out := map[string]int64{}
 	for rows.Next() {
 		var name string
 		var seq int64
-		if rows.Scan(&name, &seq) != nil {
-			return nil
+		if err := rows.Scan(&name, &seq); err != nil {
+			return nil, err
 		}
 		out[name] = seq
 	}
-	if rows.Err() != nil {
-		return nil
+	if err := rows.Err(); err != nil {
+		return nil, err
 	}
-	return out
+	return out, nil
 }

@@ -521,8 +521,11 @@ func runServer(ctx context.Context, cfg serverConfig, log *slog.Logger, ready fu
 	}
 	restored, err := restore.Boot(ctx, cfg.Data, time.Now(), log)
 	unlock()
-	if err != nil {
-		return refuse(err)
+	switch {
+	case errors.Is(err, statebackup.ErrJournal), errors.Is(err, restore.ErrStuck):
+		return refuse(err) // it is not known what is in DATA
+	case err != nil:
+		return refuseUnlessIO(err) // a full disk may pass
 	}
 	restoreTrial := restored.Mode == restore.Trial
 	if restoreTrial {
@@ -535,8 +538,8 @@ func runServer(ctx context.Context, cfg serverConfig, log *slog.Logger, ready fu
 		defer func() {
 			if !passed.Load() && serverExitCode(retErr) == exitConfig {
 				if err := restore.GiveUp(cfg.Data, restored.Journal, agent.CleanText(retErr.Error(), 200)); err != nil {
+					// The next start still counts this try: ask to be started again.
 					log.Error("restore: the old state could not be asked for", "err", err.Error())
-					return
 				}
 				log.Error("restore: ServerDock does not start on the restored state; the old one is returned", "err", retErr.Error())
 				retErr = errRestartForRollback

@@ -4,6 +4,7 @@ package statebackup
 // where, so that a stop at any point is finished or undone by the next start. No secret is in it.
 
 import (
+	"bytes"
 	"crypto/rand"
 	"encoding/hex"
 	"encoding/json"
@@ -14,6 +15,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"syscall"
 	"time"
 
 	"github.com/Docker-Hunterpedia/serverdock/internal/store"
@@ -124,8 +126,60 @@ func ReadJournal(data string) (*Journal, error) {
 	return &j, nil
 }
 
-// WriteJournal writes it atomically and syncs the folder.
+// reserveSize is what is set aside before a restore starts, so that the journal can still be
+// written when the disk fills up in the middle of it.
+const reserveSize = 1 << 20
+
+// ReserveFile is that file, in DATA/restore.
+const ReserveFile = "reserve"
+
+// JournalFault, set by tests only, stands in for the disk refusing a write of the journal.
+var JournalFault func(data string, j *Journal) error
+
+// WriteJournal writes it atomically and syncs the folder. A full disk is answered with the
+// reserve: it is deleted and the write is tried once more.
 func WriteJournal(data string, j *Journal) error {
+	if j.Phase == PhaseStaged || j.Phase == PhasePlacing {
+		if err := makeReserve(data); err != nil {
+			return fmt.Errorf("statebackup: there is no room to restore safely: %w", err)
+		}
+	}
+	err := writeJournal(data, j)
+	if errors.Is(err, syscall.ENOSPC) || errors.Is(err, syscall.EDQUOT) {
+		if os.Remove(filepath.Join(RestoreDir(data), ReserveFile)) == nil {
+			err = writeJournal(data, j)
+		}
+	}
+	return err
+}
+
+// makeReserve writes the reserve, once. Its bytes are written, not only its length.
+func makeReserve(data string) error {
+	p := filepath.Join(RestoreDir(data), ReserveFile)
+	if fi, err := os.Lstat(p); err == nil && fi.Size() == reserveSize {
+		return nil
+	}
+	if err := os.MkdirAll(RestoreDir(data), 0o700); err != nil {
+		return err
+	}
+	f, err := os.OpenFile(p, os.O_WRONLY|os.O_CREATE|os.O_TRUNC|syscall.O_NOFOLLOW, 0o600)
+	if err != nil {
+		return err
+	}
+	_, err = f.Write(bytes.Repeat([]byte{'r'}, reserveSize))
+	err = errors.Join(err, f.Sync(), f.Close())
+	if err != nil {
+		_ = os.Remove(p)
+	}
+	return err
+}
+
+func writeJournal(data string, j *Journal) error {
+	if JournalFault != nil {
+		if err := JournalFault(data, j); err != nil {
+			return err
+		}
+	}
 	b, err := json.Marshal(j)
 	if err != nil {
 		return err

@@ -71,9 +71,23 @@ func Expire(ctx context.Context, data string, now time.Time) error {
 			failed = errors.Join(failed, fmt.Errorf("%s stays, its audit log could not be written out: %w", k.Name, err))
 			continue
 		}
-		failed = errors.Join(failed, os.RemoveAll(dir))
+		failed = errors.Join(failed, remove(data, dir))
 	}
 	return failed
+}
+
+// remove deletes a kept folder. It is first moved into DATA/restore, so that a stop in the
+// middle leaves nothing under a name that is no longer listed: the next start deletes it.
+func remove(data, dir string) error {
+	trash := statebackup.RestoreDir(data)
+	if err := os.MkdirAll(trash, 0o700); err != nil {
+		return err
+	}
+	to := filepath.Join(trash, "expired-"+filepath.Base(dir))
+	if err := os.Rename(dir, to); err != nil {
+		return err
+	}
+	return os.RemoveAll(to)
 }
 
 // exportAudit writes every row of the audit log of the database in dir as one JSON object a

@@ -39,6 +39,9 @@ func TestASecondRestoreKeepsTheOriginalState(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	if at := "pre-restore-" + time.Now().UTC().Format("2006"); !strings.Contains(first.Kept, at) {
+		t.Error("the kept folder's name has no real time:", first.Kept)
+	}
 	if first.Kept == second.Kept {
 		t.Fatal("both restores used one folder")
 	}
@@ -114,5 +117,59 @@ func TestStageStopsWhenTheLiveDatabaseCannotBeRead(t *testing.T) {
 	out, err := Stage(context.Background(), cfg)
 	if err != nil || out.ServersChecked {
 		t.Errorf("on the console: %v %v", out.ServersChecked, err)
+	}
+}
+
+// The prepared state is complete before anything is moved: counters raised, the replaced key
+// kept, the restore in its audit log.
+func TestThePreparedStateIsCompleteBeforeItIsPlaced(t *testing.T) {
+	_, cfg := archived(t)
+	cfg.atStep = func(step string) error {
+		if step == stepPrepared {
+			return errKilled
+		}
+		return nil
+	}
+	out, err := Restore(context.Background(), cfg)
+	if err == nil || out.AuditID == 0 {
+		t.Fatal(err, out.AuditID)
+	}
+	ro, err := store.OpenReadOnly(NewDir(cfg.Data), store.ReadOnlyOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = ro.Close() }()
+	var rows int
+	if err := ro.DB.QueryRow(`SELECT count(*) FROM audit_log WHERE action = ?`, ActionRecorded).Scan(&rows); err != nil || rows != 2 {
+		t.Error("audit rows:", rows, err)
+	}
+	if _, err := os.Stat(filepath.Join(NewDir(cfg.Data), ItemWAL)); err == nil {
+		t.Error("a write-ahead log was left in the prepared state")
+	}
+}
+
+// A kept database that is damaged or newer is refused before anything is moved.
+func TestGoingBackLooksAtWhatItPutsInPlace(t *testing.T) {
+	data, cfg := archived(t)
+	first, err := Restore(context.Background(), cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	name := filepath.Base(first.Kept)
+	db := filepath.Join(first.Kept, ItemDB)
+	_ = os.Remove(db + "-wal")
+	older := cfg
+	older.KnownSchema = 1
+	if _, err := Back(context.Background(), older, name); err == nil || !strings.Contains(err.Error(), "newer") {
+		t.Error("newer:", err)
+	}
+	if err := os.WriteFile(db, []byte(strings.Repeat("x", 8192)), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Back(context.Background(), cfg, name); err == nil {
+		t.Error("a damaged database was put in place")
+	}
+	if j := reread(t, data); j.Kind != KindRestore || j.Phase != PhaseDone {
+		t.Errorf("journal %+v", j)
 	}
 }

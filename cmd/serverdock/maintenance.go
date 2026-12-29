@@ -190,6 +190,10 @@ func (m *maintenance) runHousekeeping(ctx context.Context) error {
 		m.log.Info("expired webhook delivery ids pruned", "rows", n)
 	}
 	m.pruneAccess(ctx) // plan 0047
+	// Plan 0054: the states that a restore replaced go after 7 days, whatever tasks are on.
+	if err := restore.Expire(ctx, m.data, m.now()); err != nil {
+		m.log.Warn("an old state from before a restore could not be deleted", "err", err.Error())
+	}
 	err := housekeeping.Run(ctx, housekeeping.DB{R: m.st.R, W: m.st.W}, m.tasks(), m.now, m.log)
 	if _, qerr := m.jobs.EnsureRecurring(context.WithoutCancel(ctx), jobs.KindHousekeeping, m.now().Add(housekeeping.Interval)); qerr != nil {
 		m.log.Warn("the next housekeeping run could not be queued; it is queued again at the next start", "err", qerr.Error())
@@ -254,11 +258,6 @@ func (m *maintenance) checkUpdate(ctx context.Context) (availableUpdate, error) 
 }
 
 func (m *maintenance) taskStateBackup(ctx context.Context) (string, error) {
-	// Plan 0054: the states that a restore replaced go after 7 days, whether or not a new
-	// backup is made. No task and no timer of their own.
-	if err := restore.Expire(ctx, m.data, m.now()); err != nil {
-		m.log.Warn("an old state from before a restore could not be deleted", "err", err.Error())
-	}
 	k, ok, err := m.backupKey(ctx)
 	if err != nil {
 		return "", err
