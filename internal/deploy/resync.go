@@ -15,6 +15,7 @@ import (
 	"github.com/Docker-Hunterpedia/serverdock/internal/agent"
 	"github.com/Docker-Hunterpedia/serverdock/internal/agentops"
 	"github.com/Docker-Hunterpedia/serverdock/internal/jobs"
+	"github.com/Docker-Hunterpedia/serverdock/internal/statebackup"
 )
 
 // This file is the resync rules (plan 0004 step 10, "Resync rules (the only place
@@ -89,6 +90,19 @@ type pass struct {
 	// skipped: services whose lock was not got (a job holds it) or that have a job
 	// running in the database: their state-map entries are kept as they are.
 	skipped map[int64]bool
+	// marks of the last restore, read once per pass (plan 0054).
+	marks *statebackup.Marks
+}
+
+func (p *pass) restoreMarks() (statebackup.Marks, error) {
+	if p.marks == nil {
+		m, err := statebackup.ReadMarks(p.ctx, p.rc.cfg.DB.R)
+		if err != nil {
+			return m, err
+		}
+		p.marks = &m
+	}
+	return *p.marks, nil
 }
 
 // cleanSpares removes the volumes of restores and upgrades that failed (plan 0042).
@@ -315,9 +329,19 @@ func (rc *Reconciler) removeOrphanNetworks(ctx context.Context) {
 		}
 		return
 	}
+	// Plan 0054: a project made before a restore and unknown to the restored database keeps
+	// its network, which the containers outside ServerDock use.
+	marks, err := statebackup.ReadMarks(ctx, rc.cfg.DB.R)
+	if err != nil {
+		rc.cfg.Log.Warn("the marks of a restore could not be read; no project network is removed", "err", agent.CleanText(err.Error(), 200))
+		return
+	}
 	for _, project := range orphans {
 		if ctx.Err() != nil {
 			return
+		}
+		if project <= marks.Project {
+			continue
 		}
 		unlock, ok := rc.cfg.ProjectLocks.TryLock(project)
 		if !ok {
@@ -503,7 +527,7 @@ func (p *pass) finishLocked(sv *rsvc) {
 	if busy.running {
 		// A job is running in the database although its lock was free (it was picked
 		// and has not taken the lock yet): only older attempts are orphans, and nothing is started.
-		p.orphans(sv, mine, &busy)
+		_, _ = p.orphans(sv, mine, &busy)
 		// An enrolled server's job is settled by the job itself, while its row still says
 		// running: nothing else would look there again.
 		if rc.cfg.Server != "" && (p.startPending(sv, mine) || slices.ContainsFunc(mine, func(it *rcItem) bool { return !it.gone && it.deploy != sv.active })) {
@@ -512,8 +536,14 @@ func (p *pass) finishLocked(sv *rsvc) {
 		return
 	}
 	defer rc.settled(sv.id)
-	if !p.orphans(sv, mine, nil) {
+	switch gone, outside := p.orphans(sv, mine, nil); {
+	case !gone:
 		return // another version may still run: the active container is not started
+	case outside:
+		// Another version is there, outside ServerDock since a restore: the active container
+		// is not started either. What a failed "Deploy again" stopped comes back.
+		p.restartOutside(sv, mine)
+		return
 	}
 	if sv.exists && sv.active < 1 && (sv.attention == AttentionVersionsKept || sv.attention == AttentionPreviousDown) {
 		// No active deploy (a first deploy): there is no previous version to start, and the
@@ -607,8 +637,18 @@ func (p *pass) fixCommitted(sv *rsvc) {
 // with at most 10 s of grace (the stop call's own parameter): it never served the
 // service's committed traffic, and the outage lasts as long as its stop. Every other
 // orphan gets the service's stop_grace_s.
-func (p *pass) orphans(sv *rsvc, mine []*rcItem, running *runningJob) bool {
+//
+// Containers that are outside ServerDock since a restore (plan 0054, outside.go) are never
+// removed; outside reports that there are some.
+func (p *pass) orphans(sv *rsvc, mine []*rcItem, running *runningJob) (gone, outside bool) {
 	var out []*rcItem
+	marks, err := p.restoreMarks()
+	if err != nil {
+		p.rc.leftOpen("reading the marks of a restore")
+		p.rc.cfg.Log.Warn("the marks of a restore could not be read, so no container is removed", "service", sv.id, "err", err.Error())
+		return false, false
+	}
+	activeUp := slices.ContainsFunc(mine, func(it *rcItem) bool { return !it.gone && sv.exists && it.deploy == sv.active && upState(it.c.State) })
 	for _, it := range mine {
 		if it.gone || (sv.exists && it.deploy == sv.active) {
 			continue
@@ -616,13 +656,17 @@ func (p *pass) orphans(sv *rsvc, mine []*rcItem, running *runningJob) bool {
 		if running != nil && it.deploy == running.deploy && it.attempt >= running.attempt {
 			continue // the current attempt of the deploy whose job is running
 		}
+		if outsideRule(p.ctx, p.rc.cfg.DB.R, marks.Deploy, sv.active, it.deploy, activeUp) {
+			outside = true
+			continue
+		}
 		out = append(out, it)
 	}
 	if len(out) == 0 {
-		return true
+		return true, outside
 	}
 	if !p.confirmRoutes(sv) {
-		return false
+		return false, outside
 	}
 	startPending := p.startPending(sv, mine)
 	graces := make([]int, len(out))
@@ -639,7 +683,7 @@ func (p *pass) orphans(sv *rsvc, mine []*rcItem, running *runningJob) bool {
 	// A few at a time: containers that ignore SIGTERM must not hold up the other services.
 	removed := make([]bool, len(out))
 	inParallel(len(out), func(i int) { removed[i] = p.remove(out[i], graces[i]) })
-	return !slices.Contains(removed, false)
+	return !slices.Contains(removed, false), outside
 }
 
 // orphanGraceCap is the longest stop grace of a container of an uncommitted deploy that

@@ -31,7 +31,9 @@ var pinnedReads = map[string]pinned{
 
 // pinnedChanges is the same for the actions of plan 0047 that change something.
 var pinnedChanges = map[string]pinned{
-	"terminal.open": {risk: RiskMutate, scope: ScopeAdmin, sensitive: true, sessionOnly: true},
+	// Plan 0054: removes containers that nothing else describes. The name is typed.
+	"state.outside_remove": {risk: RiskDestructive, scope: ScopeAdmin, sensitive: true, sessionOnly: true},
+	"terminal.open":        {risk: RiskMutate, scope: ScopeAdmin, sensitive: true, sessionOnly: true},
 	// Not Sensitive: it takes a code of its own as a secret input and uses it up (track B).
 	"terminal.open_host": {risk: RiskDestructive, scope: ScopeAdmin, sessionOnly: true, ownCode: true},
 	"terminal.end":       {risk: RiskMutate, scope: ScopeAdmin, sessionOnly: true},

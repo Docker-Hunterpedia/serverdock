@@ -699,6 +699,16 @@ func (a *serverActs) Invoke(ctx context.Context, name string, raw json.RawMessag
 		}
 		target, risk = fmt.Sprintf("%s/service:%d", a.server, in.Service), "mutate"
 		run = func() (any, error) { return a.rc.finishDeploy(ctx, in) }
+	case ActionStartOutside:
+		var in StartOutsideIn
+		if err := json.Unmarshal(raw, &in); err != nil {
+			return actions.Result{}, err
+		}
+		if err := in.Validate(); err != nil {
+			return actions.Result{}, err
+		}
+		target, risk = fmt.Sprintf("%s/service:%d", a.server, in.Service), "mutate"
+		run = func() (any, error) { return a.rc.startOutside(ctx, in) }
 	default:
 		return actions.Result{}, fmt.Errorf("deploy: %s does not run on a server's sync", name)
 	}

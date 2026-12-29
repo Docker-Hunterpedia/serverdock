@@ -34,7 +34,7 @@ Each copy in the bucket holds the master key and every secret, encrypted with th
    sudo serverdock state restore state-20261211T031500.000Z.sdstate
    ```
 
-   The rehearsal checks the passphrase, the authentication tag and the whole archive. A restored older state makes ServerDock remove containers that the older database does not know, and the command says so before it writes.
+   The rehearsal checks the passphrase, the authentication tag and the whole archive. Apps that were added or deployed after the backup keep their containers: ServerDock does not remove them. Deploy them again afterwards.
 
 4. Start ServerDock and sign in with the old account:
 

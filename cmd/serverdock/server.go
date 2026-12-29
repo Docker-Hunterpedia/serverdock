@@ -1383,6 +1383,7 @@ func runServer(ctx context.Context, cfg serverConfig, log *slog.Logger, ready fu
 	}
 	adoptRun.SetApps(adopt.Deploys{Queue: deploy.AdoptDeploys{DB: st, Queue: sched, Box: box, Hooks: tr.Hooks}, Runner: runner, Kick: rec.ResyncService})
 	deploy.RegisterJobActions(reg, runner)
+	deploy.RegisterOutsideActions(reg, runner)
 	deploy.RegisterDeployReadActions(reg, deploy.DeployReadDeps{DB: st, Progress: runner.Progress, Logs: logs, Box: box})
 	// Metrics (plan 0011): one 15 s ticker in the server process (never in agent mode).
 	// Housekeeping (plan 0011 steps 3 and 4): disk cleanup and the image update check,

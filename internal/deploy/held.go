@@ -61,6 +61,7 @@ var heldRules = map[string]heldRef{
 
 	"services.promote": heldNone, // "from" and "to" are services
 
+	"state.outside_remove":      heldNone, // an app without a row
 	"services.confirm_restored": heldNone, // ends a restore's hold only; the resync still leaves a held app alone
 
 	// Previews (plan 0045): previews copy a project, so they are not set up on a held one.
@@ -119,6 +120,7 @@ var heldRules = map[string]heldRef{
 	"jobs.run_backup": heldNone, "jobs.run_restart": heldNone, "jobs.run_restore_test": heldNone,
 	"jobs.run_volume_backup": heldNone, "jobs.run_volume_restore": heldNone, "jobs.run_preview_step": heldNone,
 	"reconciler.remove_network": heldNone, "reconciler.finish_deploy": heldNone, "reconciler.remove_container": heldNone, // the resync leaves a held app alone
+	"reconciler.start_outside": heldNone, // it starts only what its own deploy stopped
 }
 
 // HeldDecided reports whether the guard knows how a changing action without a "service" in

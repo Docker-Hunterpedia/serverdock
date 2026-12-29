@@ -321,7 +321,7 @@ func Rehearse(ctx context.Context, cfg RehearseConfig) (Report, error) {
 	if err := copyFile(filepath.Join(copyDir, dbName), filepath.Join(scratch, dbName)); err != nil {
 		return rep, err
 	}
-	if _, _, err := prepareRestored(ctx, filepath.Join(scratch, dbName), time.Now(), facts.Created, func(*sql.Tx) error { return nil }); err != nil {
+	if _, _, err := prepareRestored(ctx, filepath.Join(scratch, dbName), time.Now(), facts.Created, func(*sql.Tx) error { return nil }, nil); err != nil {
 		rep.PrepareError = err.Error()
 		return rep, nil
 	}
@@ -434,7 +434,7 @@ func (r Restored) RaiseNewIDs(ctx context.Context, db *sql.DB) error {
 		return err
 	}
 	defer func() { _ = tx.Rollback() }()
-	if _, err := raiseIDs(ctx, tx, r.now, r.created, r.raised); err != nil {
+	if _, err := raiseIDs(ctx, tx, r.now, r.created, r.raised, nil); err != nil {
 		return err
 	}
 	return tx.Commit()
@@ -501,7 +501,7 @@ func Restore(ctx context.Context, cfg RestoreConfig) (Restored, error) {
 			unchecked = named
 		}
 		return err
-	})
+	}, liveCounters(ctx, cfg.Data))
 	if err != nil {
 		return Restored{Facts: facts}, fmt.Errorf("statebackup: preparing the archived database: %w; nothing was changed", err)
 	}
@@ -593,7 +593,7 @@ const restoreCancelReason = "cancelled by a state restore"
 // into service (plan 0039 F). The archive's schema may be older than this binary's,
 // so what it does not have is skipped. The copy is closed with no -wal left, because
 // store.RestoreSnapshot moves only the main file.
-func prepareRestored(ctx context.Context, path string, now, created time.Time, more func(*sql.Tx) error) (ended Ended, raised map[string]int64, err error) {
+func prepareRestored(ctx context.Context, path string, now, created time.Time, more func(*sql.Tx) error, floor map[string]int64) (ended Ended, raised map[string]int64, err error) {
 	// journal_mode(DELETE): everything ends up in the one file. secure_delete as the
 	// store does: the deleted session and token rows must not stay readable.
 	q := url.Values{"_pragma": {"journal_mode(DELETE)", "synchronous(FULL)", "foreign_keys(1)", "secure_delete(ON)"}}
@@ -608,8 +608,11 @@ func prepareRestored(ctx context.Context, path string, now, created time.Time, m
 		return ended, nil, err
 	}
 	defer func() { _ = tx.Rollback() }()
-	if raised, err = raiseIDs(ctx, tx, now, created, nil); err != nil {
+	if raised, err = raiseIDs(ctx, tx, now, created, nil, floor); err != nil {
 		return ended, nil, fmt.Errorf("raising the id counters: %w", err)
+	}
+	if err := markOutside(ctx, tx, raised); err != nil {
+		return ended, nil, fmt.Errorf("marking what was made before the restore: %w", err)
 	}
 	if ended, err = endOldAccess(ctx, tx, now); err != nil {
 		return ended, nil, fmt.Errorf("ending old sessions, tokens and jobs: %w", err)
@@ -768,8 +771,9 @@ func holdCloudflare(ctx context.Context, tx *sql.Tx, now time.Time) (used bool, 
 // this a new app could get the id of one made after the archive, and start on its
 // volume. The time in seconds is above what any install has counted to, and needs
 // nothing from the database being replaced, which may be lost. A table named in done
-// gets that value again (a later migration may have dropped its counter).
-func raiseIDs(ctx context.Context, tx *sql.Tx, now, created time.Time, done map[string]int64) (map[string]int64, error) {
+// gets that value again (a later migration may have dropped its counter). floor holds the
+// counters of the database being replaced, when it could be read: each table goes past its own.
+func raiseIDs(ctx context.Context, tx *sql.Tx, now, created time.Time, done, floor map[string]int64) (map[string]int64, error) {
 	rows, err := tx.QueryContext(ctx, `SELECT name FROM sqlite_master WHERE type = 'table' AND instr(upper(sql), 'AUTOINCREMENT') > 0`)
 	if err != nil {
 		return nil, err
@@ -795,7 +799,7 @@ func raiseIDs(ctx context.Context, tx *sql.Tx, now, created time.Time, done map[
 			if err := tx.QueryRowContext(ctx, `SELECT ifnull((SELECT seq FROM sqlite_sequence WHERE name = ?), 0)`, n).Scan(&seq); err != nil {
 				return nil, err
 			}
-			if to, err = nextID(seq, now.Unix(), created.Unix()); err != nil {
+			if to, err = nextID(max(seq, floor[n]), now.Unix(), created.Unix()); err != nil {
 				return nil, err
 			}
 		}

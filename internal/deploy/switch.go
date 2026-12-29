@@ -893,6 +893,9 @@ func (rn *run) finishCommitted(f *failure) error {
 		}
 	}
 	rn.recordSucceeded()
+	if rn.stoppedOutside {
+		rn.forgetOutside()
+	}
 	return nil
 }
 

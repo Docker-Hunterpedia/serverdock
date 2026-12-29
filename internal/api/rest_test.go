@@ -256,6 +256,7 @@ func registerM8Actions(reg *actions.Registry, st *store.Store) {
 	}
 	deploy.RegisterMetricsActions(reg, deploy.MetricsDeps{DB: st})
 	deploy.RegisterRuntimeActions(reg, deploy.RuntimeDeps{DB: st})
+	deploy.RegisterOutsideActions(reg, &deploy.Runner{})
 	notify.Register(reg, &notify.Store{DB: st, Box: box, Sender: &notify.Sender{}})
 	alerts.Register(reg, st)
 	deploy.RegisterHousekeepingActions(reg, &deploy.Housekeeping{DB: st})

@@ -58,6 +58,7 @@ var exemptActions = map[string]string{
 	"push.subscribe":                "a browser's push address: it chooses nothing that runs",
 	"projects.clone":                "a copy gets no bind mount",
 	"reconciler.finish_deploy":      "system only: finishes a deploy that was already allowed",
+	"reconciler.start_outside":      "system only: starts what its own failed deploy had stopped",
 	"reconciler.remove_container":   "system only: removes",
 	"requests.search":               "reads",
 	"services.create":               "a new service has no bind mount",

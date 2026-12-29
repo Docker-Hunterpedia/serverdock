@@ -308,7 +308,7 @@ func printPeople(ctx context.Context, db *sql.DB, w io.Writer) error {
 // printRestoreWarning says what a restore changes and asks for the confirming word.
 func printRestoreWarning(data string, w io.Writer) {
 	fmt.Fprintf(w, "This replaces the database, DATA/keys and DATA/pki in %s with the archive's. What is replaced is kept in %s/backups/pre-restore-<time>/.\n", data, strings.TrimSuffix(data, "/"))
-	fmt.Fprintln(w, "If the archive is older than your apps, the next start removes the containers of apps the archive does not know.")
+	fmt.Fprintln(w, "Apps added or deployed after the archive was made keep running. ServerDock does not remove their containers: deploy them again, or for an app the archive does not know, add it again.")
 	fmt.Fprintln(w, "It signs everyone out, cancels queued jobs, deletes open invitations and revokes every API token: tokens have to be made again, and scripts that use one stop working until then.")
 	fmt.Fprintln(w, "People removed after this backup was made can sign in again with their old password and authenticator. Remove them again as soon as the server starts.")
 	fmt.Fprint(w, "Type restore to continue: ")
