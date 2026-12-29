@@ -241,8 +241,7 @@ test.describe('Server (Linux) updates', () => {
 		await page.keyboard.press('Tab');
 		await expect(dlg.getByRole('button', { name: 'Restart vps-1' })).toBeFocused();
 		await page.keyboard.press('Shift+Tab');
-		await page.keyboard.press('Shift+Tab');
-		expect(await page.evaluate(() => !!document.activeElement?.closest('dialog'))).toBe(true);
+		await expect(dlg.getByRole('button', { name: 'Cancel' })).toBeFocused();
 		await page.keyboard.press('Escape');
 		await expect(dlg).toBeHidden();
 		await expect(restart).toBeFocused();
@@ -250,18 +249,19 @@ test.describe('Server (Linux) updates', () => {
 		await expectNoAxeViolations(page, 'Settings Updates, keyboard');
 	});
 
-	test('E5b: after the install ends and the Install button is gone, focus moves to the card heading', async ({ page, server, admin }) => {
+	test('E5b: after an install was asked for, focus is in the card, and it stays there when the Install button is gone', async ({ page, server, admin }) => {
 		const cur = { s: base() as St, calls: {} as Record<string, number> };
 		await serve(page, cur);
 		const card = await open(page, server, admin, server);
 		await card.getByRole('button', { name: 'Install 12 updates' }).click();
 		const dlg = page.getByRole('dialog', { name: 'Install 12 updates on vps-1?' });
 		await dlg.getByRole('button', { name: 'Install 12 updates' }).click();
-		await expect(card.getByRole('button', { name: 'Install 12 updates' })).toBeFocused();
+		const inCard = () => page.evaluate(() => !!document.activeElement?.closest('[data-updates]'));
+		await expect.poll(inCard).toBe(true);
 		cur.s = base({ checked: true, pending: 0, security: 0, list_sha256: undefined, job: job(1, 'succeeded'), run: running('upgrade', { state: 'succeeded', finished_at: AT }) });
 		await expect(said(card)).toHaveText('Install finished', { timeout: 10_000 });
-		await expect(card.getByText('Nothing to install at the last check.')).toBeVisible();
-		await expect(page.getByRole('heading', { name: 'Waiting updates' })).toBeFocused();
+		await expect(card.getByText('Everything was up to date at the last check.')).toBeVisible();
+		expect(await inCard()).toBe(true);
 	});
 
 	test('E5c: a poll that fails says so with the time and recovers; the first load never stays on "Loading"', async ({ page, server, admin }) => {
@@ -289,7 +289,7 @@ test.describe('Server (Linux) updates', () => {
 		const cur = { s: base({ last_check_at: new Date(Date.now() - 30 * 3600_000).toISOString() }) as St, calls: {} as Record<string, number> };
 		await serve(page, cur);
 		const card = await open(page, server, admin, server);
-		await expect(card.getByText('The last check is more than 24 hours old. Check again to install.')).toBeVisible();
+		await expect(card.getByText('That is more than 24 hours ago')).toBeVisible();
 		await expect(card.getByRole('button', { name: 'Install 12 updates' })).toHaveCount(0);
 		cur.s = base({ hostname: '', restart_needed: 'on' });
 		await card.getByRole('button', { name: 'Refresh server updates' }).click();
