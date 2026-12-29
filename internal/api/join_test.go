@@ -94,3 +94,77 @@ func (r resp) message() string {
 	s, _ := e["message"].(string)
 	return s
 }
+
+// Plan 0055 D11: the new login with a reset code, over HTTP. Waiting requests are applied
+// before the limits, and the command's empty request counts as no attempt.
+func TestNewLoginWithAResetCode(t *testing.T) {
+	f := newFlow(t)
+	f.setup()
+	code, hash, err := auth.NewResetCode()
+	if err != nil {
+		t.Fatal(err)
+	}
+	var name string
+	if err := f.st.R.QueryRow(`SELECT username FROM users WHERE id = ?`, f.userID).Scan(&name); err != nil {
+		t.Fatal(err)
+	}
+	var applies int
+	var done []string
+	f.reset.Apply = func(ctx context.Context) {
+		applies++
+		if _, err := f.as.ResetLogin(ctx, auth.LoginResetArgs{Username: name, CodeHash: hash, RequestedAt: f.clk.Now().UnixNano()}, auth.LoginResetHooks{}); err != nil {
+			t.Error(err)
+		}
+	}
+	f.reset.Done = func(_ int64, n string) { done = append(done, n) }
+	c := f.client("198.51.100.9")
+	for range 40 {
+		if r := c.do("POST", "/api/v1/reset/begin", map[string]string{"token": ""}); r.Code != 401 {
+			t.Fatal("an empty code is limited:", r.Code, r.Raw)
+		}
+	}
+	if applies != 40 {
+		t.Fatal("applied", applies)
+	}
+	for _, p := range []string{"/api/v1/reset/begin?token=x", "/api/v1/reset/complete?code=x"} {
+		if r := c.do("POST", p, map[string]string{"token": "x"}); r.Code != 400 {
+			t.Error(p, r.Code)
+		}
+	}
+	begin := c.do("POST", "/api/v1/reset/begin", map[string]string{"token": code})
+	if begin.Code != 200 || begin.Body["username"] != name {
+		t.Fatal(begin.Code, begin.Raw)
+	}
+	seed, err := base32.StdEncoding.WithPadding(base32.NoPadding).DecodeString(begin.Body["secret"].(string))
+	if err != nil {
+		t.Fatal(err)
+	}
+	body := map[string]any{"token": code, "enrollment_id": begin.Body["enrollment_id"], "password": "another long battery staple",
+		"code": auth.TOTPCode(seed, auth.TOTPCounter(f.clk.Now()))}
+	res := c.do("POST", "/api/v1/reset/complete", body)
+	if res.Code != 200 || res.Body["username"] != name || len(res.Body["recovery_codes"].([]any)) != 10 || res.Body["csrf"] == "" {
+		t.Fatal(res.Code, res.Raw)
+	}
+	if len(done) != 1 {
+		t.Error("told", done)
+	}
+	used := c.do("POST", "/api/v1/reset/begin", map[string]string{"token": code})
+	wrong := c.do("POST", "/api/v1/reset/begin", map[string]string{"token": auth.ResetCodePrefix + "wrong"})
+	if used.Code != 401 || used.code() != wrong.code() || used.Body["error"].(map[string]any)["message"] != wrong.Body["error"].(map[string]any)["message"] {
+		t.Error("a used and a wrong code answer differently:", used.Raw, wrong.Raw)
+	}
+	limited := false
+	for range 40 {
+		limited = limited || c.do("POST", "/api/v1/reset/begin", map[string]string{"token": "guess"}).Code == 429
+	}
+	if !limited {
+		t.Error("guesses are not limited")
+	}
+	if strings.Contains(f.logs.String(), code) {
+		t.Error("the code is in the log")
+	}
+	var leaked int
+	if err := f.st.R.QueryRow(`SELECT count(*) FROM audit_log WHERE args_json LIKE '%' || ? || '%' OR args_json LIKE '%' || ? || '%'`, code, hash).Scan(&leaked); err != nil || leaked != 0 {
+		t.Error("the code or its hash is in the audit log", leaked, err)
+	}
+}

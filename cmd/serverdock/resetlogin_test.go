@@ -1,0 +1,341 @@
+package main
+
+import (
+	"bytes"
+	"context"
+	"os"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/Docker-Hunterpedia/serverdock/internal/auth"
+	"github.com/Docker-Hunterpedia/serverdock/internal/store"
+)
+
+// Plan 0055, A14: `serverdock admin reset-login`, with the server running and stopped.
+
+type syncBuf struct {
+	mu sync.Mutex
+	b  bytes.Buffer
+}
+
+func (b *syncBuf) Write(p []byte) (int, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.b.Write(p)
+}
+func (b *syncBuf) String() string { b.mu.Lock(); defer b.mu.Unlock(); return b.b.String() }
+
+func resetEnv(typed string) resetLoginEnv {
+	return resetLoginEnv{in: strings.NewReader(typed + "\n"), tty: true, euid: os.Geteuid(), now: time.Now, wait: 10 * time.Second,
+		terminal: func() bool { return false }}
+}
+
+func resetLogin(env resetLoginEnv, args ...string) (int, string, string) {
+	var out, errOut syncBuf
+	code := adminResetLogin(args, env, &out, &errOut)
+	return code, out.String(), errOut.String()
+}
+
+func codeIn(t *testing.T, out string) string {
+	t.Helper()
+	i := strings.Index(out, auth.ResetCodePrefix)
+	if i < 0 {
+		t.Fatalf("no code in:\n%s", out)
+	}
+	return strings.Fields(out[i:])[0]
+}
+
+// files is everything written under dir, as one string (the database's files included).
+func files(t *testing.T, dir string) string {
+	t.Helper()
+	var all strings.Builder
+	_ = filepath.WalkDir(dir, func(p string, d os.DirEntry, err error) error {
+		if err == nil && d.Type().IsRegular() {
+			b, _ := os.ReadFile(p)
+			all.Write(b)
+		}
+		return nil
+	})
+	return all.String()
+}
+
+// stoppedServer is a data directory with one administrator and no server.
+func stoppedServer(t *testing.T) (serverConfig, string) {
+	t.Helper()
+	cfg := baseCfg(t)
+	cfg.Proxy, cfg.Listen, cfg.HTTPSListen = true, testbinFree(t), testbinFree(t)
+	addrs, stop := startServer(t, cfg)
+	a := newAdminSession(t, addrs.HTTPS, cfg.Data)
+	_ = a
+	var name string
+	if err := addrs.db.R.QueryRow(`SELECT username FROM users`).Scan(&name); err != nil {
+		t.Fatal(err)
+	}
+	if err := stop(); err != nil {
+		t.Fatal(err)
+	}
+	return cfg, name
+}
+
+func query[T any](t *testing.T, data, q string, args ...any) T {
+	t.Helper()
+	ro, err := store.OpenReadOnly(data, store.ReadOnlyOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ro.Close()
+	var v T
+	if err := ro.DB.QueryRow(q, args...).Scan(&v); err != nil {
+		t.Fatal(err)
+	}
+	return v
+}
+
+func TestResetLoginRefusals(t *testing.T) {
+	cfg, name := stoppedServer(t)
+	hash := query[string](t, cfg.Data, `SELECT password_hash FROM users`)
+	unchanged := func(what string) {
+		t.Helper()
+		if query[string](t, cfg.Data, `SELECT password_hash FROM users`) != hash || query[int](t, cfg.Data, `SELECT count(*) FROM login_resets`) != 0 {
+			t.Error(what, "changed something")
+		}
+	}
+	env := resetEnv(name)
+	env.tty = false
+	if code, out, errOut := resetLogin(env, name, "--data", cfg.Data); code != 2 || out != "" || !strings.Contains(errOut, "terminal") {
+		t.Error(code, out, errOut)
+	}
+	if code, _, _ := resetLogin(resetEnv(name), name, "--data", cfg.Data, "--yes"); code != 2 {
+		t.Error("--yes was taken")
+	}
+	env = resetEnv(name)
+	env.terminal = func() bool { return true }
+	if code, out, errOut := resetLogin(env, name, "--data", cfg.Data); code != 1 || out != "" || !strings.Contains(errOut, "SSH") {
+		t.Error(code, out, errOut)
+	}
+	if code, _, errOut := resetLogin(resetEnv("x"), "nobody", "--data", cfg.Data); code != 1 || !strings.Contains(errOut, name+" (admin)") {
+		t.Error(code, errOut)
+	}
+	if code, out, errOut := resetLogin(resetEnv("no"), name, "--data", cfg.Data); code != 1 || strings.Contains(out, auth.ResetCodePrefix) || !strings.Contains(errOut, "not confirmed") {
+		t.Error(code, out, errOut)
+	}
+	unchanged("a refusal")
+	// Root on another user's directory.
+	if os.Geteuid() == 0 {
+		dir := t.TempDir()
+		if err := os.Chown(dir, 65534, 65534); err != nil {
+			t.Fatal(err)
+		}
+		if code, _, errOut := resetLogin(resetEnv("x"), "alice", "--data", dir); code != 1 || !strings.Contains(errOut, "sudo -u nobody serverdock admin reset-login alice") {
+			t.Error(code, errOut)
+		}
+	}
+	key := filepath.Join(cfg.Data, "keys", "master.key")
+	b, err := os.ReadFile(key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Remove(key); err != nil {
+		t.Fatal(err)
+	}
+	if code, out, errOut := resetLogin(resetEnv(name), name, "--data", cfg.Data); code != 1 || out != "" || !strings.Contains(errOut, "admin reset") {
+		t.Error(code, out, errOut)
+	}
+	if err := os.WriteFile(key, b, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	unchanged("a lost key")
+}
+
+func TestResetLoginWithTheServerStopped(t *testing.T) {
+	cfg, name := stoppedServer(t)
+	hash := query[string](t, cfg.Data, `SELECT password_hash FROM users`)
+	code, out, errOut := resetLogin(resetEnv(name), name, "--data", cfg.Data)
+	if code != 0 || !strings.Contains(out, "Done. The old login of "+name) || !strings.Contains(out, "ServerDock is stopped") || !strings.Contains(out, "No notification channel") {
+		t.Fatal(code, out, errOut)
+	}
+	secret := codeIn(t, out)
+	if query[string](t, cfg.Data, `SELECT password_hash FROM users`) == hash {
+		t.Error("the old password is left")
+	}
+	// The audit has both rows, as the system, without the code or its hash; the alert waits.
+	if n := query[int](t, cfg.Data, `SELECT count(*) FROM audit_log WHERE action = 'auth.login_reset' AND actor_kind = 'system' AND target = ? AND args_json LIKE '%redacted%'`, name); n != 2 {
+		t.Error("audit rows:", n)
+	}
+	if n := query[int](t, cfg.Data, `SELECT count(*) FROM alerts WHERE kind = 'login_reset' AND send_state IS NULL`); n != 1 {
+		t.Error("alerts waiting:", n)
+	}
+	if strings.Contains(files(t, cfg.Data), strings.TrimPrefix(secret, auth.ResetCodePrefix)) || strings.Contains(errOut, secret) {
+		t.Error("the code was written somewhere")
+	}
+	// At the next start the alert is sent.
+	addrs, stop := startServer(t, cfg)
+	defer func() { _ = stop() }()
+	waitFor(t, "the alert", func() bool {
+		var n int
+		return addrs.db.R.QueryRow(`SELECT count(*) FROM alerts WHERE kind = 'login_reset' AND send_state IS NOT NULL`).Scan(&n) == nil && n == 1
+	})
+}
+
+// Plan 0055 R3: after a kill the database has a log that only a writer merges.
+func TestResetLoginAfterAKill(t *testing.T) {
+	cfg, name := stoppedServer(t)
+	stor, err := store.Open(context.Background(), cfg.Data)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := stor.W.Exec(`UPDATE users SET totp_fail_since_login = 1`); err != nil {
+		t.Fatal(err)
+	}
+	// What a killed server leaves: the database and its log, and nobody holding the lock.
+	killed := t.TempDir()
+	// The files with their modes; sockets are no part of what is needed.
+	if err := filepath.WalkDir(cfg.Data, func(p string, d os.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		to := filepath.Join(killed, strings.TrimPrefix(p, cfg.Data))
+		info, err := d.Info()
+		if err != nil {
+			return err
+		}
+		switch {
+		case d.IsDir():
+			return os.MkdirAll(to, info.Mode().Perm())
+		case d.Type().IsRegular():
+			b, err := os.ReadFile(p)
+			if err != nil {
+				return err
+			}
+			return os.WriteFile(to, b, info.Mode().Perm())
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	_ = stor.Close()
+	if err := os.Chmod(killed, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.OpenReadOnly(killed, store.ReadOnlyOptions{}); !store.IsUnmergedWAL(err) {
+		t.Fatal("this is not what a kill leaves:", err)
+	}
+	code, out, errOut := resetLogin(resetEnv(name), name, "--data", killed)
+	if code != 0 || !strings.Contains(out, "Done.") {
+		t.Fatal(code, out, errOut)
+	}
+}
+
+func TestResetLoginBesideARunningServer(t *testing.T) {
+	cfg := baseCfg(t)
+	cfg.ControlSocket = "" // DATA/run/cp.sock, where the command looks
+	cfg.Proxy, cfg.Listen, cfg.HTTPSListen = true, testbinFree(t), testbinFree(t)
+	addrs, stop := startServer(t, cfg)
+	defer func() { _ = stop() }()
+	a := newAdminSession(t, addrs.HTTPS, cfg.Data)
+	var name string
+	if err := addrs.db.R.QueryRow(`SELECT username FROM users`).Scan(&name); err != nil {
+		t.Fatal(err)
+	}
+	code, out, errOut := resetLogin(resetEnv(name), name, "--data", cfg.Data)
+	if code != 0 || !strings.Contains(out, "Done. The old login of "+name) || strings.Contains(out, "stopped") {
+		t.Fatal(code, out, errOut)
+	}
+	secret := codeIn(t, out)
+	if status, _ := a.post("/api/v1/actions/tokens.list", map[string]any{}); status != 401 {
+		t.Error("the old session still works:", status)
+	}
+	if status, _ := a.post("/api/v1/actions/"+auth.LoginResetAction, map[string]any{}); status != 401 {
+		t.Error("the action over HTTP:", status)
+	}
+	if n, err := os.ReadDir(filepath.Join(cfg.Data, auth.LoginResetDir)); err != nil || len(n) != 0 {
+		t.Error("request files left:", n, err)
+	}
+	var rows int
+	if err := addrs.db.R.QueryRow(`SELECT count(*) FROM audit_log WHERE action = 'auth.login_reset' AND args_json LIKE '%redacted%'`).Scan(&rows); err != nil || rows != 2 {
+		t.Error("audit rows:", rows, err)
+	}
+	if strings.Contains(files(t, cfg.Data), strings.TrimPrefix(secret, auth.ResetCodePrefix)) {
+		t.Error("the code was written somewhere")
+	}
+}
+
+// A custom --control-socket: the command cannot wake the server, and says so. The server
+// carries the request out at the next reset attempt.
+func TestResetLoginWithAnotherControlSocket(t *testing.T) {
+	cfg := baseCfg(t)
+	cfg.Proxy, cfg.Listen, cfg.HTTPSListen = true, testbinFree(t), testbinFree(t)
+	addrs, stop := startServer(t, cfg)
+	defer func() { _ = stop() }()
+	_ = newAdminSession(t, addrs.HTTPS, cfg.Data)
+	var name, before string
+	if err := addrs.db.R.QueryRow(`SELECT username, password_hash FROM users`).Scan(&name, &before); err != nil {
+		t.Fatal(err)
+	}
+	env := resetEnv(name)
+	env.wait = 1500 * time.Millisecond
+	code, out, errOut := resetLogin(env, name, "--data", cfg.Data)
+	if code != 0 || !strings.Contains(out, "NOT DONE YET") || strings.Contains(out, "Done.") {
+		t.Fatal(code, out, errOut)
+	}
+	secret := codeIn(t, out)
+	var after string
+	if err := addrs.db.R.QueryRow(`SELECT password_hash FROM users`).Scan(&after); err != nil || after != before {
+		t.Fatal("changed without the server being asked", err)
+	}
+	client := controlClient(cfg.ControlSocket)
+	pokeReset(context.Background(), client)
+	if err := addrs.db.R.QueryRow(`SELECT password_hash FROM users`).Scan(&after); err != nil || after == before {
+		t.Fatal("not carried out at the next attempt", err)
+	}
+	_ = secret
+}
+
+// With the audit refusing, nothing changes and no code is shown.
+func TestResetLoginWithoutAnAudit(t *testing.T) {
+	cfg, name := stoppedServer(t)
+	stor, err := store.Open(context.Background(), cfg.Data)
+	if err != nil {
+		t.Fatal(err)
+	}
+	hash := ""
+	if err := stor.R.QueryRow(`SELECT password_hash FROM users`).Scan(&hash); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := stor.W.Exec(`CREATE TRIGGER no_audit BEFORE INSERT ON audit_log BEGIN SELECT RAISE(ABORT, 'refused'); END`); err != nil {
+		t.Fatal(err)
+	}
+	_ = stor.Close()
+	code, out, errOut := resetLogin(resetEnv(name), name, "--data", cfg.Data)
+	if code != 1 || strings.Contains(out, auth.ResetCodePrefix) || !strings.Contains(errOut, "nothing was changed") {
+		t.Fatal(code, out, errOut)
+	}
+	if query[string](t, cfg.Data, `SELECT password_hash FROM users`) != hash {
+		t.Error("changed without an audit")
+	}
+}
+
+func TestInServerDockTerminal(t *testing.T) {
+	proc := t.TempDir()
+	add := func(pid, ppid int, cmdline string) {
+		d := filepath.Join(proc, strconv.Itoa(pid))
+		if err := os.MkdirAll(d, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		os.WriteFile(filepath.Join(d, "cmdline"), []byte(strings.ReplaceAll(cmdline, " ", "\x00")+"\x00"), 0o644)
+		os.WriteFile(filepath.Join(d, "stat"), []byte(strconv.Itoa(pid)+" (a ) name) S "+strconv.Itoa(ppid)+" 1 1"), 0o644)
+	}
+	add(10, 1, "/usr/local/bin/serverdock host-shell-session")
+	add(11, 10, "-bash")
+	add(12, 11, "sudo -u serverdock serverdock admin reset-login x")
+	add(20, 1, "sshd: ops")
+	add(21, 20, "-bash")
+	if !inServerDockTerminal("", proc, 12) || inServerDockTerminal("", proc, 21) || !inServerDockTerminal("1", proc, 21) {
+		t.Error("terminal detection")
+	}
+}
+

@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { docUrl } from '../../../lib/site';
 	import { goto } from '$app/navigation';
 	import { onDestroy, tick } from 'svelte';
 	import { ApiError, login, SIGN_IN_UNREACHABLE, passkeyBegin, passkeyLogin } from '../../../lib/api';
@@ -13,6 +14,7 @@
 	import type { IconName } from '../../../lib/mark';
 
 	// The certificate check the footer points to (plan 0025 M3: the page prints the address it was reached on, never a fingerprint).
+	const LOST_LOGIN = docUrl('guides/lost-login/');
 	const CERT_CHECK_URL = 'https://github.com/Docker-Hunterpedia/serverdock/blob/main/docs/security.md';
 
 	let { data }: { data: { passkey?: boolean } } = $props();
@@ -199,7 +201,8 @@
 {/if}
 <details class="help">
 	<summary>Can't sign in?</summary>
-	<p>Ask an administrator first. If none can help, ask the server's operator to run <code>serverdock admin reset</code> on the server: it removes every account, and setup starts again.</p>
+	<p>Ask an administrator first, or use a recovery code. If none can help, ask the server's operator to run <code>serverdock admin reset-login your-name</code> on the server: it resets your login only, and gives you a code. <code>serverdock admin reset</code> is the last way: it removes every account. <a href={LOST_LOGIN} target="_blank" rel="noopener noreferrer">Lost login guide<span class="sr"> (opens in a new tab)</span></a></p>
+	<p><a href="/reset">I have a reset code</a></p>
 </details>
 <p class="foot"><span class="host" data-testid="auth-host">{location.host}</span><span aria-hidden="true">·</span><a href={CERT_CHECK_URL} target="_blank" rel="noopener noreferrer">How to check this page is your server (opens GitHub)</a></p>
 {/if}
