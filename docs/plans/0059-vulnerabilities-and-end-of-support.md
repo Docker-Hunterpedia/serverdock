@@ -279,6 +279,14 @@ No new port, secret or root right.
 
 Still open: after automatic updates the page says "Unknown: the installed packages changed" until the next daily run.
 
+## Code review (accessibility, 2026-12-29; also plan 0061)
+
+| Review change | Where solved |
+|---|---|
+| required 1 to 3: a next step for every state | `NEXT_STEP` in `web/src/lib/security.ts` (details and Fix cell); the dependency dialog's "To fix" line and the harmful row; advice under "Ends soon" and "Ended" |
+| required 4: unknown is never 0 | the filters show "?" and say so when empty |
+| should 1 to 5 | not-checked count beside "no known problems"; "Off", "Not checked yet", "(old)", "(at least)"; `aria-disabled`, a running check, focus back to the row; the current ShieldDock tab scrolls into view; clearer words. Tests in `web/e2e/security-pages.spec.ts` |
+
 ## Questions for the maintainer (answered as recommended)
 
 1. **Off until one button is pressed, or on from the start?** Recommended: off, as ADR 0007 says. On from the start would need that ADR changed.

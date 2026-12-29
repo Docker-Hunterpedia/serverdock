@@ -35,6 +35,7 @@
 	// A filter whose facts are not known shows "?" and never 0.
 	const notKnown = (id: string) => (id === 'used' && !v?.used_known) || (id === 'fixable' && !v?.updates_known);
 	let chosen: Finding | undefined = $state();
+	const next = $derived(chosen ? NEXT_STEP[chosen.action] : undefined);
 
 	async function load(announce = false) {
 		ctrl?.abort();
@@ -98,10 +99,7 @@
 
 <ConfirmDialog bind:this={dialog} />
 <ConfirmDialog bind:this={detail}>
-	{#if chosen}
-		{@const next = NEXT_STEP[chosen.action]}
-		{#if next}<p><b>What to do:</b> {next.text}{#if next.href}{' '}<a href={next.href}>{next.link}</a>{/if}</p>{/if}
-	{/if}
+	{#if next}<p><b>What to do:</b> {next.text}{#if next.href}{' '}<a href={next.href}>{next.link}</a>{/if}</p>{/if}
 </ConfirmDialog>
 
 <GuardShell bind:this={shell} title="Vulnerabilities" sub="Known security problems in this server's own packages." guide={{ href: docUrl('guides/vulnerabilities/'), about: 'vulnerabilities' }} onrefresh={() => load(true)}>
