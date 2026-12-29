@@ -144,6 +144,15 @@ var reasons = []string{"", ReasonBadRequest, ReasonTooLarge, ReasonTimeout, Reas
 	ReasonDockerRoot, ReasonRestart, ReasonRestartLeft,
 	ReasonDownload, ReasonUnfinished, ReasonStillDiffers, ReasonPackagesBroken, ReasonNoCompare}
 
+// Why serverdock-host refused: the level of this connected server does not allow it, or the
+// machine has a panel of its own (plan 0062 D2, D4).
+const (
+	ReasonLevel    = "level"
+	ReasonOwnPanel = "own_panel"
+)
+
+func init() { reasons = append(reasons, ReasonLevel, ReasonOwnPanel) }
+
 // Request is the one JSON object a caller sends.
 type Request struct {
 	ID     string                     `json:"id"`
