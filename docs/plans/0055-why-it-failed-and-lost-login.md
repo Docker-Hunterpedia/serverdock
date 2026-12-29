@@ -101,28 +101,42 @@ An unknown code says "for a reason ServerDock did not recognise". The text is sh
 - Input and output must both be a terminal. There is **no `--yes`**, so the code cannot end up in a pipe, a cron mail or a CI log.
 - It shows the person's role and what ends (sessions, passkeys, API tokens **by name**), then asks to type the name. An unknown name lists the people.
 - It refuses when the master key is missing or wrong and names `admin reset`.
+- **Not in a ServerDock terminal:** the reset ends the person's terminals, maybe this one, before the code is printed. The command looks at its own parent processes for `host-shell` (and at `SERVERDOCK_TERMINAL`, which the shell sets) and refuses there: use SSH or the server's console.
 
 **D8. The old login dies at once, not when the new one is made.** In one transaction:
 
 | Ends | Stays |
 |---|---|
-| Password: replaced by a well-formed hash of random bytes nobody knows | The account, its id, role and history |
+| Password: replaced by a well-formed hash of random bytes nobody knows; `password_changed_at` is set | The account, its id, role and history |
 | Passkeys, recovery codes, known addresses | Other people, projects, apps |
-| Sessions, half-done sign-ins, push devices, open terminals | Automatic-update rules the person approved |
+| Sessions, half-done sign-ins, push devices, open terminals | Automatic-update rules the person approved (kept, but see below) |
 | API tokens (AI clients and CI included), queued and running jobs of the person | Webhooks and CI deploy hooks: they belong to an app |
 | Open invitations the person made | |
+| A half-done new authenticator (the four `totp_pending_*` columns) | |
+
+**`password_changed_at` is set,** so that `RefreshJobActor` refuses every job the old login queued, also one that arrives late. The automatic-update check reads the same column (`autoupdateApprover`), so rules the person turned on stay but **do not run until turned on again**. This is the safe side: a thief may have turned one on. The command and the guide say so.
+
+**A request that is already running cannot bring the old login back.** These five calls check again inside their own transaction: `ChangePassword` compares the hash it verified (`AND password_hash = ?`, as `CreatePendingFor` does); `RegisterPasskey`, `ReenrollBegin`, `ReenrollConfirm` and `RegenerateRecoveryCodes` require that the calling session's row still exists (as `createToken` does).
 
 **Why a random hash and not an empty password:** `AdminExists` means "an administrator with a password and a confirmed authenticator". Emptying the only administrator would **open first-run setup to whoever holds a setup token**, and stop that person's automatic updates. With a random hash every existing check stays right and the sign-in page behaves the same. The hash uses the normal argon2 parameters with random salt and output, so nothing is computed. The old authenticator seed stays until the new one replaces it; alone it opens nothing.
 
-**D9. The code.** `sdreset_` and 256 random bits, made by the command and printed once. The database and the request file hold only its SHA-256. Valid for one hour, for one use. A new run replaces it. After an hour the person is still locked out, never back on the old login: run the command again.
+**D9. The code.** `sdreset_` and 256 random bits, made by the command and printed once. The database and the request file hold only its SHA-256, and the action's input type marks it `sd:"secret"` so that no audit row holds it. Valid for one hour **from the moment of the request** (not from when it was carried out), for one use. A new run replaces it. A sign out or a role change of the person ends an outstanding code; a removal deletes it. After an hour the person is still locked out, never back on the old login: run the command again.
 
-**D10. Beside a running server.** The command reads the people read-only (`store.OpenReadOnly`) and, after the confirmation, leaves `{name, code hash, time}` in `DATA/run/login-reset/`, written as in `shieldRequest`. The server carries requests out at three moments, with no new timer:
+**D10. Beside a running server.** The command first tries `store.Open` (the data lock). Only when that says `ErrLocked` it opens the database read-only and, after the confirmation, leaves `{username, code hash, time}` in a file with a random name in `DATA/run/login-reset/`, written as in `shieldRequest`. The order matters: after `kill -9` the read-only open fails with `ErrUnmergedWAL`, while `store.Open` works. With a read-only database that has no `login_resets` table yet, it refuses: restart ServerDock first. The server carries requests out at three moments, with no new timer:
 
-1. at `POST /api/v1/reset/begin`, before it checks the code. The command sends one such request without a code through the control socket, so this is normally immediate;
-2. in the 10-minute look that already runs `ApplyConsoleRequests`;
+1. at `POST /api/v1/reset/begin`, **before** `checkIP`, at most once a second (as `checkResetFile`). The command sends one such request with an empty code through the control socket, so this is normally immediate. A request with an empty code runs no `failIP` and writes no denied row; real codes keep the limits;
+2. in the 10-minute look;
 3. at start.
 
-A request older than one hour is deleted unused. The command waits up to 10 seconds until it can read its own code hash in the database, and reports honestly:
+All three use **one applier under one mutex**, and do nothing while `WritesClosed` (an update trial: a rollback would undo the reset with the file gone). The applier:
+
+- reads the files by name (regular files of its own user, never a link, at most 16, strictly decoded);
+- applies only the **newest request per person** and deletes the older ones;
+- deletes unused a file older than one hour or dated more than a minute in the future;
+- **reads the file, commits, then removes it.** It also removes it after a definite failure (no such person, not readable as a request). After any other failure (audit or database unavailable) it keeps the file, logs, and tries again at the next moment, until the hour ends;
+- treats a request whose code hash is already in `login_resets` as done, so a replay after a crash between commit and removal changes nothing. A request older than the one in the row never replaces it.
+
+The command waits up to 10 seconds, looking at the file **first** and at the row **second** (the file goes only after the commit), and reports honestly:
 
 | Seen | It says |
 |---|---|
@@ -130,12 +144,13 @@ A request older than one hour is deleted unused. The command waits up to 10 seco
 | the file is still waiting | "Requested, **not done yet**: the old login still works. It is carried out when the code is used, or within 10 minutes." and the code |
 | the file is gone, no row | "It failed; nothing was changed. See the server's log." No code |
 
-With the server stopped the command does the same work itself, under the data lock.
+With the server stopped the command does the same work itself, under the data lock: it cancels the person's jobs with `jobs.Store.CancelPersonJobsTx` and ends the person's rows in `terminal_sessions`. With a custom `--control-socket` the command cannot wake the server and says "not done yet".
 
 **D11. The new login.** Page `/reset`, linked from the sign-in page ("I have a reset code"). The person pastes the code, chooses a password, adds an authenticator, confirms with a code and gets ten recovery codes. The code is typed, not part of a link, so it reaches no history or proxy log. It is the join page's flow with other words: the shared steps move into one component.
 
+- Both routes are in `refusedRoutes` (the panel guard): they are sign-in routes. The command's own request through the control socket says `Host: 127.0.0.1` and `X-Forwarded-For: 127.0.0.1` and passes.
 - `POST /api/v1/reset/begin` and `/reset/complete`, auth kind `JoinOpen`, the same limits per address, one answer for wrong, used and expired, refused in the URL.
-- `complete` deletes the row by its hash, reads role and `setup_ip`/`setup_at` in the same transaction and calls `writeAccount` with them. **`writeAccount` overwrites these columns today**, so they must be passed in; the role never comes from the request.
+- `complete` spends the row by its hash (`used_at`, one wins), reads **user name**, role and `setup_ip`/`setup_at` in the same transaction, repeats D8's deletes (sessions, pending sign-ins, passkeys, known addresses, tokens, push devices, invitations) and calls `writeAccount` with them. The row is marked used and not deleted, so a request file that could not be removed cannot bring a used code back. **`writeAccount` overwrites these columns today**, so they must be passed in; the role never comes from the request.
 - It signs the person in, as joining does.
 
 **D12. Audit and alert.**
@@ -143,8 +158,10 @@ With the server stopped the command does the same work itself, under the data lo
 - `auth.login_reset`: actor `system`, target the name, intent and outcome with counts; never the code or its hash. `ConsoleOnly` with a written `System` reason and destructive, so it is listed in `docs/security-unattended.md`. Registered beside `shield.console_apply`, outside `newServerRegistry`. No HTTP, token or MCP path reaches it.
 - `auth.login_reset_complete`: like `auth.join`, with the address.
 - A loud alert `login_reset` to every channel and to the other people's phones: "The login of alice was reset on the server. If nobody here did this, somebody else has access to the server." A second one when the new login is made. The person's own devices are gone, so nobody sees it on them.
-- When the reset ran with the server stopped, `alerted_at` is empty and the server sends it at the next start.
+- The alert is written with `alerts.Record` **in the reset's own transaction** (running or stopped), each reset with its own key, raised after the commit, and `SendRecorded` sends at start what a stop left unsent. No column of its own.
 - **An install without a channel sends nothing.** The alert is then only in the panel and the activity log, and the command says so.
+
+**D12a. What a reset does not undo.** The command's last lines and `lost-login.md` say it: deploy hooks and webhooks, notification channels, changes to apps and settings, other people's accounts and tokens the person could see. Check Activity.
 
 **D13. Wording.** The sign-in page, the wrong-password answer (the same bytes for a known and an unknown name), `first-deploy.md` and `people.md` name `reset-login` first and `admin reset` as the last way.
 
@@ -159,13 +176,13 @@ CREATE TABLE login_resets (
 	expires_at      INTEGER NOT NULL,
 	enrollment_hash BLOB,
 	pending_seed    BLOB,     -- secretbox, AAD login_resets/<user_id>/pending_seed
-	created_at      INTEGER NOT NULL,
-	alerted_at      INTEGER   -- NULL: the alert is still to be sent
+	requested_at    INTEGER NOT NULL, -- unix NANOseconds of the console's request: which of two is newer
+	used_at         INTEGER          -- NULL: the code is still open
 ) STRICT;
 ```
 
 - `pending_seed` is added to `secretbox/registry.go`, so key changes include it.
-- `AdminReset`, `Remove` and a state restore delete the rows. A removed person's row stays in `users`, so the cascade alone does not.
+- `AdminReset`, `Remove` and a state restore delete the rows. A removed person's row stays in `users`, so the cascade alone does not. A sign out and a role change mark the row used.
 
 ## Roles
 
@@ -200,7 +217,7 @@ CREATE TABLE login_resets (
 |---|---|
 | The only administrator runs the command and closes the terminal | Locked out until it is run again. Setup stays closed |
 | The panel's address list refuses the browser | `/reset` is refused like the sign-in page. The command mentions `serverdock access reset` |
-| The audit cannot be written | Nothing is changed (`audit.Execute`); "It failed" |
+| The audit cannot be written | Nothing is changed (`audit.Execute`); the request waits and is tried again for its hour; "not done yet" |
 | The server's clock is wrong | The authenticator code is refused, with the hint to check the clock, as in joining |
 | Memory limit saved, deploy refused | said in these words, with Deploy again |
 | Downgrade to v0.2.0 | The database copy from before the upgrade returns, and with it the old login |
@@ -217,9 +234,9 @@ Idle RAM and CPU: 0. No goroutine, timer or dependency. One query at start. One 
 | S2 | Card on the deploy page: sentence, Ask your AI, links; the old hints go | Playwright: copy, refused clipboard, member and administrator, keyboard and status text |
 | S3 | Raise the limit and Deploy again (D3, D4) | Playwright: CPU limit and switch unchanged; every "not offered" case; second request fails. Integration with real Docker: an app that needs more than its limit fails, the button is used, the new version runs; with an older version live, the **failed** version is the one that runs |
 | S4 | The card on the Builds page | Playwright, two codes |
-| S5 | Migration, `auth.ResetLogin`, `ResetBegin`, `ResetComplete`, secretbox entry, the deletes in `AdminReset`, `Remove` and restore | Go tests: each row of D8, both columns; the only administrator reset, server started: setup stays closed; twenty completions, one wins; role and `setup_ip` kept; expired code: old and new login both refused; rekey with a waiting seed |
+| S5 | Migration, `auth.ResetLogin`, `ResetBegin`, `ResetComplete`, secretbox entry, the deletes in `AdminReset`, `Remove`, sign out, role change and restore; the applier | Go tests written first and seen to fail: a test for each of the five calls with the reset committed between its check and its write; kill between commit and remove, slow writer, two triggers at once; a newer request is never replaced by an older one. Each row of D8, both columns; the only administrator reset, server started: setup stays closed; twenty completions, one wins; role and `setup_ip` kept; expired code: old and new login both refused; rekey with a waiting seed |
 | S6 | Routes and `/reset` page, sign-in texts | Route matrix, limits, same bytes for known and unknown name; Playwright for the whole flow |
-| S7 | Command, request file, control socket, action, audit, alerts | On the built binary: running, stopped, socket not reachable, audit refused; root on another owner's directory; no terminal; the code is in no log, file, audit row or database; an app answers during the whole reset |
+| S7 | Command, request file, control socket, action, audit, alerts | On the built binary: running, stopped, **killed with -9, then the command**, socket not reachable, custom `--control-socket`, audit refused, inside a ServerDock terminal; the code hash is redacted on both paths; root on another owner's directory; no terminal; the code is in no log, file, audit row or database; an app answers during the whole reset |
 | S8 | Guides, `docs/security.md`, `security-unattended.md`, architecture list | Link check; the guide's commands run as written |
 
 S1 to S4 and S5 to S8 can run at the same time.

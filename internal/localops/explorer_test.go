@@ -179,8 +179,8 @@ func TestRowsSayWhatWasCut(t *testing.T) {
 	var l limited
 	_, _ = l.Write([]byte(out))
 	_, _ = l.Write(make([]byte, explorerOutput))
-	if !l.cut || l.Len() != explorerOutput {
-		t.Fatal(l.cut, l.Len())
+	if !l.cut || l.b.Len() != explorerOutput {
+		t.Fatal(l.cut, l.b.Len())
 	}
 	res = agentops.ExplorerReadResult{}
 	if err := rowsResult(clientRun{out: l.String(), cut: l.cut}, &res); err != nil || !res.CutShort || !res.More || len(res.Rows) != 3 {

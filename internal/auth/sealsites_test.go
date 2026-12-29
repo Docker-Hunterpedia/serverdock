@@ -17,6 +17,7 @@ func TestEveryExistingSealSiteRegisters(t *testing.T) {
 	}{
 		{fmt.Sprintf("users/%d/totp_seed", 4), "users", "totp_seed", []string{"4"}},
 		{fmt.Sprintf("users/%d/totp_pending_seed", 4), "users", "totp_pending_seed", []string{"4"}},
+		{fmt.Sprintf("login_resets/%d/pending_seed", 4), "login_resets", "pending_seed", []string{"4"}},
 		{"setup_state/1/pending_seed", "setup_state", "pending_seed", []string{"1"}},
 	} {
 		col, ok := secretbox.MatchColumn(c.aad)
