@@ -222,7 +222,7 @@ func reasonText(job, reason string) string {
 	case ReasonSSHMethods:
 		return "A key alone is not enough to sign in here (PubkeyAuthentication or AuthenticationMethods), so passwords stay."
 	case ReasonSSHLoosens:
-		return "Root's sign-in is stricter than that already, so nothing was changed."
+		return "Root's sign-in is stricter than that already, so nothing was changed. From \"off\", choose the server's own setting first."
 	case ReasonSSHChanged:
 		return "The SSH settings are not the ones you saw, so nothing was changed. Look at them again."
 	case ReasonSSHConsole:

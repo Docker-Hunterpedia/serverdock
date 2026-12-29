@@ -656,8 +656,9 @@ func sshRefusal(s sshState, accounts []sshAccount, keys map[string][]keysFile, o
 	if !c.OK || len(s.unsure) > 0 {
 		return hostjob.ReasonSSHUnsure
 	}
-	// "keys" never loosens a "no" that is not ours.
-	if next.Root == hostjob.SSHKeys && old.Root == hostjob.SSHOwn && rootRank(c.PermitRootLogin) < rankKeys {
+	// "keys" never loosens. Only where our own setting is "keys" already may sshd be below it:
+	// by our "off" we cannot see the server's own, so the way from there is "own" first.
+	if next.Root == hostjob.SSHKeys && old.Root != hostjob.SSHKeys && rootRank(c.PermitRootLogin) < rankKeys {
 		return hostjob.ReasonSSHLoosens
 	}
 	passwordOff := next.Password == hostjob.SSHOff && old.Password != hostjob.SSHOff

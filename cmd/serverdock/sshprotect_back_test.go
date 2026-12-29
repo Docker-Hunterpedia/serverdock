@@ -270,3 +270,28 @@ func TestSSHSetEndsBeforeTheTimer(t *testing.T) {
 		t.Errorf("%v %v", err, job.Timeout)
 	}
 }
+
+// D1: it never loosens a "no" of the server's own, in whatever order it is asked.
+func TestSSHNeverLoosensTheServersOwn(t *testing.T) {
+	for _, own := range []string{"no", "forced-commands-only"} {
+		r := newSSHRig(t)
+		r.ownRoot = own
+		if got := r.set("own", "keys"); got != hostjob.ReasonSSHLoosens {
+			t.Errorf("own %s, keys first: %q", own, got)
+		}
+		if got := r.set("own", "off"); got != "" {
+			t.Fatalf("own %s, off: %q\n%s", own, got, r.out.String())
+		}
+		if c, waiting := r.change(); waiting {
+			if got := r.keep(c.ID, sshSession); got != "" {
+				t.Fatalf("keep: %q", got)
+			}
+		}
+		if got := r.set("own", "keys"); got != hostjob.ReasonSSHLoosens {
+			t.Errorf("own %s, keys after off: %q\n%s", own, got, r.ourFile())
+		}
+		if d, _ := r.list(); d.Protection.Refusals.RootKeys != hostjob.ReasonSSHLoosens {
+			t.Errorf("own %s: the page is told %q", own, d.Protection.Refusals.RootKeys)
+		}
+	}
+}
