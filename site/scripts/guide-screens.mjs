@@ -60,6 +60,8 @@ const SHOTS = [
 	['migrations-commands', '/services/shop/web/jobs', null, panel('Before and after a deploy')],
 	['moving-apps-form', '/services/shop/web/move', null, panel('Where to')],
 	['moving-apps-moves', '/moves', null, panel('Newest first')],
+	['lost-login-signin', '/login', press(/Can.t sign in/), null],
+	['lost-login-code', '/reset', null, null],
 	['people-list', '/settings/people', null, panel('People', 'Open invitations')],
 	['people-invite', '/settings/people', press(/Invite someone/), dialog],
 	['phone-app-devices', '/settings/devices', null, panel('Your devices')],

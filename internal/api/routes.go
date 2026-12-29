@@ -136,6 +136,8 @@ type AccessGate interface {
 type AuthHandlers struct {
 	SetupStatus, SetupEnroll, SetupComplete, Login, TwoFA, SessionInfo, Reauth, Logout http.Handler
 	JoinBegin, JoinComplete                                                            http.Handler
+	// A new login with a reset code (plan 0055).
+	ResetBegin, ResetComplete http.Handler
 	// Passkey sign-in (plan 0013).
 	PasskeyBegin, PasskeyLogin, TwoFAPasskeyBegin http.Handler
 	// CodeTry puts an action that takes a one-time code of its own under the limiters of
@@ -212,6 +214,8 @@ func (s *Server) table() []Route {
 		{Method: "POST", Pattern: "/api/v1/setup/complete", Auth: SetupOpen, Handler: or(a.SetupComplete)},
 		{Method: "POST", Pattern: "/api/v1/join/begin", Auth: JoinOpen, Handler: or(a.JoinBegin)},
 		{Method: "POST", Pattern: "/api/v1/join/complete", Auth: JoinOpen, Handler: or(a.JoinComplete)},
+		{Method: "POST", Pattern: "/api/v1/reset/begin", Auth: JoinOpen, Handler: or(a.ResetBegin)},
+		{Method: "POST", Pattern: "/api/v1/reset/complete", Auth: JoinOpen, Handler: or(a.ResetComplete)},
 		{Method: "POST", Pattern: "/api/v1/auth/login", Auth: Public, Handler: or(a.Login)},
 		{Method: "POST", Pattern: "/api/v1/auth/2fa", Auth: Pending2FA, Handler: or(a.TwoFA)},
 		{Method: "POST", Pattern: "/api/v1/auth/2fa/passkey/begin", Auth: Pending2FA, Handler: or(a.TwoFAPasskeyBegin)},

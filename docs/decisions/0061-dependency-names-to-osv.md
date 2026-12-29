@@ -1,4 +1,4 @@
-# 0057 — Dependency names are sent to OSV.dev, only on request
+# 0061 — Dependency names are sent to OSV.dev, only on request
 
 **Status:** accepted with plan 0061. **Date:** 2026-12-29.
 
