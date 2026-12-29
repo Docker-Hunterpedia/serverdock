@@ -6,6 +6,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/Docker-Hunterpedia/serverdock/internal/actions"
 	"github.com/Docker-Hunterpedia/serverdock/internal/jobs"
@@ -157,4 +158,12 @@ func TestAWebhookBuildsNothingForAStoppedService(t *testing.T) {
 	markStopped(t, g.st, id)
 	_, err := callAs[BuildStartOut](g.svcRig, actions.WebhookActor("h", "p/web"), "builds.start", m{"service": "p/web", "start": true})
 	wantRefused(t, err, stoppedUnattended)
+}
+
+// A scheduled run is asked again as it is recorded: a Stop may have come since it was judged.
+func TestNoScheduledRunIsRecordedForAStoppedService(t *testing.T) {
+	g, _ := powerRig(t)
+	markStopped(t, g.st, g.svc)
+	_, err := insertTask(context.Background(), g.st, taskSpec{Service: g.svc, Kind: TaskCron, Cron: 1, Timeout: time.Minute}, time.Now())
+	wantRefused(t, err, stoppedMessage)
 }

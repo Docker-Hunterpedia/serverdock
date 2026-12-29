@@ -11,7 +11,7 @@ import (
 // Plan 0052: a stopped service stays stopped until a person starts or deploys it.
 // services.stopped_at is the wanted state. Everything that starts or recreates a container
 // asks stoppedCheck with what it is about to do; a new caller of ContainerStart,
-// ContainerRestart or ContainerCreate fails TestContainerCallersAskForStop until it does.
+// ContainerRestart or ContainerCreate fails TestEveryStartPathKnowsAboutStoppedServices until it does.
 
 // stopPurpose is what a caller of stoppedCheck is about to do.
 type stopPurpose int
@@ -23,8 +23,6 @@ const (
 	// deploys runs a deploy or a build of the job named: only one queued after the Stop
 	// may bring a stopped service up.
 	deploys
-	// readsSource only reads the service (the source of a promote): always allowed.
-	readsSource
 )
 
 // The words of the refusals.
@@ -68,9 +66,6 @@ func loadStop(ctx context.Context, q rowQuerier, service int64) (stopState, erro
 // stoppedCheck is nil when a service's stop does not stand in the way of purpose. job is the
 // job that asks (0: none).
 func stoppedCheck(ctx context.Context, q rowQuerier, service, job int64, purpose stopPurpose) error {
-	if purpose == readsSource {
-		return nil
-	}
 	s, err := loadStop(ctx, q, service)
 	if err != nil || !s.stopped {
 		return err

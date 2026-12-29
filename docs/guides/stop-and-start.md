@@ -14,14 +14,14 @@ Stopping is queued work. The page says **Stopping** until no container of the se
 
 - Every domain of the service answers **503 "This service is stopped"**. Certificates are still renewed.
 - A public port stays reserved. A web port answers the same 503; database and other raw ports refuse connections.
-- Nothing starts it by itself: not a restart of Docker or of the server, not a webhook or push, a CI job, an automatic update, a scheduled job or a scheduled backup. A refused push is shown on the service's page. Scheduled database backups are recorded as skipped.
+- Nothing starts it by itself: not a restart of Docker or of the server, not a webhook or push, a CI job, an automatic update, a scheduled job or a scheduled backup. A refused push is shown on the service's page. Scheduled database backups are recorded as skipped. ServerDock does not send an alert about backups that have become old: while a database is stopped, it gets no new backup and nothing reminds you.
 - A Compose file, a template or another feature that deploys several services saves the settings and leaves this one stopped, and says so.
 - Maintenance mode is kept and applies again after a Start.
 - It sends no alerts that it is down. One notice says who stopped it, if alerts are set up.
 
 ## Start
 
-Press **Start**. ServerDock starts the same containers and checks the health as after a deploy. If the check fails the page says **Failed to start**; the service stays wanted running. If the containers are gone, ServerDock deploys the live version again.
+Press **Start**. ServerDock starts the same containers and checks the health as after a deploy. If the check fails the page says **Failed to start**; the service stays wanted running. If the containers are gone, ServerDock deploys the live version again. On another server it does not: the page says **Failed to start** and asks you to use **Redeploy**; press it.
 
 A **deploy**, redeploy or rollback by a person also starts a stopped service, and the question before it says so. If the deploy fails, the service stays stopped.
 
@@ -34,6 +34,7 @@ A **deploy**, redeploy or rollback by a person also starts a stopped service, an
 
 ## Not available
 
+- After restoring a backup of ServerDock, a service that the backup says was stopped, but which runs, is left running. The page offers both **Start** (keep it running) and **Retry stop**.
 - A service that was never deployed, a preview, an app that was moved away, and a service while an unfinished deploy left two versions.
 - A Stop is refused while a data restore or a scheduled job or command of the service runs.
 - On a server that is offline, or with an agent too old to know Stop, the buttons are refused and the state shows **Unknown**.

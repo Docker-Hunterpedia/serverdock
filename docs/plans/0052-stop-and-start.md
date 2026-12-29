@@ -98,7 +98,8 @@ adds a test that fails when a new caller does not pass the check.
 - **Older agent**: if its version predates this plan, the state shows "Unknown" and Stop is refused
   with "upgrade the agent". An agent downgraded while a service is stopped still accepts the route
   apply (D6).
-- **Containers gone** (removed by hand or pruned): Start redeploys the live version.
+- **Containers gone** (removed by hand or pruned): Start redeploys the live version on the panel's
+  own server; on a remote server it does not (see the last section).
 - Start checks health as after a restart. A failure shows "Failed to start"; wanted stays running,
   so the resync tries again.
 
@@ -135,7 +136,7 @@ only when the flag is set **and** no container of the service runs.
 | Terminal sessions | end when the container stops; no new one |
 | Running cron or one-off command | Stop refused: "wait for it, or stop it" |
 | Poolers and database users | the confirm names the services that use it (`projects.links`), pooler included |
-| Database dumps and restore tests | recorded as skipped, never as success; "backup is old" alerts still fire |
+| Database dumps and restore tests | recorded as skipped, never as success (there is no "backup is old" alert) |
 | Previews | no Stop on a preview; stopping production leaves them; seeding from a stopped database is refused |
 | State restore | stopped stays stopped |
 | Delete | works as today |
@@ -218,3 +219,10 @@ footprint. No questions for the maintainer.
   to use Refresh. The service's page follows it.
 - **A container that exits** in a service of several containers, all of them down, now reads
   "Exited" (it read "Stopped"), which now means stopped on purpose.
+- **Containers gone on a remote server:** Start does not redeploy there. The Start is queued, the
+  stop is cleared, and the job fails with "use Redeploy"; the person presses Redeploy.
+- **No alert about old backups.** ServerDock has no "backup is old" alert, so nothing reminds
+  anybody of a database that stays stopped and therefore has no new backups. The question before a
+  Stop says that backups are skipped; nothing may rely on an alert.
+- **A Stop that came with a restored state** (systems review R3) stops nothing and closes no domain
+  while the restore hold is on: if the app runs, the page offers Start and Retry stop.
