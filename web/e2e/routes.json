@@ -79,6 +79,7 @@
 	"(shell)/shield/bans": {"group": "server", "at": "/shield/bans"},
 	"(shell)/shield/cloudflare": {"group": "server", "at": "/shield/cloudflare"},
 	"(shell)/shield/network": {"group": "server", "at": "/shield/network"},
+	"(shell)/shield/ssh": {"group": "server", "at": "/shield/ssh"},
 	"(shell)/templates": {"group": "create", "at": "/templates"},
 	"(shell)/templates/[id]": {"group": "create", "at": "/templates/vaultwarden"},
 	"(shell)/templates/installed/[project]": {"group": "create", "at": "/templates/installed/shop"},

@@ -154,6 +154,12 @@ func (d *Deps) sshKeys(ctx context.Context) (SSHData, error) {
 	if err := d.askRoot(ctx, RootReadKeys, &out); err != nil {
 		return SSHData{}, err
 	}
+	// The helper answers with reason codes; a person reads words.
+	for _, s := range []*string{&out.Protection.Refusals.PasswordOff, &out.Protection.Refusals.RootKeys, &out.Protection.Refusals.RootOff} {
+		if *s != "" {
+			*s = reasonText(JobSSHSet, *s)
+		}
+	}
 	// Without an answer the time is "not known", which is what an empty field says.
 	var uses KeyUses
 	if d.ask(ctx, ReadKeyUses, nil, &uses) == nil {

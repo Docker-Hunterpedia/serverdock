@@ -75,6 +75,8 @@ const SHOTS = [
 	['your-server-disk', '/servers/local/disk', null, main],
 	['your-server-settings', '/servers/local/settings', null, main],
 	['your-server-check', '/servers/local/check', null, main],
+	['ssh-protection-page', '/shield/ssh', null, main],
+	['ssh-protection-confirm', '/shield/ssh', press(/^Turn root sign-in off/), dialog],
 	['static-sites-new', '/services/new', (p) => p.getByText('Static site', { exact: true }).click(), panel('Repository and name')],
 	['templates-catalog', '/templates', null, main, 682],
 	['templates-install', '/templates/ghost', null, main],

@@ -5,6 +5,7 @@
 		['/shield', 'Overview'],
 		['/shield/apps', 'App protection'],
 		['/shield/bans', 'Bans'],
+		['/shield/ssh', 'SSH protection'],
 		['/shield/network', 'Network data'],
 		['/shield/cloudflare', 'Cloudflare lookups']
 	];

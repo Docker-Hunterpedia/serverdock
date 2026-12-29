@@ -46,6 +46,7 @@ const list: [title: string, guides: [slug: string, label: string, text: string][
 		['people', 'Invite other people', 'Add members and see what a member can and cannot do.'],
 		['app-protection', 'Protect your apps from unwanted traffic', 'Limit requests, block addresses or countries, and stop scanners.'],
 		['server-shell', 'Use the shell on the server', 'Turn on an admin shell for the server and open it from the panel.'],
+		['ssh-protection', 'Protect SSH sign-in', 'Turn password sign-in off, limit root, and see failed sign-ins, with a way back.'],
 	]],
 	['Servers', [
 		['your-server', 'Manage your server from the dashboard', 'Restart services, read logs, free space, change settings and repair ServerDock with buttons.'],
