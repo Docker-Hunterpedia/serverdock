@@ -61,7 +61,7 @@ There is no YubiKey (the maintainer's choice, 2026-12-11). `next` is a software 
 
 ## Before every release
 
-1. `CHANGELOG.md` has a `## vX.Y.Z — date` section (plan 0009 D23). **The release body is that section.** `release.yml` fails when it is missing or empty.
+1. `CHANGELOG.md` has a `## vX.Y.Z — date` section (plan 0009 D23). **The release body is that section.** `release.yml` fails when it is missing or empty. **Before you tag**, check the text of the update dialog and read its lines: `go run ./internal/release/reltool news --version X.Y.Z --changelog CHANGELOG.md --out /tmp/serverdock-news-check.txt`. It fails when the **What you get.** part does not fit; a dry run of `release.yml` runs it too. A tag cannot be changed, so do this first.
 2. `build/FLOOR` is the security floor and **must not be above the version**. A release candidate (`0.1.0-rc.N`) therefore needs `build/FLOOR` at `0.0.0` in the commit you tag; the commit for `v0.1.0` raises it to `0.1.0`. `make release-build` refuses a floor above the version and says so. The floor only ever goes up between final releases; a floor raise is also how a key compromise is closed (see "Rotation" below).
 3. The release gates of `CONTRIBUTING.md` are green or noted. **The commit you tag has a full green `ci` run.** A pull request and a push to `main` run only a short part of the tests: the full run is the one of a push to `release/**`, the nightly run when it ran on that commit, or "Run workflow" on that commit's branch.
 4. The bump of the build image, if any, was its own reviewed pull request ("Bumping the build image").
@@ -158,10 +158,27 @@ bin/sesign sign --key ~/.serverdock-release/current.sekey \
 
 (With the `next` key use the same `openssl dgst -sha256 -sign` form on that file.) The main manifest's format is unchanged, so older hubs keep verifying it.
 
+**What is new, for the update dialog** (plan 0054): when the version's `CHANGELOG.md` section has a **What you get.** part, `make release-manifest` also writes `dist/serverdock-news.txt` (at most 6 lines of 200 plain characters: the list under that line, or else its sentences; it fails when they do not fit) and `make release-verify` compares it with the draft's copy. Read it, then sign it in the same session, with the same key:
+
+```sh
+bin/sesign sign --key ~/.serverdock-release/current.sekey \
+  --in dist/serverdock-news.txt --out dist/serverdock-news.txt.sig
+```
+
+`make release-manifest` removes an older `dist/serverdock-news.txt.sig`. Before the upload, check that the signature is of this file (with `next.pem` when the `next` key signed it):
+
+```sh
+openssl dgst -sha256 -verify internal/release/keys/current.pem \
+  -signature dist/serverdock-news.txt.sig dist/serverdock-news.txt
+```
+
+Upload `dist/serverdock-news.txt.sig` with the other signatures. No update depends on it: without it the dialog shows no list, only the link to the release notes.
+
 Upload the signatures and, for the record, the bench figures:
 
 ```sh
 gh release upload vX.Y.Z dist/serverdock-release.txt.sig dist/serverdock-agent-release.txt.sig
+gh release upload vX.Y.Z dist/serverdock-news.txt.sig   # only when there is a news file
 gh release upload vX.Y.Z bench.txt     # the `serverdock bench` output from the VPS run (plan 0009 step 16); not trusted, for people
 ```
 

@@ -47,6 +47,10 @@ jobs:
           for f in serverdock-linux-amd64 serverdock-linux-arm64 serverdock-agent-linux-amd64 serverdock-agent-linux-arm64 install.sh docker.asc serverdock-release.txt serverdock-release.txt.sig serverdock-agent-release.txt serverdock-agent-release.txt.sig; do
             [ -f "assets/$f" ] || { echo "the draft has no $f (upload the signature first: RELEASING.md)" >&2; exit 1; }
           done
+          if [ -f assets/serverdock-news.txt ] && [ ! -f assets/serverdock-news.txt.sig ]; then
+            echo "the draft has serverdock-news.txt and no signature: sign it too (RELEASING.md)" >&2
+            exit 1
+          fi
           ls -l assets
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:

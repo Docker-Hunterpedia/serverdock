@@ -33,7 +33,17 @@ const authCard = (p) => [p.locator('main h1').locator('xpath=ancestor::main[1]')
 const press = (name, role = 'button') => (p) => p.getByRole(role, { name }).first().click();
 
 /** name (the file), path, what to click first, and what to crop to. A list of targets is cropped as one box. */
+// An update on offer: the demo itself has none, so that no other picture shows the button.
+const offerUpdate = (then) => async (p) => {
+	await p.route('**/api/v1/actions/system.maintenance', (r) => r.fulfill({ contentType: 'application/json', body: JSON.stringify({ audit: 'not_audited', data: { backup: { passphrase_set: true, daily_on: true, local_only: false, directory: '/var/lib/serverdock/backups/state', archives: [], stale: false }, update: { current: '0.2.0', latest: '0.3.0', newer: true, check_on: true, stale_file: false, releases_url: 'https://github.com/Docker-Hunterpedia/serverdock/releases', self_update: true, checked_at: new Date().toISOString(), news: ['Run server tasks with buttons, without SSH.', 'Check the whole server and fix what is wrong.'] }, attention: [] } }) }));
+	await p.reload();
+	await p.getByRole('button', { name: 'Update to 0.3.0' }).waitFor();
+	await then?.(p);
+};
+
 const SHOTS = [
+	['update-serverdock-page', '/settings/updates', offerUpdate(), panel('ServerDock updates')],
+	['update-serverdock-dialog', '/settings/updates', offerUpdate(async (p) => (await press('Update to 0.3.0')(p), await p.getByRole('dialog').getByRole('button', { name: 'Update now' }).waitFor())), dialog],
 	['first-deploy-panel-address', '/settings/panel', null, panel('Panel domain')],
 	['first-deploy-new-service', '/services/new', null, panel('Image and name')],
 	['first-deploy-add-domain', '/services/shop/web/domains/new', null, panel('Add domain to web')],

@@ -69,6 +69,9 @@ jobs:
           set -eu
           mkdir -p "$RUNNER_TEMP/out"
           go run ./internal/release/reltool notes --version "$VERSION" --changelog CHANGELOG.md --out "$RUNNER_TEMP/out/notes.md"
+          # The news of the update dialog too (plan 0054): a text that does not fit fails here, in a dry run,
+          # and not after the tag is pushed. The file that is released is written by make release-manifest.
+          go run ./internal/release/reltool news --version "$VERSION" --changelog CHANGELOG.md --out "$RUNNER_TEMP/out/news-check.txt"
       - name: build both binaries in the pinned image
         env:
           VERSION: ${{ steps.ver.outputs.version }}
@@ -86,8 +89,11 @@ jobs:
         run: |
           set -eu
           cd dist
+          # The news file is made only when the changelog has a "What you get." part (plan 0054 D10).
+          news=""
+          if [ -f serverdock-news.txt ]; then news=serverdock-news.txt; fi
           if [ "$EVENT" = push ]; then
-            sha256sum serverdock-linux-amd64 serverdock-linux-arm64 serverdock-agent-linux-amd64 serverdock-agent-linux-arm64 install.sh docker.asc serverdock-release.txt serverdock-agent-release.txt >SHA256SUMS
+            sha256sum serverdock-linux-amd64 serverdock-linux-arm64 serverdock-agent-linux-amd64 serverdock-agent-linux-arm64 install.sh docker.asc serverdock-release.txt serverdock-agent-release.txt $news >SHA256SUMS
           else
             sha256sum serverdock-linux-amd64 serverdock-linux-arm64 serverdock-agent-linux-amd64 serverdock-agent-linux-arm64 >SHA256SUMS
             echo "dry run: manifest not built (it needs the real keys)"
@@ -269,6 +275,7 @@ jobs:
             dist/docker.asc
             dist/serverdock-release.txt
             dist/serverdock-agent-release.txt
+            dist/serverdock-news.txt
       - name: the CycloneDX SBOM, attested for both binaries
         uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
         with:
@@ -307,8 +314,11 @@ jobs:
           set -eu
           set -- --draft --verify-tag
           case $VERSION in *-*) set -- "$@" --prerelease ;; esac
+          # The news file is made only when the changelog has a "What you get." part (plan 0054 D10).
+          news=""
+          if [ -f dist/serverdock-news.txt ]; then news=dist/serverdock-news.txt; fi
           gh release create "$TAG" "$@" \
             --title "ServerDock $VERSION" --notes-file dist/notes.md \
             dist/serverdock-linux-amd64 dist/serverdock-linux-arm64 dist/install.sh dist/docker.asc \
             dist/serverdock-agent-linux-amd64 dist/serverdock-agent-linux-arm64 dist/serverdock-agent-release.txt \
-            dist/serverdock-release.txt dist/SHA256SUMS dist/source-commit.txt dist/NOTICE sbom/sbom.cdx.json
+            dist/serverdock-release.txt dist/SHA256SUMS dist/source-commit.txt dist/NOTICE sbom/sbom.cdx.json $news

@@ -20,6 +20,13 @@ All notable changes are listed here. Each release has an honest **Breaking chang
 - New guide: [Manage your server from the dashboard](docs/guides/your-server.md).
 - The panel stays up when only a helper process of it is stopped for lack of memory (`OOMPolicy=continue`). Installed servers get it with `sudo serverdock upgrade --reinstall`.
 
+### The update button
+- When a newer ServerDock is out, administrators see **Update** in the top bar and in the phone menu. It opens one window with what is new, the steps as the server reports them, and what happened. Settings › Updates uses the same window.
+- A release can carry a small signed list of what is new (`serverdock-news.txt`). Without it the window shows the link to the release notes.
+- API: `system.maintenance` gives `update.news` and `update.job.step`.
+- A full disk during an update is handled: ServerDock sets a little space aside for the way back, waits for free space instead of restarting until systemd gives up (versions before this one do not wait like that), and keeps the new version when it has passed its check. If it cannot record the result of the check, it does not open the new version half-way.
+- New guide: [Update ServerDock](docs/guides/update-serverdock.md).
+
 ### Templates
 - Umami and listmonk start with PostgreSQL 17.11 instead of 17.6. Installed ones are offered the update on their project's page.
 
