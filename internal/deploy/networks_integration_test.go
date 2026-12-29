@@ -20,6 +20,7 @@ import (
 	"github.com/Docker-Hunterpedia/serverdock/internal/actions"
 	"github.com/Docker-Hunterpedia/serverdock/internal/agentops"
 	"github.com/Docker-Hunterpedia/serverdock/internal/audit"
+	"github.com/Docker-Hunterpedia/serverdock/internal/policy"
 	"github.com/Docker-Hunterpedia/serverdock/internal/secretbox"
 )
 
@@ -40,7 +41,7 @@ type isoRig struct {
 // networks wired as cmd/serverdock does it.
 func newIsoRig(t *testing.T) *isoRig {
 	t.Helper()
-	g, ref := newSwitchRig(t)
+	g, ref := newSwitchRigWith(t, func(d *agentops.Deps) { d.ProbeBinary = os.Getenv("SD_TEST_BINARY") })
 	pool := isoPool(t)
 	log := slog.New(slog.NewTextHandler(io.Discard, nil))
 	if os.Getenv("SD_TEST_LOG") != "" {
@@ -297,6 +298,37 @@ func TestNoInternetCutsTheWayOut(t *testing.T) {
 	n.call("networks.save", map[string]any{"project": "p", "internet": []map[string]any{{"service": "db", "on": true}}})
 	if !out() {
 		t.Error("internet allowed again, but there is no way out")
+	}
+}
+
+// The connection test, from inside the source's network with nothing of the source's image.
+func TestConnectionTestSaysWhatItFinds(t *testing.T) {
+	if os.Getenv("SD_TEST_BINARY") == "" {
+		t.Skip("SD_TEST_BINARY (a static serverdock program) is not set")
+	}
+	n := newIsoRig(t)
+	try := func() NetworkTestOut {
+		out, err := n.x.reg.Invoke(context.Background(), n.admin, "networks.test",
+			[]byte(`{"from":{"project":"p","service":"web"},"to":{"project":"p","service":"db"}}`), actions.Options{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return out.Out.(NetworkTestOut)
+	}
+	if got := try(); got.Result != "reached" || got.Port != 8080 {
+		t.Errorf("in one project: %+v", got)
+	}
+	mustExec(t, n.x.st, `UPDATE services SET container_port = 9999 WHERE id = ?`, n.svc["p/db"])
+	if got := try(); got.Result != "refused" {
+		t.Errorf("a port nothing listens on: %+v", got)
+	}
+	mustExec(t, n.x.st, `UPDATE services SET container_port = 8080 WHERE id = ?`, n.svc["p/db"])
+	n.call("networks.save", map[string]any{"project": "p", "create": []map[string]any{{"name": "back", "services": []string{"db"}}}})
+	if got := try(); got.Result != "not_found" && got.Result != "timeout" {
+		t.Errorf("separated: %+v", got)
+	}
+	if left := itDocker(t, "ps", "-aq", "--filter", "label="+policy.LabelProbe+"=1"); left != "" {
+		t.Errorf("a helper was left behind: %s", left)
 	}
 }
 
