@@ -22,6 +22,8 @@
 	"(shell)/projects/[project]": {"group": "apps", "at": "/projects/shop"},
 	"(shell)/projects/[project]/grid": {"group": "apps", "at": "/projects/shop/grid"},
 	"(shell)/projects/[project]/previews": {"group": "apps", "at": "/projects/shop/previews"},
+	"(shell)/projects/[project]/variables": {"group": "apps", "at": "/projects/shop/variables"},
+	"(shell)/projects/[project]/settings": {"group": "apps", "at": "/projects/shop/settings"},
 	"(shell)/servers": {"group": "server", "at": "/servers"},
 	"(shell)/servers/[name]": {"group": "server", "at": "/servers/local"},
 	"(shell)/servers/[name]/check": {"group": "server", "at": "/servers/local/check"},

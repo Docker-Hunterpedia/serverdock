@@ -1,6 +1,7 @@
 <script lang="ts">
 	// The settings of one project (plan 0051 D13): its labels and its environments. The name in addresses cannot change.
-	import { tick, untrack } from 'svelte';
+	import { goto } from '$app/navigation';
+	import { onDestroy, tick, untrack } from 'svelte';
 	import Card from '../../../../../lib/Card.svelte';
 	import ConfirmDialog from '../../../../../lib/ConfirmDialog.svelte';
 	import Field from '../../../../../lib/Field.svelte';
@@ -13,7 +14,7 @@
 	import { isAdmin } from '../../../../../lib/me.svelte';
 	import { getProject } from '../../../../../lib/project.svelte';
 	import { docUrl } from '../../../../../lib/site';
-	import { loadErrorMessage, mutationMessage } from '../../../../../lib/services';
+	import { getService, listProjects, listServices, loadErrorMessage, mutationMessage, type Service } from '../../../../../lib/services';
 
 	type Info = components['schemas']['EnvironmentsGetOutput'];
 	type Env = NonNullable<Info['environments']>[number];
@@ -31,7 +32,10 @@
 	let info: Info | undefined = $state.raw();
 	let status = $state('');
 	let error = $state('');
-	let busy = false;
+	let busy = $state(false);
+	/** Leaving the page ends the waiting; what was queued still runs. */
+	let leaving: AbortController | undefined;
+	onDestroy(() => leaving?.abort());
 	let form: FormDialog | undefined = $state();
 	let confirm: ConfirmDialog | undefined = $state();
 
@@ -104,6 +108,94 @@
 				: { label: 'Delete', danger: true, onpick: () => void remove(env) }
 		];
 	}
+	// ---- delete the project (plan 0051 D13) ----------------------------------
+	const others = $derived(envs.filter((e) => e.project !== ctx.project));
+	let left = $state('');
+	/** Waits until the delete job of one service has run: true when the service is gone. */
+	async function gone(ref: string, stop: AbortSignal) {
+		for (let i = 0; i < 150; i++) {
+			await new Promise((r) => setTimeout(r, 2000));
+			const s = (await listServices(stop)).find((x) => x.service === ref);
+			if (!s) return true;
+			if (s.needs_attention?.startsWith('delete_')) return false;
+		}
+		return false;
+	}
+	async function deleteProject() {
+		if (busy) return;
+		busy = true;
+		[error, status, left] = ['', 'Reading what the delete touches…', ''];
+		const name = ctx.project;
+		// The apps go before the databases they use.
+		const services = [...ctx.list].sort((a, b) => Number(!!a.database) - Number(!!b.database) || a.name.localeCompare(b.name));
+		let found: Service[];
+		let variables: string[];
+		try {
+			found = await Promise.all(services.map((s) => getService(s.service)));
+			const sets = await runAction<components['schemas']['ProjectsVariablesOutput']>('projects.variables', { project: name });
+			variables = sets.scopes.flatMap((s) => s.variables.map((v) => `\${{${s.scope}.${v.name}}}`));
+		} catch (e) {
+			busy = false;
+			status = '';
+			const msg = await loadErrorMessage(e);
+			if (msg !== undefined) error = `Nothing was deleted: ${msg}`;
+			return;
+		}
+		status = '';
+		const volumes = found.map((s) => [...new Set([...(s.volumes ?? []).filter((v) => v.kind === 'volume').map((v) => v.name ?? ''), ...(s.detached_volumes ?? []).map((d) => d.name)])]);
+		const words = [
+			...services.map((s, i) => `${s.name}${s.database ? ' (database)' : ''}${(found[i].domains ?? []).map((d) => `, ${d.name}`).join('')}${volumes[i].length ? `, volumes ${volumes[i].join(', ')}` : ''}`),
+			...variables
+		];
+		const r = await form?.ask({
+			title: `Delete the project ${name}?`,
+			lines: ['Its services stop and go, with their deploy history and logs, apps before databases. This cannot be undone.', 'Kept: volumes unless ticked below, server folders, and backups stored elsewhere.'],
+			...(words.length ? { list: { heading: 'What goes:', items: words } } : {}),
+			...(volumes.some((v) => v.length)
+				? { check: { label: 'Also delete volumes', hint: 'Unchecked: the volumes stay on the server with their data.', warning: 'The data in these volumes is deleted and cannot be recovered.', confirmChecked: `Delete ${name} and its volumes`, titleChecked: `Delete ${name} and its data?` } }
+				: {}),
+			...(found.some((s) => (s.domains ?? []).length) ? { option: { label: 'Keep DNS records', hint: 'The records ServerDock made stay at Cloudflare.' } } : {}),
+			label: `Type ${name} to confirm`,
+			value: '',
+			confirm: `Delete ${name}`,
+			match: name,
+			invalid: `Type ${name} exactly as shown, then choose the Delete button.`,
+			danger: true
+		});
+		if (!r?.ok) {
+			busy = false;
+			return void (status = 'Cancelled. Nothing was deleted.');
+		}
+		const stop = (leaving = new AbortController());
+		let done = 0;
+		try {
+			for (const [i, s] of services.entries()) {
+				status = `Deleting ${s.name}, ${i + 1} of ${services.length}. Stay on this page.`;
+				await runAction('services.delete', { service: s.service, of_project: true, ...(r.checked ? { delete_volumes: true, volumes: volumes[i] } : {}), ...(r.option ? { keep_dns: true } : {}) }, stop.signal, s.service);
+				if (!(await gone(s.service, stop.signal))) throw new Error(`${s.name} was not deleted: open it to see why.`);
+				done++;
+			}
+			// The row goes with its last service, unless something of it still matters.
+			let notice = '';
+			if ((await listProjects(stop.signal)).includes(name)) notice = (await runAction<{ notice?: string }>('projects.delete', { project: name }, stop.signal, name)).notice ?? '';
+			if (notice) {
+				status = `${name} is deleted. ${notice}`;
+				return;
+			}
+			await goto('/');
+		} catch (e) {
+			if (stop.signal.aborted) return;
+			const msg = e instanceof ApiError ? ((await loadErrorMessage(e)) === undefined ? '' : mutationMessage(e)) : e instanceof Error ? e.message : 'The delete stopped.';
+			status = '';
+			error = msg;
+			const rest = services.slice(done).map((s) => s.name);
+			left = rest.length ? `Deleted ${done} of ${services.length}. Still there: ${rest.join(', ')}.` : 'The services are deleted; the project is still there.';
+			await ctx.load();
+		} finally {
+			busy = false;
+		}
+	}
+
 	const count = (n: number) => (n === 0 ? 'No services yet' : `${n} ${n === 1 ? 'service' : 'services'}`);
 </script>
 
@@ -145,6 +237,16 @@
 			{#if isAdmin() && !info.production_missing}<p class="note"><a href="/services/clone?project={encodeURIComponent(base)}&as=environment">Copy production into a new environment</a></p>{/if}
 		{/if}
 	</Card>
+
+	{#if isAdmin()}
+		<section class="danger" aria-labelledby="del-title">
+			<h2 id="del-title">Delete project</h2>
+			{#if left}<p role="status">{left}</p>{/if}
+			{const closed = $derived(base !== ctx.project ? `This is an environment of ${base}: delete it in the list above.` : others.length ? 'Delete its other environments first.' : '')}
+			<p class="note" id="del-why">{closed || 'This removes the project, its services and its shared variables. It cannot be undone.'}</p>
+			<button type="button" class="danger-confirm" aria-disabled={closed || busy ? 'true' : undefined} aria-describedby="del-why" onclick={() => !closed && deleteProject()}>Delete project</button>
+		</section>
+	{/if}
 </div>
 
 <FormDialog bind:this={form} />
@@ -155,6 +257,14 @@
 		display: grid;
 		gap: 1rem;
 		max-width: 48rem;
+	}
+	.danger {
+		padding: 1rem 1.25rem;
+		border: 1px solid var(--red);
+		border-radius: 0.75rem;
+	}
+	.danger h2 {
+		font-size: 0.9375rem;
 	}
 	.envs {
 		margin: 0;

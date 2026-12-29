@@ -13,7 +13,7 @@
 	import StatusIcon from '../../../../../lib/StatusIcon.svelte';
 	import type { components } from '../../../../../lib/api-types';
 	import { ApiError, runAction } from '../../../../../lib/api';
-	import { envChanges, envLines, type Pair } from '../../../../../lib/envtext';
+	import { envChanges, envLines, type Pair } from '../../../../../lib/sharedtext';
 	import { isAdmin } from '../../../../../lib/me.svelte';
 	import { getProject } from '../../../../../lib/project.svelte';
 	import { loadErrorMessage, mutationMessage } from '../../../../../lib/services';
@@ -190,12 +190,12 @@
 
 	// ---- services that run older values --------------------------------------
 	const stale = $derived(sets?.stale ?? []);
-	const stopped = $derived(new Set(ctx.list.filter((s) => s.state === 'stopped').map((s) => s.service)));
+	const stopped = $derived(new Set(ctx.list.filter((s) => String(s.state) === 'stopped').map((s) => s.service)));
 	const uploaded = (ref: string) => !ctx.list.find((s) => s.service === ref)?.git;
 	const skipped = $derived(stale.filter((s) => stopped.has(s.service) || (s.build_again && uploaded(s.service))));
 	const todo = $derived(stale.filter((s) => !skipped.includes(s)));
 	const app = (ref: string) => ref.slice(ref.indexOf('/') + 1);
-	const listed = (refs: string[]) => refs.map(short_).join(', ');
+	const listed = (refs: string[]) => refs.map(app).join(', ');
 	async function deployStale() {
 		if (busy) return;
 		const wanted = todo;
