@@ -192,6 +192,7 @@ type moveSubject struct {
 	live           int64
 	snap           Snapshot
 	shared         sharedIDs // the shared variables a deploy of the app would use now
+	destShared     sharedIDs // with keep_name: the current sets of the project it goes to
 	ref            string    // the image reference the new server pulls
 	commit         string    // set instead of ref: the recorded commit that is built again
 	mode, secrets  string
@@ -510,7 +511,16 @@ func (d *svcDeps) judgeMove(ctx context.Context, q moveQuerier, in MoveIn, own i
 	if err := d.moveTarget(ctx, q, in, &out, &s); err != nil {
 		return out, s, err
 	}
-	if s.newProject != 0 && s.newProject != s.projectID && d.Box != nil {
+	if s.newProject != 0 && s.newProject != s.projectID && d.Box != nil && in.KeepName {
+		replaced, ids, err := d.sharedReplaced(ctx, q, s.projectID, s.newProject)
+		if err != nil {
+			return out, s, err
+		}
+		s.destShared = ids
+		if len(replaced) > 0 {
+			out.Ticks = append(out.Ticks, MoveTick{tickShared, "With the name, the shared variables of " + s.project + " replace those of " + s.newName + ": " + strings.Join(replaced[:min(len(replaced), 10)], ", ") + "."})
+		}
+	} else if s.newProject != 0 && s.newProject != s.projectID && d.Box != nil {
 		differ, err := d.sharedMissing(ctx, q, s.app, s.newProject, s.shared)
 		if err != nil {
 			return out, s, err

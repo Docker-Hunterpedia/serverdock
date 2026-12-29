@@ -252,3 +252,34 @@ func (d *svcDeps) projectReferences(ctx context.Context, tx *sql.Tx, project int
 	}
 	return refs, unread, err
 }
+
+// sharedReplaced names the variables of project row to that moveShared would replace with
+// those of from, or take away, with the ids of to's current sets.
+func (d *svcDeps) sharedReplaced(ctx context.Context, q rowQuerier, from, to int64) ([]string, sharedIDs, error) {
+	var names []string
+	var ids sharedIDs
+	for _, scope := range sharedScopes {
+		x, err := currentShared(ctx, q, d.Box, from, scope)
+		if err != nil {
+			return nil, ids, err
+		}
+		y, err := currentShared(ctx, q, d.Box, to, scope)
+		if err != nil {
+			return nil, ids, err
+		}
+		if scope == policy.ScopeProject {
+			ids.project = y.ID
+		} else {
+			ids.environment = y.ID
+		}
+		if x.ID == 0 {
+			continue // nothing comes, so what is there stays
+		}
+		for _, v := range y.Doc.Vars {
+			if !slices.ContainsFunc(x.Doc.Vars, func(n envDocVar) bool { return n.Name == v.Name && n.Value == v.Value }) {
+				names = append(names, scope+"."+v.Name)
+			}
+		}
+	}
+	return names, ids, nil
+}
