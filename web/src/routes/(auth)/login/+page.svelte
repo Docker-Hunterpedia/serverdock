@@ -201,8 +201,12 @@
 {/if}
 <details class="help">
 	<summary>Can't sign in?</summary>
-	<p>Ask an administrator first, or use a recovery code. If none can help, ask the server's operator to run <code>serverdock admin reset-login your-name</code> on the server: it resets your login only, and gives you a code. <code>serverdock admin reset</code> is the last way: it removes every account. <a href={LOST_LOGIN} target="_blank" rel="noopener noreferrer">Lost login guide<span class="sr"> (opens in a new tab)</span></a></p>
-	<p><a href="/reset">I have a reset code</a></p>
+	<p>Lost your authenticator? Sign in with your password and a recovery code.</p>
+	<p>Forgot your password? Ask an administrator.</p>
+	<p>No administrator can help? Whoever manages the server runs:</p>
+	<pre><code>sudo -u serverdock serverdock admin reset-login &lt;your username&gt;</code></pre>
+	<p><a class="standalone" href="/reset">I have a reset code</a></p>
+	<p><a class="standalone" href={LOST_LOGIN} target="_blank" rel="noopener noreferrer">Lost login guide<span class="sr"> (opens in a new tab)</span></a></p>
 </details>
 <p class="foot"><span class="host" data-testid="auth-host">{location.host}</span><span aria-hidden="true">·</span><a href={CERT_CHECK_URL} target="_blank" rel="noopener noreferrer">How to check this page is your server (opens GitHub)</a></p>
 {/if}

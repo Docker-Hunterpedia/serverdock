@@ -373,7 +373,7 @@ func adminResetLogin(args []string, env resetLoginEnv, stdout, stderr io.Writer)
 		say("\nThe request was taken, but whether it was carried out could not be read. Try the code; if it is refused, see the server's log.")
 	}
 	say("\nThe reset code, shown only now:\n\n  %s\n", code)
-	say("Open the panel, choose \"I have a reset code\" on the sign-in page (or open /reset), and paste it.")
+	say("On the sign-in page open \"Can't sign in?\", choose \"I have a reset code\" (or open /reset), and paste it.")
 	say("It works once, for one hour. Run this command again for a new one.")
 	say("If the panel refuses your address, see `serverdock access reset`.")
 	say("A reset does not undo what was done with the old login: deploy hooks, webhooks, notification channels and changes to apps stay. Check Activity.")

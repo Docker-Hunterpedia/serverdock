@@ -123,8 +123,10 @@
 			case 'invalid_code':
 			case 'code_reused': {
 				const msg = e.code === 'code_reused' ? 'That code was already used. Wait for the next one.' : "That code is wrong. Check your device's clock and try the next code your app shows.";
-				fieldError = { code: msg };
-				return fail(msg, [{ id: 'code', text: 'Code from your authenticator' }]);
+				// After a reset the app can hold two entries with one name; the old one's codes no longer work.
+				const full = reset ? `${msg} Use the new entry: codes of an older ServerDock entry no longer work.` : msg;
+				fieldError = { code: full };
+				return fail(full, [{ id: 'code', text: 'Code from your authenticator' }]);
 			}
 			case 'invalid_input':
 				await go('account');
@@ -254,19 +256,19 @@
 			<button type="submit" class="primary" aria-disabled={locked}>Continue</button>
 		</div>
 	</form>
-	<p><a href="/login">Back to sign in</a></p>
+	<p><a class="standalone" href="/login">Back to sign in</a></p>
 	<p><GuideLink href={LOST_LOGIN} about="a lost login" /></p>
 {:else if stage === 'start'}
 	{#if !busy}<div class="actions"><button type="button" class="primary" onclick={() => !refuse() && void begin()} aria-disabled={locked}>Try again</button></div>{/if}
 {:else if stage === 'nolink'}
 	<p>This page works from an invitation link. Open the link you were sent again, in full. If you had scanned a code here, delete that entry in your app: you will get a new one.</p>
-	<p><a href="/login">Already have an account? Sign in</a></p>
+	<p><a class="standalone" href="/login">Already have an account? Sign in</a></p>
 {:else if stage === 'dead'}
 	<p>{deadWhy}</p>
-	<p><a href="/login">Already have an account? Sign in</a></p>
+	<p><a class="standalone" href="/login">Already have an account? Sign in</a></p>
 {:else if stage === 'account'}
 	<form onsubmit={submitAccount} aria-busy={busy} novalidate>
-		<p>{reset ? 'Choose a new password now' : 'You were invited as a member. Choose a password now'}; you add an authenticator app next. Nothing is saved until that step.</p>
+		<p>{reset ? 'Choose a new password now' : 'You were invited as a member. Choose a password now'}; you add an authenticator app next. Nothing is saved until that step.{#if reset} Keep the reset code until you finish: after a reload, paste it again.{/if}</p>
 		{#if reset}<p class="hint">The old password, authenticator, passkeys and API tokens no longer work.</p>{/if}
 		<Field id="username" label="Username" value={username} autocomplete="username" readonly hint={reset ? 'Your account stays the same.' : 'Chosen by whoever invited you.'} />
 		<PasswordField id="password" label="Password" bind:value={password} autocomplete="new-password" describedby="pw-strength pw-rules" error={fieldError.password} />
@@ -277,6 +279,7 @@
 	</form>
 {:else if stage === 'enroll' && enrollment}
 	<form onsubmit={submitCode} aria-busy={busy} novalidate>
+		{#if reset}<p>Your app may still show the old ServerDock entry. Delete it first: its codes no longer work.</p>{/if}
 		<EnrollStep {enrollment} {username} bind:code error={fieldError.code} submit={reset ? 'Save new login' : 'Create account'} oncopy={copy} />
 		<div class="actions">
 			<button type="button" onclick={() => go('account')}>Back</button>

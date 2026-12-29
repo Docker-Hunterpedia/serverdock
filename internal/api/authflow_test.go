@@ -937,7 +937,7 @@ func TestInvalidCredentialsIdenticalAndWithoutBackticks(t *testing.T) {
 		if strings.Contains(r.Raw, "`") {
 			t.Errorf("%s: the message has a backtick: %s", name, r.Raw)
 		}
-		if !strings.Contains(r.Raw, "Ask an administrator. If none can help, ask the server's operator to run serverdock admin reset-login with your name; serverdock admin reset, which removes every account, is the last way.") {
+		if !strings.Contains(r.Raw, `open \"Can't sign in?\" below.`) {
 			t.Errorf("%s: the message does not name the command: %s", name, r.Raw)
 		}
 	}

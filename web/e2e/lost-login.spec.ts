@@ -15,7 +15,7 @@ const NEW_PASSWORD = 'a brand new passphrase for reset';
 async function sound(page: Page, what: string) {
 	await expectNoAxeViolations(page, what);
 	expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth), `horizontal overflow on ${what}`).toBeLessThanOrEqual(0);
-	const small = await page.locator('main button:visible, main input:not([type=checkbox]):visible').evaluateAll((els, m) => els.filter((e) => e.getBoundingClientRect().height < m - 0.5).map((e) => e.textContent?.trim()), target(page));
+	const small = await page.locator('main button:visible, main input:not([type=checkbox]):visible, main a.standalone:visible').evaluateAll((els, m) => els.filter((e) => e.getBoundingClientRect().height < m - 0.5).map((e) => e.textContent?.trim()), target(page));
 	expect(small, `small targets on ${what}`).toEqual([]);
 }
 
@@ -37,6 +37,7 @@ test('A reset code gives a new password and authenticator', async ({ page, serve
 	const code = askForReset(server, admin.username);
 	await page.goto(`${server.baseURL}/login`);
 	await page.getByText("Can't sign in?").click();
+	await sound(page, 'the sign-in help');
 	await page.getByRole('link', { name: 'I have a reset code' }).click();
 	await expect(h1(page, 'Set up a new login')).toBeVisible();
 	await expect(page.getByRole('link', { name: /Guide/ })).toHaveAttribute('href', /\/docs\/guides\/lost-login\/$/);
@@ -61,6 +62,7 @@ test('A reset code gives a new password and authenticator', async ({ page, serve
 	await page.getByRole('button', { name: 'Continue' }).click();
 
 	await expect(h1(page, 'Add your authenticator app')).toBeFocused();
+	await expect(page.getByText('Your app may still show the old ServerDock entry.')).toBeVisible();
 	await sound(page, 'the reset authenticator step');
 	const secret = (await page.locator('.codeblock code').textContent())!.replace(/\s/g, '');
 	await page.getByLabel('Code from your authenticator').fill(totp(secret));
@@ -92,4 +94,16 @@ test('A reset that is not carried out yet says so and keeps the typed code', asy
 	await expect(alert(page)).toContainText('your old login still works');
 	await expect(page.getByLabel('Reset code')).toHaveValue('sdreset_typed');
 	await expect(h1(page, 'Set up a new login')).toBeVisible();
+});
+
+test('The sign-in help and the code step fit 320 px in the dark', async ({ page, server, admin }) => {
+	void admin;
+	await page.setViewportSize({ width: 320, height: 640 });
+	await page.emulateMedia({ colorScheme: 'dark' });
+	await page.goto(`${server.baseURL}/login`);
+	await page.getByText("Can't sign in?").click();
+	await sound(page, 'the sign-in help at 320 px');
+	await page.getByRole('link', { name: 'I have a reset code' }).click();
+	await expect(h1(page, 'Set up a new login')).toBeVisible();
+	await sound(page, 'the reset code step at 320 px');
 });

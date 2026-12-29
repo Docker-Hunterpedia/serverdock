@@ -1,6 +1,6 @@
 # Lost login: get back in
 
-You lost your authenticator app or forgot your password. Try these in order. The first three keep every account, app and setting.
+You lost your authenticator app or forgot your password. Try these in order. Ways 1 and 3 keep your account. Way 2 removes it and invites you again. Apps and settings stay.
 
 ## 1. Use a recovery code
 
@@ -8,7 +8,7 @@ A lost authenticator only: sign in with your password and one of the recovery co
 
 ## 2. Ask an administrator
 
-A member whom an administrator can help is removed under **Settings, People** and invited again. See [People](people.md).
+An administrator can remove a member under **Settings, People**, and invite them again. This ends their API tokens and cancels their jobs. See [People](people.md).
 
 ## 3. Reset one login on the server
 
