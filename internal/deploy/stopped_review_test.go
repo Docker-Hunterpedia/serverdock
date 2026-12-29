@@ -3,6 +3,7 @@ package deploy
 import (
 	"context"
 	"errors"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -137,9 +138,33 @@ func TestAShutdownDoesNotRaiseAFailedStop(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	g.until("the job to run", func() bool { return g.rows(`SELECT COUNT(*) FROM jobs WHERE id = ? AND state = 'running'`, out.JobID) == 1 })
+	g.until("the job to run", func() bool {
+		return g.rows(`SELECT COUNT(*) FROM jobs WHERE id = ? AND state = 'running'`, out.JobID) == 1
+	})
 	g.stop()
 	if told.Load() != 0 {
 		t.Error("the shutdown was told as a failed Stop")
+	}
+}
+
+// R6: every service load asks for the newest Stop or Start job; it must not scan the jobs.
+func TestTheNewestStopOrStartIsFoundByIndex(t *testing.T) {
+	st := openStore(t)
+	rows, err := st.R.Query(`EXPLAIN QUERY PLAN SELECT ` + serviceCols + serviceFrom)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rows.Close()
+	var plan []string
+	for rows.Next() {
+		var a, b, c int
+		var detail string
+		if err := rows.Scan(&a, &b, &c, &detail); err != nil {
+			t.Fatal(err)
+		}
+		plan = append(plan, detail)
+	}
+	if !strings.Contains(strings.Join(plan, "\n"), "jobs_power") {
+		t.Errorf("the plan:\n%s", strings.Join(plan, "\n"))
 	}
 }
