@@ -55,13 +55,13 @@ func TestCheckNewsNeedsTheSignature(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if v, l, err := CheckNews(b, k.Sign(t, b), ks); err != nil || v != "0.3.0" || len(l) != 1 {
-		t.Fatal(v, l, err)
+	if v, l, id, err := CheckNews(b, k.Sign(t, b), ks); err != nil || v != "0.3.0" || len(l) != 1 || id != ks.Keys[0].ID {
+		t.Fatal(v, l, id, err)
 	}
-	if _, _, err := CheckNews(b, other.Sign(t, b), ks); err == nil {
+	if _, _, _, err := CheckNews(b, other.Sign(t, b), ks); err == nil {
 		t.Error("another key's signature was accepted")
 	}
-	if _, _, err := CheckNews(append([]byte{}, append(b, "More.\n"...)...), k.Sign(t, b), ks); err == nil {
+	if _, _, _, err := CheckNews(append([]byte{}, append(b, "More.\n"...)...), k.Sign(t, b), ks); err == nil {
 		t.Error("changed text was accepted")
 	}
 }
@@ -85,5 +85,15 @@ func TestNewsFromChangelog(t *testing.T) {
 	}
 	if _, err := NewsFromChangelog([]byte(log), "0.2.7"); err == nil {
 		t.Error("a line that does not fit was accepted")
+	}
+}
+
+// The check of the news text runs where a dry run sees it: a text that does not fit must not first
+// fail on a pushed tag.
+func TestReleaseWorkflowChecksTheNewsInTheDryRun(t *testing.T) {
+	_, step, ok := strings.Cut(repoFile(t, ".github/workflows/release.yml"), "- name: release notes from CHANGELOG.md")
+	step, _, _ = strings.Cut(step, "- name:")
+	if !ok || !strings.Contains(step, "reltool news --version") || strings.Contains(step, "if:") {
+		t.Error("release.yml must run reltool news in the notes step, which a dry run runs too")
 	}
 }

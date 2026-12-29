@@ -166,6 +166,10 @@ func news(args []string, stdout, stderr io.Writer) error {
 	if err != nil {
 		return err
 	}
+	// A signature left from another build is not one of the file written now.
+	if err := os.Remove(out + ".sig"); err != nil && !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
 	file, err := release.NewsFromChangelog(b, version)
 	if err != nil {
 		return err

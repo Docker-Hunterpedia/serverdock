@@ -67,8 +67,12 @@ func TestNewsCommand(t *testing.T) {
 	cl := filepath.Join(dir, "CHANGELOG.md")
 	os.WriteFile(cl, []byte("## v0.2.0\n\n**What you get.** One thing. Another.\n\n## v0.1.0-rc.1\n\nA candidate.\n"), 0o644)
 	out := filepath.Join(dir, release.NewsName)
+	os.WriteFile(out+".sig", []byte("of the last release"), 0o644)
 	if code, _, errs := runTool(nil, "news", "--version", "0.2.0", "--changelog", cl, "--out", out); code != 0 {
 		t.Fatalf("%d %s", code, errs)
+	}
+	if _, err := os.Stat(out + ".sig"); err == nil {
+		t.Fatal("an old signature was left")
 	}
 	b, _ := os.ReadFile(out)
 	if v, lines, err := release.ParseNews(b); err != nil || v != "0.2.0" || len(lines) != 2 {

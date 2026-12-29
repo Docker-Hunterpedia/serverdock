@@ -73,11 +73,14 @@ func ParseNews(b []byte) (version string, lines []string, err error) {
 }
 
 // CheckNews is Verify followed by ParseNews: the file is read only after its signature is good.
-func CheckNews(news, sig []byte, keys *KeySet) (version string, lines []string, err error) {
-	if _, err := Verify(news, sig, keys); err != nil {
-		return "", nil, err
+// keyID is the key that signed it, for a caller that keeps a list of retired keys.
+func CheckNews(news, sig []byte, keys *KeySet) (version string, lines []string, keyID string, err error) {
+	id, err := Verify(news, sig, keys)
+	if err != nil {
+		return "", nil, "", err
 	}
-	return ParseNews(news)
+	version, lines, err = ParseNews(news)
+	return version, lines, id, err
 }
 
 const newsMarker = "**What you get.**"

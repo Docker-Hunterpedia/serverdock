@@ -69,6 +69,9 @@ jobs:
           set -eu
           mkdir -p "$RUNNER_TEMP/out"
           go run ./internal/release/reltool notes --version "$VERSION" --changelog CHANGELOG.md --out "$RUNNER_TEMP/out/notes.md"
+          # The news of the update dialog too (plan 0054): a text that does not fit fails here, in a dry run,
+          # and not after the tag is pushed. The file that is released is written by make release-manifest.
+          go run ./internal/release/reltool news --version "$VERSION" --changelog CHANGELOG.md --out "$RUNNER_TEMP/out/news-check.txt"
       - name: build both binaries in the pinned image
         env:
           VERSION: ${{ steps.ver.outputs.version }}
