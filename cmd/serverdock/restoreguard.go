@@ -14,9 +14,9 @@ func refuseUnfinishedRestore(what, data string, stderr io.Writer) bool {
 	j, err := statebackup.ReadJournal(data)
 	switch {
 	case err != nil:
-		_, _ = fmt.Fprintf(stderr, "serverdock %s: %v; nothing was changed. Run `sudo serverdock state back`, or `sudo serverdock state restore` with a backup\n", what, err)
+		_, _ = fmt.Fprintf(stderr, "serverdock %s: %v; nothing was changed. Run `sudo -u serverdock serverdock state back`, or `sudo -u serverdock serverdock state restore` with a backup\n", what, err)
 	case j != nil && !j.Finished():
-		_, _ = fmt.Fprintf(stderr, "serverdock %s: a restore of ServerDock is not finished; nothing was changed. Start ServerDock so that it finishes, or with it stopped run `sudo serverdock state back` (return to what it was before) or `sudo serverdock state restore` with a backup\n", what)
+		_, _ = fmt.Fprintf(stderr, "serverdock %s: a restore of ServerDock is not finished; nothing was changed. Start ServerDock so that it finishes, or with it stopped run `sudo -u serverdock serverdock state back` (return to what it was before) or `sudo -u serverdock serverdock state restore` with a backup\n", what)
 	default:
 		return false
 	}

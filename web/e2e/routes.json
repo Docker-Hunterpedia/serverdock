@@ -53,6 +53,7 @@
 	"(shell)/settings": {"group": "settings", "at": "/settings"},
 	"(shell)/settings/backups": {"group": "settings", "at": "/settings/backups"},
 	"(shell)/settings/backups/archives": {"group": "settings", "at": "/settings/backups/archives"},
+	"(shell)/settings/backups/restore": {"group": "settings", "at": "/settings/backups/restore"},
 	"(shell)/settings/backups/storage": {"group": "settings", "at": "/settings/backups/storage"},
 	"(shell)/settings/builds": {"group": "settings", "at": "/settings/builds"},
 	"(shell)/settings/certificates": {"group": "settings", "at": "/settings/certificates"},

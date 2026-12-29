@@ -107,7 +107,7 @@ func Boot(ctx context.Context, data string, now time.Time, log *slog.Logger) (De
 func returnOld(data string, j *statebackup.Journal, now time.Time, log *slog.Logger) (Decision, error) {
 	stuck := func(err error) (Decision, error) {
 		return Decision{}, fmt.Errorf("%w: %w. Nothing was deleted: it is in %s. "+
-			"With ServerDock stopped, run `sudo serverdock state back`, or `sudo serverdock state restore` with a backup",
+			"With ServerDock stopped, run `sudo -u serverdock serverdock state back`, or `sudo -u serverdock serverdock state restore` with a backup",
 			ErrStuck, err, filepath.Join(data, "backups", j.Kept))
 	}
 	j.Phase = statebackup.PhaseReturning

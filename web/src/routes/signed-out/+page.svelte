@@ -18,6 +18,8 @@
 	const unrecorded = flash.audit === 'unrecorded';
 	flash.audit = undefined;
 	const reason = $derived(page.url.searchParams.get('reason') ?? 'ended');
+	// The restore page leaves this: the restored state ends every session (plan 0054 D7).
+	const restoring = typeof sessionStorage !== 'undefined' && sessionStorage.getItem('sd-restore') === '1';
 	const text = $derived(reasons[reason] ?? reasons.ended);
 </script>
 
@@ -27,7 +29,7 @@
 
 <AuthCard>
 	<PageHeading>Signed out</PageHeading>
-	<p id="why" class="lede">{text}</p>
+	<p id="why" class="lede">{restoring ? 'ServerDock was restored or restarted. Sign in to see the result.' : text}</p>
 	{#if unrecorded}
 		<p role="alert" class="audit-warning"><StatusIcon name="error" /> The audit record for the change that signed you out could not be written. It went through, but check the server's disk and logs.</p>
 	{/if}

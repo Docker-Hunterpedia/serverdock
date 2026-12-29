@@ -173,7 +173,7 @@ test.describe('Backups and updates', () => {
 		items: [{ name: 'state-20261210T030000.000Z.sdstate', size: 1572864, uploaded_at: '2026-12-10T03:00:00Z', key_fp: 'a1b2c3d4e5f6a7b8' }]
 	};
 
-	test('the Off-site copies section: location, count, key for each copy, last problem, the guide link; "stored only here" is gone', async ({ page, server, admin }) => {
+	test('the Off-site copies section: location, count, key for each copy, last problem, the way to restore; "stored only here" is gone', async ({ page, server, admin }) => {
 		await mockAction(page, 'system.maintenance', maintenance({ backup: { local_only: false, key_fp: 'a1b2c3d4e5f6a7b8', remote: REMOTE }, attention: [] }));
 		await signIn(page, server, admin);
 		await page.goto(`${server.baseURL}/settings/backups`);
@@ -185,7 +185,7 @@ test.describe('Backups and updates', () => {
 		await expect(off).toContainText('the bucket answered 403');
 		await expect(page.getByTestId('passphrase-state')).toContainText('key a1b2c3d4e5f6a7b8');
 		await expect(page.getByText('everything needed to rebuild this server, including its master key and every secret')).toBeVisible();
-		await expect(page.getByRole('link', { name: 'Restore from S3 (opens the website)' })).toHaveAttribute('href', /\/docs\/guides\/restore-from-s3\/$/);
+		await expect(page.getByRole('link', { name: 'Restore ServerDock…' })).toHaveAttribute('href', '/settings/backups/restore');
 		await noScroll(page);
 		await expectNoAxeViolations(page, 'Backups, off-site copies');
 		await page.goto(`${server.baseURL}/settings/backups/archives`);

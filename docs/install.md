@@ -96,7 +96,7 @@ sudo -u serverdock serverdock state restore --rehearse /path/to/state-<time>.sds
 
 It decrypts into `DATA/tmp/`, checks the database (`integrity_check`), the audit chain and its head against the archive's record, migrates a scratch copy, reports, and removes what it wrote.
 
-**Restore** (from the console only, with the service stopped):
+**Restore** in the dashboard under Settings › Backups, or on the console with the service stopped:
 
 ```sh
 sudo systemctl stop serverdock

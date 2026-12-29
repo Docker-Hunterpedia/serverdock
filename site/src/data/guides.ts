@@ -35,7 +35,7 @@ const list: [title: string, guides: [slug: string, label: string, text: string][
 		['databases', 'Configure a managed database', 'See what is held fixed on a database ServerDock created, and which variables you may set.'],
 		['database-upgrades', 'Upgrade a database major version', 'Copy Postgres, MySQL or Redis data to a new version and keep the old volume.'],
 		['volume-backups', 'Back up app volumes', 'Copy an app’s files on a schedule, encrypted, and restore them.'],
-		['restore-from-s3', 'Restore ServerDock from S3', 'Rebuild a server from an off-site copy of ServerDock’s own data.'],
+		['restore-from-s3', 'Restore ServerDock from a backup', 'Bring ServerDock back from the dashboard or the console, and go back if needed.'],
 	]],
 	['Logs and alerts', [
 		['request-logs', 'Search request logs', 'See every request to an app and follow one by its ID.'],

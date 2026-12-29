@@ -10,6 +10,11 @@ All notable changes are listed here. Each release has an honest **Breaking chang
 ### Fixed
 - **The first passkey of an account can sign in.** It was always refused ("That passkey was not accepted"), as the only step and as the second factor, because ServerDock stored another user handle than the one it gave the password manager. Passkeys you already have start to work at their next use; you do not need to add them again. A refused passkey as the second factor is no longer called a wrong code, and the activity log says which check refused it. [Decision](docs/decisions/0057-user-handle-of-a-passkey.md).
 
+### Restore ServerDock from the dashboard
+- **Settings › Backups › Restore ServerDock:** restore from storage, from this server or from an uploaded file. **Try it first** shows what would change and changes nothing. Then ServerDock restarts on the restored data, and goes back by itself if it cannot start on it.
+- **Go back** to how it was before the restore for 7 days, in the dashboard or with `sudo -u serverdock serverdock state back`.
+- A restore keeps apps added or deployed since the backup running. They are listed, and nothing of them is removed until you decide.
+
 ### Your server without SSH
 - **The page of a server has tabs:** Overview, Services, Logs, Updates, Disk, Terminal and Settings, with a **Server** and a **Free space** menu. Restart a service, read the system's logs, free space, set the time zone, make a swap file, set automatic security updates, allow a backup folder, and add or remove SSH keys with buttons. For the server ServerDock runs on; other servers follow.
 - **Check everything** looks at ServerDock, Docker, your apps, the network, security and the disk, and has a **Fix** button where a button helps. **Repair ServerDock** puts back its own files from the signed release; **Repair update** finishes an update that was interrupted.

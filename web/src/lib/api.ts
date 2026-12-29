@@ -188,6 +188,19 @@ export async function planAction(...[name, input = {}, signal]: ActionCall): Pro
 	return (await call<{ plan: { summary: string; steps?: string[] | null } }>('POST', `/api/v1/actions/${encodeURIComponent(name)}`, { body: input, signal, dryRun: true })).plan;
 }
 
+/** Sends a state backup to the id state.upload_begin gave (plan 0054): the body is the file, so it is not an action. */
+export async function putStateArchive(id: string, file: File, signal?: AbortSignal): Promise<void> {
+	let res: Response;
+	try {
+		res = await fetch(`/api/v1/state-archive/${encodeURIComponent(id)}`, { method: 'PUT', headers: { Accept: 'application/json', 'X-SD-CSRF': csrf }, credentials: 'same-origin', body: file, signal });
+	} catch (e) {
+		throw lostAnswer(e, signal);
+	}
+	if (res.ok) return;
+	const env = (await res.json().catch(() => ({}))) as { error?: { code?: string; message?: string } };
+	throw new ApiError(res.status, env.error?.code ?? 'error', env.error?.message ?? res.statusText);
+}
+
 export const systemInfo = (signal?: AbortSignal) => runAction<SystemInfo>('system.info', {}, signal);
 
 // ---- first run and sign-in (public routes) ------------------------------------

@@ -102,7 +102,8 @@ func Register(reg *actions.Registry, w *Web) {
 		actions.Register(reg, actions.Def[RestoreIn, RestoreOut]{
 			Name: a.name, Summary: a.summary,
 			Risk: actions.RiskDestructive, Scope: actions.ScopeAdmin, SessionOnly: true, OwnCode: true,
-			Target: func(RestoreIn) string { return "ServerDock's state" },
+			// The typed name is what the person confirms; Restore compares it with this server's.
+			Target: func(in RestoreIn) string { return in.Name },
 			Execute: func(ctx context.Context, c actions.Call, in RestoreIn) (RestoreOut, error) {
 				job, err := w.Restore(ctx, c.Actor.SessionID(), c.Actor.ID(), in, a.back)
 				return RestoreOut{Job: job}, err
