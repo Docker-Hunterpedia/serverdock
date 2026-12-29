@@ -34,8 +34,8 @@
 	const need = (e: Exclude<MenuEntry, 'separator'>, sub: string): MenuEntry => (on ? e : { label: e.label, icon: e.icon, hint: 'Off', href: `${base}${sub}` });
 	const serverItems = $derived<MenuEntry[]>([
 		need({ label: 'Restart ServerDock', icon: 'refresh', onpick: restartDock }, '/services'),
-		// keepFocus: on the Updates tab itself the dialog then gives focus back to this menu.
-		{ label: 'Restart server', icon: 'servers', danger: true, onpick: () => void goto(`${base}/updates?restart`, { keepFocus: true }) },
+		// reset false: focus stays on the menu, so that on the Updates tab itself the dialog gives it back there.
+		{ label: 'Restart server', icon: 'servers', danger: true, onpick: () => void goto(`${base}/updates?restart`, { reset: false }) },
 		'separator',
 		{ label: 'Check everything', icon: 'shield', href: `${base}/check` },
 		need({ label: 'Repair ServerDock', icon: 'wrench', onpick: () => run?.ask(repairServerDock()) }, '/check'),
