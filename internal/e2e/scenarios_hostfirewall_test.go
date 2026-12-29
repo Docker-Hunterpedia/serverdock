@@ -95,7 +95,7 @@ func TestE2EHostFirewall(t *testing.T) {
 	}
 	table := func() result { return h.rootSh("nft list table inet serverdock") }
 	open := func(address string, port int) bool {
-		return h.rootSh(fwOutside + shq("exec 3<>/dev/tcp/"+address+"/"+strconv.Itoa(port))).Code == 0
+		return h.rootSh(fwOutside+shq("exec 3<>/dev/tcp/"+address+"/"+strconv.Itoa(port))).Code == 0
 	}
 	reach := func(what string, want map[int]bool) {
 		h.t.Helper()

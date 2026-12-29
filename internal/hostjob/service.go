@@ -64,6 +64,7 @@ const (
 	TextPaused      = "ServerDock is paused (an update or a restore is under way)."
 	TextDeadman     = "A firewall change is waiting for Keep. Keep it or go back first."
 	TextUFWStillOn  = "Kept. ufw is still on: run sudo ufw disable on the server."
+	TextUFWForward  = "Kept, and ufw is off. Run on the server: sudo iptables -P FORWARD DROP and sudo ip6tables -P FORWARD DROP."
 	TextAdopting    = "An app is being adopted. Try again when that has finished."
 	TextOtherJobs   = "Another job is running. A restart would cut it short."
 	TextAlreadyOn   = "Server buttons are already on."
@@ -228,6 +229,8 @@ func reasonText(job, reason string) string {
 		return "ufw guards ports that Docker publishes, or its rules could not be read, so it is not replaced from here."
 	case hostfw.ReasonUFWStillOn:
 		return TextUFWStillOn
+	case hostfw.ReasonUFWForward:
+		return TextUFWForward
 	case hostfw.ReasonSession:
 		return "Only the session that made the change can keep it."
 	case ReasonInstall:

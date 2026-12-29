@@ -149,7 +149,7 @@ var reasons = []string{"", ReasonBadRequest, ReasonTooLarge, ReasonTimeout, Reas
 	ReasonDockerRoot, ReasonRestart, ReasonRestartLeft,
 	ReasonDownload, ReasonUnfinished, ReasonStillDiffers, ReasonPackagesBroken, ReasonNoCompare,
 	hostfw.ReasonConsoleOff, hostfw.ReasonOther, hostfw.ReasonPending, hostfw.ReasonIface, hostfw.ReasonGone, hostfw.ReasonNft,
-	hostfw.ReasonUFWChanged, hostfw.ReasonUFWDocker, hostfw.ReasonUFWStillOn, hostfw.ReasonSession}
+	hostfw.ReasonUFWChanged, hostfw.ReasonUFWDocker, hostfw.ReasonUFWStillOn, hostfw.ReasonUFWForward, hostfw.ReasonSession}
 
 // Request is the one JSON object a caller sends.
 type Request struct {

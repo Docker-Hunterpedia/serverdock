@@ -68,6 +68,8 @@ const (
 	ReasonUFWDocker  = "firewall_ufw_docker"
 	// ReasonUFWStillOn: the change is kept and `ufw disable` did not succeed.
 	ReasonUFWStillOn = "firewall_ufw_still_on"
+	// ReasonUFWForward: ufw is off and the FORWARD policy could not be put back to DROP.
+	ReasonUFWForward = "firewall_ufw_forward"
 )
 
 // Found are the ports root found by itself. Nothing in it comes from the panel.

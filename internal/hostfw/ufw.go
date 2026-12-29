@@ -324,28 +324,47 @@ func (h *Host) checkUFW(ctx context.Context, in ApplyInput) string {
 	return ""
 }
 
-// dropUFW turns ufw off after a kept change that replaces it.
+// dropUFW turns ufw off after a kept change that replaces it. `ufw disable` leaves the
+// FORWARD policy at ACCEPT, also where Docker had set DROP, and a restart of Docker does not
+// bring DROP back (measured, plan 0050 D9). So the policy it was before is put back.
 func (h *Host) dropUFW(ctx context.Context, s Settings) string {
 	if !s.ReplaceUFW {
 		return ""
 	}
 	active, err := h.ufwActive(ctx)
+	var drop []string
 	if err == nil && active {
-		_, err = h.Sys.Run(ctx, "ufw", "disable")
+		for _, prog := range []string{"iptables", "ip6tables"} {
+			var out []byte
+			if out, err = h.Sys.Run(ctx, prog, "-S", "FORWARD"); err != nil {
+				// What cannot be read cannot be put back.
+				break
+			}
+			if first, _, _ := strings.Cut(string(out), "\n"); strings.TrimSpace(first) == "-P FORWARD DROP" {
+				drop = append(drop, prog)
+			}
+		}
 		if err == nil {
-			active, err = h.ufwActive(ctx)
-		} else {
-			active = true
+			if _, err = h.Sys.Run(ctx, "ufw", "disable"); err == nil {
+				active, err = h.ufwActive(ctx)
+			}
 		}
 	}
 	if err != nil || active {
 		h.say("ufw disable did not succeed (%s)", strconv.FormatBool(active))
 		return ReasonUFWStillOn
 	}
+	var failed string
+	for _, prog := range drop {
+		if _, err := h.Sys.Run(ctx, prog, "-P", "FORWARD", "DROP"); err != nil {
+			h.say("The FORWARD policy could not be set again. Run: sudo %s -P FORWARD DROP", prog)
+			failed = ReasonUFWForward
+		}
+	}
 	// Once: ufw that somebody turns on later is theirs.
 	s.ReplaceUFW = false
 	if rules, err := h.Sys.read(Dir+"/"+ActiveFile, maxFile); err == nil {
 		_ = h.commit(rules, s)
 	}
-	return ""
+	return failed
 }

@@ -390,6 +390,8 @@ func (d *Deps) firewallKeep(ctx context.Context, c actions.Call, in FirewallChan
 	case "":
 	case hostfw.ReasonUFWStillOn:
 		out.Message = TextUFWStillOn
+	case hostfw.ReasonUFWForward:
+		out.Message = TextUFWForward
 	case ReasonBusy:
 		return FirewallDoneOut{}, actions.RateLimited(TextReadBusy)
 	default:

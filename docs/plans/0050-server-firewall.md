@@ -1,6 +1,6 @@
 # Plan 0050 — The server's firewall by button (Phase 3A: A5)
 
-**Status:** Approved with changes by `systems` and `security`, all required changes in (revision 3). Nothing built. **Author:** AI · **Date:** 2026-12-29
+**Status:** Approved with changes by `systems` and `security`, all required changes in (revision 3). Built; see "Notes from building". **Author:** AI · **Date:** 2026-12-29
 **Parent:** [plan 0048](0048-phase-3.md). **Builds on:** [plan 0049](0049-root-helper-and-server-pages.md). **Decisions:** [ADR 0054](../decisions/0054-root-helper-for-buttons.md), [0019](../decisions/0019-abuse-and-host-protection.md), [plan 0015](0015-abuse-and-host-protection.md) D12 and D13. **Proof:** [research 10](../research/10-phase-3a-proof.md). **Screen:** `servers/[name]/firewall` of the approved preview.
 
 **Revision 2** (systems): a failed restore opens the server; one firewall lock; `pending/` counts only for this boot, with the missing checks as work; the proof is the age of the panel's connection; turning off does not wait; root read and `sync` bounded; D9 added. **Revision 3** (security): which process may open a port; no default route through a trusted interface; a lock the service cannot open; alerts and activity entries; Keep only by the applying session; a stricter ufw take-over; accepted risks in plain words.
@@ -297,3 +297,16 @@ Review S1 to S2 together, S3 to S4 together, S5 to S6 together. S3 is the risky 
 
 1. **The screen loses "Local only" and gains buttons for other programs' ports.** Recommended: yes. The first cannot be true; without the second a mail or game server cannot run with the firewall on.
 2. **"Turn ufw off and use this firewall" (D9):** approved on 2026-12-29. ufw stays on until Keep.
+
+## Notes from building
+
+**The FORWARD policy after `ufw disable` (D9), measured on 2026-12-29** in containers (Ubuntu 24.04 with Docker 29.1 and Debian 13 with Docker 26.1): where Docker had set `-P FORWARD DROP`, `ufw enable` then `ufw disable` leaves `ACCEPT` for IPv4 and IPv6, and a restart of Docker does not set `DROP` again. So `dropUFW` reads both policies before `ufw disable` and sets `DROP` again where it was. If they cannot be read, ufw is not turned off; if they cannot be set, the page says the commands.
+
+**Differences from the text above.**
+
+- The job socket's connection and payload limits were already higher than D7 asks; they are unchanged.
+- `next-settings.json` makes the two-file move of Keep recoverable.
+- Root also checks the ufw ticks (`ufw_wider`, `ufw_lost`), not only `ufw_seen`. New reasons: `firewall_session`, `firewall_ufw_changed`, `firewall_ufw_docker`, `firewall_ufw_still_on`, `firewall_ufw_forward`.
+- A change that went back while ServerDock was not running is not put into the activity log at the next start; the in-process timer records the others.
+- `serverdock firewall off` also removes `settings.json`.
+- `host.firewall_recorded` is the system action behind the activity entries.
