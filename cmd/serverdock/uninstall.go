@@ -414,7 +414,7 @@ func runUninstall(ctx context.Context, e *installEnv, o uninstallOpts) int {
 		}
 		defer unlock()
 	}
-	if !o.DryRun && e.firewallArmed() {
+	if !o.DryRun && e.firewallWaits(ctx) {
 		e.say("serverdock uninstall: %s", textFirewallWaits)
 		return 1
 	}

@@ -116,6 +116,15 @@ func (e *installEnv) firewallArmed() bool {
 	return checks.HostChangeArmed(checks.OSFS{Root: e.Root})
 }
 
+// firewallWaits takes back a change that is past its time, then says whether one waits.
+func (e *installEnv) firewallWaits(ctx context.Context) bool {
+	if !e.firewallArmed() {
+		return false
+	}
+	e.firewall().Overdue(ctx)
+	return e.firewallArmed()
+}
+
 const textFirewallWaits = "A firewall change waits for Keep in the dashboard. It goes back by itself within a minute; run this again then. Nothing was changed."
 
 // runFirewallSet is the job firewall.set.
@@ -211,7 +220,13 @@ func runFirewallCmd(ctx context.Context, e *installEnv, verb string) int {
 		e.say("The dashboard may turn the firewall on again. Nothing was turned on.")
 		return 0
 	}
-	err := fw.ConsoleOff(ctx, func() error { return e.writeMarker(hostfw.OffMarker, firewallOffText) })
+	err := fw.ConsoleOff(ctx, func() error {
+		if err := e.writeMarker(hostfw.OffMarker, firewallOffText); err == nil {
+			return nil
+		}
+		// A full disk has room for an empty file, and the marker counts by being there.
+		return e.writeMarker(hostfw.OffMarker, "")
+	})
 	if err != nil && !errors.Is(err, hostfw.ErrMarker) {
 		e.say("serverdock firewall: %v. The firewall may still be on.", err)
 		return 1

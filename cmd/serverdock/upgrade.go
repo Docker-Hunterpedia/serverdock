@@ -299,7 +299,7 @@ func runUpgrade(ctx context.Context, e *installEnv, o upgradeOpts) int {
 	if refusedInHostShell(e.Out, e.p("/proc"), "upgrade") {
 		return 1
 	}
-	if e.firewallArmed() {
+	if e.firewallWaits(ctx) {
 		e.say("serverdock upgrade: %s", textFirewallWaits)
 		return 1
 	}

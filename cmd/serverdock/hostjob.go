@@ -263,8 +263,9 @@ func runHostJob(ctx context.Context, h *hostJobEnv, conn net.Conn) int {
 	if e.hostJobsMarker() {
 		return refuse(hostjob.ReasonConsoleOff, nil)
 	}
-	// Nothing else runs while a firewall change waits for Keep.
-	if job.Name != hostjob.JobFirewallSet && e.firewallArmed() {
+	// Nothing else runs while a firewall change waits for Keep; one past its time is taken
+	// back first.
+	if e.firewallWaits(ctx) {
 		return refuse(hostfw.ReasonPending, nil)
 	}
 	dropAlive, err := holdAlive(e.p(checks.HostJobAlivePath), e.RootUID, svc.GID)

@@ -855,3 +855,28 @@ run five /usr/local/bin/serverdock x
 		}
 	})
 }
+
+// With the program cached a run writes nothing beside it: `serverdock firewall off` must
+// start on a full disk (plan 0050 D6).
+func TestWrapperStartsWithoutWritingToDisk(t *testing.T) {
+	forEachImage(t, func(t *testing.T, img string) {
+		h := newHostTree(t)
+		h.release(newTestRelease(t, releaseOpts{}))
+		r := h.scenario(`run first /usr/local/bin/serverdock a
+touch -d '2020-01-01 00:00:00' /var/lib/serverdock-cli /var/lib/serverdock-cli/cache
+stat -c %Y /var/lib/serverdock-cli /var/lib/serverdock-cli/cache > /out/before.txt
+run second /usr/local/bin/serverdock b
+stat -c %Y /var/lib/serverdock-cli /var/lib/serverdock-cli/cache > /out/after.txt
+ls /run > /out/run.txt
+`).run(t, img)
+		if r.status("first") != 0 || r.status("second") != 0 {
+			t.Fatalf("wrapper failed: %s %s", r.text("first"), r.text("second"))
+		}
+		if r.file("before.txt") != r.file("after.txt") {
+			t.Errorf("something was written under %s", cacheDir)
+		}
+		if strings.Contains(r.file("run.txt"), "serverdock-cli.") {
+			t.Errorf("a folder was left in /run: %s", r.file("run.txt"))
+		}
+	})
+}
