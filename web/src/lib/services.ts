@@ -10,6 +10,7 @@ import { absolute } from './time';
 import type { IconName, Mark } from './mark';
 import { docUrl } from './site';
 import { names, partlyBack, summary as containers, visitorsServed } from './processes';
+import { bare } from './power';
 
 /** The first-deploy guide (plan 0012): where every empty state about services points. */
 export const DOCS_URL = docUrl('guides/first-deploy/');
@@ -163,8 +164,8 @@ export function attentionOf(s: Service): Attention[] {
 	if (!s.instances?.length && s.state === 'exited') out.push({ icon: 'error', text: 'The live version has exited.' });
 	if (!s.instances?.length && s.state === 'restarting') out.push({ icon: 'warn', text: 'The live version keeps restarting.' });
 	if (s.state === 'unknown') out.push({ symbol: '◌', text: "ServerDock cannot confirm this service's state with Docker right now." });
-	if (s.state === 'stop_failed') out.push({ icon: 'error', text: `It was asked to stop and still runs${s.stop?.reason ? `: ${s.stop.reason}` : '.'}` });
-	if (s.state === 'start_failed') out.push({ icon: 'error', text: `It was started and is not healthy${s.stop?.reason ? `: ${s.stop.reason}` : '.'}` });
+	if (s.state === 'stop_failed') out.push({ icon: 'error', text: `It was asked to stop and still runs${s.stop?.reason ? `: ${bare(s.stop.reason)}.` : '.'}` });
+	if (s.state === 'start_failed') out.push({ icon: 'error', text: `It was started and is not healthy${s.stop?.reason ? `: ${bare(s.stop.reason)}.` : '.'}` });
 	if (s.route_error) out.push({ icon: 'error', text: `Route problem: ${s.route_error}` });
 	// The server decides when this shows: until the next successful deploy, or for 24 hours.
 	// It names the limit of the deploy whose container was killed (never the live one's), and

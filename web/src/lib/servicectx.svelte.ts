@@ -11,9 +11,9 @@ import { ApiError, runAction, signedOutReason } from './api';
 import type { components } from './api-types';
 import { restartNews } from './processes';
 import { Poller } from './domainwatch.svelte';
-import { listDeploys, getService, loadErrorMessage, mutationMessage, isUnfinished, type DeployItem, type QueuedDeploy, type Service, cannotStart, MOVED_REASON, LEFT_REASON } from './services';
+import { listDeploys, getService, loadErrorMessage, mutationMessage, isUnfinished, type DeployItem, type QueuedDeploy, type Service, cannotStart, stateInfo, MOVED_REASON, LEFT_REASON } from './services';
 import { isAdmin } from './me.svelte';
-import { alsoStarts } from './power';
+import { alsoStarts, powerEnd } from './power';
 
 const KEY = Symbol('service-detail');
 
@@ -107,14 +107,10 @@ export class ServiceCtx {
 
 	/** The end of a Stop or a Start, only from the state the server says. */
 	private powerEnd(s: Service | undefined): End | undefined {
-		if (!this.powering || !s || s.state === 'stopping' || s.state === 'starting') return;
-		this.powering = false;
-		const why = s.stop?.reason ? `: ${s.stop.reason.replace(/[.\s]+$/, '')}` : '';
-		if (s.state === 'stopped') return { text: 'Stopped.', failed: false };
-		if (s.state === 'stop_failed') return { text: `Failed to stop${why}. Press Retry stop.`, failed: true };
-		if (s.state === 'start_failed') return { text: `Failed to start${why}.`, failed: true };
-		if (s.state === 'unknown') return { text: 'Status unknown: could not see how the containers are.', failed: false };
-		return { text: 'Started.', failed: false };
+		if (!this.powering || !s) return;
+		const end = powerEnd(s, stateInfo(s.state).word);
+		if (end) this.powering = false;
+		return end;
 	}
 
 	/** The end of the followed deploy, when the history shows one. A replaced deploy is followed to its replacement. */
