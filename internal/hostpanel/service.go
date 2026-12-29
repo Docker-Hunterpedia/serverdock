@@ -228,6 +228,8 @@ func reasonText(job, reason string) string {
 		return "nft is missing and the package nftables could not be installed."
 	case hostfw.ReasonUFWChanged:
 		return "ufw's rules are not the ones you saw, so nothing was changed. Look at them again."
+	case hostfw.ReasonUFWUnread:
+		return "ufw has something ServerDock cannot carry over, so ufw stays on. The Firewall tab names it."
 	case hostfw.ReasonUFWDocker:
 		return "ufw guards ports that Docker publishes, or its rules could not be read, so it is not replaced from here."
 	case hostfw.ReasonUFWStillOn:

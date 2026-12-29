@@ -12547,6 +12547,7 @@ export interface components {
             state: string;
             ufw?: {
                 addresses: string[];
+                blocked: string[];
                 closing: string[];
                 docker: boolean;
                 keep: string[];

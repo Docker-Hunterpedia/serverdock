@@ -19390,6 +19390,12 @@
                 },
                 "type": "array"
               },
+              "blocked": {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
               "closing": {
                 "items": {
                   "type": "string"
@@ -19448,6 +19454,7 @@
               "closing",
               "ports",
               "lost",
+              "blocked",
               "docker"
             ],
             "type": [

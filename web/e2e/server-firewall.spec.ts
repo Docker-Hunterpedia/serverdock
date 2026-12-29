@@ -130,7 +130,7 @@ test.describe('The firewall of the server', () => {
 	});
 
 	test('ufw: what gets wider or is lost takes its own tick, and the states that are not fine say so', async ({ page, server, admin }) => {
-		const ufw = { seen: 'a'.repeat(64), keep: [], addresses: [], closing: [], ports: [{ port: 'tcp/22', everybody: false, from: ['203.0.113.0/24'] }], lost: ['ufw limit 2000/tcp'], docker: false };
+		const ufw = { seen: 'a'.repeat(64), keep: [], addresses: [], closing: [], ports: [{ port: 'tcp/22', everybody: false, from: ['203.0.113.0/24'] }], lost: ['ufw limit 2000/tcp'], blocked: [], docker: false };
 		let state: Record<string, unknown> = fw({ ufw });
 		const s = await fake(page, { 'host.firewall': () => state, 'host.firewall_set': queued });
 		await signIn(page, server, admin);
@@ -145,6 +145,11 @@ test.describe('The firewall of the server', () => {
 		await card.getByRole('button', { name: 'Turn ufw off and use this firewall' }).click();
 		await page.getByRole('dialog').getByRole('button', { name: 'Use this firewall' }).click();
 		await expect.poll(() => bodies(s, 'host.firewall_set')).toEqual([{ on: true, ssh: 'everybody', addresses: [], keep: [], replace_ufw: true, ufw_seen: 'a'.repeat(64), ufw_wider: ['tcp/22'], ufw_lost: 1 }]);
+
+		state = fw({ ufw: { ...ufw, blocked: ['before.rules: -A ufw-before-input -s 198.51.100.9 -j DROP'] } });
+		await page.reload();
+		await expect(page.getByTestId('fw-ufw')).toContainText('-s 198.51.100.9 -j DROP');
+		await expect(page.getByTestId('fw-ufw').getByRole('button')).toHaveCount(0);
 
 		state = fw({ ufw: { ...ufw, docker: true } });
 		await page.reload();

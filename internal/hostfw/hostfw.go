@@ -68,6 +68,8 @@ const (
 	ReasonUFWDocker  = "firewall_ufw_docker"
 	// ReasonScan: what listens could not be read as a whole, so nothing was changed.
 	ReasonScan = "firewall_scan"
+	// ReasonUFWUnread: ufw has something that cannot be carried over, so it stays on.
+	ReasonUFWUnread = "firewall_ufw_unread"
 	// ReasonUFWStillOn: the change is kept and `ufw disable` did not succeed.
 	ReasonUFWStillOn = "firewall_ufw_still_on"
 	// ReasonUFWForward: ufw is off and the FORWARD policy could not be put back to DROP.

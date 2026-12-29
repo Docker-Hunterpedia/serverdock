@@ -44,6 +44,10 @@
 		{#if ufw.docker}
 			<p><StatusIcon name="warn" /> ufw guards ports that Docker publishes (DOCKER-USER or route rules), or its rules could not be read. Nothing here replaces that, so ufw is not turned off from the dashboard.</p>
 			<p>To do it yourself, first check which containers publish ports and who must not reach them, then run on the server: <code>sudo ufw disable</code>. That leaves the FORWARD policy at ACCEPT, so then run <code>sudo iptables -P FORWARD DROP</code> and <code>sudo ip6tables -P FORWARD DROP</code>.</p>
+		{:else if ufw.blocked.length}
+			<p><StatusIcon name="warn" /> ufw has something that cannot be carried over exactly, so ufw stays on:</p>
+			<ul>{#each ufw.blocked as line, i (i)}<li><code>{line}</code></li>{/each}</ul>
+			<p>Take these out of ufw's files or rules on the server if they are not needed, then open this page again.</p>
 		{:else}
 			<p>A packet must pass ufw and this firewall, so only one of them can be on. You can turn ufw off and use this one.</p>
 			<form onsubmit={go} novalidate>
@@ -79,6 +83,9 @@
 </div>
 
 <style>
+	li {
+		overflow-wrap: anywhere;
+	}
 	fieldset {
 		margin: 0 0 1rem;
 		padding: 0;

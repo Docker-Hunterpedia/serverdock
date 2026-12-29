@@ -5,6 +5,11 @@ import (
 	"errors"
 	"io/fs"
 	"net/netip"
+	"unicode"
+
+	"github.com/Docker-Hunterpedia/serverdock/internal/checks"
+	"os"
+	"path"
 	"slices"
 	"strings"
 )
@@ -24,6 +29,8 @@ type UFWRules struct {
 	Lost []string
 	// Route: there are route rules, which guard forwarded traffic.
 	Route bool
+	// Blocked names what cannot be read exactly: ufw is not turned off then.
+	Blocked []string
 }
 
 var ufwServices = map[string]string{"ssh": "22/tcp", "OpenSSH": "22/tcp", "http": "80/tcp", "https": "443/tcp"}
@@ -69,10 +76,10 @@ func ParseUFWAdded(b []byte) UFWRules {
 			continue
 		}
 		if n++; n > maxUFWLines {
-			r.Lost = append(r.Lost, "more rules than ServerDock reads")
+			r.Blocked = append(r.Blocked, "more rules than ServerDock reads")
 			break
 		}
-		lost := func() { r.Lost = append(r.Lost, cleanName(line)) }
+		lost := func() { r.Lost = append(r.Lost, ufwLine(line)) }
 		if i := strings.Index(rest, " comment "); i >= 0 {
 			rest = rest[:i]
 		}
@@ -92,6 +99,13 @@ func ParseUFWAdded(b []byte) UFWRules {
 		}
 		var ports []string
 		var from string
+		if len(args) > 1 && ufwRepeats(args) {
+			// A port of the sender's side, for one: read as the port it opens, it would
+			// count as open to everybody.
+			lost()
+			r.Blocked = append(r.Blocked, ufwLine(line))
+			continue
+		}
 		switch {
 		case len(args) == 1:
 			ports, ok = ufwPorts(args[0], "")
@@ -117,6 +131,39 @@ func ParseUFWAdded(b []byte) UFWRules {
 		}
 	}
 	return r
+}
+
+// ufwRepeats: a keyword twice, or a port before "to", which is the sender's port.
+func ufwRepeats(args []string) bool {
+	seen := map[string]bool{}
+	for i := 0; i < len(args); i++ {
+		switch k := args[i]; k {
+		case "from", "to", "port", "proto":
+			if seen[k] || k == "port" && !seen["to"] {
+				return true
+			}
+			seen[k] = true
+			i++
+		}
+	}
+	return false
+}
+
+// ufwLine is a line as it is shown: whole, unless it is very long.
+func ufwLine(s string) string {
+	s = strings.Map(func(r rune) rune {
+		if r == '\t' {
+			return ' '
+		}
+		if !unicode.IsPrint(r) {
+			return -1
+		}
+		return r
+	}, checks.CleanLine(s))
+	if len(s) > 200 {
+		s = strings.ToValidUTF8(s[:200], "") + " …"
+	}
+	return s
 }
 
 // ufwLong reads "from A to any port N [proto P]" (in either order of proto), and "proto P
@@ -177,6 +224,8 @@ type UFW struct {
 	Ports []UFWPort `json:"ports"`
 	// Lost are the rules that will be lost.
 	Lost []string `json:"lost"`
+	// Blocked names what cannot be carried over exactly: ufw is not turned off then.
+	Blocked []string `json:"blocked"`
 	// Docker: ufw guards Docker's published ports, so it is not replaced from here.
 	Docker bool `json:"docker"`
 }
@@ -184,6 +233,104 @@ type UFW struct {
 var errUFW = errors.New("ufw's rules could not be read")
 
 var ufwFiles = []string{"/etc/ufw/before.rules", "/etc/ufw/before6.rules", "/etc/ufw/after.rules", "/etc/ufw/after6.rules"}
+
+const (
+	ufwTemplates = "/usr/share/ufw/iptables/"
+	maxNamed     = 20
+)
+
+var ufwHooks = []string{"/etc/ufw/before.init", "/etc/ufw/after.init"}
+
+type ufwOwn struct {
+	docker  bool
+	blocked []string
+	// all is what was read, for the digest.
+	all string
+}
+
+// readUFWFiles compares ufw's rule files with the copies its package ships. `ufw show added`
+// does not show what somebody wrote into them, and `ufw disable` loses it.
+func (h *Host) readUFWFiles() (ufwOwn, error) {
+	var out ufwOwn
+	lines := func(b []byte) []string {
+		var l []string
+		for _, x := range strings.Split(string(b), "\n") {
+			if x = strings.TrimSpace(x); x != "" && !strings.HasPrefix(x, "#") {
+				l = append(l, x)
+			}
+		}
+		return l
+	}
+	name := func(s string) {
+		if len(out.blocked) < maxNamed {
+			out.blocked = append(out.blocked, s)
+		}
+	}
+	for _, f := range ufwFiles {
+		b, err := h.Sys.read(f, maxFile+1)
+		if errors.Is(err, fs.ErrNotExist) {
+			continue
+		}
+		if err != nil || len(b) > maxFile {
+			return out, errUFW
+		}
+		out.all += "\x00" + f + "\x00" + string(b)
+		file := path.Base(f)
+		have := lines(b)
+		for _, l := range have {
+			out.docker = out.docker || strings.Contains(l, "DOCKER-USER")
+		}
+		t, err := h.Sys.read(ufwTemplates+file, maxFile)
+		if err != nil {
+			name(file + ": ufw's own copy to compare with is missing")
+			continue
+		}
+		want := lines(t)
+		left := map[string]int{}
+		for _, l := range want {
+			left[l]++
+		}
+		added := 0
+		for _, l := range have {
+			if left[l] > 0 {
+				left[l]--
+				continue
+			}
+			added++
+			name(file + ": " + ufwLine(l))
+		}
+		removed := 0
+		for _, l := range want {
+			if left[l] > 0 {
+				left[l]--
+				removed++
+				name(file + ", removed: " + ufwLine(l))
+			}
+		}
+		if added == 0 && removed == 0 && !slices.Equal(have, want) {
+			name(file + ": the lines are in another order")
+		}
+	}
+	for _, f := range ufwHooks {
+		info, err := os.Stat(h.Sys.P(f))
+		if errors.Is(err, fs.ErrNotExist) {
+			continue
+		}
+		if err != nil {
+			return out, errUFW
+		}
+		if info.Mode().Perm()&0o111 != 0 {
+			b, err := h.Sys.read(f, maxFile)
+			if err != nil {
+				return out, errUFW
+			}
+			out.all += "\x00" + f + "\x00" + string(b)
+			name(path.Base(f) + " runs its own commands")
+		}
+	}
+	out.all += "\x00" + strings.Join(out.blocked, "\x00")
+	return out, nil
+}
 
 // readUFW reads ufw's rules and judges them for the ports of scan.
 func (h *Host) readUFW(ctx context.Context, scan Scan) (UFW, error) {
@@ -201,24 +348,14 @@ func (h *Host) readUFW(ctx context.Context, scan Scan) (UFW, error) {
 			def = l
 		}
 	}
-	docker := false
-	for _, f := range ufwFiles {
-		b, err := h.Sys.read(f, maxFile)
-		if errors.Is(err, fs.ErrNotExist) {
-			continue
-		}
-		if err != nil {
-			return UFW{}, errUFW
-		}
-		for _, l := range strings.Split(string(b), "\n") {
-			if l = strings.TrimSpace(l); !strings.HasPrefix(l, "#") && strings.Contains(l, "DOCKER-USER") {
-				docker = true
-			}
-		}
+	files, err := h.readUFWFiles()
+	if err != nil {
+		return UFW{}, errUFW
 	}
 	rules := ParseUFWAdded(added)
-	u := UFW{Seen: Digest([]byte(string(added) + "\x00" + def)), Keep: []string{}, Addresses: []string{}, Closing: []string{},
-		Ports: []UFWPort{}, Lost: rules.Lost, Docker: docker || rules.Route}
+	u := UFW{Seen: Digest([]byte(string(added) + "\x00" + def + "\x00" + files.all)), Keep: []string{}, Addresses: []string{}, Closing: []string{},
+		Ports: []UFWPort{}, Lost: rules.Lost, Docker: files.docker || rules.Route,
+		Blocked: append(append([]string{}, files.blocked...), rules.Blocked...)}
 	if u.Lost == nil {
 		u.Lost = []string{}
 	}
@@ -314,6 +451,8 @@ func (h *Host) checkUFW(ctx context.Context, in ApplyInput) string {
 		return ReasonUFWDocker
 	case u.Seen != in.UFWSeen || len(u.Lost) != in.UFWLost:
 		return ReasonUFWChanged
+	case len(u.Blocked) > 0:
+		return ReasonUFWUnread
 	}
 	for _, p := range u.Wider(in.Rule, scan.Found.SSH) {
 		if !slices.Contains(in.UFWWider, p) {
