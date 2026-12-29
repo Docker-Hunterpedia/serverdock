@@ -311,3 +311,4 @@ Review S1 to S2 together, S3 to S4 together, S5 to S6 together. S3 is the risky 
 - `serverdock firewall off` also removes `settings.json`.
 - `host.firewall_recorded` is the system action behind the activity entries.
 - **Sizes** (built without the web files): the program grew by about 132 KB gzip (364 KB uncompressed), more than the 60 KB expected. JavaScript in normal use is 693.7 KB gzip of the 800 KB budget (about 8 KB more, 5 KB expected).
+- **System scenario** `TestE2EHostFirewall` passed on Ubuntu 22.04, 24.04, Debian 12 and 13 (on four of them nftables was installed by the job where the image had none; the timer brought the old rules back after 56 to 57 s). Ubuntu 26.04 was not run: the build machine ran out of disk. The machine's kernel has no IPv6, so nothing was tested over IPv6 with a real kernel. The scenario drives root's helper, not the dashboard over HTTPS.
