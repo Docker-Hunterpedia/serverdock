@@ -96,6 +96,8 @@ var rows = sync.OnceValue(func() map[string]row {
 			"Remove that CNAME record at Cloudflare."},
 		"dns_limit": {"▲ Too many DNS checks", "ServerDock did not make the record for the DNS check of <name>: too many records of this server's checks are still open, or it asked too often.",
 			"ServerDock keeps retrying. Left-over records are removed once they are 15 minutes old."},
+		"waits_for_ports": {"… Waits for ports 80 and 443", "<name> is saved. Another panel on this server holds ports 80 and 443, so ServerDock asks for no certificate and visitors of <name> do not reach it yet.",
+			"Nothing. It starts when ServerDock takes over ports 80 and 443 at the end of the move."},
 		"test_cert": {"◇ Test certificate", "This domain uses Let's Encrypt's staging service. Browsers will show a warning.",
 			"When testing is done, switch to real certificates."},
 		"not_public": {"◇ Not publicly trusted", "The certificate comes from <issuer>, which browsers don't trust by default.",

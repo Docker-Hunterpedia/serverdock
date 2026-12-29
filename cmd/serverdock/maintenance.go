@@ -82,6 +82,7 @@ type maintenance struct {
 	// tests that have no registry. panelDomain is the panel's domain ("" none).
 	firstService func(ctx context.Context) (service, state string, ok bool)
 	panelDomain  func() string
+	guest        bool // DATA/front = guest (plan 0056)
 }
 
 // noteIPv6 keeps what the local agent tells about the app network's IPv6, and records its /64

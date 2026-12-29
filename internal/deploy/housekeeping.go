@@ -1356,8 +1356,8 @@ func (r *Routes) CertExpiries(ctx context.Context, db *store.Store, ds UploadLis
 			rows.Close()
 			return nil, err
 		}
-		if test == 1 {
-			continue
+		if test == 1 || server == "" && r != nil && r.dom != nil && r.dom.cfg.Guest {
+			continue // a guest serves no certificate of its own domains, so none can run out here
 		}
 		c.Upload = src == domainstore.SourceUpload
 		onServer[c.Domain] = server

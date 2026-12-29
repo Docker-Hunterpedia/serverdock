@@ -31,6 +31,9 @@ const (
 	CodeKeyLost       = "cert_key_lost"
 	CodePutRefused    = "cert_put_refused"
 	CodeStatusMissing = "status_unavailable"
+	// CodeWaitsForPorts is a domain of a server that runs beside another panel (plan 0056):
+	// ports 80 and 443 are that panel's, so nothing is asked for and nothing is failing.
+	CodeWaitsForPorts = "waits_for_ports"
 )
 
 // SettingUpLimit is how long "Setting up" waits for an event before it becomes
@@ -75,6 +78,8 @@ type Facts struct {
 
 	// Tunnel: the name has no certificate here (plan 0041), and nothing else is known yet.
 	Tunnel bool
+	// Guest: this server does not hold ports 80 and 443 (plan 0056).
+	Guest bool
 }
 
 // State is the result of Derive.
@@ -89,6 +94,9 @@ type State struct {
 func Derive(f Facts) State {
 	if f.Tunnel {
 		return State{Kind: StateUnknown}
+	}
+	if f.Guest {
+		return State{Kind: StateSettingUp, Code: CodeWaitsForPorts}
 	}
 	if f.Upload {
 		return deriveUpload(f)

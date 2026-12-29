@@ -225,3 +225,21 @@ func TestPausedAfterFailuresKeepsTheOldCopy(t *testing.T) {
 		t.Errorf("%+v", m)
 	}
 }
+
+// Plan 0056: a server that does not hold ports 80 and 443 has nothing to report about a
+// certificate, however old the row is.
+func TestDeriveWaitsForPorts(t *testing.T) {
+	now := time.Date(2026, 12, 2, 12, 0, 0, 0, time.UTC)
+	for _, f := range []Facts{
+		{Now: now, Guest: true, StartedAt: now.Add(-time.Hour)},
+		{Now: now, Guest: true, AgentKnown: true, ErrCode: "acme_connection"},
+		{Now: now, Guest: true, Upload: true, HasUploadedCert: true, UploadNotAfter: now.Add(-time.Hour)},
+	} {
+		if s := Derive(f); s.Kind != StateSettingUp || s.Code != CodeWaitsForPorts {
+			t.Errorf("%+v: %+v", f, s)
+		}
+	}
+	if s := Derive(Facts{Now: now, Guest: true, Tunnel: true}); s.Code == CodeWaitsForPorts {
+		t.Error("a tunnel name needs no port")
+	}
+}

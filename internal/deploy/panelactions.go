@@ -192,6 +192,9 @@ func registerPanelActions(r *actions.Registry, d *svcDeps) {
 			if err := d.needDomains(); err != nil {
 				return PanelDomainOut{}, err
 			}
+			if in.Domain != "" && d.Routes.dom.cfg.Guest {
+				return PanelDomainOut{}, actions.Conflict("the panel cannot have a domain while another panel on this server holds ports 80 and 443. Set it after the move")
+			}
 			if in.Domain != "" {
 				// The internal CA may sign every name inside its zones, the panel's never.
 				if ca, err := d.DomainStore.ZoneOverName(ctx, in.Domain); err != nil {

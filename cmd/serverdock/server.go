@@ -98,6 +98,9 @@ type serverConfig struct {
 	// certificate carries (and, from M2 step 6a, the Host allowlist accepts).
 	HTTPSListen string
 	PanelHosts  []string
+	// Guest is DATA/front = "guest" (plan 0056): another panel holds ports 80 and 443.
+	// It is read by readFront at start, never set by a flag.
+	Guest bool
 	// ControlSocket is the control plane's unix socket (mode 0600 inside a 0700
 	// directory). Empty means DATA/run/cp.sock. There is no TCP listener.
 	ControlSocket string
@@ -471,6 +474,7 @@ func runServer(ctx context.Context, cfg serverConfig, log *slog.Logger, ready fu
 	if err := cfg.withDefaults(); err != nil {
 		return refuse(err)
 	}
+	cfg.readFront(log)
 	if err := cfg.validate(); err != nil {
 		return refuse(err)
 	}
@@ -1112,7 +1116,7 @@ func runServer(ctx context.Context, cfg serverConfig, log *slog.Logger, ready fu
 	builds.engine.Servers = resolver
 	previewKit := &deploy.PreviewKit{}
 	deploy.RegisterServiceActions(reg, deploy.ServiceDeps{Audit: auditLog, ResyncApp: resyncApp, PreviewKit: previewKit, TemplateResets: templates.Resets(catalogfiles.FS), Hooks: tr.Hooks, DNS: dnsSide, Builds: builds.engine, Cron: cronJobs,
-		DB: st, Routes: routes, Check: domainCheck, DomainStore: domStore, Boot: booter.Run, NoProxy: !cfg.Proxy, Policy: cfg.policyOptions(), ReservedPorts: reserved, Box: box,
+		DB: st, Routes: routes, Check: domainCheck, DomainStore: domStore, Boot: booter.Run, NoProxy: !cfg.Proxy, Policy: cfg.policyOptions(), ReservedPorts: cfg.appReservedPorts(), Box: box,
 		Exposure: opsClient, Binds: binds, Containers: opsClient, Images: opsClient, Host: engine, Jobs: sched, StreamUp: func() bool { return rec.Up() }, Kick: func() { rec.Kick() }, PanelAddrs: panelAddrs(cfg.HTTPSListen), Log: log, AutoUpdate: autoHub, ResolveAlert: alertEngine.Resolve, Gate: resolver, Servers: lateServers{&serverSync}, LogRoot: filepath.Join(cfg.Data, "deploy-logs"),
 	})
 	// "serverdock up" (plan 0044): the archives wait in DATA/uploads for their builds.
@@ -1124,7 +1128,7 @@ func runServer(ctx context.Context, cfg serverConfig, log *slog.Logger, ready fu
 		alertEngine.Resolve(a.Key) // a notice, not a standing problem
 	})
 	// Compose stacks (plan 0008): compose.deploy calls the service actions above as the same actor.
-	compose.Register(reg, compose.Deps{Registry: reg, DB: st, Box: box, ReservedPorts: reserved})
+	compose.Register(reg, compose.Deps{Registry: reg, DB: st, Box: box, ReservedPorts: cfg.appReservedPorts()})
 	deploy.RegisterPreviewGuard(reg, st) // plan 0045: previews and the servers of forks
 	// Previews (plan 0045): their event and the preview hooks call Settle.
 	previewRows := &previews.Previews{Ctx: ctx, DB: st, Jobs: sched, Kit: previewKit, Box: box, Log: log, Resolve: alertEngine.Resolve,
@@ -1162,7 +1166,7 @@ func runServer(ctx context.Context, cfg serverConfig, log *slog.Logger, ready fu
 	// Templates and adoption (plan 0044): their actions.
 	templateWork := templates.NewBackground()
 	defer templateWork.Stop() // before the store's close
-	templateDeps := templates.Deps{Deps: compose.Deps{Registry: reg, DB: st, Box: box, ReservedPorts: reserved}, Files: catalogfiles.FS,
+	templateDeps := templates.Deps{Deps: compose.Deps{Registry: reg, DB: st, Box: box, ReservedPorts: cfg.appReservedPorts()}, Files: catalogfiles.FS,
 		Password: opsClient.AppPassword, Background: templateWork}
 	templateDeployed := templates.Register(reg, templateDeps)
 	adoptDeps := adopt.Deps{DB: st, Log: log, Ops: opsClient, Policy: cfg.policyOptions(), Auth: registries.ForPull, Instance: installID, Host: engine,
@@ -1209,7 +1213,7 @@ func runServer(ctx context.Context, cfg serverConfig, log *slog.Logger, ready fu
 	}
 	// Plan 0020: state archives are copied to this target; Getting started reads the first service.
 	maint.offsite = backupOffsite{d: backupDeps}
-	maint.panelDomain = routes.PanelDomain
+	maint.panelDomain, maint.guest = routes.PanelDomain, cfg.Guest
 	maint.firstService = func(ctx context.Context) (string, string, bool) {
 		res, err := inv.Invoke(ctx, "services.list", json.RawMessage(`{}`), actions.Options{})
 		if err != nil {
@@ -1500,7 +1504,8 @@ func runServer(ctx context.Context, cfg serverConfig, log *slog.Logger, ready fu
 		proxy.SetSiteRoot(filepath.Join(cfg.Data, "sites")) // plan 0043
 		applier = proxy.NewApplier(proxy.Config{
 			DataDir: cfg.Data, Listen: cfg.Listen, Upstream: proxy.UnixUpstream(cfg.ControlSocket), Panel: panelProxy(panel, cfg),
-			TLS: bootTLS, KeepIP: bootKeepIP,
+			Guest: cfg.Guest,
+			TLS:   bootTLS, KeepIP: bootKeepIP,
 			// Read by the secret-sentinel test only (not a flag, not in --help).
 			LogLevel: os.Getenv("SERVERDOCK_TEST_PROXY_LOG_LEVEL"),
 		})

@@ -572,9 +572,11 @@ func (m *maintenance) setup(ctx context.Context) (housekeeping.SetupOut, error) 
 	}
 	facts.Domain = domain
 	_, keySet, _ := m.backupKey(ctx)
+	out.Steps = append(out.Steps, housekeeping.SetupStepOut{ID: "first_service", Done: first})
+	if !m.guest { // a guest's panel cannot have a domain until it holds ports 80 and 443
+		out.Steps = append(out.Steps, housekeeping.SetupStepOut{ID: "panel_domain", Done: domain != ""})
+	}
 	out.Steps = append(out.Steps,
-		housekeeping.SetupStepOut{ID: "first_service", Done: first},
-		housekeeping.SetupStepOut{ID: "panel_domain", Done: domain != ""},
 		housekeeping.SetupStepOut{ID: "s3_target", Done: exists(`SELECT 1 FROM backup_target UNION ALL SELECT 1 FROM backup_targets WHERE removed_at IS NULL AND kind <> 'local' LIMIT 1`)},
 		housekeeping.SetupStepOut{ID: "notification_channel", Done: exists(`SELECT 1 FROM notify_channels LIMIT 1`)},
 		housekeeping.SetupStepOut{ID: "backup_passphrase", Done: keySet})

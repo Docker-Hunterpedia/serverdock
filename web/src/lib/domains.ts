@@ -66,7 +66,7 @@ export const DNS_NOT_READY = ['dns_none', 'dns_nxdomain', 'dns_elsewhere', 'dns_
 
 /** The HTTPS state of a domain as a symbol and a word. The uploaded-certificate codes name themselves ("Expires in 14 days"). */
 export function stateMark(d: Pick<Domain, 'state' | 'code' | 'message'>): Mark {
-	if (d.message && (d.code === 'byo_waiting' || d.code === 'byo_expiring')) return splitHeading(d.message.heading, d.message.code);
+	if (d.message && (d.code === 'byo_waiting' || d.code === 'byo_expiring' || d.code === 'waits_for_ports')) return splitHeading(d.message.heading, d.message.code);
 	return STATES[d.state] ?? STATES.unknown;
 }
 
@@ -78,7 +78,7 @@ export function reasonWord(d: Domain): string {
 }
 
 /** A name still waiting for its first certificate from Let's Encrypt (what the polling watches). An upload that waits for the user does not count. */
-export const isSettingUp = (d: Domain) => d.state === 'setting_up' && d.code !== 'byo_waiting';
+export const isSettingUp = (d: Domain) => d.state === 'setting_up' && d.code !== 'byo_waiting' && d.code !== 'waits_for_ports';
 
 export const isPausedName = (d: Domain) => d.code === 'acme_paused' || d.code === 'acme_paused_untried' || d.code === 'acme_rate_limited' || d.code === 'acme_identifier_paused';
 
@@ -126,6 +126,7 @@ export function stateSub(d: Domain): string {
 	if (d.message?.heading.endsWith('wildcard')) return splitHeading(d.message.heading).word;
 	switch (d.state) {
 		case 'setting_up':
+			if (d.code === 'waits_for_ports') return 'Another panel holds them until the move is finished.';
 			return d.code === 'byo_waiting' ? '' : "Asking Let's Encrypt for a certificate; this takes a few minutes.";
 		case 'test':
 			return 'Browsers will warn';

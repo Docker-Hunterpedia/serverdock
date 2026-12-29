@@ -132,6 +132,11 @@ func registerDomainCheck(r *actions.Registry, d *svcDeps) {
 	})
 }
 
+// guest says that this server runs beside another panel (plan 0056).
+func (d *svcDeps) guest() bool {
+	return d.Routes != nil && d.Routes.dom != nil && d.Routes.dom.cfg.Guest
+}
+
 // runCheck runs one check of a name and stores it on the domain. For a domain of a service on
 // another server it is the DNS half only, against that server's entered address.
 func (d *svcDeps) runCheck(ctx context.Context, raw string) (*DomainCheckOut, error) {
@@ -148,6 +153,14 @@ func (d *svcDeps) runCheck(ctx context.Context, raw string) (*DomainCheckOut, er
 	server, err := d.serverOfDomain(ctx, key.ASCII)
 	if err != nil {
 		return nil, err
+	}
+	// On a guest the other panel answers ports 80 and 443, so a check from here would say
+	// "another server answered" and be wrong. Nothing is looked up and nothing is stored.
+	if server == "" && d.guest() {
+		m := domains.Message{Code: domains.CodeWaitsForPorts, Heading: "◌ Not checked yet",
+			Happened: "Another panel on this server holds ports 80 and 443, so ServerDock cannot test whether " + key.ASCII + " reaches it.",
+			ToDo:     "Nothing. It can be checked after ServerDock takes over those ports, at the end of the move."}
+		return &DomainCheckOut{Result: domaincheck.Result{Name: key.ASCII, CheckedAt: d.Now().UTC().Format(time.RFC3339), Code: m.Code, Message: m, Findings: []domains.Message{m}}}, nil
 	}
 	ci := domaincheck.Input{Name: key.ASCII}
 	if server != "" {

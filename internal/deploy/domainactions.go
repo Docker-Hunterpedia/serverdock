@@ -491,7 +491,8 @@ func (d *svcDeps) domainOuts(ctx context.Context, rows []domainstore.Domain) ([]
 		f := domains.Facts{Now: now, Upload: r.CertSource == domainstore.SourceUpload, Test: r.TestCerts, StartedAt: r.StartedAt(), ErrCode: r.CertErrorCode, Untried: !hadFailures(r.CertFailTimes),
 			ErrAt: r.ErrAt(), RetryAfter: r.RetryAfter(), ObtainedAt: r.ObtainedAt(), Paused: r.AcmePaused, LEPaused: r.AcmeLEPaused,
 			PausedUntil: r.PausedUntilT(), KeyLost: r.CertKeyLost, PutRefused: r.CertPutRefused,
-			AppliedPaused: stat.Paused[r.Name], InApplied: stat.Applied[r.Name], ConfigFailed: stat.ConfigError != "", NoRoots: noRoots}
+			AppliedPaused: stat.Paused[r.Name], InApplied: stat.Applied[r.Name], ConfigFailed: stat.ConfigError != "", NoRoots: noRoots,
+			Guest: server == "" && dom != nil && dom.cfg.Guest}
 		if o.SiteCertificate, err = d.siteCertOut(ctx, r.Name); err != nil {
 			return nil, err
 		}

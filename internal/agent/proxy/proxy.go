@@ -74,6 +74,10 @@ type Config struct {
 	// and not Caddy's default public policy (plan 0006 Revision 8, review fix 8). A
 	// process that never had a name keeps the M2 shape byte for byte.
 	KeepAutomation bool
+	// Guest is a server beside another panel that holds ports 80 and 443 (plan 0056 D3):
+	// whatever TLS says, no certificate is asked for and no domain is served on the panel's
+	// port. A domain that comes through a tunnel needs neither and stays served.
+	Guest bool
 }
 
 // Edge is the edge-mode part of a Config.
@@ -305,6 +309,10 @@ func reverseProxy(upstream string, extra m) m {
 
 // BuildConfig returns the Caddy JSON config for c.
 func BuildConfig(c Config) ([]byte, error) {
+	if c.Guest {
+		// The one place of the rule: nothing below sees a name to get a certificate for.
+		c.TLS, c.KeepAutomation = TLSPart{Tunnel: c.TLS.Tunnel}, false
+	}
 	if err := c.validate(); err != nil {
 		return nil, err
 	}

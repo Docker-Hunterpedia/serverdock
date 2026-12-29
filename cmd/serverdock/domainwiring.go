@@ -32,6 +32,7 @@ func domainConfig(st *store.Store, ds *domainstore.Store, client *agentops.Clien
 		ACME:       domainACME(st, cfg),
 		Status:     client.CertStatusFailures, // this binary's agent: covered_by too
 		KeepIPFlag: cfg.PanelKeepIP,
+		Guest:      cfg.Guest,
 	}
 }
 

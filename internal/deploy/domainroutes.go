@@ -79,7 +79,10 @@ type DomainConfig struct {
 	NoRoots func() bool
 	// KeepIPFlag is --panel-keep-ip: the break-glass switch held by a server flag.
 	KeepIPFlag bool
-	Now        func() time.Time
+	// Guest: this machine runs beside another panel that holds ports 80 and 443 (plan 0056).
+	// It concerns this server's own domains only: an enrolled server has its own ports.
+	Guest bool
+	Now   func() time.Time
 }
 
 // domainRoutes is the state of the domain part. The fields marked "lock" are guarded
@@ -154,6 +157,7 @@ type domainPart struct {
 	uploaded []string
 	source   map[string]string // name -> cert source
 	tunnel   bool              // this server has a tunnel (plan 0041)
+	guest    bool              // no certificate is asked for here (plan 0056)
 }
 
 func (p domainPart) tlsKey() string {
@@ -244,6 +248,9 @@ func portsKey(routes []agentops.Route) string {
 // already, not a name left out of this load.
 func (p domainPart) autoNames() []string {
 	var out []string
+	if p.guest {
+		return nil // no order, so nothing to count against the restart budget
+	}
 	for _, d := range p.specs {
 		if p.source[d.Host] == domainstore.SourceACME && !d.Paused && proxyspec.NeedsCertificate(d.Via) {
 			out = append(out, d.Host)
@@ -341,7 +348,7 @@ func (d *domainRoutes) build(ctx context.Context, r *Routes, boot bool) (domainP
 	if err != nil {
 		return domainPart{}, fmt.Errorf("reading the certificates of this server: %w", err)
 	}
-	p := domainPart{source: map[string]string{}}
+	p := domainPart{source: map[string]string{}, guest: d.cfg.Guest && r.server == ""}
 	// While this server has a wildcard, a name that is left out below would be answered by the
 	// wildcard's app, so it is sent as a block row, which only says "not running" (plan 0041).
 	wild := map[string]bool{} // the names under this server's wildcards
@@ -486,7 +493,9 @@ func (d *domainRoutes) build(ctx context.Context, r *Routes, boot bool) (domainP
 	if err := d.viaPart(ctx, r, &p); err != nil {
 		return domainPart{}, err
 	}
-	if r.server != "" {
+	// A guest has no panel domain: a restored state may hold one, and it must neither be
+	// asked a certificate for nor change who may sign in at the address.
+	if r.server != "" || p.guest {
 		return p, nil
 	}
 	prow, hasPanel, err := d.cfg.Store.GetPanel(ctx)
