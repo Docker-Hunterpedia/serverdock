@@ -12,12 +12,25 @@
 		reasonTestid: string;
 		busy?: boolean;
 		stale?: boolean;
+		/** Said under the buttons while stale, so that the button says why it does nothing. */
+		staleWhy?: string;
 		onfix?: () => void;
 	};
-	let { why, reason, reasonTestid, busy = false, stale = false, onfix }: Props = $props();
+	let { why, reason, reasonTestid, busy = false, stale = false, staleWhy, onfix }: Props = $props();
 
 	let asked = $state(false);
 	let copied = $state('');
+
+	const uid = $props.id();
+
+	// A link to a place on this page moves the focus there too, so that a keyboard goes on from it.
+	function toPlace(e: MouseEvent, href: string) {
+		const at = href.startsWith('#') ? document.getElementById(href.slice(1)) : null;
+		if (!at) return;
+		e.preventDefault();
+		at.tabIndex = -1;
+		at.focus();
+	}
 
 	async function ask() {
 		asked = true;
@@ -36,17 +49,18 @@
 {#if why.note}<p data-testid="why-note">{why.note}</p>{/if}
 <div class="actions">
 	{#if why.fix && onfix}
-		<button type="button" class="primary" data-testid="why-fix" onclick={onfix} aria-disabled={busy || stale ? 'true' : undefined}>{why.fix === 'raise' ? `Raise the limit to ${why.toMB?.toLocaleString('en-US')} MB` : 'Deploy again'}</button>
+		<button type="button" class="primary" data-testid="why-fix" onclick={onfix} aria-disabled={busy || stale ? 'true' : undefined} aria-describedby={stale && staleWhy ? `${uid}-stale` : undefined}>{why.fix === 'raise' ? `Raise the limit to ${why.toMB?.toLocaleString('en-US')}\u00a0MB` : 'Deploy again'}</button>
 	{/if}
 	<button type="button" data-testid="ask-ai" onclick={ask}>Ask your AI</button>
-	{#each why.links as l (l.href)}<a href={l.href}>{l.label}</a>{/each}
+	{#each why.links as l (l.href)}<a href={l.href} onclick={(e) => toPlace(e, l.href)}>{l.label}</a>{/each}
 </div>
+{#if why.fix && stale && staleWhy}<p id="{uid}-stale" class="hint">{staleWhy}</p>{/if}
+<!-- The region is there before its text arrives, so that the text is read out. -->
+<p class="copied" role="status">{copied}</p>
 {#if asked}
-	<!-- The region is there before its text arrives, so that the text is read out. It is made on the first click only: the page has its own status. -->
-	<p class="copied" role="status">{copied}</p>
 	<figure>
-		<figcaption>The question, without any log text or secret</figcaption>
-		<blockquote data-testid="why-question">{why.question}</blockquote>
+		<figcaption id="{uid}-q">The question, without any log text or secret</figcaption>
+		<textarea readonly rows="4" aria-labelledby="{uid}-q" data-testid="why-question" onfocus={(e) => e.currentTarget.select()} value={why.question}></textarea>
 	</figure>
 {/if}
 
@@ -95,7 +109,13 @@
 		color: var(--faint);
 		font-size: 0.8125rem;
 	}
-	blockquote {
+	textarea {
+		box-sizing: border-box;
+		width: 100%;
+		field-sizing: content;
+		resize: vertical;
+		font: inherit;
+		color: inherit;
 		margin: 0;
 		padding: 0.75rem 1rem;
 		border: 1px solid var(--line-2);

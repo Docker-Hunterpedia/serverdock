@@ -148,7 +148,7 @@ test.describe('Deploy detail: reading the log', () => {
 		await expect(page.getByTestId('log-tail')).not.toContainText('line 1\n');
 		await button.click();
 		await expect(button).toHaveText('Show last 40 lines only');
-		await expect(page.getByRole('status')).toHaveText('Full log shown.');
+		await expect(page.getByRole('status').and(page.locator(':not(.copied)'))).toHaveText('Full log shown.');
 		await expect(button, 'focus stays on the button').toBeFocused();
 		const full = page.getByTestId('log-full');
 		await expect(full).toHaveAccessibleName('Printed by the container');
@@ -165,7 +165,7 @@ test.describe('Deploy detail: reading the log', () => {
 		await expectNoAxeViolations(page, 'deploy page with the full log');
 		await button.click();
 		await expect(button).toHaveText('Show full log');
-		await expect(page.getByRole('status')).toHaveText('Last 40 lines shown.');
+		await expect(page.getByRole('status').and(page.locator(':not(.copied)'))).toHaveText('Last 40 lines shown.');
 		await expect(page.getByTestId('log-full')).toHaveCount(0);
 		await expect(page.getByTestId('log-header')).toHaveCount(0);
 		await expect(page.getByTestId('log-tail')).toBeVisible();

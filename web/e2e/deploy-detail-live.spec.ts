@@ -99,7 +99,7 @@ test.describe('Deploy detail: what each screen state shows', () => {
 			await check(page);
 			// The pull's bar and text are never a live region (plan 0004 accessibility rules).
 			await expect(page.locator('[role=status] progress, [role=alert] progress, [aria-live] progress, [aria-live] [data-testid=pull-text]')).toHaveCount(0);
-			await expect(page.getByRole('status')).toHaveText('');
+			await expect(page.getByRole('status').and(page.locator(':not(.copied)'))).toHaveText('');
 			await expect(page.getByRole('alert')).toHaveText('');
 			await expectNoAxeViolations(page, `deploy page: ${state}`);
 		});
@@ -249,7 +249,7 @@ test.describe('Deploy detail: announcements', () => {
 		expect(said.status[1]).toBe('Deploy #3: traffic switch started.');
 		expect(said.status[2]).toBe('Deploy #3 succeeded. The new version is live.');
 		expect(said.alert).toEqual([]);
-		await expect(page.getByRole('status')).toHaveText('Deploy #3 succeeded. The new version is live.');
+		await expect(page.getByRole('status').and(page.locator(':not(.copied)'))).toHaveText('Deploy #3 succeeded. The new version is live.');
 	});
 
 	test('"waiting to retry" is announced once with its attempt, and the next try is announced again', async ({ page, server, admin }) => {
@@ -368,7 +368,7 @@ test.describe('Deploy detail: polling', () => {
 		await page.evaluate(() => (window as unknown as { __vis: (s: string) => void }).__vis('visible'));
 		await expect.poll(() => calls.length, { message: 'a refresh when visible again' }).toBe(n + 1);
 		await expect(page.getByTestId('stage-health')).toHaveAttribute('data-state', 'running');
-		await expect(page.getByRole('status')).toHaveText('Deploy #3: health check started.');
+		await expect(page.getByRole('status').and(page.locator(':not(.copied)'))).toHaveText('Deploy #3: health check started.');
 		// ...and polling goes on.
 		await pollOnce(page, calls);
 		expect(calls.length).toBe(n + 2);
@@ -472,7 +472,7 @@ test.describe('Deploy detail: Cancel', () => {
 		await page.getByTestId('cancel-deploy').click();
 		await expect(page.getByTestId('deploy-status')).toContainText('Cancelled');
 		expect(bodies).toEqual([{ service: 'shop/api', number: 3 }]);
-		await expect(page.getByRole('status')).toHaveText('Deploy #3 was cancelled.');
+		await expect(page.getByRole('status').and(page.locator(':not(.copied)'))).toHaveText('Deploy #3 was cancelled.');
 		await expect(page.getByTestId('cancel-deploy')).toHaveCount(0);
 		await expect(page.getByTestId('pull-progress')).toHaveCount(0);
 		await expect(page.getByTestId('deploy-reason')).toContainText('It was cancelled');
@@ -494,7 +494,7 @@ test.describe('Deploy detail: Cancel', () => {
 		await page.getByTestId('cancel-deploy').click();
 		await expect(page.getByTestId('cancel-reason')).toBeVisible();
 		await expect(page.getByTestId('cancel-deploy')).toHaveAttribute('aria-disabled', 'true');
-		await expect(page.getByRole('status')).toContainText('Cancel requested');
+		await expect(page.getByRole('status').and(page.locator(':not(.copied)'))).toContainText('Cancel requested');
 		await page.getByTestId('cancel-deploy').click({ force: true });
 		expect(n, 'a second click sends nothing').toBe(1);
 		await expectNoAxeViolations(page, 'deploy page: cancel requested');

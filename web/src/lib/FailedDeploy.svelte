@@ -1,64 +1,73 @@
 <script lang="ts">
-	// The card "Why it failed" of a failed deploy (plan 0055, D2 to D4). It reads the app once for a failed deploy, and
-	// again on each click, so that a button never acts on what has changed since.
+	// The card "Why it failed" of a failed deploy (plan 0055, D2 to D4a). It reads the app once for a failed deploy, and
+	// again on each click and after the dialog, so that a button never acts on what has changed since.
 	import { goto } from '$app/navigation';
 	import { onDestroy, onMount, untrack } from 'svelte';
 	import Card from './Card.svelte';
 	import ConfirmDialog from './ConfirmDialog.svelte';
 	import WhyCard from './WhyCard.svelte';
 	import { ApiError, runAction, signedOutReason } from './api';
-	import { listBuilds, shortCommit } from './builds';
+	import { listBuilds, shortCommit, type BuildItem } from './builds';
 	import { overriddenNotice } from './configfile';
 	import { buildQueued } from './flow.svelte';
 	import { unlessLost } from './labels';
 	import { closed, isAdmin, usesServerFolder } from './me.svelte';
 	import { cannotStart, deployPath, getDocker, getService, listDeploys, mutationMessage, sentence, servicePath, strategyConsequence, type DeployGet, type QueuedDeploy, type Service, type SetResourcesInput } from './services';
 	import { builtHere } from './versions';
-	import { againCall, whyFailed, type Again, type DeployInput } from './whyfailed';
+	import { again, whyFailed, type DeployInput, type Plan } from './whyfailed';
 
 	// `announce` and `say` are the page's own status and alert: the card adds no live region of its own for them.
-	type Props = { data: DeployGet; project: string; name: string; stale: boolean; announce: (text: string) => unknown; say: (error: string) => Promise<void> };
-	let { data, project, name, stale, announce, say }: Props = $props();
+	type Props = { data: DeployGet; project: string; name: string; stale: boolean;
+		/** Why the buttons do nothing while the page is stale. */
+		staleWhy: string; announce: (text: string) => unknown; say: (error: string) => Promise<void> };
+	let { data, project, name, stale, staleWhy, announce, say }: Props = $props();
 	const d = $derived(data.deploy);
 	const ref = $derived(`${project}/${name}`);
 
 	let service: Service | undefined = $state();
 	let newest: boolean | undefined = $state();
 	let hostMB: number | undefined = $state();
+	let builds: BuildItem[] | undefined = $state();
 	let busy = $state(false);
 	let dialog: ConfirmDialog | undefined = $state();
 	let gone = false;
 	onDestroy(() => (gone = true));
 
-	const facts = (s: Service | undefined, isNewest: boolean | undefined, host: number | undefined): DeployInput => ({
+	type Read = { s: Service; newest: boolean; host?: number; builds?: BuildItem[] };
+	const facts = (r: Partial<Read>): DeployInput => ({
 		project,
 		name,
 		deploy: d,
 		limitMB: data.config?.memory_mb,
 		fileKeys: data.config_file?.keys,
-		service: s,
-		newest: isNewest,
-		hostMB: host,
+		lowered: data.config_file?.lowered,
+		changesData: data.changes_data,
+		hasCommands: !!data.commands?.length,
+		service: r.s,
+		newest: r.newest,
+		hostMB: r.host,
+		builds: r.builds,
 		admin: isAdmin(),
-		folder: !isAdmin() && usesServerFolder(s),
-		noStart: cannotStart(s, isAdmin()),
+		folder: !isAdmin() && usesServerFolder(r.s),
+		noStart: cannotStart(r.s, isAdmin()),
 		open: (href) => !closed(href)
 	});
-	const why = $derived(whyFailed(facts(service, newest, hostMB)));
+	const why = $derived(whyFailed(facts({ s: service, newest, host: hostMB, builds })));
 
-	/** The app, its newest deploy and this server's memory, as they are now; undefined when the app cannot be read. */
-	async function read() {
+	/** The app, its newest deploy, its builds and this server's memory, as they are now; throws when they cannot be read. */
+	async function read(): Promise<Read> {
 		const [s, list, docker] = await Promise.all([
 			getService(ref),
 			listDeploys(ref),
 			isAdmin() && d.reason_code === 'oom' && data.config?.memory_mb ? getDocker().catch(() => undefined) : Promise.resolve(undefined)
 		]);
-		return { s, newest: !list.some((x) => x.number > d.number), host: docker?.mem_total_mb };
+		return { s, newest: !list.some((x) => x.number > d.number), host: docker?.mem_total_mb, builds: s.git || builtHere(s.image_ref) ? await listBuilds(ref) : undefined };
 	}
-	function show(r: { s: Service; newest: boolean; host?: number }) {
+	function show(r: Read) {
 		service = r.s;
 		newest = r.newest;
 		hostMB = r.host;
+		builds = r.builds;
 	}
 	onMount(() => {
 		// Without an answer no button is offered; the sentence and the question stand.
@@ -73,30 +82,30 @@
 	}
 
 	/** What the request that runs the failed version again will do, in words, and the request. */
-	async function plan(call: Again, s: Service): Promise<{ lines: string[]; send: () => Promise<void> }> {
+	function todo(p: Plan, s: Service): { lines: string[]; warnings?: string[]; send: () => Promise<void> } {
 		const toDeploy = async (q: QueuedDeploy) => void (await goto(deployPath(project, name, q.deploy)));
-		if (call === 'redeploy') {
+		if (p.call === 'redeploy') {
 			const live = s.active_deploy ?? undefined;
 			return { lines: [`Redeploys the live version, deploy #${live}, as the failed redeploy did.`], send: async () => toDeploy(await runAction<QueuedDeploy>('services.redeploy', { service: ref, ...(live ? { deploy: live } : {}) })) };
 		}
-		if (call === 'deploy') {
-			const lines = builtHere(s.image_ref)
-				? ['Deploys the newest upload of the app again.']
-				: [`Deploys ${s.image_ref} again.`, ...(d.image_ref && d.image_ref !== s.image_ref ? [`The saved image was changed since: the failed deploy used ${d.image_ref}.`] : [])];
+		if (p.call === 'deploy') {
+			const lines = [builtHere(s.image_ref) ? 'Deploys the newest upload of the app again.' : `Deploys ${s.image_ref} again.`];
 			return { lines, send: async () => toDeploy(await runAction<QueuedDeploy>('services.deploy', { service: ref })) };
 		}
-		const branch = s.git?.branch ?? '';
-		let commit: string | undefined;
-		let line = `This builds the newest commit of ${branch}, which may differ from the one that failed.`;
-		// A member may not name a commit (a fork's code would get the app's secrets).
-		if (isAdmin()) {
-			commit = (await listBuilds(ref)).find((b) => b.deploy === d.number && b.source !== 'upload')?.commit || undefined;
-			line = commit ? `Builds commit ${shortCommit(commit)}, the one that failed, and deploys it when the build succeeds.` : `The commit that failed is not known, so this builds the newest commit of ${branch}.`;
+		const commit = p.commit;
+		const lines = [`Builds commit ${shortCommit(commit)}, the one that failed, and deploys it when the build succeeds.`];
+		// A build started here stops the ones that wait or run: that is said, never done in silence.
+		const warnings = [];
+		if (p.pending.length) {
+			const [one, ...more] = p.pending.map((n) => `#${n}`);
+			const named = more.length ? `Builds ${[one, ...more.slice(0, -1)].join(', ')} and ${more.at(-1)} are waiting or running. This cancels them` : `Build ${one} is waiting or running. This cancels it`;
+			warnings.push(`${named}: commit ${shortCommit(commit)} goes live, not a newer one.`);
 		}
 		return {
-			lines: [line],
+			lines,
+			warnings,
 			send: async () => {
-				const b = await runAction<{ build: number }>('builds.start', { service: ref, ...(commit ? { commit } : {}) });
+				const b = await runAction<{ build: number }>('builds.start', { service: ref, commit });
 				Object.assign(buildQueued, { service: ref, build: b.build });
 				await goto(`${servicePath({ project, name })}/builds`);
 			}
@@ -105,9 +114,17 @@
 
 	function safety(s: Service): string {
 		if (!s.active_deploy) return 'No version of the app is live now.';
-		if (d.app_safe === 'no') return 'The previous version is not serving now.';
 		const then = strategyConsequence(s.effective_strategy || s.strategy);
-		return d.app_safe === 'yes' ? then : `ServerDock cannot say whether the app is running now. ${then}`;
+		if (d.app_safe === 'yes') return then;
+		return `${d.app_safe === 'no' ? 'The previous version was not serving when this deploy ended.' : 'ServerDock cannot say whether the app is running now.'} ${then}`;
+	}
+
+	/** Everything a dialog was about: when any of it changed, nothing is started. */
+	function about(r: Read): string {
+		const i = facts(r);
+		const w = whyFailed(i);
+		const p = again(i);
+		return JSON.stringify([w.fix, w.toMB, p.call, p.commit, p.pending, r.s.image_ref, r.s.active_deploy]);
 	}
 
 	async function run() {
@@ -122,61 +139,85 @@
 		}
 	}
 
+	/** A read before anything is sent: a failure here has started nothing, and is said so. */
+	async function check(): Promise<Read | undefined> {
+		void announce('Checking the app…');
+		try {
+			return await read();
+		} catch (e) {
+			if (!(await signedOut(e))) await say('Could not check the app, so nothing was started. Try again.');
+		}
+	}
+
 	async function act(fix: 'raise' | 'deploy') {
-		let now = await read();
-		if (gone) return;
+		let now = await check();
+		if (!now || gone) return;
 		show(now);
-		const i = facts(now.s, now.newest, now.host);
-		const offer = whyFailed(i);
-		const call = againCall(i);
-		if (offer.fix !== fix || !call) {
+		const offer = whyFailed(facts(now));
+		const p = again(facts(now));
+		if (offer.fix !== fix || !p.call) {
 			await say('The app has changed, so nothing was started. Look at what this page offers now.');
 			return;
 		}
-		const todo = await plan(call, now.s);
-		if (gone) return;
+		const shown = about(now);
+		const { lines, warnings, send } = todo(p, now.s);
+		void announce('');
 		const to = offer.toMB?.toLocaleString('en-US');
 		const ok = await dialog?.ask(
 			fix === 'raise'
-				? { title: `Raise the limit of ${ref} to ${to} MB?`, lines: [`${ref} may use up to ${to} MB of memory, and is ${call === 'git' ? 'built and deployed' : 'deployed'} again.`, ...todo.lines, safety(now.s)], confirm: `Raise the limit to ${to} MB` }
-				: { title: `Deploy ${ref} again?`, lines: [...todo.lines, safety(now.s)], confirm: 'Deploy again' }
+				? { title: `Raise the limit of ${ref} to ${to} MB?`, warnings, lines: [`${ref} may use up to ${to} MB of memory, and is ${p.call === 'git' ? 'built and deployed' : 'deployed'} again.`, ...lines, safety(now.s)], confirm: `Raise the limit to ${to} MB` }
+				: { title: `Deploy ${ref} again?`, warnings, lines: [...lines, safety(now.s)], confirm: 'Deploy again' }
 		);
 		if (!ok || gone) return;
+		now = await check();
+		if (!now || gone) return;
+		show(now);
+		if (about(now) !== shown) {
+			await say('The app has changed, so nothing was started. Look at what this page offers now.');
+			return;
+		}
 		if (fix === 'deploy') {
 			void announce('Request sent, waiting for the answer…');
-			await todo.send();
+			await send();
 			return;
 		}
-		// The service takes its limits as one set: what is not changed here is read again and sent back.
-		now = await read();
-		if (gone) return;
-		show(now);
-		if (whyFailed(facts(now.s, now.newest, now.host)).fix !== 'raise') {
-			await say('The app has changed, so nothing was saved. Look at what this page offers now.');
-			return;
-		}
-		const input: SetResourcesInput = { service: ref, memory_mb: offer.toMB, no_new_privileges: !!now.s.no_new_privileges, ...(now.s.cpus_milli ? { cpus_milli: now.s.cpus_milli } : {}) };
+		// The service takes its limits as one set: what is not changed here is sent back as just read.
+		const limits = (memory: number | undefined): SetResourcesInput => ({ service: ref, memory_mb: memory, no_new_privileges: !!now.s.no_new_privileges, ...(now.s.cpus_milli ? { cpus_milli: now.s.cpus_milli } : {}) });
+		const before = now.s.memory_mb;
+		const was = `${before?.toLocaleString('en-US')} MB`;
 		void announce('Saving the limit…');
 		let notice: string | undefined;
 		try {
-			notice = (await runAction<{ notice?: string }>('services.set_resources', input)).notice;
+			notice = (await runAction<{ notice?: string }>('services.set_resources', limits(offer.toMB))).notice;
 		} catch (e) {
 			if (!(await signedOut(e))) await say(unlessLost((e as ApiError).code, 'Nothing was saved: ', mutationMessage(e as ApiError)));
 			return;
 		}
+		/** The deploy did not start: the limit goes back to what it was, and the page says which of the two it is. */
+		const putBack = async (why: string) => {
+			try {
+				await runAction('services.set_resources', limits(before));
+				await say(`${why} The limit is back at ${was}.`);
+			} catch (e) {
+				if (await signedOut(e)) return;
+				await say(`${why} The limit is saved at ${to} MB and could not be put back: check Settings › Resources.`);
+			}
+			await read().then(show, () => {});
+		};
 		// serverdock.toml sets the limit after all: deploying would not apply what was saved.
 		if (overriddenNotice(notice).includes('memory')) {
-			await say(overriddenNotice(notice));
+			await putBack(`Nothing was started. ${overriddenNotice(notice)}`);
 			return;
 		}
 		void announce('The limit is saved. Request sent, waiting for the answer…');
 		try {
-			await todo.send();
+			await send();
 		} catch (e) {
 			if (await signedOut(e)) return;
-			const lost = (e as ApiError).code === 'network';
-			await say(`The limit is saved${lost ? '. ' : `, but the ${call === 'git' ? 'build' : 'deploy'} was not started: `}${mutationMessage(e as ApiError)}`);
-			await read().then(show, () => {});
+			const msg = mutationMessage(e as ApiError).replace(/[.\s]*$/, '.');
+			// A lost answer: whether it started is not known, so the new limit stays.
+			if ((e as ApiError).code === 'network') await say(`The limit is saved. ${msg}`);
+			else await putBack(`The ${p.call === 'git' ? 'build' : 'deploy'} was not started: ${msg}`);
 		}
 	}
 </script>
@@ -185,6 +226,6 @@
 
 <div class="stack">
 	<Card id="why" title="Why it failed" landmark={false} testid="why-failed">
-		<WhyCard {why} reason={d.reason ? sentence(d.reason) : 'No reason was recorded.'} reasonTestid="deploy-reason" {busy} {stale} onfix={run} />
+		<WhyCard {why} reason={d.reason ? sentence(d.reason) : 'No reason was recorded.'} reasonTestid="deploy-reason" {busy} {stale} {staleWhy} onfix={run} />
 	</Card>
 </div>

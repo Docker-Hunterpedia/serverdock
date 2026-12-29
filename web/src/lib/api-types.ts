@@ -9134,6 +9134,8 @@ export interface components {
         DeploysGetOutput: {
             /** @description deploys.cancel would take effect now (false inside switch, commit, drain and stop_old, once a cancel was asked, and after the end) */
             cancellable: boolean;
+            /** @description this deploy changes the app's data (upgrade, restore, volume switch or move); services.redeploy does not run it again */
+            changes_data?: boolean;
             /** @description the commands that ran before and after this deploy, oldest first; read what one printed with services.command_output */
             commands?: {
                 exit_code?: number | null;

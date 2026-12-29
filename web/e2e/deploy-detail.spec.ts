@@ -79,7 +79,7 @@ test.describe('Deploy detail: live updates', () => {
 		await mockDeployLog(page, { text: logText(['listening on :8080']) });
 		await signIn(page, server, admin);
 		await page.goto(url(server.baseURL));
-		const status = page.getByRole('status');
+		const status = page.getByRole('status').and(page.locator(':not(.copied)'));
 		const alert = page.getByRole('alert');
 		await expect(page.getByTestId('pull-progress')).toBeVisible();
 		await expect(status).toHaveText('');

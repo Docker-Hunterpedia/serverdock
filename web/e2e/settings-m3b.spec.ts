@@ -550,7 +550,7 @@ test.describe('Deploy detail: configuration and out of memory', () => {
 	test('a failed deploy with oom shows the environment, limits, mounts and what to do', async ({ page, server, admin }) => {
 		seedService(server, { project: 'shop', name: 'api', deploys: [{ number: 13, status: 'queued' }] });
 		const base = deployGetFixture({
-			deploy: { number: 13, status: 'failed', stage: 'health', strategy: 'stop_first', reason_code: 'oom', reason: 'the new version ran out of memory (its memory limit is 256 MB)', app_safe: 'yes', finished_at: '2026-12-02T14:00:00.000Z' },
+			deploy: { number: 13, image_ref: 'nginx:1.27', status: 'failed', stage: 'health', strategy: 'stop_first', reason_code: 'oom', reason: 'the new version ran out of memory (its memory limit is 256 MB)', app_safe: 'yes', finished_at: '2026-12-02T14:00:00.000Z' },
 			stages: stageRows('stop_first', 5, 'failed', 'Out of memory: the container was killed at its 256 MB limit.')
 		});
 		await mockAction(page, 'deploys.get', {

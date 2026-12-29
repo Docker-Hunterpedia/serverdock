@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
-import { STORED_ONLY, TABLE_CODES, againCall, whyBuildFailed, whyFailed } from '../src/lib/whyfailed.ts';
+import { STORED_ONLY, TABLE_CODES, again, againCall, whyBuildFailed, whyFailed } from '../src/lib/whyfailed.ts';
 
 // Every Go file that writes a code to deploys.reason_code or builds.reason_code (plan 0055, S1).
 const GO_FILES = [
@@ -25,10 +25,10 @@ function goCodes() {
 }
 
 const SECRET = 'hunter2-SECRET';
-const service = { memory_mb: 512, server: 'local', active_deploy: 17 };
+const service = { memory_mb: 512, server: 'local', active_deploy: 17, image_ref: 'registry.example.com/shop/api:2' };
 const input = (code, over = {}) => ({
 	project: 'shop', name: 'api', admin: true, newest: true, hostMB: 4096, limitMB: 512, service,
-	deploy: { number: 18, kind: 'deploy', stage: 'health', reason_code: code, reason: `boom ${SECRET}`, image_ref: `registry.example.com/${SECRET}:1` },
+	deploy: { number: 18, kind: 'deploy', stage: 'health', reason_code: code, reason: `boom ${SECRET}`, image_ref: 'registry.example.com/shop/api:2' },
 	...over
 });
 
@@ -41,7 +41,7 @@ test('every code of the Go files is in the table or in the list "stored reason o
 
 test('the question never holds the reason, an image or a server name, for any code, deploys and builds', () => {
 	for (const code of [...goCodes(), 'a_code_from_the_future', SECRET, undefined]) {
-		const over = { service: { ...service, server: `${SECRET}-server` }, fileKeys: [SECRET] };
+		const over = { service: { ...service, server: `${SECRET}-server`, image_ref: `${SECRET}:1`, git: { branch: SECRET } }, fileKeys: [SECRET], builds: [{ number: 9, status: 'running', ref: SECRET, commit: SECRET }] };
 		for (const limitMB of [512, undefined]) {
 			const q = whyFailed(input(code, { ...over, limitMB })).question;
 			assert.ok(!q.includes(SECRET), `${code}: ${q}`);
@@ -88,7 +88,10 @@ test('the fix of each code', () => {
 	for (const c of ['pull_stalled', 'timeout', 'interrupted', 'shutdown']) assert.deepEqual(fix(c), ['deploy', []], c);
 	assert.deepEqual(fix('disk_full'), [undefined, ['/servers/local/disk']]);
 	for (const c of ['env_lost', 'env_gone']) assert.deepEqual(fix(c), [undefined, ['/services/shop/api/environment']], c);
-	for (const c of ['command_failed', 'command_timeout']) assert.deepEqual(fix(c), [undefined, ['#cmds-title']], c);
+	for (const c of ['command_failed', 'command_timeout']) {
+		assert.deepEqual(fix(c), [undefined, []], c);
+		assert.deepEqual(whyFailed(input(c, { hasCommands: true })).links.map((l) => l.href), ['#cmds-title'], c);
+	}
 	for (const c of ['server_offline', 'server_disconnected', 'agent_too_old']) assert.deepEqual(fix(c), [undefined, ['/servers']], c);
 	assert.deepEqual(whyFailed(input('oom', { limitMB: undefined })).links.map((l) => l.href), ['/servers/local']);
 	// A page the person may not open is not linked.
@@ -112,7 +115,7 @@ test('raising the limit is offered only when it can work', () => {
 		[{ service: { ...service, replicas: 2 } }, undefined, /more than one container/],
 		[{ service: { ...service, processes: [{ name: 'worker' }] } }, undefined, /more than one container/],
 		[{ hostMB: undefined }, undefined, /cannot read this server's memory/],
-		[{ hostMB: 768 }, undefined, /cannot be doubled/],
+		[{ hostMB: 768 }, undefined, /cannot be raised to/],
 		[{ service: undefined }, undefined, undefined],
 		[{ noStart: true }, undefined, undefined]
 	];
@@ -125,9 +128,9 @@ test('raising the limit is offered only when it can work', () => {
 });
 
 test('which request runs the version that failed', () => {
-	const call = (kind, over = {}) => againCall(input('timeout', { deploy: { number: 18, kind }, ...over }));
+	const call = (kind, over = {}) => againCall(input('timeout', { deploy: { number: 18, kind, image_ref: 'registry.example.com/shop/api:2' }, ...over }));
 	assert.equal(call('deploy'), 'deploy');
-	assert.equal(call('deploy', { service: { ...service, git: { branch: 'main' } } }), 'git');
+	assert.equal(call('deploy', { service: { ...service, git: { branch: 'main' } }, builds: [{ number: 4, status: 'succeeded', deploy: 18, commit: 'c'.repeat(40), ref: 'main' }] }), 'git');
 	assert.equal(call('redeploy'), 'redeploy');
 	assert.equal(call('redeploy', { folder: true }), 'redeploy');
 	assert.equal(call('redeploy', { service: { ...service, active_deploy: null } }), undefined);
@@ -147,4 +150,81 @@ test('builds: links only', () => {
 		assert.equal(w.fix, undefined, code);
 	}
 	assert.equal(whyBuildFailed({ project: 'shop', name: 'api', admin: true, build: { number: 4, reason_code: 'precheck' } }).text, undefined);
+});
+
+// ---- the code review: no button unless it runs the version that failed ----
+
+const IMG = 'registry.example.com/shop/api:2';
+const plain = (code, over = {}) => input(code, { deploy: { number: 18, kind: 'deploy', reason_code: code, image_ref: IMG }, service: { ...service, image_ref: IMG }, ...over });
+const GIT = { ...service, git: { branch: 'main' } };
+const made = { number: 4, status: 'succeeded', deploy: 18, commit: 'c'.repeat(40), ref: 'main', source: 'git' };
+
+test('1: a deploy that changes data has no button and no raise', () => {
+	for (const code of ['timeout', 'oom', 'pull_failed']) {
+		const w = whyFailed(plain(code, { changesData: true, deploy: { number: 18, kind: 'redeploy', reason_code: code } }));
+		assert.equal(w.fix, undefined, code);
+		assert.match(w.note, /changed the app's data.*where it was started/, code);
+	}
+});
+
+test('2: a limit that serverdock.toml set is changed there, whatever the panel says', () => {
+	for (const memory_mb of [1024, undefined, 512]) {
+		const w = whyFailed(plain('oom', { fileKeys: ['app.memory'], service: { ...service, image_ref: IMG, memory_mb } }));
+		assert.equal(w.fix, undefined, String(memory_mb));
+		assert.equal(w.note, 'The limit comes from serverdock.toml: change it there.');
+	}
+	// The panel's number was the smaller one: the button goes up to the file's.
+	const w = whyFailed(plain('oom', { fileKeys: ['app.memory'], lowered: [{ key: 'app.memory', file: 768, used: 512 }] }));
+	assert.deepEqual([w.fix, w.toMB], ['raise', 768]);
+});
+
+test('3: a Git app has a button only for the commit it knows, and names newer builds', () => {
+	const git = (over = {}) => plain('timeout', { service: GIT, builds: [made], ...over });
+	assert.equal(whyFailed(git()).fix, 'deploy');
+	assert.deepEqual(again(git({ builds: [{ number: 6, status: 'running', ref: 'main', source: 'git' }, { number: 5, status: 'queued', ref: 'main', source: 'git' }, made] })).pending, [6, 5]);
+	for (const [over, note] of [
+		[{ builds: [] }, /which commit/],
+		[{ builds: [{ ...made, ref: 'experiment' }] }, /branch experiment.*builds main/],
+		[{ admin: false }, /A member cannot choose the commit/],
+		[{ admin: false, builds: [{ number: 6, status: 'running' }, made] }, /Build #6 is waiting or running/]
+	]) {
+		const w = whyFailed(git(over));
+		assert.equal(w.fix, undefined, JSON.stringify(over));
+		assert.match(w.note, note);
+		assert.deepEqual(w.links.map((l) => l.href), ['/services/shop/api/builds']);
+	}
+	assert.equal(whyFailed(git({ builds: undefined })).fix, undefined);
+});
+
+test('4: another image than the saved one, or than the newest upload, has no button', () => {
+	const other = whyFailed(plain('timeout', { service: { ...service, image_ref: 'registry.example.com/shop/api:3' } }));
+	assert.equal(other.fix, undefined);
+	assert.match(other.note, /saved image is not the one/);
+	assert.deepEqual(other.links.map((l) => l.href), ['/services/shop/api']);
+	const b1 = 'serverdock.invalid/shop/api:b1';
+	const up = (saved, used, builds) => whyFailed(plain('timeout', { service: { ...service, image_ref: saved }, deploy: { number: 18, kind: 'deploy', reason_code: 'timeout', image_ref: used }, builds })).fix;
+	const upload = (number, image_tag) => ({ number, status: 'succeeded', source: 'upload', image_tag });
+	assert.equal(up(b1, b1, [upload(1, b1)]), 'deploy');
+	assert.equal(up(b1, 'serverdock.invalid/shop/staging:b7', [upload(1, b1)]), undefined);
+	assert.equal(up(b1, b1, [upload(2, 'serverdock.invalid/shop/api:b2'), upload(1, b1)]), undefined);
+	assert.equal(up(b1, b1, undefined), undefined);
+});
+
+test('5: a preview has no button unless the failed deploy was a redeploy', () => {
+	const service_ = { ...service, image_ref: IMG, environment: 'pr-12' };
+	for (const code of ['oom', 'timeout']) {
+		const w = whyFailed(plain(code, { service: service_ }));
+		assert.equal(w.fix, undefined, code);
+		assert.match(w.note, /This is a preview/);
+		assert.deepEqual(w.links.map((l) => l.href), ['/services/previews']);
+	}
+	assert.equal(againCall(plain('timeout', { service: service_, deploy: { number: 18, kind: 'redeploy' } })), 'redeploy');
+});
+
+test('a build with a full disk links the server only when it was built there', () => {
+	const href = (server, builder) => whyBuildFailed({ project: 'shop', name: 'api', admin: true, server, build: { number: 4, reason_code: 'disk_full', builder } }).links.map((l) => l.href);
+	assert.deepEqual(href('local', undefined), ['/servers/local/disk']);
+	assert.deepEqual(href('eu-1', 'eu-1'), ['/servers/eu-1']);
+	assert.deepEqual(href('eu-1', undefined), ['/servers']);
+	assert.deepEqual(href('local', 'eu-1'), ['/servers']);
 });

@@ -27,15 +27,23 @@ export type DeployFacts = {
 	reason_code?: string;
 	stage?: string;
 	number: number;
+	image_ref?: string;
 };
 export type ServiceFacts = {
 	server?: string;
-	git?: unknown;
+	git?: { branch: string } | null;
+	image_ref?: string;
+	environment?: string;
+	env_lost?: boolean;
+	files_lost?: boolean;
+	needs_attention?: string;
 	replicas?: number;
 	processes?: unknown[];
 	memory_mb?: number;
 	active_deploy?: number | null;
 };
+
+export type BuildFacts = { number: number; status: string; deploy?: number | null; commit?: string; ref?: string; source?: string; image_tag?: string };
 
 export type DeployInput = {
 	project: string;
@@ -43,8 +51,15 @@ export type DeployInput = {
 	deploy: DeployFacts;
 	/** The limit the failed deploy ran with. */
 	limitMB?: number;
-	/** The settings serverdock.toml set for it. */
+	/** The settings serverdock.toml set for it, and the numbers of the file that the panel's smaller ones replaced. */
 	fileKeys?: string[];
+	lowered?: { key: string; file: number; used: number }[];
+	/** An upgrade, a restore, a volume switch or a move: a redeploy does not run it again. */
+	changesData?: boolean;
+	/** The deploy's page shows its commands and their output. */
+	hasCommands?: boolean;
+	/** The app's builds, newest first; read for a Git app and an uploaded one. */
+	builds?: BuildFacts[];
 	/** Undefined while the app has not been read, or could not be: no button then. */
 	service?: ServiceFacts;
 	/** This is the app's newest deploy; undefined: not known. */
@@ -135,15 +150,62 @@ const mb = (n: number) => `${n.toLocaleString('en-US')} MB`;
 const serviceHref = (project: string, name: string) => `/services/${encodeURIComponent(project)}/${encodeURIComponent(name)}`;
 const serverName = (server: string | undefined) => server || 'local';
 
-/** Which request runs the failed version again; undefined: none does, and no button is offered. */
-export function againCall(i: DeployInput): Again | undefined {
+export type Plan = {
+	/** The request that runs the version that failed; absent: none surely does, and no button is offered. */
+	call?: Again;
+	/** Where to go instead, when the reason is not one the limit's own note says. */
+	note?: string;
+	link?: [string, string];
+	/** 'why' is said for a limit too; otherwise a limit says to change it in Settings. */
+	why?: boolean;
+	/** With 'git': the commit that is built. */
+	commit?: string;
+	/** Builds that wait or run: a build started here cancels them. Newest first. */
+	pending: number[];
+};
+
+const builtHere = (ref: string | undefined) => !!ref && ref.startsWith('serverdock.invalid/');
+
+/** The rule (review of plan 0055): a button only when it is sure to run the version that failed. */
+export function again(i: DeployInput): Plan {
 	const s = i.service;
-	if (!s || !i.newest || i.noStart) return;
-	if (i.deploy.kind === 'redeploy') return s.active_deploy ? 'redeploy' : undefined;
-	// A member may not build or pull for an app with a folder of the server.
-	if (i.deploy.kind !== 'deploy' || i.folder) return;
-	return s.git ? 'git' : 'deploy';
+	const d = i.deploy;
+	const pending = s?.git ? (i.builds ?? []).filter((b) => b.status === 'queued' || b.status === 'running').map((b) => b.number) : [];
+	const none = (note?: string, link?: [string, string], why?: boolean): Plan => ({ note, link, why, pending });
+	const run = (call: Again, commit?: string): Plan => ({ call, commit, pending });
+	const app = serviceHref(i.project, i.name);
+	const toApp: [string, string] = [app, `Open ${i.project}/${i.name}`];
+	const toBuilds: [string, string] = [`${app}/builds`, 'Open Builds'];
+	if (!s || i.noStart || i.newest === undefined) return none();
+	if (!i.newest) return none('There is a newer deploy of this app.', toApp);
+	if (i.changesData) return none("This deploy changed the app's data. Start it again from where it was started.", toApp, true);
+	if (s.env_lost || s.files_lost) return none("The app's variables or files were lost. Set them again first.", [`${app}/environment`, 'Open Environment'], true);
+	if (s.needs_attention === 'versions_kept') return none('ServerDock is still settling the last deploy. Try again later.', toApp, true);
+	if (d.kind === 'redeploy') return s.active_deploy ? run('redeploy') : none();
+	if (d.kind === 'rollback' || d.kind === 'auto_update') return none('ServerDock cannot run this kind of deploy again from here.', toApp);
+	if (d.kind !== 'deploy') return none();
+	if (/^pr-[1-9][0-9]*$/.test(s.environment ?? '')) return none('This is a preview. Rebuild it on the Previews page.', ['/services/previews', 'Open Previews'], true);
+	if (i.folder) return none('This app uses a folder of the server: only an administrator can deploy it.', toApp, true);
+	if (s.git) {
+		if (!i.builds) return none();
+		const waits = pending.length ? ` Build #${pending[0]} is waiting or running and deploys when it succeeds.` : '';
+		if (!i.admin) return none(`A member cannot choose the commit, so there is no button for the one that failed.${waits}`, toBuilds, true);
+		const made = i.builds.find((b) => b.deploy === d.number && b.source !== 'upload');
+		if (!made?.commit) return none(`ServerDock does not know which commit this deploy ran. Start a build on the Builds page.${waits}`, toBuilds, true);
+		if (made.ref !== s.git.branch) return none(`This deploy was built from the branch ${made.ref}, and the app now builds ${s.git.branch}. Start a build on the Builds page.${waits}`, toBuilds, true);
+		return run('git', made.commit);
+	}
+	// An image or an uploaded folder: services.deploy runs the saved one, or the newest upload.
+	if (!d.image_ref || d.image_ref !== s.image_ref) return none("The app's saved image is not the one this deploy used, so ServerDock cannot run it again from here.", toApp, true);
+	if (builtHere(s.image_ref)) {
+		if (!i.builds) return none();
+		const newest = i.builds.filter((b) => b.source === 'upload' && b.status === 'succeeded').sort((a, b) => b.number - a.number)[0];
+		if (newest?.image_tag !== d.image_ref) return none('There is a newer upload than the one that failed. Run serverdock up again in its folder.', toApp, true);
+	}
+	return run('deploy');
 }
+
+export const againCall = (i: DeployInput): Again | undefined => again(i).call;
 
 function sentenceFor(i: DeployInput): string | undefined {
 	const code = i.deploy.reason_code ?? '';
@@ -186,15 +248,14 @@ function sentenceFor(i: DeployInput): string | undefined {
 	}
 }
 
-/** Why the limit cannot be doubled with a button, or undefined when it can. */
-function raiseNo(i: DeployInput, s: ServiceFacts, call: Again | undefined): string | undefined {
+/** Why the limit cannot be raised with a button, or undefined when it can. */
+function raiseNo(i: DeployInput, s: ServiceFacts, call: Again | undefined, toMB: number): string | undefined {
 	const settings = 'Change the limit in Settings › Resources.';
 	if (!call) return settings;
-	if (i.fileKeys?.includes('app.memory')) return 'The limit comes from serverdock.toml: change it there.';
 	if (serverName(s.server) !== 'local') return `This app runs on another server. ${settings}`;
 	if ((s.replicas ?? 1) > 1 || s.processes?.length) return `This app runs more than one container. ${settings}`;
 	if (!i.hostMB) return `ServerDock cannot read this server's memory now. ${settings}`;
-	if ((i.limitMB ?? 0) * 2 > i.hostMB) return `This server has ${mb(i.hostMB)} of memory, so the limit cannot be doubled. ${settings} Or find out why the app uses so much memory.`;
+	if (toMB > i.hostMB) return `This server has ${mb(i.hostMB)} of memory, so the limit cannot be raised to ${mb(toMB)}. ${settings} Or find out why the app uses so much memory.`;
 }
 
 export function whyFailed(i: DeployInput): Why {
@@ -207,14 +268,13 @@ export function whyFailed(i: DeployInput): Why {
 		if (open(href.split('#')[0])) out.links.push({ href, label });
 	};
 	const server = serverName(i.service?.server);
-	const call = againCall(i);
-	// A deploy that cannot be run again as it was: the way on is from the app.
+	const plan = again(i);
+	const call = plan.call;
+	// A deploy that cannot be surely run again: the way on is said, and linked.
 	const noCall = () => {
-		if (!i.service || i.noStart) return;
-		if (i.newest === false) out.note = 'There is a newer deploy of this app.';
-		else if (d.kind === 'rollback' || d.kind === 'auto_update') out.note = 'ServerDock cannot run this kind of deploy again from here.';
-		else return;
-		link(app, `Open ${i.project}/${i.name}`);
+		if (!plan.note) return;
+		out.note = plan.note;
+		if (plan.link) link(...plan.link);
 	};
 	const deployAgain = () => {
 		if (call) out.fix = 'deploy';
@@ -233,15 +293,27 @@ export function whyFailed(i: DeployInput): Why {
 			}
 			const s = i.service;
 			if (!s || i.noStart) break;
-			if (!s.memory_mb || s.memory_mb > i.limitMB) {
-				out.note = s.memory_mb ? `The saved limit is already higher: ${mb(s.memory_mb)}.` : 'The app has no memory limit now.';
-				deployAgain();
+			// The deploy runs with the smaller of the file's limit and the panel's. A file that set it keeps setting it.
+			const file = i.lowered?.find((l) => l.key === 'app.memory')?.file;
+			if (i.fileKeys?.includes('app.memory') && !file) {
+				out.note = 'The limit comes from serverdock.toml: change it there.';
 				break;
 			}
-			const no = s.memory_mb < i.limitMB ? 'The saved limit was changed since this deploy. Change it in Settings › Resources.' : raiseNo(i, s, call);
+			if (!call && plan.why) {
+				noCall();
+				break;
+			}
+			if (!s.memory_mb || s.memory_mb > i.limitMB) {
+				out.note = s.memory_mb ? `The saved limit is already higher: ${mb(s.memory_mb)}.` : 'The app has no memory limit now.';
+				if (call) out.fix = 'deploy';
+				else noCall();
+				break;
+			}
+			const toMB = Math.min(i.limitMB * 2, file ?? Infinity);
+			const no = s.memory_mb < i.limitMB ? 'The saved limit was changed since this deploy. Change it in Settings › Resources.' : raiseNo(i, s, call, toMB);
 			if (!no) {
 				out.fix = 'raise';
-				out.toMB = i.limitMB * 2;
+				out.toMB = toMB;
 				break;
 			}
 			out.note = no;
@@ -273,7 +345,7 @@ export function whyFailed(i: DeployInput): Why {
 			break;
 		case 'command_failed':
 		case 'command_timeout':
-			link('#cmds-title', "Go to the command's output");
+			if (i.hasCommands) link('#cmds-title', "Go to the command's output");
 			break;
 		case 'server_offline':
 		case 'server_disconnected':
@@ -287,7 +359,8 @@ export function whyFailed(i: DeployInput): Why {
 export type BuildInput = {
 	project: string;
 	name: string;
-	build: { number: number; stage?: string; reason_code?: string };
+	build: { number: number; stage?: string; reason_code?: string; builder?: string };
+	/** The app's server. */
 	server?: string;
 	admin: boolean;
 	open?: (href: string) => boolean;
@@ -309,8 +382,10 @@ export function whyBuildFailed(i: BuildInput): Why {
 			break;
 		case 'disk_full': {
 			out.text = 'The disk is full.';
+			// The full disk can be the builder's or the app server's: one server is named only when they are the same.
 			const server = serverName(i.server);
-			if (server === 'local') link('/servers/local/disk', "Open the server's Disk page");
+			if (serverName(i.build.builder) !== server) link('/servers', 'Open Servers');
+			else if (server === 'local') link('/servers/local/disk', "Open the server's Disk page");
 			else link(`/servers/${encodeURIComponent(server)}`, "Open the server's page");
 			out.note = i.admin ? 'Free some space, then build again.' : 'An administrator has to free some space.';
 			break;
