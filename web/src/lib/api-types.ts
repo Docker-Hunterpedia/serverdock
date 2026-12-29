@@ -23245,6 +23245,8 @@ export interface components {
                 ended?: string | null;
                 error?: string;
                 id: string;
+                /** @description the job that did it; absent after a restore on the console */
+                job?: number;
                 /** @description restore or back */
                 kind: string;
                 phase: string;

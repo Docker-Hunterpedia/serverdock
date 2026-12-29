@@ -669,6 +669,10 @@ func (m *maintenance) startUpdate(ctx context.Context, ver string) (int64, error
 	if s, _ := update.Read(m.data); s != nil && !s.Terminal() {
 		return 0, actions.Conflict("an update is already under way (update.json says %s)", s.Phase)
 	}
+	// Plan 0054: not on top of the starts a restore or an update has just cost.
+	if err := restore.TooSoon(m.data, time.Now()); err != nil {
+		return 0, actions.Conflict("%s", err.Error())
+	}
 	if j, ok, err := m.jobs.LatestOfKind(ctx, jobs.KindUpdate); err == nil && ok && (j.State == jobs.StateQueued || j.State == jobs.StateRunning) {
 		return 0, actions.Conflict("an update job is already %s (job %d)", j.State, j.ID)
 	}

@@ -1433,7 +1433,7 @@ func runServer(ctx context.Context, cfg serverConfig, log *slog.Logger, ready fu
 			return hostupdate.SafeHostname(hostName)
 		},
 		Storage: maint.restoreStorage, UseCode: authStore.UseCode, Alert: restoreAlert(alertEngine), Enqueue: sched.EnqueueStateRestore,
-		Jobs: jobStore, Sched: sched, Gate: gate, Audit: auditLog, Exit: stopForUpdate, Outside: runner.OutsideApps})
+		Jobs: jobStore, Sched: sched, Gate: gate, Audit: auditLog, Exit: stopForUpdate, Outside: runner.OutsideApps, SystemUpdate: hostUpd.RunUnderWay})
 	restore.Register(reg, webRestore)
 	if err := webRestore.Settle(ctx); err != nil {
 		log.Warn("what the last restore left could not be settled; the next start tries again", "err", err.Error())

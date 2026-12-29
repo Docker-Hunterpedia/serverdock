@@ -188,17 +188,32 @@ export async function planAction(...[name, input = {}, signal]: ActionCall): Pro
 	return (await call<{ plan: { summary: string; steps?: string[] | null } }>('POST', `/api/v1/actions/${encodeURIComponent(name)}`, { body: input, signal, dryRun: true })).plan;
 }
 
-/** Sends a state backup to the id state.upload_begin gave (plan 0054): the body is the file, so it is not an action. */
-export async function putStateArchive(id: string, file: File, signal?: AbortSignal): Promise<void> {
-	let res: Response;
-	try {
-		res = await fetch(`/api/v1/state-archive/${encodeURIComponent(id)}`, { method: 'PUT', headers: { Accept: 'application/json', 'X-SD-CSRF': csrf }, credentials: 'same-origin', body: file, signal });
-	} catch (e) {
-		throw lostAnswer(e, signal);
-	}
-	if (res.ok) return;
-	const env = (await res.json().catch(() => ({}))) as { error?: { code?: string; message?: string } };
-	throw new ApiError(res.status, env.error?.code ?? 'error', env.error?.message ?? res.statusText);
+/** Sends a state backup to the id state.upload_begin gave (plan 0054): the body is the file, so it is not an action. XHR, because
+ *  fetch does not say how much of a body has gone. */
+export function putStateArchive(id: string, file: File, signal: AbortSignal, onprogress: (sent: number) => void): Promise<void> {
+	return new Promise((resolve, reject) => {
+		const xhr = new XMLHttpRequest();
+		const cancelled = () => reject(new DOMException('cancelled', 'AbortError'));
+		if (signal.aborted) return cancelled();
+		signal.addEventListener('abort', () => xhr.abort());
+		xhr.upload.onprogress = (e) => onprogress(e.loaded);
+		xhr.onabort = cancelled;
+		xhr.onerror = () => reject(new ApiError(0, 'network', NETWORK_MESSAGE));
+		xhr.onload = () => {
+			if (xhr.status >= 200 && xhr.status < 300) return resolve();
+			let env: { error?: { code?: string; message?: string } } = {};
+			try {
+				env = JSON.parse(xhr.responseText) as typeof env;
+			} catch {
+				/* not JSON: keep the status text */
+			}
+			reject(new ApiError(xhr.status, env.error?.code ?? 'error', env.error?.message ?? xhr.statusText));
+		};
+		xhr.open('PUT', `/api/v1/state-archive/${encodeURIComponent(id)}`);
+		xhr.setRequestHeader('Accept', 'application/json');
+		xhr.setRequestHeader('X-SD-CSRF', csrf);
+		xhr.send(file);
+	});
 }
 
 export const systemInfo = (signal?: AbortSignal) => runAction<SystemInfo>('system.info', {}, signal);

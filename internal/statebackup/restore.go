@@ -311,6 +311,10 @@ func RehearseKept(ctx context.Context, cfg RehearseConfig, name string) (Report,
 	if err != nil {
 		return Report{}, err
 	}
+	// The kept state is written twice, on the disk the apps use too.
+	if err := spaceForKept(cfg.Data, kept, cfg.FreeSpace); err != nil {
+		return Report{}, err
+	}
 	work, err := tmpDir(cfg.Data, "rehearse-")
 	if err != nil {
 		return Report{}, err
@@ -329,13 +333,18 @@ func RehearseKept(ctx context.Context, cfg RehearseConfig, name string) (Report,
 		return Report{}, err
 	}
 	at, _ := time.Parse(nameTime, strings.TrimPrefix(name, keptPrefix))
-	return examine(ctx, cfg, work, Facts{Created: at})
+	// The schema is the copy's own: one from a newer ServerDock is said to be that.
+	facts, err := keptFacts(ctx, copyDir, at)
+	if err != nil {
+		return Report{}, fmt.Errorf("statebackup: the kept database: %w", err)
+	}
+	facts.kept = true
+	return examine(ctx, cfg, work, facts)
 }
 
 // examine checks, prepares and migrates what is in work/copy.
 func examine(ctx context.Context, cfg RehearseConfig, work string, facts Facts) (Report, error) {
 	copyDir := filepath.Join(work, "copy")
-	kept := facts.Schema == 0 // a kept state has no facts of its own to compare with
 	rep := Report{Facts: facts, Restorable: facts.Schema <= cfg.KnownSchema}
 	if !rep.Restorable {
 		return rep, nil
@@ -355,7 +364,7 @@ func examine(ctx context.Context, cfg RehearseConfig, work string, facts Facts) 
 	}
 	rep.AuditOK, rep.AuditBroken, rep.AuditRows = vr.OK, vr.BrokenID, vr.Rows
 	head := audit.Head{Hash: vr.Head, Count: vr.Rows}
-	rep.HeadMatches = kept || head.HashHex() == facts.AuditHead && vr.Rows == facts.AuditRows
+	rep.HeadMatches = facts.kept || head.HashHex() == facts.AuditHead && vr.Rows == facts.AuditRows
 	// Prepare and migrate a scratch copy, as a restore followed by a start would.
 	scratch := filepath.Join(work, "scratch")
 	if err := os.Mkdir(scratch, 0o700); err != nil {
@@ -382,7 +391,8 @@ func examine(ctx context.Context, cfg RehearseConfig, work string, facts Facts) 
 		rep.PrepareError = err.Error()
 		return rep, nil
 	}
-	s, err := store.OpenWith(ctx, scratch, store.Options{FreeSpace: cfg.FreeSpace})
+	// The copy is thrown away: no third one before it is migrated.
+	s, err := store.OpenWith(ctx, scratch, store.Options{SkipPreMigrateBackup: true, FreeSpace: cfg.FreeSpace})
 	if err != nil {
 		rep.MigrateError = err.Error()
 		return rep, nil

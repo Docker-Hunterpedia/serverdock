@@ -1,3 +1,4 @@
+import { absolute } from './time';
 // The words of the restore page (plan 0054).
 import type { operations as Ops } from './api-types';
 
@@ -17,9 +18,10 @@ export const RESTORE_STEPS = [
 	{ id: 'restart', label: 'Restarting ServerDock' }
 ];
 
+/** The way back on the server, as typed: the command refuses while ServerDock runs. */
+export const GO_BACK_LINES = ['sudo systemctl stop serverdock', 'sudo -u serverdock serverdock state back', 'sudo systemctl start serverdock'];
 /** What to run where the dashboard cannot restore. */
-export const CONSOLE_RESTORE = 'sudo -u serverdock serverdock state restore FILE';
-export const CONSOLE_BACK = 'sudo -u serverdock serverdock state back';
+export const CONSOLE_RESTORE_LINES = ['sudo systemctl stop serverdock', 'sudo -u serverdock serverdock state restore FILE', 'sudo systemctl start serverdock'];
 
 type Named = { name: string; why?: string };
 export type Group = { title: string; items: string[]; warn?: boolean; note?: string };
@@ -47,6 +49,10 @@ export function groups(c: Comparison): Group[] {
 	return all.filter((g) => g.items.length > 0);
 }
 
+/** What a restore or going back loses, said before it is confirmed. */
+export const lostSentence = (back: boolean, made: string | null | undefined) =>
+	`Everything changed in ServerDock since ${back ? 'the restore' : made ? absolute(made) : 'the backup was made'} is lost: settings, projects, accounts and passwords.`;
+
 /** What is true after every restore. */
 export const ALWAYS = [
 	'Everyone signs in again, and API tokens stop working.',
@@ -54,3 +60,7 @@ export const ALWAYS = [
 	'Previews are removed, and some apps from templates go into maintenance.',
 	'Webhook secrets, site sign-ins, Git and registry credentials are those of the backup.'
 ];
+
+/** Left by the restore page for the signed-out and sign-in screens: the restore ends every session. */
+export const RESTORE_SENT = 'sd-restore';
+export const RESTORE_HELP = 'sd-restore-help';

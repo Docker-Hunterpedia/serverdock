@@ -60,20 +60,7 @@ func StageKept(ctx context.Context, cfg RestoreConfig, name string) (Restored, e
 	if err != nil {
 		return Restored{}, err
 	}
-	var size int64
-	if err := filepath.WalkDir(kept, func(_ string, d fs.DirEntry, err error) error {
-		if err != nil || d.IsDir() {
-			return err
-		}
-		fi, err := d.Info()
-		if err == nil {
-			size += fi.Size()
-		}
-		return err
-	}); err != nil {
-		return Restored{}, err
-	}
-	if _, err := spaceFor(cfg.Data, size, cfg.FreeSpace); err != nil {
+	if err := spaceForKept(cfg.Data, kept, cfg.FreeSpace); err != nil {
 		return Restored{}, err
 	}
 	if err := sameFileSystem(cfg.Data); err != nil {
@@ -114,6 +101,25 @@ func StageKept(ctx context.Context, cfg RestoreConfig, name string) (Restored, e
 		return out, fmt.Errorf("statebackup: preparing the kept database: %w; nothing was changed", err)
 	}
 	return out, nil
+}
+
+// spaceForKept checks there is room to copy a kept state, as spaceFor does for an archive.
+func spaceForKept(data, kept string, free func(string) (uint64, error)) error {
+	var size int64
+	if err := filepath.WalkDir(kept, func(_ string, d fs.DirEntry, err error) error {
+		if err != nil || d.IsDir() {
+			return err
+		}
+		fi, err := d.Info()
+		if err == nil {
+			size += fi.Size()
+		}
+		return err
+	}); err != nil {
+		return err
+	}
+	_, err := spaceFor(data, size, free)
+	return err
 }
 
 // Back puts a kept state in place again, from the console: the same path as a restore. What it

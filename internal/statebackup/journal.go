@@ -66,6 +66,8 @@ type Journal struct {
 	BackupTime    time.Time `json:"backup_time,omitzero"`
 	BackupVersion string    `json:"backup_version,omitempty"`
 	By            string    `json:"by,omitempty"`
+	// Job is the dashboard's job that wrote this journal; 0 for the console.
+	Job int64 `json:"job,omitempty"`
 	// Kept is the folder of DATA/backups that takes the replaced state. PrevKept and PrevAt are
 	// the folder of the restore before this one, until this one is done.
 	Kept     string    `json:"kept"`

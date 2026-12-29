@@ -51268,6 +51268,10 @@
               "id": {
                 "type": "string"
               },
+              "job": {
+                "description": "the job that did it; absent after a restore on the console",
+                "type": "integer"
+              },
               "kind": {
                 "description": "restore or back",
                 "type": "string"

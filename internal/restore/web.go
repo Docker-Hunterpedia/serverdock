@@ -121,6 +121,11 @@ type Config struct {
 	Audit   audit.Appender
 	// Exit asks the server to stop cleanly; the service manager starts it again.
 	Exit func()
+	// SystemUpdate says that an update of the operating system has not ended, whether or not
+	// its job has.
+	SystemUpdate func() (bool, error)
+	// InKept is how long a fetched or uploaded file stays; an hour when 0.
+	InKept time.Duration
 	// Outside lists the apps that run outside the restored state.
 	Outside    func(ctx context.Context) ([]deploy.OutsideApp, []string, error)
 	Wait, Poll time.Duration
@@ -139,6 +144,7 @@ type Web struct {
 	pending *pending
 	step    string
 	fails   []time.Time
+	timers  map[string]*time.Timer
 }
 
 type upload struct {
@@ -169,6 +175,9 @@ func NewWeb(cfg Config) *Web {
 	if cfg.Wait == 0 {
 		cfg.Wait = quiesceWait
 	}
+	if cfg.InKept == 0 {
+		cfg.InKept = inKept
+	}
 	if cfg.Poll == 0 {
 		cfg.Poll = time.Second
 	}
@@ -181,7 +190,7 @@ func NewWeb(cfg Config) *Web {
 	if cfg.Base == nil {
 		cfg.Base = context.Background()
 	}
-	return &Web{cfg: cfg}
+	return &Web{cfg: cfg, timers: map[string]*time.Timer{}}
 }
 
 func randomID() (string, error) {
@@ -194,9 +203,50 @@ func randomID() (string, error) {
 
 func (w *Web) inDir() string { return filepath.Join(statebackup.RestoreDir(w.cfg.Data), "in") }
 
-// drop deletes a fetched or uploaded file after an hour. A one-time timer, only while there
-// is a file; every start deletes them all.
-func (w *Web) drop(path string) { time.AfterFunc(inKept, func() { _ = os.Remove(path) }) }
+// keep gives a fetched or uploaded file another hour. A one-time timer, only while there is
+// a file; every start deletes them all. The caller holds mu.
+func (w *Web) keep(path string) {
+	if t := w.timers[path]; t != nil {
+		t.Reset(w.cfg.InKept)
+		return
+	}
+	w.timers[path] = time.AfterFunc(w.cfg.InKept, func() { w.expire(path) })
+}
+
+// expire deletes a file whose hour is over, unless a restore that is about to start uses it.
+func (w *Web) expire(path string) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	if w.aboutToStart(w.cfg.Base) && w.pending.path == path {
+		w.timers[path].Reset(w.cfg.InKept)
+		return
+	}
+	w.discard(path)
+}
+
+// discard deletes a fetched or uploaded file. Only what is in DATA/restore/in: the backups on
+// this server are never deleted here. The caller holds mu.
+func (w *Web) discard(path string) {
+	if path == "" || filepath.Dir(path) != w.inDir() {
+		return
+	}
+	if t := w.timers[path]; t != nil {
+		t.Stop()
+		delete(w.timers, path)
+	}
+	_ = os.Remove(path)
+}
+
+// file is the path a try reads, when it is one that is deleted again.
+func (w *Web) file(t *try) string {
+	switch t.Source {
+	case SourceStorage:
+		return filepath.Join(w.inDir(), "storage-"+t.ID)
+	case SourceUpload:
+		return filepath.Join(w.inDir(), t.Name)
+	}
+	return ""
+}
 
 func (w *Web) room(size int64) bool {
 	free, err := w.cfg.FreeSpace(w.cfg.Data)
@@ -270,7 +320,7 @@ func (w *Web) UploadBegin(session string, size int64) (string, error) {
 		return "", actions.Conflict("a restore is about to start")
 	}
 	if w.upload != nil {
-		_ = os.Remove(filepath.Join(w.inDir(), w.upload.id))
+		w.discard(filepath.Join(w.inDir(), w.upload.id))
 	}
 	w.upload = &upload{id: id, session: session, size: size}
 	return id, nil
@@ -318,7 +368,7 @@ func (w *Web) Receive(session, id string, body io.Reader) error {
 		return err
 	}
 	w.upload.done = true
-	w.drop(p)
+	w.keep(p)
 	return nil
 }
 
@@ -399,6 +449,13 @@ func (w *Web) Try(session string, in TryIn) (string, error) {
 		return "", actions.Conflict("a practice run is already going")
 	}
 	t := &try{TryView: TryView{ID: id, Source: in.Source, Name: in.Name, State: "running", Step: "check"}, session: session, at: w.cfg.Now()}
+	// The file of the run before goes with it; the one tried again gets another hour.
+	if w.try != nil && w.file(w.try) != w.file(t) {
+		w.discard(w.file(w.try))
+	}
+	if in.Source == SourceUpload {
+		w.keep(w.file(t))
+	}
 	w.try = t
 	go w.run(t, in.Passphrase)
 	return id, nil
@@ -421,6 +478,9 @@ func (w *Web) sourceExists(in TryIn) error {
 		defer w.mu.Unlock()
 		if w.upload == nil || w.upload.id != in.Name || !w.upload.done {
 			return gone
+		}
+		if _, err := os.Stat(filepath.Join(w.inDir(), in.Name)); err != nil {
+			return actions.NotFound("that file is not on the server any more; upload it again")
 		}
 	case SourceKept:
 		name, err := w.backTarget()
@@ -457,8 +517,10 @@ func (w *Web) update(t *try, f func()) {
 func (w *Web) run(t *try, passphrase string) {
 	ctx, cancel := context.WithTimeout(w.cfg.Base, tryTimeout)
 	defer cancel()
+	w.kdf.Lock() // one key derivation at a time, also against the confirmation
 	path, sha, facts, cmp, err := w.examine(ctx, t, passphrase)
 	debug.FreeOSMemory() // the key derivation's 64 MiB
+	w.kdf.Unlock()
 	if errors.Is(err, statebackup.ErrWrongPassphrase) {
 		w.wrongPassphrase()
 	}
@@ -466,6 +528,10 @@ func (w *Web) run(t *try, passphrase string) {
 		t.Step, t.at = "", w.cfg.Now()
 		if err != nil {
 			t.State, t.Error = "failed", reason(err)
+			// A copy from storage can be fetched again; an upload stays for another try.
+			if t.Source == SourceStorage {
+				w.discard(w.file(t))
+			}
 			w.cfg.Log.Info("restore: a practice run failed", "source", t.Source, "err", err.Error())
 			return
 		}
@@ -565,7 +631,9 @@ func (w *Web) fetch(ctx context.Context, t *try) (string, error) {
 		}
 		return "", refuse("The copy could not be fetched from the storage.")
 	}
-	w.drop(p)
+	w.mu.Lock()
+	w.keep(p)
+	w.mu.Unlock()
 	return p, nil
 }
 
@@ -719,6 +787,9 @@ func (w *Web) Restore(ctx context.Context, session, by string, in RestoreIn, bac
 	case len(view.Comparison.Opens) > 0 && !in.OpenApps:
 		return 0, actions.Conflict("some apps would be open to more people; tick that you accept it")
 	}
+	if err := w.blocked(ctx); err != nil {
+		return 0, actions.Conflict("%s", err.Error())
+	}
 	if !back {
 		if err := w.passphraseFits(path, in.Passphrase); err != nil {
 			return 0, err
@@ -738,6 +809,9 @@ func (w *Web) Restore(ctx context.Context, session, by string, in RestoreIn, bac
 	defer w.mu.Unlock()
 	if w.aboutToStart(ctx) {
 		return 0, actions.Conflict("a restore is about to start")
+	}
+	if w.try != t {
+		return 0, actions.Conflict("another practice run has started since; try the backup again")
 	}
 	job, err := w.cfg.Enqueue(ctx, payload)
 	if err != nil {
@@ -871,6 +945,10 @@ func (w *Web) restore(ctx context.Context, job int64, p *pending) (err error) {
 	if err := w.quiesce(ctx, job); err != nil {
 		return err
 	}
+	// Asked again: nothing starts from here on, and what started since the confirmation counts.
+	if err := w.blocked(ctx); err != nil {
+		return refuse("%s.", capital(err.Error()))
+	}
 	w.cfg.Gate.Close()
 	closed = true
 
@@ -908,7 +986,7 @@ func (w *Web) restore(ctx context.Context, job int64, p *pending) (err error) {
 	if err != nil {
 		return err
 	}
-	journal.Source, journal.BackupTime, journal.BackupVersion, journal.By = p.try.Source, staged.Facts.Created, staged.Facts.Version, p.by
+	journal.Source, journal.BackupTime, journal.BackupVersion, journal.By, journal.Job = p.try.Source, staged.Facts.Created, staged.Facts.Version, p.by, job
 	if err := statebackup.SyncPrepared(w.cfg.Data); err != nil {
 		return err
 	}
@@ -993,14 +1071,6 @@ func (w *Web) Settle(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	msg := "interrupted by restart; nothing was changed"
-	switch {
-	case j != nil && j.Phase == statebackup.PhaseReturned:
-		msg = "the restore did not finish: " + j.Error + ". ServerDock is as it was before"
-	case j != nil:
-		// A state that was put back holds the job of the restore that replaced it.
-		msg = "ended by a restart"
-	}
 	rows, err := w.cfg.DB.R.QueryContext(ctx, `SELECT id FROM jobs WHERE kind = ? AND state = 'running' AND (boot_id IS NULL OR boot_id <> ?)`, jobs.KindStateRestore, w.cfg.Sched.BootID())
 	if err != nil {
 		return err
@@ -1018,7 +1088,7 @@ func (w *Web) Settle(ctx context.Context) error {
 		return err
 	}
 	for _, id := range ids {
-		if _, err := w.cfg.Jobs.SettleRunning(ctx, id, jobs.StateFailed, msg); err != nil {
+		if _, err := w.cfg.Jobs.SettleRunning(ctx, id, jobs.StateFailed, interrupted(j, id)); err != nil {
 			return err
 		}
 	}
@@ -1035,6 +1105,19 @@ func (w *Web) Settle(ctx context.Context) error {
 	}
 	_, err = w.cfg.DB.W.ExecContext(ctx, `INSERT INTO meta(key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value`, metaReturned, j.ID)
 	return err
+}
+
+// interrupted is what a restore job of an earlier process says. The journal is of the last
+// restore that got as far as writing one, so its reason counts for that restore's job only.
+func interrupted(j *statebackup.Journal, job int64) string {
+	switch {
+	case j != nil && job == j.Job && j.Phase == statebackup.PhaseReturned:
+		return "the restore did not finish: " + j.Error + ". ServerDock is as it was before"
+	case j != nil && job < j.Job && j.Kind == statebackup.KindBack && j.Phase == statebackup.PhaseDone:
+		// The state that was put back holds the job of the restore that had replaced it.
+		return "ended by a restart"
+	}
+	return "interrupted by restart; nothing was changed"
 }
 
 // ---- status ----
@@ -1056,6 +1139,7 @@ type LastView struct {
 	BackupTime *time.Time `json:"backup_time,omitempty"`
 	Ended      *time.Time `json:"ended,omitempty"`
 	Error      string     `json:"error,omitempty"`
+	Job        int64      `json:"job,omitempty" doc:"the job that did it; absent after a restore on the console"`
 }
 
 // BackView is what "go back" would return to.
@@ -1117,7 +1201,7 @@ func (w *Web) Status(ctx context.Context, session string, outside bool) (Status,
 		return out, err
 	}
 	if j != nil {
-		out.Last = &LastView{ID: j.ID, Kind: j.Kind, Phase: j.Phase, Source: j.Source, BackupTime: when(j.BackupTime), Ended: when(j.Ended), Error: j.Error}
+		out.Last = &LastView{ID: j.ID, Kind: j.Kind, Phase: j.Phase, Source: j.Source, BackupTime: when(j.BackupTime), Ended: when(j.Ended), Error: j.Error, Job: j.Job}
 		if name, err := w.backTarget(); err == nil && name != "" {
 			if at, ok := keptAt(w.cfg.Data, name); ok {
 				out.Back = &BackView{Name: name, Until: at.Add(KeptFor)}
