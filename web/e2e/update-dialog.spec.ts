@@ -290,3 +290,36 @@ test('a failed read can be tried again', async ({ page, server, admin, allow5xx 
 	await expect(page.getByRole('button', { name: 'Update now' })).toBeVisible();
 	expect(is.started).toHaveLength(0);
 });
+
+// The dialog is a file of its own. A page older than the server's program cannot load it any more: the press loads
+// the page anew at Settings, Updates, and does not just do nothing.
+test('a dialog that cannot be loaded loads the page anew', async ({ page, server, admin, problems }) => {
+	await server_(page);
+	await signIn(page, server, admin);
+	await page.goto(`${server.baseURL}/`);
+	await expect(page.getByRole('heading', { level: 1 })).toBeVisible();
+	await page.waitForLoadState('networkidle');
+	let gone = true;
+	page.on('request', (r) => {
+		if (r.isNavigationRequest()) gone = false;
+	});
+	await page.route('**/_app/immutable/**', (r) => (gone ? r.abort() : r.fallback()));
+	await openButton(page);
+	await page.waitForURL(`${server.baseURL}/settings/updates`);
+	await expect(page.getByRole('button', { name: 'Update to 0.3.0' })).toBeVisible();
+	problems.length = 0; // the refused file is the point of this test
+});
+
+test('in forced colours the steps and the buttons can still be told apart', async ({ page, server, admin }) => {
+	const is = await server_(page);
+	await page.emulateMedia({ forcedColors: 'active' });
+	await opened(page, server, admin);
+	const now = page.getByRole('button', { name: 'Update now' });
+	// Without its colour a button is only seen by its border.
+	for (const b of [now, page.getByRole('button', { name: 'Later' })]) expect(await b.evaluate((e) => parseFloat(getComputedStyle(e).borderTopWidth))).toBeGreaterThan(0);
+	is.update = running('download');
+	await now.click();
+	for (const [name, word] of [['Checking the signature', 'Done'], ['Downloading', 'Now'], ['Backing up', 'Waiting']]) await expect(step(page, name).getByText(word, { exact: true })).toBeVisible();
+	await expect(step(page, 'Downloading').locator('i')).toHaveCSS('border-top-style', 'solid');
+	await expectNoAxeViolations(page, 'update dialog, forced colours');
+});
