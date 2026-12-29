@@ -203,8 +203,11 @@ func TestE2EStopAndStart(t *testing.T) {
 	h.sub("an app in a crash loop", func() {
 		// It serves for 30 s the first time, then exits at once every time.
 		err := p.action("services.create", map[string]any{"project": project, "name": "loop", "image_ref": appImage,
-			"container_port": 8080, "public_port": loopPort, "deploy": false, "health": map[string]any{"kind": "http", "path": "/", "passes": 1},
-			"command": []string{"sh", "-c", "if [ -f /tmp/ran ]; then exit 1; fi; touch /tmp/ran; httpd -p 8080 -h /www; sleep 30; exit 1"}}, nil)
+			"container_port": 8080, "public_port": loopPort, "deploy": false, "health": map[string]any{"kind": "http", "path": "/", "passes": 1}}, nil)
+		if err == nil {
+			err = p.action("services.set_command", map[string]any{"service": id("loop"),
+				"command": []string{"sh", "-c", "if [ -f /tmp/ran ]; then exit 1; fi; touch /tmp/ran; httpd -p 8080 -h /www; sleep 30; exit 1"}}, nil)
+		}
 		if err != nil {
 			t.Fatal(err)
 		}
