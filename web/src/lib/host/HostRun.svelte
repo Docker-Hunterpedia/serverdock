@@ -39,28 +39,24 @@
 <script lang="ts">
 	// The one dialog of a change on the server (plan 0049 S6): the question with what happens and what does not, the code
 	// where the change asks for one, and then what the server really says about the work until it ended. It can be closed
-	// meanwhile: the work goes on, and the page is told when it ends.
-	import { goto } from '$app/navigation';
+	// meanwhile: the work goes on (run.svelte.ts follows it, not this component), and the page is told when it ends.
 	import { onDestroy, tick } from 'svelte';
 	import Dialog from '../Dialog.svelte';
 	import Field from '../Field.svelte';
 	import OtpInput from '../OtpInput.svelte';
 	import StatusIcon from '../StatusIcon.svelte';
-	import { ApiError, reauth, runAction, signedOutReason } from '../api';
+	import { ApiError, reauth, runAction } from '../api';
 	import { closeOnLeave } from '../leave';
 	import { mutationMessage } from '../services';
-	import { followJob } from './jobs';
-
-	type At = { label: string; state: 'waiting' | 'now' | 'done' | 'failed' | 'unknown'; text: string };
-	const EVERY = 1500;
-	const GIVE_UP = 10 * 60_000;
+	import { busyWith, claim, release, runs, signedOut, work, type Live } from './run.svelte';
 
 	let dialog: Dialog | undefined = $state();
 	let spec: Run | undefined = $state();
-	let phase: 'ask' | 'run' | 'done' | 'failed' | 'unknown' = $state('ask');
-	let steps: At[] = $state([]);
-	let result = $state('');
-	let away = $state(false);
+	/** ask: the question. live: the run, this one's or the one that is still going. */
+	let mode: 'ask' | 'live' = $state('ask');
+	/** The run this dialog shows, while it is open. */
+	let shown: Live | undefined = $state();
+	let refused = $state('');
 	let wantsCode = $state(false);
 	let code = $state('');
 	let typed = $state('');
@@ -74,11 +70,25 @@
 	let title: HTMLElement | undefined = $state();
 	let turn = 0;
 	let gone = false;
+	let open = false;
 	const uid = $props.id();
 
+	const phase = $derived(mode === 'ask' ? 'ask' : (shown?.phase ?? 'run'));
+
+	function unwatch() {
+		if (shown) shown.watched--;
+		shown = undefined;
+	}
+	function show(l: Live) {
+		unwatch();
+		mode = 'live';
+		shown = l;
+		shown.watched++;
+	}
 	onDestroy(() => {
 		gone = true;
-		turn++;
+		if (!sending) turn++;
+		unwatch();
 	});
 	closeOnLeave(() => dialog?.close());
 
@@ -92,24 +102,27 @@
 	}
 	export async function ask(r: Run) {
 		const mine = ++turn;
-		const need = r.code === 'own' || (r.code === 'recent' && !(await codeCounts()));
+		const need = !busyWith() && (r.code === 'own' || (r.code === 'recent' && !(await codeCounts())));
 		if (gone || mine !== turn) return;
+		unwatch();
 		spec = r;
-		phase = 'ask';
-		steps = r.steps.map((s) => ({ label: s.label, state: 'waiting', text: '' }));
-		code = typed = codeError = typedError = error = said = result = '';
+		mode = 'ask';
+		code = typed = codeError = typedError = error = said = refused = '';
 		wantsCode = need;
-		away = sending = false;
+		sending = false;
+		open = true;
+		// One at a time: the one that is going is shown, with why the new one did not start.
+		if (busyWith()) {
+			refused = `Not started: “${busyWith()}” is still running. Try again when it has ended.`;
+			show(runs.live!);
+			dialog?.open();
+			return;
+		}
 		dialog?.open();
 		if (r.ask === false) await start(mine, '');
 	}
 	export const close = () => dialog?.close();
 
-	async function signedOut(e: ApiError) {
-		dialog?.close();
-		// Too many wrong codes end the session.
-		await goto(`/signed-out?reason=${e.code === 'revoked' && wantsCode ? 'step_up' : signedOutReason(e.code)}`);
-	}
 	async function complain(where: 'code' | 'typed' | 'form', text: string) {
 		if (where === 'code') codeError = text;
 		else if (where === 'typed') typedError = text;
@@ -139,14 +152,17 @@
 		e.preventDefault();
 		if (sending || !spec) return;
 		error = codeError = typedError = '';
+		await tick(); // the same refusal again is announced again
 		if (spec.typed && typed.trim() !== spec.typed) return complain('typed', `Type ${spec.typed} exactly as shown.`);
 		if (wantsCode && !/^\d{6}$/.test(code)) return complain('code', 'Enter the 6 digits from your authenticator app.');
 		await start(turn, code);
 	}
 	async function start(mine: number, c: string) {
 		const r = spec!;
+		if (busyWith()) return complain('form', `Not started: “${busyWith()}” is still running. Try again when it has ended.`);
 		sending = true;
 		said = 'Asking the server…';
+		const l = claim(r);
 		let first: Went;
 		try {
 			if (wantsCode && r.code === 'recent') {
@@ -155,10 +171,16 @@
 			}
 			first = await r.steps[0].go(c);
 		} catch (x) {
+			release(l);
 			if (mine !== turn) return;
 			said = '';
 			if (!(x instanceof ApiError)) throw x;
-			if (x.status === 401) return void (await signedOut(x));
+			if (x.status === 401) {
+				dialog?.close();
+				return void (await signedOut(x, wantsCode));
+			}
+			// Closed while the server was asked: the refusal is said on the page.
+			if (!open || gone) runs.ended = { ok: false, text: `${r.doing}: not started. ${mutationMessage(x)}` };
 			if (!(await codeRefused(x))) await complain('form', mutationMessage(x));
 			return;
 		} finally {
@@ -167,90 +189,35 @@
 				code = '';
 			}
 		}
-		if (mine !== turn) return;
 		if (r.hand) {
+			release(l);
+			if (mine !== turn) return;
 			dialog?.close();
 			r.hand(first);
 			return;
 		}
-		phase = 'run';
-		said = '';
-		await tick();
-		title?.closest('dialog')?.querySelector<HTMLElement>('h2')?.focus();
-		await work(mine, r, first);
+		if (mine === turn && open && !gone) {
+			show(l);
+			said = '';
+			await tick();
+			title?.closest('dialog')?.querySelector<HTMLElement>('h2')?.focus();
+		}
+		await work(l, first);
 	}
 
-	async function work(mine: number, r: Run, first: Went) {
-		let bad = 0;
-		let unknown = 0;
-		let last: Job | undefined;
-		for (let i = 0; i < r.steps.length; i++) {
-			const at = steps[i];
-			at.state = 'now';
-			try {
-				const went = i === 0 ? first : await r.steps[i].go('');
-				if (mine !== turn) return;
-				if (typeof went === 'string') at.text = went;
-				const follow = went && typeof went === 'object' ? ('follow' in went ? went.follow : followJob(went.job)) : undefined;
-				if (follow) {
-					const end = await watch(mine, at, follow);
-					if (!end) return;
-					last = end.job;
-					at.state = end.state === 'done' ? 'done' : end.state === 'failed' ? 'failed' : 'unknown';
-					at.text = end.text ?? '';
-				} else at.state = 'done';
-			} catch (x) {
-				if (mine !== turn) return;
-				if (!(x instanceof ApiError)) throw x;
-				if (x.status === 401) return void (await signedOut(x));
-				at.state = x.code === 'network' ? 'unknown' : 'failed';
-				at.text = mutationMessage(x);
-			}
-			if (at.state === 'failed') bad++;
-			if (at.state === 'unknown') unknown++;
-			if (at.state !== 'done' && !r.apart) break;
-		}
-		phase = bad ? 'failed' : unknown ? 'unknown' : 'done';
-		const why = steps.find((s) => s.state === 'failed' || s.state === 'unknown')?.text ?? '';
-		result = phase === 'done' ? (typeof r.done === 'string' ? r.done : r.done(last)) : [r.apart ? '' : why, r.failed].filter(Boolean).join(' ') || 'It did not finish.';
-		r.onend?.(phase === 'done');
-	}
-	async function watch(mine: number, at: At, follow: Follow): Promise<Awaited<ReturnType<Follow>> | undefined> {
-		let answered = Date.now();
-		for (;;) {
-			try {
-				const seen = await follow();
-				if (mine !== turn) return undefined;
-				answered = Date.now();
-				away = false;
-				if (seen.state === 'queued') at.text = 'Waiting for the server to start it.';
-				else if (seen.state === 'running') at.text = 'The server is working on it.';
-				else return seen;
-			} catch (x) {
-				if (mine !== turn) return undefined;
-				if (!(x instanceof ApiError)) throw x;
-				if (x.status === 401) {
-					await signedOut(x);
-					return undefined;
-				}
-				away = true;
-				if (Date.now() - answered > GIVE_UP) return { state: 'unknown', text: 'ServerDock has not answered for 10 minutes, so how it ended is not known.' };
-			}
-			await new Promise((res) => setTimeout(res, EVERY));
-			if (mine !== turn) return undefined;
-		}
-	}
 	const WORD = { waiting: 'Waiting', now: 'Now', done: 'Done', failed: 'Failed', unknown: 'Unknown' };
 	function closed() {
 		code = '';
-		// Closed as a question: nothing was asked of the server. While it runs, the work is followed on.
-		if (phase === 'ask' && !sending) turn++;
+		open = false;
+		// Closed as a question: nothing was asked of the server.
+		if (mode === 'ask' && !sending) turn++;
+		unwatch();
 	}
 </script>
 
-<Dialog bind:this={dialog} title={spec ? (phase === 'ask' ? spec.title : spec.doing) : ''} onclose={closed} headingFirst={!wantsCode && !spec?.typed}>
+<Dialog bind:this={dialog} title={spec ? (mode === 'ask' ? spec.title : (shown?.spec.doing ?? '')) : ''} onclose={closed} headingFirst={!wantsCode && !spec?.typed}>
 	{#if spec}
-		<div class="sr" role="status" bind:this={title}>{phase === 'ask' ? said : phase === 'run' ? (away ? 'ServerDock is not answering yet.' : 'Working.') : ''}</div>
+		<div class="sr" role="status" bind:this={title}>{phase === 'ask' ? said : phase === 'run' ? (shown?.away ? 'ServerDock is not answering yet.' : 'Working.') : ''}</div>
 		{#if phase === 'ask'}
 			<form onsubmit={submit} novalidate>
 				<p>{spec.happens}</p>
@@ -262,27 +229,29 @@
 					<div class="otp-wrap"><OtpInput id="{uid}-code" label="6-digit code" bind:value={code} bind:el={codeEl} invalid={!!codeError} describedby="{uid}-code-msg" /></div>
 					<p id="{uid}-code-msg" class={codeError ? 'error center' : 'hint center'}>{codeError || 'From your authenticator app.'}</p>
 				{/if}
-				<div role="alert">{#if error}<p class="error"><StatusIcon name="error" /> {error}</p>{/if}</div>
+				<!-- Always there, so that a refusal of a field is heard also when the focus is in it already. -->
+				<div role="alert">{#if error}<p class="error"><StatusIcon name="error" /> {error}</p>{:else if codeError || typedError}<p class="sr">{codeError || typedError}</p>{/if}</div>
 				<div class="actions">
 					<button type="button" onclick={() => dialog?.close()}>Cancel</button>
 					<button type="submit" class={spec.danger ? 'danger-confirm' : 'primary'} aria-disabled={sending ? 'true' : undefined}>{spec.confirm}</button>
 				</div>
 			</form>
-		{:else}
+		{:else if shown}
+			<div role="alert">{#if refused}<p class="warn"><StatusIcon name="warn" /> {refused}</p>{/if}</div>
 			<ol role="list" data-testid="run-steps">
-				{#each steps as s (s.label)}
+				{#each shown.steps as s (s.label)}
 					<li class={s.state}>
 						<span class="mark" aria-hidden="true">{#if s.state === 'done'}<StatusIcon name="ok" />{:else if s.state === 'failed'}<StatusIcon name="error" />{:else if s.state === 'unknown'}◌{:else}<i></i>{/if}</span>
-						<span class="what">{s.label}{#if s.text && (steps.length > 1 || s.state === 'now')}<span class="why">{s.text}</span>{/if}</span>
+						<span class="what">{s.label}{#if s.text && (shown.steps.length > 1 || s.state === 'now')}<span class="why">{s.text}</span>{/if}</span>
 						<span class="state">{WORD[s.state]}</span>
 					</li>
 				{/each}
 			</ol>
-			{#if phase === 'run' && away}<p class="note" data-testid="run-away">ServerDock is not answering yet. That is normal while it restarts; this keeps trying.</p>{/if}
+			{#if phase === 'run' && shown.away}<p class="note" data-testid="run-away">ServerDock is not answering yet. That is normal while it restarts; this keeps trying.</p>{/if}
 			<div role="status" data-testid="run-result">
-				{#if phase !== 'run'}<p class="res"><StatusIcon name={phase === 'done' ? 'ok' : phase === 'failed' ? 'error' : 'info'} /> <span>{result}</span></p>{/if}
+				{#if phase !== 'run'}<p class="res"><StatusIcon name={phase === 'done' ? 'ok' : phase === 'failed' ? 'error' : 'info'} /> <span>{shown.result}</span></p>{/if}
 			</div>
-			{#if phase === 'run'}<p class="note">You can close this: the work goes on.</p>{/if}
+			{#if phase === 'run'}<p class="note">You can close this: the work goes on.{shown.steps.length > 1 ? ' Reloading or closing the browser stops the steps that are still waiting.' : ''}</p>{/if}
 			<div class="actions"><button type="button" onclick={() => dialog?.close()}>Close</button></div>
 		{/if}
 	{/if}
