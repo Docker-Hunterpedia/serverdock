@@ -290,6 +290,7 @@ func (rn *run) stopOutside(ctx context.Context) *failure {
 	if ctx.Err() != nil {
 		return rn.ctxFailure(ctx)
 	}
+	rn.trace("outside_stopped")
 	return nil
 }
 

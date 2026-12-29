@@ -568,7 +568,6 @@ func (rn *run) execute(ctx context.Context) *failure {
 	if f := rn.stopOutside(pctx); f != nil {
 		return f
 	}
-	rn.trace("outside_stopped")
 	if rn.snap.Before != nil {
 		// The command has its own time limit: the shared bound does not count while it runs.
 		pausePoint("before_deploy:before")
