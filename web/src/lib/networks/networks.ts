@@ -37,10 +37,18 @@ export async function change(call: (confirm?: string[]) => ActionCall, ask: (lin
 	}
 }
 
-/** What is said after a change: saved, and what has not reached the containers yet. */
-export function saved(c: Change): string {
+/** The lines a change is confirmed with, grouped for reading. */
+export function grouped(lines: string[]) {
+	const ends = (...e: string[]) => lines.filter((l) => e.some((x) => l.endsWith(x)));
+	const stop = ends(' can no longer reach each other', ' will not reach the internet');
+	const start = ends(' will reach each other', ' will reach the internet');
+	return { stop, start, other: lines.filter((l) => !stop.includes(l) && !start.includes(l)) };
+}
+
+/** What is said after a change: saved, and what has not reached the containers yet. `parted`: something was closed. */
+export function saved(c: Change, parted: boolean): string {
 	const p = c.pending ?? [];
-	if (!p.length) return 'Saved and applied, without a restart. Connections between services that were parted are closed.';
+	if (!p.length) return parted ? 'Saved and applied, without a restart. Connections between services that were parted are closed.' : 'Saved and applied, without a restart.';
 	return `Saved, but not applied yet: ${p.map((x) => `${x.project}/${x.service} (${x.message})`).join('; ')}.`;
 }
 
@@ -54,7 +62,7 @@ export function internet(s: Service): string {
 		case 'unknown':
 			return 'Unknown';
 		case 'through':
-			return `Has internet through ${s.through}`;
+			return `Through ${s.through}`;
 		default:
 			return 'Yes';
 	}

@@ -1331,7 +1331,7 @@
                   "type": "boolean"
                 },
                 "kind": {
-                  "description": "deploy_failed, service_unhealthy, high_memory, high_cpu, disk_low, cert_expiring, cleanup_failed, update_available, backup_failed, restore_test_failed, task_failed, shield, host_restart, host_update, server_offline, server_instance_changed, server_cert_expiring, server_session_takeover, server_old_cert_in_use, person_joined, admin_added, auto_update, auto_update_policy, dns_token_failed, dns_revoked_server, dns01_refused, tunnel_down, server_certs_unchecked, internal_ca_ending, internal_ca_confirm, dns_restore_hold or server_access (host_restart: the check after a Docker or server restart; host_update: a server update from the panel failed)",
+                  "description": "deploy_failed, service_unhealthy, high_memory, high_cpu, disk_low, cert_expiring, cleanup_failed, update_available, backup_failed, restore_test_failed, task_failed, shield, host_restart, host_update, server_offline, server_instance_changed, server_cert_expiring, server_session_takeover, server_old_cert_in_use, person_joined, admin_added, auto_update, auto_update_policy, dns_token_failed, dns_revoked_server, dns01_refused, tunnel_down, server_certs_unchecked, internal_ca_ending, internal_ca_confirm, dns_restore_hold, server_access or networks_not_applied (host_restart: the check after a Docker or server restart; host_update: a server update from the panel failed)",
                   "type": "string"
                 },
                 "last_at": {
@@ -10519,6 +10519,10 @@
       "DockerNetworksOutput": {
         "additionalProperties": false,
         "properties": {
+          "doubt": {
+            "description": "why separation cannot be promised on this server, in words",
+            "type": "string"
+          },
           "networks": {
             "items": {
               "additionalProperties": false,
@@ -10553,6 +10557,13 @@
                 },
                 "name": {
                   "type": "string"
+                },
+                "pending": {
+                  "description": "members (project/service) whose saved networks are not applied yet",
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": "array"
                 },
                 "project": {
                   "type": "string"
@@ -27042,6 +27053,10 @@
       "ProjectsNetworksOutput": {
         "additionalProperties": false,
         "properties": {
+          "doubt": {
+            "description": "why separation cannot be promised on this server, in words",
+            "type": "string"
+          },
           "elsewhere": {
             "description": "the services of the server's other projects that can join a shared network",
             "items": {
@@ -27113,6 +27128,10 @@
             },
             "type": "array"
           },
+          "preset": {
+            "description": "open or database when the saved networks are exactly that preset",
+            "type": "string"
+          },
           "preview": {
             "type": "boolean"
           },
@@ -27129,6 +27148,10 @@
               "properties": {
                 "database": {
                   "description": "of a connection pooler: the database whose networks it follows",
+                  "type": "string"
+                },
+                "doubt": {
+                  "description": "why a separation of this service is not certain, in words",
                   "type": "string"
                 },
                 "internet": {

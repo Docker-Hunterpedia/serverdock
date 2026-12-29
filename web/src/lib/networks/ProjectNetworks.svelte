@@ -6,15 +6,16 @@
 	import Alerts from '../Alerts.svelte';
 	import Badge from '../Badge.svelte';
 	import Card from '../Card.svelte';
-	import ConfirmDialog from '../ConfirmDialog.svelte';
+	import ConfirmReach from './ConfirmReach.svelte';
 	import Dialog from '../Dialog.svelte';
 	import Field from '../Field.svelte';
 	import MenuButton from '../MenuButton.svelte';
 	import StatusIcon from '../StatusIcon.svelte';
 	import { isAdmin } from '../me.svelte';
+	import { docUrl } from '../site';
 	import { loadErrorMessage } from '../services';
-	import { change, internet, list, readNetworks, saved, type Network, type ProjectNetworks, type Service, type TestResult } from './networks';
-	import { reaches, type Member } from './reach';
+	import { change, grouped, internet, list, readNetworks, saved, type Network, type ProjectNetworks, type Service, type TestResult } from './networks';
+	import { CELL_WORD, reaches, verdict, type Member } from './reach';
 
 	let { project }: { project: string } = $props();
 
@@ -24,23 +25,41 @@
 	let loading = $state(true);
 	let busy = $state(false);
 	let alerts: Alerts | undefined = $state();
-	let confirm: ConfirmDialog | undefined = $state();
+	let confirm: ConfirmReach | undefined = $state();
 	let ctrl: AbortController | undefined;
+	/** When what is shown was read, and whether the last read failed. */
+	let readAt = $state('');
+	let stale = $state(false);
+	let retry: HTMLButtonElement | undefined = $state();
+	let yours: HTMLHeadingElement | undefined = $state();
 
 	async function load() {
 		ctrl?.abort();
 		const c = (ctrl = new AbortController());
 		loading = true;
+		result = undefined;
 		try {
 			const out = await readNetworks(project, c.signal);
-			if (c === ctrl) [data, error] = [out, null];
+			if (c !== ctrl) return false;
+			[data, error, stale, readAt] = [out, null, false, new Date().toTimeString().slice(0, 5)];
+			return true;
 		} catch (e) {
-			if (c !== ctrl) return;
+			if (c !== ctrl) return false;
 			const msg = await loadErrorMessage(e);
-			if (msg !== undefined) [data, error] = [undefined, msg];
+			if (msg !== undefined) {
+				[error, stale] = [msg, !!data];
+				await tick();
+				retry?.focus();
+			}
+			return false;
 		} finally {
 			if (c === ctrl) loading = false;
 		}
+	}
+	async function refresh() {
+		if (loading) return;
+		status = 'Reading…';
+		status = (await load()) ? `Read again at ${readAt}.` : '';
 	}
 	onMount(() => void load());
 	onDestroy(() => ctrl?.abort());
@@ -57,41 +76,62 @@
 	const unplaced = $derived(services.filter((s) => !own.some((n) => here(n).includes(s.name))).map((s) => s.name));
 	const nets = $derived(networks.map((n) => ({ shared: n.shared, members: n.members ?? [] })));
 	const reach = (a: string, b: string) => reaches({ project, service: a }, { project, service: b }, nets);
+	const judged = (a: Service, b: Service) => verdict(reach(a.name, b.name), a, b, data?.doubt);
+	/** The matrix, once: every row's cells and why each "not yet" or "not certain" is said. */
+	const rows = $derived(services.map((a) => ({ a, cells: services.map((b) => ({ b, v: a.name === b.name ? undefined : judged(a, b) })) })));
+	const reasons = $derived([...new Set(rows.flatMap((r) => r.cells.flatMap((c) => (c.v?.why ? [`${CELL_WORD[c.v.cell]}: ${c.v.why}`] : []))))]);
+	const warnings = $derived(services.flatMap((s) => (s.warnings ?? []).map((w) => `${s.name}: ${w}`)));
+	const those = (cells: (typeof rows)[number]['cells'], cell: string) => cells.filter((c) => c.v?.cell === cell).map((c) => c.b.name);
 
-	const ask = (title: string, button: string) => (lines: string[]) =>
-		confirm!.ask({ title, lines: ['This changes who can reach whom:', ...lines, 'It applies now, without a restart. Open connections between services that part are closed.'], confirm: button });
-
-	/** Runs one change and reads the page again. True: it was done. */
-	async function run(title: string, button: string, call: (confirm?: string[]) => ActionCall): Promise<boolean> {
-		if (busy) return false;
+	type Ask = { title: string; button: string; lead: string; danger?: boolean };
+	/** Runs one change and reads the page again. Answers '' when done, undefined when the person said no, else the error. */
+	async function run(q: Ask, call: (confirm?: string[]) => ActionCall): Promise<string | undefined> {
+		if (busy) return undefined;
 		busy = true;
 		error = null;
-		status = 'Saving…';
+		status = 'Checking what this changes…';
+		let parted = false;
 		try {
-			const out = await withStepUp(() => change(call, ask(title, button)));
+			const out = await withStepUp(() =>
+				change(call, async (lines) => {
+					const yes = await confirm!.ask({ ...q, lines });
+					parted = yes && grouped(lines).stop.length > 0;
+					status = yes ? 'Saving…' : 'Nothing was changed.';
+					return yes;
+				})
+			);
 			if (!out) {
 				status = 'Nothing was changed.';
-				return false;
+				return undefined;
 			}
-			status = saved(out);
+			status = saved(out, parted);
+			result = undefined;
+			const said = status;
 			await load();
-			return true;
+			status = said;
+			return '';
 		} catch (e) {
 			const msg = await loadErrorMessage(e);
 			status = '';
-			if (msg !== undefined) {
-				error = msg;
-				await tick();
-				alerts?.focus();
-			}
-			return false;
+			return msg;
 		} finally {
 			busy = false;
 		}
 	}
+	/** A change made from the page itself: a refusal is shown at the top and takes the focus. */
+	async function act(q: Ask, call: (confirm?: string[]) => ActionCall): Promise<boolean> {
+		const msg = await run(q, call);
+		if (msg) {
+			error = msg;
+			await tick();
+			alerts?.focus();
+		}
+		return msg === '';
+	}
 
-	const save = (title: string, input: { create?: { name: string; services: string[] }[]; join?: object[]; leave?: object[]; internet?: { service: string; on: boolean }[] }) =>
-		run(title, 'Save', (confirm) => actionCall('networks.save', { project, ...input, confirm } as never));
+	type Changes = { create?: { name: string; services: string[] }[]; join?: object[]; leave?: object[]; internet?: { service: string; on: boolean }[] };
+	const save = (input: Changes) => (confirm?: string[]) => actionCall('networks.save', { project, ...input, confirm } as never);
+	const applyNow = () => act({ title: `Apply the saved networks of ${project} again?`, button: 'Apply', lead: '' }, save({}));
 
 	// ---- add a network, and change who is in one ---------------------------
 	let dialog: Dialog | undefined = $state();
@@ -99,51 +139,110 @@
 	let name = $state('');
 	let picked: string[] = $state([]);
 	let nameError = $state('');
+	let formError = $state('');
+	let nameField: HTMLInputElement | undefined = $state();
+	let formAlert: HTMLElement | undefined = $state();
 	function edit(n?: Network) {
 		editing = n;
 		name = n?.name ?? '';
 		picked = (n?.members ?? []).map(named);
-		nameError = '';
+		nameError = formError = '';
 		dialog?.open();
 	}
-	/** Who the dialog offers: this project's services, and for a shared network those of the server's other projects. */
+	/** Who the dialog offers: this project's services, and for a shared network those of the server's other projects. A
+	    connection pooler follows its database and is never chosen. */
 	const choices = $derived([
-		...services.map((s) => `${project}/${s.name}`),
+		...services.filter((s) => s.kind !== 'pooler').map((s) => `${project}/${s.name}`),
 		...(editing?.shared ? (data?.elsewhere ?? []).map(named) : [])
 	]);
+	async function refused(msg: string) {
+		nameError = msg;
+		await tick();
+		nameField?.focus();
+	}
+	/** The dialog stays, with what was typed, until the change is made. */
+	async function inDialog(q: Ask, input: Changes) {
+		formError = '';
+		const msg = await run(q, save(input));
+		if (msg === '') dialog?.close();
+		else if (msg) {
+			formError = `${msg.replace(/\.?$/, '.')} Change what you chose and save again, or cancel.`;
+			await tick();
+			formAlert?.focus();
+		}
+	}
 	async function submit(e: SubmitEvent) {
 		e.preventDefault();
+		if (busy) return;
+		nameError = '';
 		const n = editing;
 		if (!n) {
 			const made = name.trim();
-			if (!/^[a-z][a-z0-9-]{0,29}$/.test(made)) return void (nameError = 'Use lower case letters, digits and dashes, starting with a letter.');
-			if (networks.some((x) => x.name === made)) return void (nameError = `There is already a network called ${made}.`);
-			dialog?.close();
-			await save(`Add the network ${made}?`, { create: [{ name: made, services: picked.map((p) => p.split('/')[1]) }] });
+			if (!/^[a-z][a-z0-9-]{0,29}$/.test(made)) return refused('Use lower case letters, digits and dashes, starting with a letter.');
+			if (networks.some((x) => x.name === made)) return refused(`There is already a network called ${made}.`);
+			const members = picked.map((p) => p.split('/')[1]);
+			await inDialog(
+				{ title: `Add the network ${made} to ${project}?`, button: 'Add network', lead: `A network ${made} is made${members.length ? ` with ${list(members)}. A service in a network of its own reaches only the services it shares a network with.` : ' with no service in it.'}` },
+				{ create: [{ name: made, services: members }] }
+			);
 			return;
 		}
 		const before = (n.members ?? []).map(named);
 		const as = (ref: string) => ({ network: n.id, project: ref.split('/')[0], service: ref.split('/')[1] });
 		const join = picked.filter((p) => !before.includes(p)).map(as);
 		const leave = before.filter((p) => !picked.includes(p)).map(as);
-		dialog?.close();
-		if (join.length || leave.length) await save(`Change ${n.name}?`, { join, leave });
+		if (!join.length && !leave.length) {
+			dialog?.close();
+			status = 'No changes.';
+			return;
+		}
+		await inDialog({ title: `Change the network ${n.name} of ${project}?`, button: 'Save', lead: `Who is in ${n.name} changes.` }, { join, leave });
 	}
-	const remove = (n: Network) =>
-		run(`Remove ${n.name}?`, 'Remove network', (confirm) => actionCall('networks.delete', { project, network: n.id, confirm } as never));
+	async function remove(n: Network) {
+		const done = await act(
+			{ title: `Remove network ${n.name} from ${project}?`, button: 'Remove network', lead: `The network ${n.name} is removed. The services stay as they are.`, danger: true },
+			(confirm) => actionCall('networks.delete', { project, network: n.id, confirm } as never)
+		);
+		if (done) yours?.focus(); // its own button is gone with it
+	}
 
 	// ---- presets -------------------------------------------------------------
-	const isOpen = $derived(own.length === 0);
-	const isProtected = $derived(own.some((n) => n.name === 'database'));
-	const preset = (p: 'open' | 'database') =>
-		run(p === 'open' ? 'Open the project again?' : 'Protect the database?', p === 'open' ? 'Open the project' : 'Protect the database', (confirm) =>
-			actionCall('networks.preset', { project, preset: p, confirm } as never)
-		);
+	const PRESETS = [
+		{ id: 'open', name: 'Open project', words: 'Every service reaches every other. The default.' },
+		{ id: 'database', name: 'Protect the database', words: 'Only the services that use the data can reach it.' }
+	] as const;
+	function preset(p: (typeof PRESETS)[number]['id']) {
+		if (data?.preset === p) {
+			if (pending.length) void applyNow();
+			else status = 'Already in use.';
+			return;
+		}
+		const q: Ask =
+			p === 'open'
+				? { title: `Open ${project} again?`, button: 'Open the project', lead: `Every network of your own in ${project} is removed. Every service of ${project} then reaches every other.` }
+				: { title: `Protect the database of ${project}?`, button: 'Protect the database', lead: `Your own networks in ${project} are replaced by two: database, for the database and the services that use it, and app, for every app.` };
+		void act(q, (confirm) => actionCall('networks.preset', { project, preset: p, confirm } as never));
+	}
 
 	// ---- internet -------------------------------------------------------------
 	const setInternet = (s: Service) =>
-		save(s.no_internet ? `Allow internet for ${s.name}?` : `Cut ${s.name} off the internet?`, { internet: [{ service: s.name, on: s.no_internet }] });
-	const blocked = (s: Service) => (!s.no_internet && (s.public ?? []).length ? `It has ${list(s.public ?? [])}: remove that first.` : '');
+		void act(
+			s.no_internet
+				? { title: `Allow internet for ${s.name} of ${project}?`, button: 'Allow internet', lead: `${s.name} can open connections to the internet again.` }
+				: { title: `Cut ${s.name} of ${project} off the internet?`, button: 'Cut off internet', lead: `${s.name} can no longer open connections to the internet. The server itself stays reachable.`, danger: true },
+			save({ internet: [{ service: s.name, on: s.no_internet }] })
+		);
+	const domains = (s: Service) => (s.public ?? []).filter((p) => !p.startsWith('public port') && p !== 'database access from outside');
+	const blocked = (s: Service) => !s.no_internet && (s.public ?? []).length > 0;
+
+	async function copy(text: string) {
+		try {
+			await navigator.clipboard.writeText(text);
+			status = `Copied ${text}.`;
+		} catch {
+			status = 'Could not copy: select the text and copy it yourself.';
+		}
+	}
 
 	// ---- test a connection ----------------------------------------------------
 	let from = $state('');
@@ -152,22 +251,31 @@
 	let result: { ok: boolean | null; text: string } | undefined = $state();
 	const everyone = $derived([...services.map((s) => `${project}/${s.name}`), ...shared.flatMap((n) => there(n).map(named))]);
 	$effect(() => {
-		if (!from && services.length) from = `${project}/${services[0].name}`;
-		if (!to && services.length > 1) to = `${project}/${services[1].name}`;
+		if (!everyone.includes(from) && services.length) from = `${project}/${services[0].name}`;
+		if (!everyone.includes(to) && services.length > 1) to = `${project}/${services[1].name}`;
 	});
 	const short = (ref: string) => (ref.startsWith(`${project}/`) ? ref.slice(project.length + 1) : ref);
+	/** What the settings lead one to expect, and what to do next. */
+	function next(found: boolean): string {
+		const member = (ref: string) => ({ project: ref.split('/')[0], service: ref.split('/')[1] });
+		const ok = reaches(member(from), member(to), nets);
+		if (!ok) return ` Expected: the settings keep them apart. To allow it, put both in one network.`;
+		const waiting = services.some((s) => s.pending && [from, to].includes(`${project}/${s.name}`));
+		const running = found ? `check that ${short(to)} listens on that port` : `check that ${short(to)} is running`;
+		return ` The settings say they should reach: ${running}.${waiting ? ' A change is not applied yet: use Apply now.' : ''}`;
+	}
 	function told(r: TestResult): { ok: boolean | null; text: string } {
 		const [a, b] = [short(from), short(to)];
 		const at = `${r.name}:${r.port}`;
 		switch (r.result) {
 			case 'reached':
-				return { ok: true, text: `${a} reaches ${b} at ${at} through ${r.through || 'the project network'}. Answered in ${r.ms} ms.` };
+				return { ok: true, text: `${a} reaches ${b} at ${at}${r.through ? ` through ${r.through}` : ''}. Answered in ${r.ms} ms.` };
 			case 'refused':
-				return { ok: false, text: `${a} finds ${b} at ${at}, but nothing answers on that port.` };
+				return { ok: false, text: `${a} finds ${b} at ${at}, but nothing answers on that port. Check that ${b} listens on ${r.port}.` };
 			case 'not_found':
-				return { ok: false, text: `${a} cannot find ${b} by the name ${r.name}.` };
+				return { ok: false, text: `${a} cannot find ${b} by the name ${r.name}.${next(false)}` };
 			case 'timeout':
-				return { ok: false, text: `${a} got no answer from ${b} at ${at}.` };
+				return { ok: false, text: `${a} got no answer from ${b} at ${at}.${next(true)}` };
 			default:
 				return { ok: null, text: `Not tested: ${r.detail || 'it could not be tried'}.` };
 		}
@@ -194,17 +302,21 @@
 
 {#if !data}
 	<p class="note">{error ? 'Status unknown: could not read the networks.' : 'Reading the networks…'}</p>
-	{#if error}<p><button type="button" onclick={() => load()}>Try again</button></p>{/if}
+	{#if error}<p><button type="button" bind:this={retry} onclick={() => load()}>Try again</button></p>{/if}
 {:else}
+	{#if stale}<p class="warnline"><StatusIcon name="warn" /> Could not refresh. Shown as read at {readAt}. <button type="button" bind:this={retry} onclick={refresh}>Try again</button></p>{/if}
 	<div class="bar">
 		{#if controls}<button type="button" class="primary" onclick={() => edit()}>Add network</button>{/if}
-		<button type="button" onclick={() => !loading && load()} aria-disabled={loading ? 'true' : undefined}>Refresh</button>
+		<button type="button" onclick={refresh} aria-disabled={loading ? 'true' : undefined}>Refresh</button>
 		{#if isAdmin()}<a class="button" href="/docker/networks{data.server ? `?server=${encodeURIComponent(data.server)}` : ''}">All networks on the server</a>{/if}
 	</div>
 	{#if data.unsupported}<p class="warnline"><StatusIcon name="warn" /> {data.unsupported}. The controls are off.</p>{/if}
+	{#if data.doubt}<p class="warnline"><StatusIcon name="warn" /> {data.doubt.replace(/\.?$/, '.')}</p>{/if}
 	{#if pending.length}
-		<p class="warnline"><StatusIcon name="warn" /> Not applied yet for {list(pending)}.{#if controls}
-				<button type="button" onclick={() => save('Apply again?', {})}>Apply now</button>{/if}</p>
+		<p class="warnline">
+			<StatusIcon name="warn" /> Not applied yet for {list(pending)}. They still reach what they reached before.
+			{#if controls}<button type="button" onclick={applyNow}>Apply now</button><span class="small">Or deploy the service again.</span>{:else}<span class="small">Ask an administrator to apply it.</span>{/if}
+		</p>
 	{/if}
 
 	<h2 class="group">Made by ServerDock</h2>
@@ -220,12 +332,16 @@
 		</section>
 	</div>
 
-	<h2 class="group">Your networks</h2>
+	<h2 class="group" tabindex="-1" bind:this={yours}>Your networks</h2>
 	<p class="explain">Services with a network of their own talk only inside the networks they share. Changes apply at once, without a restart.</p>
 	{#if controls && !data.preview}
 		<div class="presets" role="group" aria-label="Presets">
-			<button type="button" aria-pressed={isOpen} onclick={() => !isOpen && preset('open')}><b>Open project</b><span>Every service reaches every other. The default.</span></button>
-			<button type="button" aria-pressed={isProtected} onclick={() => !isProtected && preset('database')}><b>Protect the database</b><span>Only the services that use the data can reach it.</span></button>
+			{#each PRESETS as p (p.id)}
+				<button type="button" aria-pressed={data.preset === p.id} onclick={() => preset(p.id)}>
+					<b>{p.name}</b><span>{p.words}</span>
+					{#if data.preset === p.id}<span class="inuse"><StatusIcon name={pending.length ? 'warn' : 'ok'} /> {pending.length ? 'Not applied yet' : 'In use'}</span>{/if}
+				</button>
+			{/each}
 		</div>
 	{/if}
 	<div class="nets">
@@ -236,7 +352,7 @@
 					{#if controls}<MenuButton compact label="Actions for {n.name}" items={[{ label: 'Change services', onpick: () => edit(n) }, 'separator', { label: 'Remove', danger: true, onpick: () => void remove(n) }]} />{/if}
 				</div>
 				<ul class="chips" role="list">{#each here(n) as m (m)}<li>{m}</li>{:else}<li class="none">No services</li>{/each}</ul>
-				{#if n.foreign?.length}<p class="small">Also on it, not made by ServerDock: {list(n.foreign)}.</p>{/if}
+				{#if n.foreign?.length}<p class="small">Also on it, not made by ServerDock: {list(n.foreign)}. It reaches the services in this network.</p>{/if}
 			</section>
 		{:else}
 			<p class="nothing">No network of your own. Every service of the project reaches every other by name.</p>
@@ -248,11 +364,17 @@
 			<div class="row1">
 				<h3>{n.name}</h3>
 				<Badge symbol="⇄" word="Shared" />
-				{#if controls}<button type="button" onclick={() => edit(n)}>Change services<span class="sr"> in {n.name}</span></button>{/if}
+				{#if controls && !data.preview}<button type="button" onclick={() => edit(n)}>Change services<span class="sr"> in {n.name}</span></button>{/if}
 			</div>
+			{#if data.preview}<p class="small">A preview is never in a shared network.</p>{/if}
 			{#if here(n).length && there(n).length}
 				<p>{list(here(n))} here and {list(there(n).map(named))} can reach each other, on every port.</p>
-				<p class="small">From another project, use the long name, such as <code>{here(n)[0]}.{project}.internal</code></p>
+				<ul class="long" role="list">
+					{#each here(n) as m (m)}
+						<li><code>{m}.{project}.internal</code> <button type="button" onclick={() => copy(`${m}.${project}.internal`)}>Copy<span class="sr"> the name of {m}</span></button></li>
+					{/each}
+				</ul>
+				<p class="small">From another project, use this long name.</p>
 			{:else if here(n).length}<p>{list(here(n))} of {project} is in it. No service of another project is.</p>
 			{:else if there(n).length}<p>No service of {project} is in it. In it: {list(there(n).map(named))}.</p>
 			{:else}<p>No service is in it.</p>{/if}
@@ -265,11 +387,16 @@
 				{#each services as s (s.name)}
 					<li>
 						<b>{s.name}</b>
-						<span>Internet: {internet(s)}</span>
+						<span>Internet: {s.kind === 'pooler' ? `Follows ${s.database}` : internet(s)}</span>
 						{#each s.warnings ?? [] as w (w)}<span class="small">{w}</span>{/each}
-						{#if controls}
-							{#if blocked(s)}<span class="small">{blocked(s)}</span>
-							{:else}<button type="button" onclick={() => setInternet(s)}>{s.no_internet ? 'Allow internet' : 'No internet'}<span class="sr"> for {s.name}</span></button>{/if}
+						{#if controls && s.kind !== 'pooler'}
+							{#if blocked(s)}
+								<span class="small"
+									>Cannot be cut off: reachable from outside at {list(s.public ?? [])}.
+									{#if domains(s).length === (s.public ?? []).length}<a href="/services/{project}/{s.name}/domains">Remove that domain first<span class="sr"> of {s.name}</span></a>.
+									{:else}<a href="/services/{project}/{s.name}/settings">Close that first<span class="sr"> for {s.name}</span></a>.{/if}</span
+								>
+							{:else}<button type="button" onclick={() => setInternet(s)}>{s.no_internet ? 'Allow internet' : 'Cut off internet'}<span class="sr"> for {s.name}</span></button>{/if}
 						{/if}
 					</li>
 				{/each}
@@ -277,24 +404,45 @@
 		</Card>
 
 		<Card id="reach" title="Who can reach whom">
-			<p class="note">From the settings, not measured. Read a row from the left: can this service reach the one in the column.{#if pending.length}{' '}Changes not applied yet are already shown.{/if}</p>
+			<p class="note">From the settings, not measured. Read a row from the left: can this service reach the one in the column.</p>
 			<!-- svelte-ignore a11y_no_noninteractive_tabindex (a box that scrolls must be reachable) -->
-			<div class="scroll" role="group" aria-label="Who can reach whom" tabindex="0">
+			<div class="scroll wide" role="group" aria-label="Who can reach whom" tabindex="0">
 				<table>
-					<thead><tr><th scope="col">From \ to</th>{#each services as s (s.name)}<th scope="col">{s.name}</th>{/each}</tr></thead>
+					<caption class="sr">Who can reach whom in {project}</caption>
+					<thead><tr><th scope="col">From, to</th>{#each services as s (s.name)}<th scope="col">{s.name}</th>{/each}</tr></thead>
 					<tbody>
-						{#each services as a (a.name)}
+						{#each rows as r (r.a.name)}
 							<tr>
-								<th scope="row">{a.name}</th>
-								{#each services as b (b.name)}
-									<td>{#if a.name === b.name}<span class="faint">Itself</span>{:else if reach(a.name, b.name)}<span class="yes"><StatusIcon name="ok" /> Yes</span>{:else}<span class="faint">No</span>{/if}</td>
+								<th scope="row">{r.a.name}</th>
+								{#each r.cells as c (c.b.name)}
+									<td>
+										{#if !c.v}<span class="faint">Itself</span>
+										{:else if c.v.cell === 'yes'}<span class="yes"><StatusIcon name="ok" /> Yes</span>
+										{:else if c.v.cell === 'no'}<span class="faint">No</span>
+										{:else}<span class="yes"><StatusIcon name="warn" /> {CELL_WORD[c.v.cell]}</span>{/if}
+									</td>
 								{/each}
 							</tr>
 						{/each}
 					</tbody>
 				</table>
 			</div>
+			<!-- On a phone a table of names has no room: one block for each service. -->
+			<ul class="narrow" role="list" data-testid="reach-list">
+				{#each rows as r (r.a.name)}
+					<li>
+						<b>{r.a.name}</b>
+						<span>Reaches: {list(those(r.cells, 'yes')) || 'nothing'}.</span>
+						{#if those(r.cells, 'no').length}<span>Does not reach: {list(those(r.cells, 'no'))}.</span>{/if}
+						{#if those(r.cells, 'not_yet').length}<span>Not yet: {list(those(r.cells, 'not_yet'))}.</span>{/if}
+						{#if those(r.cells, 'not_certain').length}<span>Not certain: {list(those(r.cells, 'not_certain'))}.</span>{/if}
+					</li>
+				{/each}
+			</ul>
+			{#each reasons as r (r)}<p class="small">{r}</p>{/each}
+			{#each warnings as w (w)}<p class="small"><StatusIcon name="warn" /> {w}</p>{/each}
 			{#each services.filter((s) => (s.public ?? []).length) as s (s.name)}<p class="small">{s.name} can also be reached from outside: {list(s.public ?? [])}.</p>{/each}
+			<p class="small"><a href={docUrl('guides/networks/#what-this-does-not-stop')}>What this does not stop</a></p>
 		</Card>
 	{/if}
 
@@ -313,17 +461,20 @@
 
 <Dialog bind:this={dialog} title={editing ? `Change ${editing.name}` : 'Add network'}>
 	<form onsubmit={submit} novalidate>
-		{#if !editing}<Field id="n-name" label="Name" bind:value={name} error={nameError} />{/if}
+		{#if !editing}
+			<Field id="n-name" label="Name" bind:value={name} bind:el={nameField} hint="Lower case letters, digits and dashes, starting with a letter." error={nameError} />
+		{/if}
 		<fieldset>
 			<legend>Services</legend>
 			{#each choices as r (r)}<label class="chk"><input type="checkbox" value={r} bind:group={picked} /> {short(r)}</label>{/each}
 		</fieldset>
-		<p class="note">This applies at once, without a restart.</p>
-		<div class="actions"><button type="button" onclick={() => dialog?.close()}>Cancel</button><button type="submit" class="primary">Save network</button></div>
+		<p class="note">A ticked service reaches only the services it shares a network with. This applies at once, without a restart.</p>
+		<div role="alert" tabindex="-1" bind:this={formAlert}>{#if formError}<p class="warnline"><StatusIcon name="error" /> {formError}</p>{/if}</div>
+		<div class="actions"><button type="button" onclick={() => dialog?.close()}>Cancel</button><button type="submit" class="primary" aria-disabled={busy ? 'true' : undefined}>Save network</button></div>
 	</form>
 </Dialog>
 
-<ConfirmDialog bind:this={confirm} />
+<ConfirmReach bind:this={confirm} />
 
 <style>
 	.bar {
@@ -396,7 +547,6 @@
 	}
 	.presets button[aria-pressed='true'] {
 		border: 2px solid var(--text);
-		cursor: default;
 	}
 	.presets span {
 		color: var(--muted);
@@ -452,6 +602,48 @@
 	}
 	.scroll {
 		overflow-x: auto;
+	}
+	.narrow {
+		display: none;
+		margin: 0;
+		padding: 0;
+		list-style: none;
+	}
+	.narrow li {
+		display: grid;
+		padding: 0.5rem 0;
+		border-bottom: 1px solid var(--line-2);
+		overflow-wrap: anywhere;
+	}
+	@media (max-width: 40rem) {
+		.scroll.wide {
+			display: none;
+		}
+		.narrow {
+			display: block;
+		}
+	}
+	.long {
+		margin: 0.5rem 0 0;
+		padding: 0;
+		list-style: none;
+	}
+	.long li {
+		display: flex;
+		flex-wrap: wrap;
+		align-items: center;
+		gap: 0.5rem;
+		min-height: var(--target);
+	}
+	.presets .inuse {
+		display: flex;
+		align-items: center;
+		gap: 0.375rem;
+		color: var(--text);
+		font-weight: 600;
+	}
+	.group:focus {
+		outline: none;
 	}
 	th,
 	td {

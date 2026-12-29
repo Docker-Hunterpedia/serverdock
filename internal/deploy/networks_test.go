@@ -44,7 +44,7 @@ func (o *isoOps) ContainerInspect(_ context.Context, id string) (agentops.Contai
 }
 func (o *isoOps) TaskList(context.Context) ([]agentops.ListedTask, error) { return nil, nil }
 func (o *isoOps) OwnNetworkEnsure(_ context.Context, a agentops.OwnNetworkArgs) (agentops.ProjectNetworkResult, error) {
-	return agentops.ProjectNetworkResult{Subnet: "10.9.0.0/25"}, nil
+	return agentops.ProjectNetworkResult{Subnet: "10.9." + a.Name[len(a.Name)-1:] + ".0/25"}, nil // one range each
 }
 func (o *isoOps) NetworkApply(_ context.Context, a agentops.NetworkApplyArgs) (agentops.NetworkApplyResult, error) {
 	o.calls = append(o.calls, a.Phase+" "+a.Container)
@@ -241,7 +241,7 @@ func TestTheViewSaysWhatItCannotPromise(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		b, _ := json.Marshal(res)
+		b, _ := json.Marshal(res.Out)
 		if err := json.Unmarshal(b, out); err != nil {
 			t.Fatal(err)
 		}

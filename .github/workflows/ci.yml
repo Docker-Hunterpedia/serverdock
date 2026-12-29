@@ -675,7 +675,18 @@ jobs:
         # Also TestRealDeployFromAConfigFile (plan 0044): a deploy from serverdock.toml on the real
         # BuildKit, with the profile loaded above.
         if: ${{ !cancelled() }} # like the steps below: one failure must not hide the next
-        run: .github/scripts/split-tests.sh ./internal/deploy 0 integration
+        run: |
+          set -euo pipefail
+          # Plan 0053: the connection test runs ServerDock's own program in a helper.
+          CGO_ENABLED=0 go build -trimpath -o "$RUNNER_TEMP/sd-probe-program" ./cmd/serverdock
+          SD_TEST_BINARY="$RUNNER_TEMP/sd-probe-program" .github/scripts/split-tests.sh ./internal/deploy 0 integration
+      - name: networks on real containers, checked to have run (plan 0053)
+        if: ${{ !cancelled() }}
+        run: |
+          set -euo pipefail
+          CGO_ENABLED=0 go build -trimpath -o "$RUNNER_TEMP/sd-probe-program" ./cmd/serverdock
+          SD_TEST_BINARY="$RUNNER_TEMP/sd-probe-program" go test -tags integration -count=1 -timeout 20m -v -run '^Test(SeparatedAppsCannotReachEachOther|NoInternetCutsTheWayOut|ConnectionTestSaysWhatItFinds)$' ./internal/deploy 2>&1 | grep -v '^{' | tee networks.log
+          .github/scripts/pass-check.sh networks.log TestSeparatedAppsCannotReachEachOther TestNoInternetCutsTheWayOut TestConnectionTestSaysWhatItFinds
       - name: adoption on real containers, checked to have run (plan 0044)
         if: ${{ !cancelled() }}
         run: |

@@ -6863,7 +6863,7 @@ export interface components {
                 first_at: string;
                 /** @description the alert healed itself: it is not sent on its own and goes into the daily digest */
                 handled: boolean;
-                /** @description deploy_failed, service_unhealthy, high_memory, high_cpu, disk_low, cert_expiring, cleanup_failed, update_available, backup_failed, restore_test_failed, task_failed, shield, host_restart, host_update, server_offline, server_instance_changed, server_cert_expiring, server_session_takeover, server_old_cert_in_use, person_joined, admin_added, auto_update, auto_update_policy, dns_token_failed, dns_revoked_server, dns01_refused, tunnel_down, server_certs_unchecked, internal_ca_ending, internal_ca_confirm, dns_restore_hold or server_access (host_restart: the check after a Docker or server restart; host_update: a server update from the panel failed) */
+                /** @description deploy_failed, service_unhealthy, high_memory, high_cpu, disk_low, cert_expiring, cleanup_failed, update_available, backup_failed, restore_test_failed, task_failed, shield, host_restart, host_update, server_offline, server_instance_changed, server_cert_expiring, server_session_takeover, server_old_cert_in_use, person_joined, admin_added, auto_update, auto_update_policy, dns_token_failed, dns_revoked_server, dns01_refused, tunnel_down, server_certs_unchecked, internal_ca_ending, internal_ca_confirm, dns_restore_hold, server_access or networks_not_applied (host_restart: the check after a Docker or server restart; host_update: a server update from the panel failed) */
                 kind: string;
                 last_at: string;
                 /** @description when it was last sent on a channel; absent: never sent (no channel, or all failed) */
@@ -9819,6 +9819,8 @@ export interface components {
             server?: string;
         };
         DockerNetworksOutput: {
+            /** @description why separation cannot be promised on this server, in words */
+            doubt?: string;
             networks: {
                 docker_name: string;
                 id?: number;
@@ -9828,6 +9830,8 @@ export interface components {
                     service: string;
                 }[];
                 name?: string;
+                /** @description members (project/service) whose saved networks are not applied yet */
+                pending?: string[];
                 project?: string;
                 subnet?: string;
             }[];
@@ -15024,6 +15028,8 @@ export interface components {
             project: string;
         };
         ProjectsNetworksOutput: {
+            /** @description why separation cannot be promised on this server, in words */
+            doubt?: string;
             /** @description the services of the server's other projects that can join a shared network */
             elsewhere: {
                 project: string;
@@ -15040,6 +15046,8 @@ export interface components {
                 name: string;
                 shared: boolean;
             }[];
+            /** @description open or database when the saved networks are exactly that preset */
+            preset?: string;
             preview: boolean;
             project: string;
             /** @description the server's name, empty for this one */
@@ -15047,6 +15055,8 @@ export interface components {
             services: {
                 /** @description of a connection pooler: the database whose networks it follows */
                 database?: string;
+                /** @description why a separation of this service is not certain, in words */
+                doubt?: string;
                 internet: string;
                 kind: string;
                 name: string;

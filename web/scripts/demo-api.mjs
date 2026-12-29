@@ -163,7 +163,7 @@ const READS = {
 	}),
 	'updates.list': () => ({ services: [] }),
 	'projects.networks': (b) => ({
-		project: b.project, server: '', preview: false,
+		project: b.project, server: '', preview: false, preset: 'database',
 		services: [
 			{ name: 'web', kind: 'app', port: 8080, no_internet: false, internet: 'yes', pending: false, public: ['shop.example.com'], warnings: [] },
 			{ name: 'api', kind: 'app', port: 3000, no_internet: false, internet: 'yes', pending: false, public: [], warnings: [] },

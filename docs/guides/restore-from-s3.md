@@ -46,6 +46,8 @@ Each copy in the bucket holds the master key and every secret, encrypted with th
 
 ## Things to know
 
+- **Networks go back to the backup.** A separation between services, or "No internet", that was set after the backup is gone once the saved networks are applied. Set it again, and check each project's Networks page.
+
 - **Apps from templates count as not claimed again.** The archive holds no volumes, so such an app can start empty, with its first account open to whoever comes first. This is so for every app whose first account was claimed; those that stood in public (a domain or a public port, no site login) are in maintenance too. The restore says how many there are of each. For each, in this order: add a site login, deploy, end maintenance on the service's page (ServerDock refuses that without the login), make or check your account, claim it on the project's page, and then remove the login.
 - **Apps made with `serverdock up` have to be sent again.** The archive holds no images and no uploaded folders: on a new machine, run `serverdock up` again from each app's original folder.
 - **The list of off-site copies comes back from the archive.** It shows the copies known when that archive was made, not the archive's own upload or later ones. ServerDock only deletes copies it has recorded, so nothing is lost; copies it no longer tracks can be removed by hand.

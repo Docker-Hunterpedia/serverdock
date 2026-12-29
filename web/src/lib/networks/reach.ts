@@ -13,3 +13,22 @@ export function reaches(a: Member, b: Member, nets: Net[]): boolean {
 	if (a.project === b.project && onDefault(a) && onDefault(b)) return true;
 	return nets.some((n) => has(n, a) && has(n, b));
 }
+
+/** What may be said about a pair. */
+export type Cell = 'yes' | 'no' | 'not_yet' | 'not_certain';
+export const CELL_WORD: Record<Cell, string> = { yes: 'Yes', no: 'No', not_yet: 'Not yet', not_certain: 'Not certain' };
+export type Known = { name: string; pending?: boolean; doubt?: string };
+export type Verdict = { cell: Cell; why: string };
+
+/**
+ * A "No" is said only when it is applied and nothing is known that breaks it; otherwise "Not yet" or "Not certain", with
+ * the reason in words. `doubt` is about the whole server. The project page and the service page both use this.
+ */
+export function verdict(reachable: boolean, a: Known, b: Known, doubt = ''): Verdict {
+	if (reachable) return { cell: 'yes', why: '' };
+	const waiting = [a, b].filter((s) => s.pending).map((s) => s.name);
+	if (waiting.length) return { cell: 'not_yet', why: `The change is not applied to ${waiting.join(' and ')} yet.` };
+	const why = doubt || a.doubt || b.doubt;
+	if (why) return { cell: 'not_certain', why: why.endsWith('.') ? why : `${why}.` };
+	return { cell: 'no', why: '' };
+}

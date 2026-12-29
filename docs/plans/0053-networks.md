@@ -257,9 +257,13 @@ None open. Shared names as `db.<project>.internal` were approved on 2026-12-29.
 
 ## Built (2026-12-29): what differs from the plan
 
-- The Internet switch and the warnings are on the project's Networks page; the service page has no line of its own yet, and the Networks dialog has no "No internet" box.
-- Canvas "Show networks" frames and the card menu's "Networks" belong to the project page of plan 0051 and are not built here. The content is `web/src/lib/networks/ProjectNetworks.svelte`; it lives at `/projects/[project]/networks` until it is joined as a tab.
-- Moving an app: the agent version is checked when the move is planned; the Docker version for "no internet" is checked there only as far as the hub knows it, and the deploy on the new server refuses otherwise. A move into an existing project does not say which networks of the same name it joins.
-- The restore page does not say that a later separation is undone; the guide does.
-- A host whose Docker firewall rules are off is not detected.
+- **Canvas and card menu (plan 0051), not built here.** Component: `web/src/lib/networks/ProjectNetworks.svelte` (prop `project`), now at `/projects/[project]/networks`; join it as the tab.
+  The card menu's "Networks" links to that route. "Show networks" frames need one read, `projects.networks {project}`, made once when switched on:
+  `networks[]{id,name,shared,members[]{project,service}}` draws the frames, `services[]{name,pending,no_internet,internet,doubt}` marks the cards, and `doubt` is shown above the canvas.
+  Say "apart" only through `verdict()` in `web/src/lib/networks/reach.ts`.
+  Kinds in `services[].kind`: app, database, pooler (follows `database`), static (draw in no frame).
+- The service page has "Who can reach this app" with its own Internet line (`ServiceReach.svelte`); the Networks dialog has no "No internet" box.
+- **Security review changes.** Docker's filter is read on every view and apply (unit, `daemon.json`, `bridge-nf-call-iptables`, 26.0.0/26.0.1). Off: new separations are refused and the page says so; not judged: "Not certain", no refusal. Projects change in groups that share a network, so one failure holds up only its group. A failed repair leaves the service pending and raises the alert `networks_not_applied`. Tasks are always joined between create and start. The test helper dials only inside the source's ranges. `projects.networks` is not an MCP tool.
+- A move never joins a shared network; it names one of the same name on the new server. In an existing project it asks a tick for the own networks it joins. The new server's Docker version and filter are asked when the move is planned.
 - A custom `--project-pool` smaller than about a /18 has no room for own networks, because the last 64 free /25 stay for new projects.
+- **CI:** the job `integration-packages` of `ci.yml` needs `SD_TEST_BINARY` (a static `cmd/serverdock`). Its `internal/deploy` step and the step "networks on real containers" build and set it; the connection test fails in CI without it.

@@ -304,6 +304,9 @@ func TestNoInternetCutsTheWayOut(t *testing.T) {
 // The connection test, from inside the source's network with nothing of the source's image.
 func TestConnectionTestSaysWhatItFinds(t *testing.T) {
 	if os.Getenv("SD_TEST_BINARY") == "" {
+		if os.Getenv("CI") != "" {
+			t.Fatal("SD_TEST_BINARY is not set: CI must run the connection test, not skip it")
+		}
 		t.Skip("SD_TEST_BINARY (a static serverdock program) is not set")
 	}
 	n := newIsoRig(t)
