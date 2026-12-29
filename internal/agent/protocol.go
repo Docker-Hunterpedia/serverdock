@@ -50,9 +50,11 @@ const (
 	OpTLSCertList = "tls_cert_list"
 	OpCertStatus  = "cert_status"
 	// Plan 0008: database backups. Local-only: they carry secrets and change state.
-	OpBackupRun     = "backup_run"
-	OpBackupVerify  = "backup_verify"
-	OpBackupRestore = "backup_restore"
+	OpDatabaseLoad   = "database_load"
+	OpDatabaseLoadIn = "database_load_in"
+	OpBackupRun      = "backup_run"
+	OpBackupVerify   = "backup_verify"
+	OpBackupRestore  = "backup_restore"
 	// Plan 0038 G: a backup restored into a throwaway database container and read back.
 	// Local-only: the load carries the S3 secret and the data key.
 	OpRestoreTestStart = "restore_test_start"
@@ -273,6 +275,9 @@ var opSpecs = []OpSpec{
 	{Name: OpBackupRun, Timeout: BackupOpTimeout},
 	{Name: OpBackupVerify, Timeout: BackupOpTimeout},
 	{Name: OpBackupRestore, Timeout: BackupOpTimeout},
+	// Plan 0057: loading a person's dump into a database of this server.
+	{Name: OpDatabaseLoad, Timeout: BackupOpTimeout},
+	{Name: OpDatabaseLoadIn, Timeout: BackupOpTimeout, Input: true},
 	// Plan 0038 G. The hub ends a test after 30 minutes; each op's own bound is a little more.
 	{Name: OpRestoreTestStart, Timeout: restoreTestOpTimeout},
 	// The caller's own limit is shorter, except for a try of an upgrade, which has a backup's.
