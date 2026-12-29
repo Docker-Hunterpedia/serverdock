@@ -76,6 +76,12 @@ type fixture struct {
 // equals testPassword (argon2 would make 336 requests slow).
 type matrixHasher struct{}
 
+// anyState takes every state backup upload.
+type anyState struct{}
+
+func (anyState) Check(string, string) (int64, error)     { return 1 << 20, nil }
+func (anyState) Receive(string, string, io.Reader) error { return nil }
+
 // anyUpload takes every upload: the matrix is about who gets past the middleware.
 type anyUpload struct{}
 
@@ -176,8 +182,9 @@ func newFixture(t *testing.T, withAdmin bool) *fixture {
 			Limits: &Limits{IP64: big(1000000), IP48: big(1000000), AccountPassword: big(1000000), UnknownPassword: big(1000000), Account2FA: big(1000000),
 				Strangers: limits.NewKeyed(1000000, 1000000, 1, nil)}}),
 		Tokens: NewTokenVerifier(f.as), BadTokens: limits.NewKeyed(100000, 100000, 0, nil),
-		PanelHosts: []string{"panel.example.com"},
-		Uploads:    anyUpload{},
+		PanelHosts:   []string{"panel.example.com"},
+		Uploads:      anyUpload{},
+		StateUploads: anyState{},
 		ExtraRoutes: []Route{
 			{Method: "GET", Pattern: "/test/session-or-token", Auth: SessionOrToken, Handler: okh},
 			{Method: "POST", Pattern: "/test/session-or-token", Auth: SessionOrToken, Handler: okh},
@@ -468,6 +475,7 @@ func known() map[string]AuthKind {
 		"POST /api/v1/hooks/{id}":                 Signature,
 		"POST /api/v1/actions/{name}":             SessionOrToken,
 		"PUT /api/v1/uploads/{id}":                SessionOrToken,
+		"PUT /api/v1/state-archive/{id}":          Session,
 		"GET /api/v1/openapi.json":                SessionOrToken,
 		"POST /mcp":                               SessionOrToken,
 		"GET /mcp":                                Public,

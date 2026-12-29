@@ -857,6 +857,7 @@ func runServer(ctx context.Context, cfg serverConfig, log *slog.Logger, ready fu
 			bg.Go(func() { ss.AfterJob(context.Background(), server, service) })
 		}
 	}
+	var webRestore *restore.Web      // made with the actions; the jobs run only after that
 	var moveSched deploy.MoveCleaner // the scheduler, for the delete of a failed move's new app
 	sched, err := jobs.NewScheduler(jobs.Config{Store: jobStore, Log: log, Run: func(ctx context.Context, j jobs.Job) error {
 		switch j.Kind {
@@ -864,6 +865,8 @@ func runServer(ctx context.Context, cfg serverConfig, log *slog.Logger, ready fu
 			return maint.runHousekeeping(ctx)
 		case jobs.KindUpdate:
 			return maint.upd.run(ctx, j)
+		case jobs.KindStateRestore:
+			return webRestore.Run(ctx, j)
 		case jobs.KindRestartCheck:
 			return restartWatch.RunJob(ctx, j)
 		case jobs.KindHostUpdate:
@@ -1421,6 +1424,20 @@ func runServer(ctx context.Context, cfg serverConfig, log *slog.Logger, ready fu
 	adoptRun.SetApps(adopt.Deploys{Queue: deploy.AdoptDeploys{DB: st, Queue: sched, Box: box, Hooks: tr.Hooks}, Runner: runner, Kick: rec.ResyncService})
 	deploy.RegisterJobActions(reg, runner)
 	deploy.RegisterOutsideActions(reg, runner)
+	// Plan 0054: the restore from the dashboard. Nothing here runs until somebody asks.
+	webRestore = restore.NewWeb(restore.Config{Data: cfg.Data, DB: st, Log: log, KnownSchema: store.KnownSchema(), Supervised: cfg.supervised, Base: ctx,
+		Name: func(context.Context) string {
+			if d := routes.PanelDomain(); d != "" {
+				return d
+			}
+			return hostupdate.SafeHostname(hostName)
+		},
+		Storage: maint.restoreStorage, UseCode: authStore.UseCode, Alert: restoreAlert(alertEngine), Enqueue: sched.EnqueueStateRestore,
+		Jobs: jobStore, Sched: sched, Gate: gate, Audit: auditLog, Exit: stopForUpdate, Outside: runner.OutsideApps})
+	restore.Register(reg, webRestore)
+	if err := webRestore.Settle(ctx); err != nil {
+		log.Warn("what the last restore left could not be settled; the next start tries again", "err", err.Error())
+	}
 	deploy.RegisterDeployReadActions(reg, deploy.DeployReadDeps{DB: st, Progress: runner.Progress, Logs: logs, Box: box})
 	// Metrics (plan 0011): one 15 s ticker in the server process (never in agent mode).
 	// Housekeeping (plan 0011 steps 3 and 4): disk cleanup and the image update check,
@@ -1587,7 +1604,7 @@ func runServer(ctx context.Context, cfg serverConfig, log *slog.Logger, ready fu
 			return deploy.NoteRefusedPush(ctx, st, service, commit, time.Now())
 		},
 		MCP:      mcp.New(mcpConfig),
-		LiveLogs: liveLogs, Uploads: ups, TerminalAttach: tr.TerminalAttach,
+		LiveLogs: liveLogs, Uploads: ups, StateUploads: webRestore, TerminalAttach: tr.TerminalAttach,
 		TemplateLogo: func(id string) ([]byte, bool, error) { return templates.Logo(catalogfiles.FS, id) },
 	})
 	started = true

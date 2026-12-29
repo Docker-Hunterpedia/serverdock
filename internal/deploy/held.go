@@ -94,6 +94,7 @@ var heldRules = map[string]heldRef{
 	"git_tokens.delete": heldNone, "git_tokens.set": heldNone,
 	"github.complete": heldNone, "github.disconnect": heldNone, "github.manifest": heldNone,
 	"guard.settings_set": heldNone, "shield.console_apply": heldNone, "state.set_passphrase": heldNone,
+	"state.upload_begin": heldNone, "state.restore_try": heldNone, "state.restore": heldNone, "state.restore_back": heldNone,
 	"host.reboot": heldNone, "host.jobs_enable": heldNone, "host.job_recorded": heldNone,
 	"host.autoupdates_set": heldNone, "host.disk_clean_logs": heldNone, "host.disk_clean_packages": heldNone,
 	"host.service_control": heldNone, "host.service_control_important": heldNone, "host.swap_make": heldNone,
