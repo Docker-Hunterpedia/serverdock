@@ -80,6 +80,8 @@ const KINDS: Record<string, string> = {
 	device_added: 'phone or browser added for notifications',
 	device_removed: 'phone or browser removed from notifications',
 	server_removed: 'server removed',
+	database_loaded: 'dump loaded',
+	files_loaded: 'files loaded',
 	person_joined: 'joined',
 	role_changed: 'role changed',
 	person_removed: 'person removed'

@@ -194,7 +194,7 @@ func (s *Scheduler) NextWake() (time.Time, bool) {
 func (s *Scheduler) Enqueue(ctx context.Context, n NewJob) (int64, error) {
 	id, err := s.cfg.Store.Enqueue(ctx, n)
 	if err == nil {
-		if n.Kind == KindRestore || n.Kind == KindVolumeRestore {
+		if n.Kind == KindRestore || n.Kind == KindVolumeRestore || n.Kind == KindDatabaseLoad || n.Kind == KindVolumeLoad {
 			s.yieldTests(ctx)
 		}
 		s.Notify()

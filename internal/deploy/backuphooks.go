@@ -65,7 +65,7 @@ const RestoreTestInterrupted = "ServerDock stopped while it was running"
 // copy and new volume end too (plan 0042): a row left filling would refuse the next restore.
 func settleBackupJob(ctx context.Context, tx *sql.Tx, job int64, kind, ts string) error {
 	switch kind {
-	case jobs.KindVolumeBackup, jobs.KindVolumeBackupScheduled, jobs.KindVolumeRestore, jobs.KindDataDeploy:
+	case jobs.KindVolumeBackup, jobs.KindVolumeBackupScheduled, jobs.KindVolumeRestore, jobs.KindDataDeploy, jobs.KindVolumeLoad:
 		if _, err := tx.ExecContext(ctx, `UPDATE volume_backups SET state = 'failed', error = 'interrupted by restart', finished_at = ? WHERE job_id = ? AND state = 'running'`, ts, job); err != nil {
 			return err
 		}
@@ -76,7 +76,7 @@ func settleBackupJob(ctx context.Context, tx *sql.Tx, job int64, kind, ts string
 		}
 		_, err := tx.ExecContext(ctx, `UPDATE spare_volumes SET state = 'failed', error = 'interrupted by restart', since = ? WHERE job_id = ? AND state = 'filling'`, ts, job)
 		return err
-	case "backup", "backup_scheduled", "restore":
+	case "backup", "backup_scheduled", "restore", "database_load": // a load's own end is settled from its row (plan 0057)
 	case "restore_test", "restore_test_scheduled":
 		_, err := tx.ExecContext(ctx, `UPDATE restore_tests SET state = 'not_run', detail = ?, finished_at = ? WHERE job_id = ? AND state = 'running'`, RestoreTestInterrupted, ts, job)
 		return err

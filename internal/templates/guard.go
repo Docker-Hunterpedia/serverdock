@@ -17,7 +17,8 @@ var guarded = map[string]bool{
 	"domains.add": true, "domains.move": true, "ports.set": true, "services.create": true,
 	"services.remove_login": true, "services.set_public_port": true, "services.rollback": true,
 	"backups.restore": true, "volumes.restore": true, "volumes.switch": true,
-	"databases.upgrade_undo": true, "services.set_volumes": true, "services.set_maintenance": true,
+	"databases.upgrade_undo": true, "services.set_volumes": true,
+	"databases.load": true, "volumes.load": true, "services.set_maintenance": true,
 }
 
 const unclaimedMessage = "the first account of this template is not claimed yet"
@@ -73,7 +74,7 @@ func (d Deps) guard(ctx context.Context, name string, in any) error {
 		return err
 	}
 	switch name {
-	case "backups.restore", "volumes.restore", "volumes.switch", "databases.upgrade_undo":
+	case "backups.restore", "volumes.restore", "volumes.switch", "databases.upgrade_undo", "databases.load", "volumes.load":
 		return nil
 	case "services.set_volumes":
 		return d.emptied(ctx, project)

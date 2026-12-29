@@ -33,6 +33,8 @@ const (
 // previewRules decides every registered action that is not a read and names a service or a
 // project. A test goes over the registry, so a new one fails until someone decides here.
 var previewRules = map[string]previewRule{
+	// Plan 0057: a preview's data is thrown away with it; giving one up is always allowed.
+	"loads.begin": previewRefused, "databases.load": previewRefused, "loads.cancel": previewAllowed,
 	"compose.deploy": previewRefused, "services.create": previewRefused, "databases.create": previewRefused,
 	"databases.register": previewRefused, "databases.pooler_set": previewRefused,
 	"databases.upgrade": previewRefused, "databases.upgrade_try": previewRefused, "databases.upgrade_undo": previewRefused,

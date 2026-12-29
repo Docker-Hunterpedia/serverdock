@@ -53,6 +53,7 @@ import (
 	"github.com/Docker-Hunterpedia/serverdock/internal/hub"
 	"github.com/Docker-Hunterpedia/serverdock/internal/jobs"
 	"github.com/Docker-Hunterpedia/serverdock/internal/limits"
+	"github.com/Docker-Hunterpedia/serverdock/internal/loads"
 	"github.com/Docker-Hunterpedia/serverdock/internal/mcp"
 	"github.com/Docker-Hunterpedia/serverdock/internal/metrics"
 	notifych "github.com/Docker-Hunterpedia/serverdock/internal/notify"
@@ -845,9 +846,9 @@ func runServer(ctx context.Context, cfg serverConfig, log *slog.Logger, ready fu
 				return runner.Run(ctx, j)
 			}
 			return builds.engine.Run(ctx, j)
-		case jobs.KindBackup, jobs.KindRestore, jobs.KindBackupScheduled, jobs.KindRestoreTest, jobs.KindRestoreTestScheduled:
+		case jobs.KindBackup, jobs.KindRestore, jobs.KindDatabaseLoad, jobs.KindBackupScheduled, jobs.KindRestoreTest, jobs.KindRestoreTestScheduled:
 			return backupRunner.Run(ctx, j)
-		case jobs.KindVolumeBackup, jobs.KindVolumeBackupScheduled, jobs.KindVolumeRestore:
+		case jobs.KindVolumeBackup, jobs.KindVolumeBackupScheduled, jobs.KindVolumeRestore, jobs.KindVolumeLoad:
 			return tr.VolumeJobs(ctx, j)
 		case jobs.KindAdopt, jobs.KindAdoptReturn:
 			return adoptRun.Run(ctx, j)
@@ -911,7 +912,7 @@ func runServer(ctx context.Context, cfg serverConfig, log *slog.Logger, ready fu
 				if ss := serverSync.Load(); ss != nil {
 					askAfterDelete(context.Background(), jobStore, ss, j.ID, srv.Name)
 				}
-			case j.Kind == jobs.KindVolumeBackup || j.Kind == jobs.KindVolumeBackupScheduled || j.Kind == jobs.KindVolumeRestore:
+			case j.Kind == jobs.KindVolumeBackup || j.Kind == jobs.KindVolumeBackupScheduled || j.Kind == jobs.KindVolumeRestore || j.Kind == jobs.KindVolumeLoad:
 				// Plan 0042 B7. Only now: while the job's row says running, a resync starts nothing
 				// of its service. Deploys do this at their own end.
 				if ss := serverSync.Load(); ss != nil {
@@ -1093,8 +1094,16 @@ func runServer(ctx context.Context, cfg serverConfig, log *slog.Logger, ready fu
 	}
 	var trackLocks *deploy.ServiceLocks // set below, with the runner's
 	var liveLogs *deploy.LiveLogs       // made below; a terminal asks it which container to open
+	// The files of "Load data" (plan 0057). The first reading of a dump asks the database, so
+	// it is the backup runner's.
+	freeForLoads := uploads.LowestFree(agentupgrade.FreeBytes, docker.DataRoot)
+	loadStore := loads.New(loads.Config{DB: st, Dir: filepath.Join(cfg.Data, "loads"), Free: freeForLoads, Log: log,
+		Analyze: func(ctx context.Context, l loads.Load, path string) (string, any, error) {
+			return backupRunner.Analyze(ctx, l, path)
+		}})
 	// Plan 0047: what takes a person's access away ends their terminals at once.
 	authStore.OnRevoked(func(r auth.Revoked) {
+		loadStore.Revoked(r)
 		terminals.EndFor(terminal.Of{Session: r.Session, User: r.User, ExceptSession: r.Except}, terminal.SignedOut)
 	})
 	authStore.CancelsJobs(sched)
@@ -1191,6 +1200,8 @@ func runServer(ctx context.Context, cfg serverConfig, log *slog.Logger, ready fu
 	backupDeps.Replacing, backupDeps.Restored = templates.Restoring(templateDeps)
 	lowest := uploads.LowestFree(agentupgrade.FreeBytes, docker.DataRoot)
 	backupDeps.FreeDisk = func() (uint64, error) { return lowest(cfg.Data) }
+	loadStore.Register(reg, nil)
+	backupDeps.Loads = loadStore
 	backupRunner = backup.Register(reg, backupDeps)
 	// The one system invoker serves the job runner (it runs each job as the actor that
 	// queued it) and the reconciler (its two system-only actions).
@@ -1262,6 +1273,15 @@ func runServer(ctx context.Context, cfg serverConfig, log *slog.Logger, ready fu
 	locks := &deploy.ServiceLocks{}
 	trackLocks = locks
 	backupDeps.Locks = locks
+	// A load that was cut off holds its database until it is settled, so the lock is taken
+	// before any job runs (plan 0057, D6).
+	if err := loadStore.Boot(ctx); err != nil {
+		log.Warn("the uploads of before could not be ended", "err", err.Error())
+	}
+	settleLoads, err := backupRunner.SettleLoads(ctx)
+	if err != nil {
+		return fmt.Errorf("settle the loads that were cut off: %w", err)
+	}
 	// Queue the next run of every backup schedule that has none (one pass at start).
 	if err := backupDeps.EnsureSchedules(ctx); err != nil {
 		log.Warn("backup schedules could not be queued", "err", err.Error())
@@ -1544,7 +1564,8 @@ func runServer(ctx context.Context, cfg serverConfig, log *slog.Logger, ready fu
 	mcpConfig := mcp.Config{Actions: reg, Audit: auditLog, Version: version, Log: log, Changes: asked, LogCalls: auditLog.Recent}
 	tr.MCP(&mcpConfig)
 	srv := api.New(api.Config{
-		SPA: web.FS(), Sessions: authStore, Actions: reg, Tokens: api.NewTokenVerifier(authStore), PanelHosts: cfg.PanelHosts, Panel: routes,
+		Loads: loadStore,
+		SPA:   web.FS(), Sessions: authStore, Actions: reg, Tokens: api.NewTokenVerifier(authStore), PanelHosts: cfg.PanelHosts, Panel: routes,
 		Auth:       api.NewAuthHandlers(api.AuthDeps{Auth: authStore, Hasher: hasher, Audit: auditLog, Limits: lim, Log: log, SignInFailed: shieldDeps.SignInFailed, PanelDomain: routes.PanelDomain, Joined: joinedAlert(alertEngine)}),
 		Access:     shieldDeps.Access,
 		DebugExtra: []func(*http.ServeMux){h.DebugRoutes}, Log: log, WritesClosed: gate.Closed, Hooks: builds.hooks,
@@ -1624,6 +1645,7 @@ func runServer(ctx context.Context, cfg serverConfig, log *slog.Logger, ready fu
 			// agent answers.
 			select {
 			case <-gateOpen:
+				bg.Go(func() { settleLoads(schedCtx) })
 				backupRunner.SweepRestoreTests(schedCtx)
 				tr.Start(schedCtx)
 			case <-schedCtx.Done():

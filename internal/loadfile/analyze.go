@@ -155,7 +155,8 @@ func Database(path string, t Target) (string, Findings, error) {
 		if err := newer("Postgres", x.Version); err != nil {
 			return "", f, err
 		}
-		if x.Restrict && t.Version != "" && !CanRestrict(t.Version) {
+		// With the major version alone the minor is not known: the agent asks psql itself.
+		if x.Restrict && strings.Contains(t.Version, ".") && !CanRestrict(t.Version) {
 			return "", f, refuse("this dump is from a newer pg_dump than the database's psql knows. Make the dump with -Fc")
 		}
 		if err := f.whole(x, t.User); err != nil {

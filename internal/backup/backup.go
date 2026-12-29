@@ -26,6 +26,7 @@ import (
 	"github.com/Docker-Hunterpedia/serverdock/internal/databases"
 	"github.com/Docker-Hunterpedia/serverdock/internal/deploy"
 	"github.com/Docker-Hunterpedia/serverdock/internal/jobs"
+	"github.com/Docker-Hunterpedia/serverdock/internal/loads"
 	"github.com/Docker-Hunterpedia/serverdock/internal/redact"
 	"github.com/Docker-Hunterpedia/serverdock/internal/secretbox"
 	"github.com/Docker-Hunterpedia/serverdock/internal/store"
@@ -71,6 +72,8 @@ type Deps struct {
 	// OpenWrapped opens a backup's wrapped data key; nil: Box.Open. The server sets it so that a backup
 	// made before a master key re-key opens with the retired key (plan 0033 D7).
 	OpenWrapped func(aad string, wrapped []byte) ([]byte, error)
+	// Loads are the files of "Load data" (plan 0057); nil: there is none.
+	Loads *loads.Store
 	// FreeDisk is the free space where a preview's copy of a database is written; nil or an
 	// error: not known, and not checked.
 	FreeDisk func() (uint64, error)
@@ -153,8 +156,14 @@ func Register(r *actions.Registry, d *Deps) *Runner {
 	actions.Register(r, actions.Def[restoreJobIn, runOut]{
 		Name: "jobs.run_restore", Summary: "Run a queued restore (only the job runner can invoke this, as the actor that queued it; its rights are checked again).",
 		Risk: actions.RiskDestructive, Scope: actions.ScopeAdmin, JobOnly: true, Target: func(in restoreJobIn) string { return in.Service },
-		Execute: func(ctx context.Context, _ actions.Call, in restoreJobIn) (runOut, error) {
-			return run.runRestore(ctx, in.Job)
+		Execute: func(ctx context.Context, c actions.Call, in restoreJobIn) (runOut, error) {
+			out, err := run.runRestore(ctx, in.Job)
+			if err == nil {
+				if p, perr := run.payload(ctx, in.Job); perr == nil {
+					run.startStopped(ctx, p.Service, in.Job, c.Actor)
+				}
+			}
+			return out, err
 		},
 	})
 	actions.Register(r, actions.Def[jobIn, runOut]{
@@ -164,6 +173,20 @@ func Register(r *actions.Registry, d *Deps) *Runner {
 		Target: func(in jobIn) string { return fmt.Sprintf("job:%d", in.Job) },
 		Execute: func(ctx context.Context, _ actions.Call, in jobIn) (runOut, error) {
 			return run.runBackup(ctx, in.Job, "scheduled")
+		},
+	})
+	actions.Register(r, actions.Def[LoadIn, QueuedOut]{
+		Name: "databases.load", Summary: "Load an uploaded dump into a managed database, replacing what is in it. A backup is taken first unless the database is empty, and access from outside is turned off and stays off. A dump can run commands inside the database's container. Destructive: needs a signed-in administrator, the exact <project>/<service> as Confirm and, unless the database is empty, a fresh two-factor code; API tokens and MCP are always denied.",
+		Risk: actions.RiskDestructive, Scope: actions.ScopeAdmin, SessionOnly: true, Target: func(in LoadIn) string { return in.Service },
+		Execute: func(ctx context.Context, c actions.Call, in LoadIn) (QueuedOut, error) {
+			return run.queueLoad(ctx, c, in)
+		},
+	})
+	actions.Register(r, actions.Def[restoreJobIn, runOut]{
+		Name: "jobs.run_database_load", Summary: "Run a queued load of a dump (only the job runner can invoke this, as the actor that queued it; its rights are checked again).",
+		Risk: actions.RiskDestructive, Scope: actions.ScopeAdmin, JobOnly: true, Target: func(in restoreJobIn) string { return in.Service },
+		Execute: func(ctx context.Context, c actions.Call, in restoreJobIn) (runOut, error) {
+			return run.runLoad(ctx, in.Job, c.Actor)
 		},
 	})
 	registerRestoreTests(r, d, run)
@@ -489,6 +512,9 @@ func (r *Runner) Run(ctx context.Context, j jobs.Job) error {
 	raw, _ := json.Marshal(jobIn{Job: j.ID})
 	if j.Kind == jobs.KindRestore {
 		name = "jobs.run_restore"
+		raw, _ = json.Marshal(restoreJobIn{Job: j.ID, Service: j.Confirm})
+	} else if j.Kind == jobs.KindDatabaseLoad {
+		name = "jobs.run_database_load"
 		raw, _ = json.Marshal(restoreJobIn{Job: j.ID, Service: j.Confirm})
 	} else if j.Kind == jobs.KindRestoreTest {
 		name = "jobs.run_restore_test"

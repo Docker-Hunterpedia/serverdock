@@ -112,6 +112,8 @@ type Config struct {
 	// Uploads receives the archives of "serverdock up" (plan 0044); nil means the route
 	// does not exist.
 	Uploads UploadReceiver
+	// Loads receives the files of "Load data" (plan 0057); nil means no such route.
+	Loads LoadReceiver
 	// UploadStall and UploadTotal bound a transfer; 0 is uploads.Stall and uploads.Total.
 	UploadStall, UploadTotal time.Duration
 	// TemplateLogo is the picture of a template of the catalog, by its id; nil means there
@@ -238,6 +240,7 @@ func (s *Server) table() []Route {
 	rs = append(rs, s.restRoutes()...)
 	rs = append(rs, s.liveRoutes()...)
 	rs = append(rs, s.uploadRoutes()...)
+	rs = append(rs, s.loadRoutes()...)
 	if s.cfg.TerminalAttach != nil {
 		rs = append(rs, Route{Method: "GET", Pattern: "/api/v1/terminals/{id}/attach", Auth: Session, Upgrade: true, Handler: s.cfg.TerminalAttach})
 	}

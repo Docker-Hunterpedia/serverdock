@@ -81,6 +81,8 @@ type LoadInfo struct {
 	Truncated bool `json:"truncated,omitempty"`
 	// Settings are the names set with ALTER DATABASE … SET, which a load does not carry over.
 	Settings []string `json:"settings,omitempty"`
+	// Unconfined: the container has a folder of the server, or may gain privileges.
+	Unconfined bool `json:"unconfined,omitempty"`
 	// Blocked says why the database cannot be replaced.
 	Blocked string `json:"blocked,omitempty"`
 	Count   int64  `json:"count,omitempty"` // tables, collections or keys
@@ -454,7 +456,18 @@ func (h *handlers) databaseLoad(ctx context.Context, raw json.RawMessage, _ *age
 		return nil, err
 	}
 	if a.Step == LoadInspect {
-		return h.inspectLoad(ctx, a)
+		res, err := h.inspectLoad(ctx, a)
+		if err != nil {
+			return res, err
+		}
+		for _, m := range info.Mounts {
+			res.Unconfined = res.Unconfined || m.Source != ""
+		}
+		if info.State.Running {
+			code, out, _, err := h.run(ctx, a, "", []string{"cat", "/proc/1/status"}, nil, nil)
+			res.Unconfined = res.Unconfined || err == nil && code == 0 && !strings.Contains(string(out.b), "NoNewPrivs:\t1")
+		}
+		return res, nil
 	}
 	var res LoadInfo
 	switch a.Step + " " + a.Engine {
@@ -525,6 +538,11 @@ ALTER DATABASE :"db" ALLOW_CONNECTIONS true;
 			return nil, h.fail(ctx, "container_restart", err)
 		}
 		if err := h.waitAnswers(ctx, a); err != nil {
+			return nil, err
+		}
+	case LoadPrepare + " redis":
+		// Redis is stopped and started by the load: refused here, nothing was touched yet.
+		if err := h.portsMayStart(ctx, info); err != nil {
 			return nil, err
 		}
 	case LoadEnd + " redis":

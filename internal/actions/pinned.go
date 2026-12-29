@@ -5,9 +5,10 @@ package actions
 // refuses another one. Since plan 0047 it also pins who may call at all, and the actions that
 // change something are pinned as well. None of them is in member.go, so members are refused all.
 var pinnedReads = map[string]pinned{
-	"backups.targets":         {scope: ScopeAdmin}, // shows addresses
-	"databases.upgrade_check": {scope: ScopeAdmin}, // signs in to the live database and lists its users
-	"volumes.list":            {scope: ScopeRead},  // no addresses, no raw error text
+	"loads.get":               {scope: ScopeAdmin, sessionOnly: true}, // plan 0057: names accounts and tables
+	"backups.targets":         {scope: ScopeAdmin},                    // shows addresses
+	"databases.upgrade_check": {scope: ScopeAdmin},                    // signs in to the live database and lists its users
+	"volumes.list":            {scope: ScopeRead},                     // no addresses, no raw error text
 	"volumes.backups":         {scope: ScopeRead},
 	// Plan 0047, all for a signed-in person only: who had a shell; a database's tables; and
 	// its rows and keys, which are secrets and other people's data, so they are
@@ -31,7 +32,12 @@ var pinnedReads = map[string]pinned{
 
 // pinnedChanges is the same for the actions of plan 0047 that change something.
 var pinnedChanges = map[string]pinned{
-	"terminal.open": {risk: RiskMutate, scope: ScopeAdmin, sensitive: true, sessionOnly: true},
+	// Plan 0057: a signed-in administrator only. databases.load asks for a code itself unless
+	// the database is empty.
+	"loads.begin":    {risk: RiskMutate, scope: ScopeAdmin, sensitive: true, sessionOnly: true},
+	"loads.cancel":   {risk: RiskMutate, scope: ScopeAdmin, sensitive: true, sessionOnly: true},
+	"databases.load": {risk: RiskDestructive, scope: ScopeAdmin, sessionOnly: true},
+	"terminal.open":  {risk: RiskMutate, scope: ScopeAdmin, sensitive: true, sessionOnly: true},
 	// Not Sensitive: it takes a code of its own as a secret input and uses it up (track B).
 	"terminal.open_host": {risk: RiskDestructive, scope: ScopeAdmin, sessionOnly: true, ownCode: true},
 	"terminal.end":       {risk: RiskMutate, scope: ScopeAdmin, sessionOnly: true},

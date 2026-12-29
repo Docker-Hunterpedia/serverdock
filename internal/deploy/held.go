@@ -25,6 +25,8 @@ const (
 // heldRules holds every registered action that is not a read and takes no "service". A test
 // goes over the registry, so a new one fails until someone decides here.
 var heldRules = map[string]heldRef{
+	// Plan 0057: they name an upload, which is of one app; loads.begin names it.
+	"loads.cancel":        heldNone,
 	"compose.deploy":      heldProject,
 	"databases.create":    heldProject,
 	"services.create":     heldProject,

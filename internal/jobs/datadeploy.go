@@ -37,7 +37,7 @@ func refusePending(ctx context.Context, tx *sql.Tx, kind, lock string) error {
 		return ErrServiceDeleting
 	}
 	switch kind {
-	case KindDeploy, KindRestart, KindBuild, KindRestore, KindVolumeRestore, KindServiceStart:
+	case KindDeploy, KindRestart, KindBuild, KindRestore, KindVolumeRestore, KindServiceStart, KindDatabaseLoad, KindVolumeLoad:
 		// A backup may wait for the lock: it reads the live state when it runs.
 		if pending, err := dataDeployPending(ctx, tx, lock); err != nil {
 			return err
@@ -93,7 +93,7 @@ func (s *Store) EnqueueDataDeployTx(ctx context.Context, tx *sql.Tx, n NewDataDe
 		}
 		var busy int
 		if err := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM jobs WHERE lock_key = ? AND state IN ('queued', 'running')
-			AND kind IN ('deploy', 'restart', 'build', 'restore', 'volume_restore', 'data_deploy')
+			AND kind IN ('deploy', 'restart', 'build', 'restore', 'volume_restore', 'data_deploy', 'database_load', 'volume_load')
 			AND NOT (id = ? AND kind = 'build' AND state = 'running')`, lock, n.AfterBuild).Scan(&busy); err != nil {
 			return err
 		}
