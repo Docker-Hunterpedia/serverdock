@@ -86,6 +86,7 @@
 	async function turn(on: boolean) {
 		if (busy || changing) return;
 		const restart = 'The database is deployed again: its apps lose their connection for some seconds.';
+		const noWait = 'It is refused while the service has saved changes that are not deployed, or other work of this database is under way.';
 		const ok = await confirm!.ask(
 			on
 				? {
@@ -94,11 +95,16 @@
 							'Postgres records query times only with the module pg_stat_statements, which is loaded when it starts. It uses about 2 MB of the database’s memory.',
 							restart,
 							'If it does not start with it, the setting is taken back and it is started as before.',
-							'Saved changes of this service that are not deployed yet, such as variables or limits, are applied too. If the module is loaded already, nothing restarts.'
+							noWait,
+							'If the module is loaded already, nothing restarts.'
 						],
 						confirm: 'Turn on and restart'
 					}
-				: { title: `Turn off slow queries for ${ref}?`, lines: [restart, 'The recorded times are no longer shown.'], confirm: 'Turn off and restart' }
+				: {
+						title: `Turn off slow queries for ${ref}?`,
+						lines: ['If the database runs with the module: ' + restart.charAt(0).toLowerCase() + restart.slice(1), noWait, 'The recorded times are no longer shown.'],
+						confirm: 'Turn off'
+					}
 		);
 		if (!ok) return;
 		changing = on ? 'Turning on slow queries. This answers when the database runs again.' : 'Turning off slow queries. This answers when the database runs again.';
@@ -112,7 +118,10 @@
 			changing = '';
 			if (e instanceof Cancelled) return say('Cancelled. Nothing was changed.');
 			const message =
-				e instanceof ApiError && e.code !== 'network' ? e.message : 'The answer was lost. It may still be working: read again, and look at the database’s deploys.';
+				// A proxy's own error page (502, 504, 524) says nothing about what the server did.
+				e instanceof ApiError && e.code !== 'network' && !(e.status >= 500 && e.code === 'error')
+					? e.message
+					: 'The answer was lost. It may still be working: read again, and look at the database’s deploys.';
 			await read(false);
 			problem = message;
 			say(message);
@@ -172,6 +181,19 @@
 
 	{#if unread}
 		<p class="unknown-note" data-testid="unread"><StatusIcon name="error" /> <b>{unread}</b> Its health is unknown. This does not always mean that it is down: look at its service, then read again.</p>
+	{:else if view?.unread}
+		<p class="unknown-note" data-testid="unread"><StatusIcon name="info" /> <b>{view.unread}</b></p>
+		{#if view.slow.can_turn_off || view.slow.why}
+			<div class="stack" bind:this={slowCard}>
+				<Card id="slow" title="Slow queries" landmark={false}>
+					{#if view.slow.why}<p>{view.slow.why}</p>{/if}
+					{#if view.slow.can_turn_off}
+						<p>ServerDock turned on the module for this database. Turning it off does not need the database to answer.</p>
+						<button type="button" disabled={!!changing} onclick={() => turn(false)}>Turn off slow queries…</button>
+					{/if}
+				</Card>
+			</div>
+		{/if}
 	{:else if view?.unavailable}
 		<p class="unknown-note">{view.unavailable}</p>
 	{:else if view?.reading}
@@ -212,6 +234,7 @@
 		<div class="stack" bind:this={slowCard}>
 			<Card id="slow" title={redis ? 'Slow log' : 'Slow queries'} landmark={false}>
 				{#if view.slow.state === 'on'}
+					{#if view.reading.slow_unread}<p class="unknown-note"><StatusIcon name="error" /> Slow queries could not be read this time. Read again to try once more.</p>{/if}
 					{#if redis}
 						<p class="note">The last commands that Redis found slow. Only the command’s name is read, never its arguments.</p>
 					{:else}
@@ -225,8 +248,9 @@
 							<button type="button" aria-pressed={view.texts} disabled={!!changing} onclick={() => !busy && void read(!view?.texts, view?.texts ? 'Query texts are hidden.' : 'Query texts are shown.')}>Show query texts</button>
 						{/if}
 						{#if view.slow.can_reset}<button type="button" disabled={!!changing} onclick={reset}>Start again from zero…</button>{/if}
-						{#if view.slow.can_turn === 'off'}<button type="button" disabled={!!changing} onclick={() => turn(false)}>Turn off slow queries…</button>{/if}
+						{#if view.slow.can_turn_off}<button type="button" disabled={!!changing} onclick={() => turn(false)}>Turn off slow queries…</button>{/if}
 					</div>
+					{#if !view.reading.slow_unread}
 					<ResponsiveTable
 						caption={redis ? 'Slow log' : 'Slow queries'}
 						hideCaption
@@ -260,11 +284,18 @@
 							{:else}{took(q.max_ms)}{/if}
 						{/snippet}
 					</ResponsiveTable>
-				{:else if view.slow.state === 'off' && view.engine === 'postgres'}
-					<p>Off. Postgres does not record query times until the module pg_stat_statements is loaded and set up.</p>
-					{#if view.slow.can_turn === 'on'}<button type="button" class="primary" disabled={!!changing} onclick={() => turn(true)}>Turn on slow queries…</button>{/if}
+					{/if}
 				{:else}
-					<p>{view.slow.why ?? 'Slow queries are not available.'}</p>
+					<p>
+						{view.slow.why ??
+							(view.slow.state === 'off' && view.engine === 'postgres'
+								? 'Off. Postgres does not record query times until the module pg_stat_statements is loaded and set up.'
+								: 'Slow queries are not available.')}
+					</p>
+					<div class="actions">
+						{#if view.slow.can_turn_on}<button type="button" class="primary" disabled={!!changing} onclick={() => turn(true)}>Turn on slow queries…</button>{/if}
+						{#if view.slow.can_turn_off}<button type="button" disabled={!!changing} onclick={() => turn(false)}>Turn off slow queries…</button>{/if}
+					</div>
 				{/if}
 			</Card>
 		</div>

@@ -96,7 +96,7 @@ const health = (service, texts) => ({
 	read_at: ago(0),
 	texts,
 	findings: [{ text: '84 of 100 connections are used.', try: 'Check for an app that opens many connections and does not close them.' }],
-	slow: { state: 'on', can_turn: 'off', can_reset: true },
+	slow: { state: 'on', can_turn_off: true, can_reset: true },
 	reading: {
 		connections: 84,
 		max_connections: 100,

@@ -15,7 +15,7 @@ Open the database, then choose **Health** under its name. It works for databases
 | Redis | Clients, memory, keys removed for space | The slow log, command names only |
 | MongoDB | Connections, size, cache | Not yet |
 
-A number that a version does not give says "Not available in this version". It is never shown as zero.
+A number that the database did not give says "Not available". It is never shown as zero. The size is asked for last and by itself: on a very large database it can be missing while the rest is there.
 
 **What we found** lists at most five things that stand out, each with what to try: more than 80 % of the connections used, a query that has run for more than 5 minutes, a transaction that is open and idle for more than 15 minutes, cache hits under 90 %, keys that Redis removed for space, and a disk with less free room than the database is large. "Nothing stands out in this reading" means these rules found nothing. It does not mean that the database is healthy.
 
@@ -27,7 +27,9 @@ Postgres records query times only with the module `pg_stat_statements`, which is
 2. ServerDock adds the module to the libraries the database already loads and deploys it again. Its apps lose their connection for some seconds.
 3. If the database does not start with it, the setting is taken back and it is started as before. Its deploy has the log lines.
 
-The module uses about 2 MB of the database's memory (measured on PostgreSQL 17). If your database loads it already, nothing restarts. Changes of the service that were saved and not deployed yet are applied by the same deploy.
+The module uses about 2 MB of the database's memory (measured on PostgreSQL 17). If your database loads it already, nothing restarts.
+
+Turning it on or off is refused while the service has saved changes that are not deployed (deploy them on its service page first), or while a backup, restore, upgrade or deploy of the database is queued or running. The setting is kept only when the database has started with it. **Turn off** is offered whenever ServerDock has it stored, also when the database does not answer.
 
 If the database's own start command sets `shared_preload_libraries`, ServerDock does not change it: add `pg_stat_statements` there.
 

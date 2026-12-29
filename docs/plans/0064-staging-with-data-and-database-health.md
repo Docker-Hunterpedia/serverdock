@@ -97,7 +97,7 @@ No finding: "Nothing stands out in this reading." Not "Healthy".
 - **Postgres:** `pg_stat_statements` must be loaded at the start, so the database restarts and its apps lose their connection for some seconds. Always a fresh code, and a dialog that says this.
   1. The current `shared_preload_libraries` is read from the database. ServerDock **appends** to it, never replaces. A service whose own command sets it is refused with a sentence, and so is a value of an unexpected shape.
   2. The new list is stored (`databases.slow_queries`) and becomes `-c` flags of the start command; the live version is redeployed. A library that is already loaded needs no restart.
-  3. Success means: it answers within 60 s, `SHOW shared_preload_libraries` holds every old name and the new one, and the extension could be made. Otherwise the setting is taken back and the database is started as before. A start that fails is taken back by the deploy itself.
+  3. Success means: it answers within 60 s, `SHOW shared_preload_libraries` holds every old name and the new one, and the extension could be made. Otherwise the database is deployed again without it. A start that fails is taken back by the deploy itself. The setting is stored only when the live version was started with it (see "what building it settled").
 - **MySQL:** `performance_schema` costs memory. If it is on, it is used. If it is off, the page says that slow queries are not available. ServerDock does not turn it on.
 - **Redis:** the slow log is on by itself.
 - "Start again from zero" clears the numbers (Postgres, MySQL).
@@ -248,7 +248,7 @@ Mock: `routes/(shell)/preview/fleet`.
 | The database is stopped or busy | "It could not be read", with the reason. No old numbers |
 | A reading takes more than 10 s | Stopped. "The database is too busy to answer. That is a finding by itself." |
 | Postgres does not start with slow queries on | Taken back, started as before. The deploy's page has the log lines, with the redaction deploy logs use |
-| ServerDock restarts while turning on | The stored list stays; the page reads from the database whether it records. A later deploy that fails with it is taken back by the deploy |
+| ServerDock restarts while turning on | Nothing was stored yet: at the next start the column is set to what the live version was started with. No other deploy carried the list |
 | No backup target | The copy is not offered, with a link to set one |
 | The disk fills while copying | Stopped at 1 GB free, copy removed |
 | ServerDock restarts while copying | Copy removed, an alert. The live project was never touched |
@@ -290,8 +290,10 @@ S5 can be merged alone. S6 is useful alone too: from then on the mark protects. 
 - **A1:** the Health page is a page of its own, linked from the database. It reads once when it is opened and again on "Read again". Nothing else reads.
 - **A2:** Redis needs `INFO` and the slow log only (the limits are in `INFO`). The slow log is read through a constant script that returns the command's name, so no argument leaves Redis.
 - **A3:** the statements that the reading leaves out of the slow queries are the administrator's own in the database `postgres`, which are ServerDock's.
-- **A6:** the deploy is a redeploy of the live version, so saved changes of the service that are not deployed yet are applied with it. The dialog says so. After a major version upgrade the extension is missing (dumps do not carry `postgres`); "Turn on slow queries" makes it again without a restart.
+- **A6 (changed after the code review):** `databases.slow_queries` is only what the live version was started with. A list being tried reaches its own deploy alone and is marked in `slow_queries_trying`; the column is settled from the live deploy when the try has ended, or at the next start of ServerDock when it was cut. Turning on or off is refused while the service has saved changes that are not deployed, or other work under way, so the redeploy changes nothing else. A wait that ends cancels a deploy that is still queued and leaves a running one alone. After a major version upgrade the extension is missing (dumps do not carry `postgres`); "Turn on slow queries" makes it again without a restart.
 - **Memory (S3):** `pg_stat_statements` takes about 2.1 MB of shared memory (PostgreSQL 17.6, default settings). A measurement on a 1 GB server is still to do by hand.
+
+- **Browser tests:** the commit that first added them says they had not all run green. They did later (12 of 12 on desktop, phone and dark).
 
 ## Part A: review changes and where they are solved
 

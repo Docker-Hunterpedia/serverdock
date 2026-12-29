@@ -1594,7 +1594,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Turn the record of slow queries of a PostgreSQL database on or off. The database restarts unless it loads the module already: its apps lose their connection for some seconds. A database that does not start with it is started as before. Answers when the database runs again. */
+        /** Turn the record of slow queries of a PostgreSQL database on or off. The database restarts unless it loads the module already: its apps lose their connection for some seconds. Refused while the database has saved changes that are not deployed, or other work under way. Answers when the database runs again, or says which deploy to look at. */
         post: operations["databases.slow_queries_set"];
         delete?: never;
         options?: never;
@@ -8937,19 +8937,24 @@ export interface components {
                     text?: string | null;
                 }[];
                 slow_state?: string;
+                slow_unread?: boolean;
             } | null;
             service: string;
             slow: {
                 can_reset?: boolean;
-                /** @description on or off: what databases.slow_queries_set can do */
-                can_turn?: string;
-                /** @description on, off or unavailable; empty: this engine has none here */
+                /** @description ServerDock has the module stored for this database, so it can turn it off */
+                can_turn_off?: boolean;
+                /** @description databases.slow_queries_set can turn it on */
+                can_turn_on?: boolean;
+                /** @description on, off or unavailable; empty: not known, or this engine has none here */
                 state?: string;
                 why?: string;
             };
             /** @description query texts were asked for */
             texts: boolean;
             unavailable?: string;
+            /** @description why nothing was read, when there is still something to do about it */
+            unread?: string;
         };
         DatabasesHealthResetInput: {
             /** @description <project>/<service> */
@@ -9001,19 +9006,24 @@ export interface components {
                     text?: string | null;
                 }[];
                 slow_state?: string;
+                slow_unread?: boolean;
             } | null;
             service: string;
             slow: {
                 can_reset?: boolean;
-                /** @description on or off: what databases.slow_queries_set can do */
-                can_turn?: string;
-                /** @description on, off or unavailable; empty: this engine has none here */
+                /** @description ServerDock has the module stored for this database, so it can turn it off */
+                can_turn_off?: boolean;
+                /** @description databases.slow_queries_set can turn it on */
+                can_turn_on?: boolean;
+                /** @description on, off or unavailable; empty: not known, or this engine has none here */
                 state?: string;
                 why?: string;
             };
             /** @description query texts were asked for */
             texts: boolean;
             unavailable?: string;
+            /** @description why nothing was read, when there is still something to do about it */
+            unread?: string;
         };
         DatabasesListInput: Record<string, never>;
         DatabasesListOutput: {

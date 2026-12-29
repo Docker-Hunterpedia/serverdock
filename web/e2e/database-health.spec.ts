@@ -24,7 +24,7 @@ const health = (over: Record<string, unknown> = {}) => ({
 	engine: 'postgres',
 	read_at: new Date().toISOString(),
 	findings: [{ text: '84 of 100 connections are used.', try: 'Check for an app.' }],
-	slow: { state: 'on', can_turn: 'off', can_reset: true },
+	slow: { state: 'on', can_turn_off: true, can_reset: true },
 	texts: false,
 	reading: READING,
 	...over
@@ -58,7 +58,7 @@ test('a reading: figures, what stands out, no text until it is asked for', async
 	const main = page.locator('main');
 	await expect(main).toContainText('84 of 100');
 	await expect(main).toContainText('Try: Check for an app.');
-	await expect(main).toContainText('Not available in this version'); // cache hits were not given: not zero
+	await expect(main).toContainText('Not available'); // cache hits were not given: not zero
 	await expect(main).toContainText('SELECT for 6 min 40 s');
 	await expect(main.getByText('Query 1 (text hidden)').filter({ visible: true })).toBeVisible();
 	expect(texts).toHaveLength(0);
@@ -81,7 +81,7 @@ test('a reading: figures, what stands out, no text until it is asked for', async
 
 test('turning on asks first, then for a code, and says so only when it is done', async ({ page, server, admin }) => {
 	await signIn(page, server, admin);
-	await answers(page, 'databases.health', health({ slow: { state: 'off', can_turn: 'on' }, findings: [], reading: { ...READING, slow: [] } }), health({ reading: { ...READING, slow: [] } }));
+	await answers(page, 'databases.health', health({ slow: { state: 'off', can_turn_on: true }, findings: [], reading: { ...READING, slow: [] } }), health({ reading: { ...READING, slow: [] } }));
 	let release = () => {};
 	const held = new Promise<void>((r) => (release = r));
 	const sent: unknown[] = [];
@@ -107,7 +107,7 @@ test('turning on asks first, then for a code, and says so only when it is done',
 
 test('an old code is asked for again, and Cancel changes nothing', async ({ page, server, admin }) => {
 	await signIn(page, server, admin);
-	await answers(page, 'databases.health', health({ slow: { state: 'off', can_turn: 'on' } }));
+	await answers(page, 'databases.health', health({ slow: { state: 'off', can_turn_on: true } }));
 	expireStepUp(server);
 	await open(page, server);
 	await page.getByRole('button', { name: 'Turn on slow queries…' }).click();
@@ -146,4 +146,31 @@ test('unread shows no old number; ClickHouse and MongoDB say what is not there',
 	await expect(main.locator('code', { hasText: 'KEYS' }).filter({ visible: true })).toBeVisible();
 	await expect(main).toContainText('no limit is set');
 	await sound(page, 'the health of a Redis database');
+});
+
+// A proxy's error page is not ServerDock's answer: the work may go on.
+for (const [what, answer] of [
+	['no answer', null],
+	["a proxy's 524", { status: 524, contentType: 'text/html', body: '<h1>A timeout occurred</h1>' }]
+] as const) {
+	test(`turning on with ${what} says that it may still be working`, async ({ page, server, admin, allow5xx }) => {
+		allow5xx();
+		await signIn(page, server, admin);
+		await answers(page, 'databases.health', health({ slow: { state: 'off', can_turn_on: true } }));
+		await page.route('**/api/v1/actions/databases.slow_queries_set', (route) => (answer ? route.fulfill(answer) : route.abort()));
+		await open(page, server);
+		await page.getByRole('button', { name: 'Turn on slow queries…' }).click();
+		await page.getByRole('dialog').getByRole('button', { name: 'Turn on and restart' }).click();
+		await expect(page.getByRole('alert')).toContainText('It may still be working');
+	});
+}
+
+test('a database that does not answer can still have slow queries turned off', async ({ page, server, admin }) => {
+	await signIn(page, server, admin);
+	await answers(page, 'databases.health', { ...health(), reading: undefined, read_at: undefined, unread: 'The database did not answer within 10 seconds.', slow: { can_turn_off: true } });
+	await open(page, server);
+	await expect(page.getByTestId('unread')).toContainText('did not answer');
+	await expect(page.locator('main')).not.toContainText('84 of 100');
+	await expect(page.getByRole('button', { name: 'Turn off slow queries…' })).toBeVisible();
+	await sound(page, 'an unread database with the module stored');
 });

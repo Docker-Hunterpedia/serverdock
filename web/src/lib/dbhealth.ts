@@ -17,6 +17,8 @@ export type Reading = {
 	evicted_keys?: number;
 	running: Running[];
 	slow: SlowQuery[];
+	/** Slow queries are recorded and could not be read this time. */
+	slow_unread?: boolean;
 };
 export type Health = {
 	service: string;
@@ -25,12 +27,14 @@ export type Health = {
 	read_at?: string;
 	reading?: Reading;
 	findings: Finding[];
-	slow: { state?: 'on' | 'off' | 'unavailable' | ''; why?: string; can_turn?: 'on' | 'off' | ''; can_reset?: boolean };
+	slow: { state?: 'on' | 'off' | 'unavailable' | ''; why?: string; can_turn_on?: boolean; can_turn_off?: boolean; can_reset?: boolean };
+	/** Why nothing was read, when there is still something to do about it. */
+	unread?: string;
 	texts: boolean;
 };
 
 /** A number that the database did not give is said so, never shown as zero. */
-export const NOT_HERE = 'Not available in this version';
+export const NOT_HERE = 'Not available';
 
 export function took(ms: number): string {
 	if (ms < 1) return 'under 1 ms';
