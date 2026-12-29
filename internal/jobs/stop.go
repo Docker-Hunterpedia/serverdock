@@ -146,14 +146,14 @@ func powerPayload(service int64) json.RawMessage {
 }
 
 // clearWay ends what the new job replaces. A Stop cancels every waiting deploy, build,
-// restart, scheduled database backup, Stop and Start, and asks a running build, deploy or
+// restart, Stop and Start, and asks a running build, deploy or
 // Start to cancel (a deploy past its switch finishes; the stop runs after it). A Start only
 // replaces a waiting Stop or Start: a running Stop sees the cleared flag and ends early.
 func (s *Store) clearWay(ctx context.Context, tx *sql.Tx, kind, lock string, now time.Time, out *Powered) error {
 	queued := `('service_stop', 'service_start')`
 	running := `('')`
 	if kind == KindServiceStop {
-		queued = `('deploy', 'build', 'restart', 'backup_scheduled', 'service_stop', 'service_start')`
+		queued = `('deploy', 'build', 'restart', 'service_stop', 'service_start')`
 		running = `('deploy', 'build', 'service_start')`
 	}
 	ids := func(query string) ([]int64, error) {

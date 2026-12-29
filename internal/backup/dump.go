@@ -22,6 +22,10 @@ import (
 
 // Taking one backup of a database: what the run needs, the dump command and the upload.
 
+// errSkippedStopped is the end of a dump that was not made because the database is stopped:
+// recorded on its row, and no failure to tell anyone about.
+var errSkippedStopped = errors.New("skipped: the database is stopped")
+
 func (r *Runner) runBackup(ctx context.Context, job int64, kind string) (runOut, error) {
 	p, err := r.payload(ctx, job)
 	if err != nil {
@@ -318,7 +322,8 @@ func (r *Runner) backup(ctx context.Context, service int64, kind string, job int
 	// Plan 0052: a stopped database is not dumped. It is recorded as skipped, never as a
 	// success, and the "backup is old" alert still counts from the last one that was.
 	if jobs.RefuseStopped(ctx, d.DB.R, service) != nil {
-		return fail("skipped: the database is stopped")
+		id, _ = fail(errSkippedStopped.Error())
+		return id, errSkippedStopped
 	}
 	p, perr := r.prepare(ctx, service, id)
 	if perr != nil {

@@ -33,8 +33,10 @@ maintenance mean other things and are not reused.
 
 - Both jobs take `service:<id>`, so they never run beside a deploy, restart, backup hold, restore or
   delete.
-- The stop transaction **cancels every queued deploy, build, restart and scheduled run** and asks a
-  running build or deploy to cancel. A deploy past its switch finishes; the stop job runs after it.
+- The stop transaction **cancels every queued deploy, build and restart** and asks a
+  running build or deploy to cancel. The waiting next scheduled backup is **not** cancelled: only a
+  run queues its successor, so a due run is recorded as skipped and queues the next (corrected
+  after the systems review, R2). A deploy past its switch finishes; the stop job runs after it.
 - **Stop is refused while a data deploy, restore or volume restore is queued or running.**
 - A build holds the same lock and queues its deploy as it ends (`buildrun.go`). That transaction
   checks again: **a build queued before Stop never leads to a deploy that starts the app**; the

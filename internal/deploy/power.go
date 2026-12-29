@@ -368,6 +368,11 @@ func (r *Runner) onServer(ctx context.Context, service int64, do func(context.Co
 		if !srv.Local {
 			rr, release := r.pick(ctx, srv)
 			defer release()
+			// A runner for a server that cannot be used still holds this server's Ops: nothing
+			// may be asked of them, and nothing was done there.
+			if rr.pickErr != nil {
+				return RunPowerOut{}, errors.New(agent.CleanText(rr.pickErr.Error(), 240))
+			}
 			out, err := do(rr.leaseCtx(ctx), rr)
 			rr.afterJob(ctx, service)
 			return out, err

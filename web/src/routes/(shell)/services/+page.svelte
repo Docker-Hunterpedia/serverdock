@@ -230,10 +230,9 @@
 		{ key: 'name', label: 'Service' },
 		{ key: 'state', label: 'State' },
 		{ key: 'address', label: 'Address' },
-		{ key: 'last', label: 'Last deploy' },
-		{ key: 'actions', label: 'Actions' }
+		{ key: 'last', label: 'Last deploy' }
 	];
-	const colClasses = ['c-svc', 'c-state', 'c-addr', 'c-last', 'c-act'];
+	const colClasses = ['c-svc', 'c-state', 'c-addr', 'c-last'];
 	const utcClock = (ms: number) => new Date(ms).toISOString().slice(11, 16) + ' UTC';
 	/** The time of day of an event today's list shows ("02:23 UTC"). */
 	const timeOfDay = (iso: string) => (Number.isNaN(Date.parse(iso)) ? 'at an unknown time' : new Date(iso).toISOString().slice(11, 16) + ' UTC');
@@ -337,13 +336,11 @@
 							<a href={servicePath(r)} class={{ 'long-name': r.name.length > 16 }}>{r.name}</a>
 							<span class="sl ell">{#if builtHere(r.image_ref)}{r.git ? 'Built from Git' : 'Uploaded folder'}{:else}<code>{r.image_ref}</code>{/if}</span>
 						{:else if key === 'state'}
-							<StateBadge state={r.state} instances={r.instances} />
+							{const menu = $derived(rowMenu(r))}
+							<span class="stm"><StateBadge state={r.state} instances={r.instances} />{#if menu.length}<MenuButton compact label="Actions for {r.service}" items={menu} />{/if}</span>
 							{#if r.restore_held}<span class="sl oom"><b>Held after a restore</b></span>{/if}
 							{#if r.oom}<span class="sl oom"><b>Out of memory {timeOfDay(r.oom.at)}</b></span>{/if}
 							{#if r.server && r.server !== 'local'}<span class="sl" data-testid="svc-server">on <a href={serverPath(r.server)}>{r.server}</a>{#if r.server_status && r.server_status !== 'connected'}{' · '}<span class="nw">{statusMark(r.server_status).word}</span>: its state may be out of date{/if}</span>{/if}
-						{:else if key === 'actions'}
-							{const menu = $derived(rowMenu(r))}
-							{#if menu.length}<MenuButton compact label="Actions for {r.service}" items={menu} />{:else}<span class="sr">None</span>{/if}
 						{:else if key === 'address'}
 							{const ds = $derived(r.domains ?? [])}
 							{#if ds.length > 0}
@@ -506,24 +503,21 @@
 	.tw {
 		padding: 0.25rem 1.125rem 0.625rem;
 	}
-	/* Fixed shared widths, so the columns line up across projects. A long value is cut with an ellipsis (its full
+	/* Four fixed shared widths, so the columns line up across projects. A long value is cut with an ellipsis (its full
 	   text is in the title and in hidden text), never wrapped, so nothing scrolls sideways from 900 px up. */
 	.svc :global(col.c-svc) {
-		width: 28%;
+		width: 30%;
 	}
 	.svc :global(col.c-state) {
 		width: 17%;
 	}
 	.svc :global(col.c-addr) {
-		width: 24%;
+		width: 26%;
 	}
 	.svc :global(col.c-last) {
-		width: 23%;
+		width: 27%;
 	}
-	.svc :global(col.c-act) {
-		width: 8%;
-	}
-	/* The same columns under every project: the header row is said to screen readers, not repeated on screen. */
+	/* The same four columns under every project: the header row is said to screen readers, not repeated on screen. */
 	.svc :global(thead) {
 		position: absolute;
 		width: 1px;
@@ -537,6 +531,14 @@
 	}
 	.svc :global(tbody th a) {
 		font-weight: 600;
+	}
+	/* The state, and beside it the row's menu (plan 0052). */
+	.stm {
+		display: flex;
+		flex-wrap: wrap;
+		align-items: center;
+		justify-content: space-between;
+		gap: 0.25rem 0.5rem;
 	}
 	.sl {
 		display: block;
