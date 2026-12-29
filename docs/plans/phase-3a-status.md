@@ -15,7 +15,7 @@ The maintainer paused Phase 3 on 2026-12-29. Branch `feat/phase-3a`. Read this, 
 
 ## Not in this branch
 
-Each part has its own local branch and a handover note with the open points. **Whether the branches are on GitHub is the maintainer's decision; when `git branch -r` does not show them, the code was not kept and only the plans and notes are left.** Merge in this order; each needs its migration renumbered (1 to n without a gap; this branch ends at 0034), `make openapi`, `npm run types`, its guide pictures and its tests.
+Each part has its own branch on GitHub (`wip/...`, unfinished code, never merged to `main` as it is) and a handover note with the open points. Merge in this order; each needs its migration renumbered (1 to n without a gap; this branch ends at 0034), `make openapi`, `npm run types`, its guide pictures and its tests.
 
 | Order | Branch | Part | Plan | What is missing | Note |
 |---|---|---|---|---|---|
