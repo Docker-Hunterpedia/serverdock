@@ -2,6 +2,11 @@ package api
 
 import (
 	"context"
+	"encoding/base64"
+	"encoding/hex"
+	"encoding/json"
+	"fmt"
+	"regexp"
 	"strings"
 	"testing"
 
@@ -21,6 +26,10 @@ func passkeyFlow(t *testing.T) (*flow, *webauthntest.Key) {
 	opts, err := f.as.PasskeyBeginRegister(ctx, f.userID, pkHost)
 	if err != nil {
 		t.Fatal(err)
+	}
+	// As a real authenticator does: it returns the handle it was sent.
+	if k.UserHandle, err = base64.RawURLEncoding.DecodeString(opts.UserHandle); err != nil || len(k.UserHandle) == 0 {
+		t.Fatalf("user handle %q: %v", opts.UserHandle, err)
 	}
 	r := k.Register(opts.Challenge, webauthntest.Opts{Origin: "https://" + pkHost, RPID: pkHost})
 	var session string
@@ -74,6 +83,69 @@ func TestPasskeyOnlySignInOverHTTP(t *testing.T) {
 	// Unknown credential: the shared <unknown> bucket, a denial with <unknown>.
 	if r := c2.passkeyLogin(webauthntest.NewES256(), good); r.Code != 401 || r.code() != "passkey_invalid" {
 		t.Errorf("unknown credential: %d %s", r.Code, r.Raw)
+	}
+}
+
+// The activity log says which check refused a passkey; the browser gets the same answer for
+// all of them, and no handle, key or credential id is written down.
+func TestPasskeyRefusalReasonIsOnlyInTheAuditLog(t *testing.T) {
+	f, k := passkeyFlow(t)
+	good := webauthntest.Opts{Origin: "https://" + pkHost, RPID: pkHost}
+	reason := func() string {
+		t.Helper()
+		rows := f.auditRows("auth.login", "denied")
+		if len(rows) == 0 {
+			t.Fatal("no denied row")
+		}
+		raw := rows[len(rows)-1]["args"].(string)
+		b := func(x []byte) string { return base64.RawURLEncoding.EncodeToString(x) }
+		for _, secret := range []string{b(k.UserHandle), b(k.CredID), hex.EncodeToString(k.UserHandle), hex.EncodeToString(k.CredID)} {
+			if strings.Contains(raw, secret) {
+				t.Errorf("the row holds a handle or a credential id: %s", raw)
+			}
+		}
+		var a struct{ Reason string }
+		_ = json.Unmarshal([]byte(raw), &a)
+		return a.Reason
+	}
+	answers := map[string]bool{}
+	id := regexp.MustCompile(`"request_id":"[^"]*"`)
+	for i, c := range []struct {
+		want   string
+		change func(*webauthntest.Assertion)
+	}{
+		{"user_handle", func(a *webauthntest.Assertion) {
+			a.UserHandle = base64.RawURLEncoding.EncodeToString([]byte("someone-else-123"))
+		}},
+		{"signature", func(a *webauthntest.Assertion) { a.Signature = a.Signature[:len(a.Signature)-4] + "AAAA" }},
+	} {
+		c1 := f.client(fmt.Sprintf("198.51.100.%d", 30+i))
+		c1.host = pkHost
+		b := c1.do("POST", "/api/v1/auth/passkey/begin", map[string]any{})
+		a := k.Assert(b.Body["challenge"].(string), good)
+		c.change(&a)
+		r := c1.do("POST", "/api/v1/auth/passkey/login", map[string]any{"assertion": a})
+		answers[id.ReplaceAllString(fmt.Sprint(r.Code, " ", r.Raw), "")] = true
+		if got := reason(); got != c.want {
+			t.Errorf("passkey-only: reason %q, want %q", got, c.want)
+		}
+		if l := c1.do("POST", "/api/v1/auth/login", map[string]string{"username": "admin", "password": testPassword}); l.Code != 200 {
+			t.Fatalf("login: %d %s", l.Code, l.Raw)
+		}
+		b = c1.do("POST", "/api/v1/auth/2fa/passkey/begin", map[string]any{})
+		a = k.Assert(b.Body["challenge"].(string), good)
+		c.change(&a)
+		r = c1.do("POST", "/api/v1/auth/2fa", map[string]any{"passkey": a})
+		answers[id.ReplaceAllString(fmt.Sprint(r.Code, " ", r.Raw), "")] = true
+		if got := reason(); got != c.want {
+			t.Errorf("second factor: reason %q, want %q", got, c.want)
+		}
+		if !strings.Contains(r.Raw, "That passkey was not accepted") {
+			t.Errorf("the second factor speaks of a code: %s", r.Raw)
+		}
+	}
+	if len(answers) != 2 { // one text for each way to sign in
+		t.Errorf("the browser can tell the reasons apart: %v", answers)
 	}
 }
 

@@ -40,9 +40,18 @@ func (e *env) enrolPasskey(k *webauthntest.Key) PasskeyInfo {
 	if _, err := e.st.W.Exec(`DELETE FROM sessions WHERE public_id LIKE 'test-session-%'`); err != nil {
 		e.t.Fatal(err)
 	}
-	h, _ := e.s.userHandle(ctx, 1)
-	k.UserHandle = h
+	keep(k, opts)
 	return info
+}
+
+// keep gives the key the user handle the browser was sent, as a real authenticator does:
+// it never sees what the server stores.
+func keep(k *webauthntest.Key, opts PasskeyCreation) {
+	h, err := b64(opts.UserHandle, maxUserHandle)
+	if err != nil || len(h) == 0 {
+		panic("no user handle in the options")
+	}
+	k.UserHandle = h
 }
 
 func (e *env) loginChallenge() string {
@@ -213,7 +222,7 @@ func TestPasskeyChallengeCap(t *testing.T) {
 	if _, err := e.s.PasskeyBeginLogin(pkRP, "10.1.1.1"); !errors.Is(err, ErrPasskeyBusy) {
 		t.Fatalf("over the sign-in cap: %v", err)
 	}
-	if _, err := e.s.passkeyChallenges.issue(e.s.now(), PurposeRegister, 1, pkRP, ""); err != nil {
+	if _, err := e.s.passkeyChallenges.issue(e.s.now(), PurposeRegister, 1, pkRP, "", nil); err != nil {
 		t.Fatalf("a full sign-in room blocked a registration: %v", err)
 	}
 	e.clk.Add(PasskeyChallengeTTL)
@@ -497,7 +506,7 @@ func TestPasskeyRegisterFromAttestationObjectOnly(t *testing.T) {
 		if !info.BackupEligible {
 			t.Error("backup eligible flag lost")
 		}
-		k.UserHandle, _ = e.s.userHandle(ctx, 1)
+		keep(k, opts)
 		if _, err := e.s.PasskeyLogin(ctx, asr(k.Assert(e.loginChallenge(), good)), pkRP, pkOrigin, "", "1.2.3.4", "ua"); err != nil {
 			t.Errorf("alg %d sign-in: %v", k.Alg, err)
 		}

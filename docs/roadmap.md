@@ -179,6 +179,7 @@ Daily comfort (moved from Phase 3 on 2026-12-28):
 - [ ] Azure DevOps, Codeberg sources
 - [ ] Prometheus/OTLP export; request analytics; Coolify's templates (Dokploy's are in, [ADR 0051](decisions/0051-community-templates.md))
 - [ ] Volume file browser; registry cache; optional built-in registry (Zot)
+- [ ] Compose files and adoption keep networks that separate services; until then they are refused with the reason ([ADR 0056](decisions/0056-networks-of-ones-own.md), point 5)
 
 Teams:
 
