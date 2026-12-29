@@ -228,7 +228,7 @@
 		{#if screen.wide && sidebar.open}<Sidebar areas={all} {area} {path} {server} onclose={() => toggleSidebar(false)} />{/if}
 		<div class={['col', { beside: screen.wide && sidebar.open }]}>
 			{#if screen.wide && project}
-				<div class="sub"><ProjectBar {project} app={page.params.name} database={path.startsWith('/databases/')} {path} /></div>
+				<div class="sub"><ProjectBar {project} app={page.params.name} database={path.startsWith('/databases/')} /></div>
 			{:else if screen.wide && !sidebar.open && here && area !== 'settings' && here.items.length > 1}
 				<nav class="sub" aria-label="{here.title} pages">
 					{#each here.items as it (it.href)}<a href={it.href} aria-current={currentItem(here.items, path) === it ? (path === it.href ? 'page' : 'true') : undefined}>{it.label}</a>{/each}

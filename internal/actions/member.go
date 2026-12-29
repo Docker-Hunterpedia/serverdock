@@ -14,6 +14,7 @@ var memberApps = map[string]bool{
 	// See the apps.
 	"projects.list":        true,
 	"projects.links":       true,
+	"projects.layout_set":  true, // layout only (plan 0051 D1)
 	"environments.get":     true,
 	"environments.diff":    true,
 	"services.list":        true,

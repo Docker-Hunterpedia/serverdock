@@ -1,0 +1,25 @@
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+import { CARD_H, CARD_W, place } from '../src/lib/canvaslayout.ts';
+
+const link = (from, to) => ({ from, to, names: ['X'] });
+const apart = (pos) => {
+	const all = [...pos.values()];
+	return all.every((a, i) => all.slice(i + 1).every((b) => Math.abs(a.x - b.x) >= CARD_W || Math.abs(a.y - b.y) >= CARD_H));
+};
+
+test('a saved place is kept and a new card does not cover it', () => {
+	const pos = place(['api', 'db'], [], new Map([['db', { x: 0, y: 0 }]]));
+	assert.deepEqual(pos.get('db'), { x: 0, y: 0 });
+	assert.ok(apart(pos));
+});
+test('what uses stands left of what is used', () => {
+	const pos = place(['db', 'api'], [link('api', 'db')], new Map());
+	assert.ok(pos.get('api').x < pos.get('db').x);
+});
+test('200 services have 200 places, none covered', () => {
+	const names = Array.from({ length: 200 }, (_, i) => `s${i}`);
+	const pos = place(names, [], new Map());
+	assert.equal(pos.size, 200);
+	assert.ok(apart(pos));
+});

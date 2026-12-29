@@ -78,7 +78,7 @@ func TestPinnedReadScopes(t *testing.T) {
 }
 
 func pinnedDef(risk Risk, p pinned) Def[in, string] {
-	d := Def[in, string]{Risk: risk, Scope: p.scope, Sensitive: p.sensitive, SessionOnly: p.sessionOnly, AuditRead: p.auditRead, OwnCode: p.ownCode, RecentCode: p.recentCode}
+	d := Def[in, string]{Risk: risk, Scope: p.scope, Sensitive: p.sensitive, SessionOnly: p.sessionOnly, AuditRead: p.auditRead, OwnCode: p.ownCode, MergeAudit: p.mergeAudit, RecentCode: p.recentCode}
 	if p.sensitive || risk != RiskRead { // such an action names what it is about
 		d.Target = func(i in) string { return i.Name }
 	}
@@ -153,4 +153,19 @@ func TestPinnedChanges(t *testing.T) {
 		bad.SessionOnly = !bad.SessionOnly
 		mustNotRegister(t, name+" with another session-only", name, bad)
 	}
+}
+
+// A merged change is open to members and tokens with write scope, and only the named action
+// may merge its audit rows (plan 0051 D12).
+func TestPinnedMerged(t *testing.T) {
+	e := newEnv(t)
+	for name, p := range pinnedMerged {
+		e.add(name, pinnedDef(p.risk, p))
+		for who, a := range map[string]Actor{"a member": UserActor("m", RoleMember, ScopeWrite, e.fresh()), "an admin token": TokenActor("t", RoleAdmin, ScopeAdmin)} {
+			if _, err := e.reg.Invoke(ctx, a, name, raw("web"), Options{}); err != nil && !errors.Is(err, ErrDenied) {
+				t.Errorf("%s, %s: %v", name, who, err)
+			}
+		}
+	}
+	mustNotRegister(t, "merged audit rows for an action that is not pinned", "thing.change", Def[in, string]{Risk: RiskMutate, Scope: ScopeWrite, MergeAudit: true, Target: func(i in) string { return i.Name }})
 }

@@ -31,7 +31,7 @@ var pinnedReads = map[string]pinned{
 
 // pinnedChanges is the same for the actions of plan 0047 that change something.
 var pinnedChanges = map[string]pinned{
-	"terminal.open": {risk: RiskMutate, scope: ScopeAdmin, sensitive: true, sessionOnly: true},
+	"terminal.open":       {risk: RiskMutate, scope: ScopeAdmin, sensitive: true, sessionOnly: true},
 	// Not Sensitive: it takes a code of its own as a secret input and uses it up (track B).
 	"terminal.open_host": {risk: RiskDestructive, scope: ScopeAdmin, sessionOnly: true, ownCode: true},
 	"terminal.end":       {risk: RiskMutate, scope: ScopeAdmin, sessionOnly: true},
@@ -46,6 +46,12 @@ var pinnedChanges = map[string]pinned{
 	"host.terminal_on": {risk: RiskMutate, scope: ScopeAdmin, sensitive: true, sessionOnly: true, ownCode: true},
 }
 
+// pinnedMerged are the changes whose repeats share one audit row (MergeAudit). Members and
+// tokens may make them: they change layout only (plan 0051 D12).
+var pinnedMerged = map[string]pinned{
+	"projects.layout_set": {risk: RiskMutate, scope: ScopeWrite, mergeAudit: true},
+}
+
 type pinned struct {
 	risk        Risk // changes only
 	scope       Scope
@@ -54,6 +60,7 @@ type pinned struct {
 	auditRead   bool
 	ownCode     bool
 	recentCode  bool
+	mergeAudit  bool
 }
 
 // pinnedRecentCode are the actions that change how a person signs in, who administers, or who
@@ -111,6 +118,9 @@ func pinnedOf(name string) (pinned, bool) {
 		return p, true
 	}
 	if p, ok := pinnedChanges[name]; ok {
+		return p, true
+	}
+	if p, ok := pinnedMerged[name]; ok {
 		return p, true
 	}
 	p, ok := pinnedRecentCode[name]

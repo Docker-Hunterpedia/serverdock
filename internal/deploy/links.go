@@ -38,6 +38,8 @@ type ProjectLinksOut struct {
 	Project string        `json:"project"`
 	Links   []ServiceLink `json:"links"`
 	Unread  []string      `json:"unread" doc:"the services whose saved variables cannot be read (lost with the master key, or damaged): their links are unknown"`
+	// Positions are the saved places of the cards on the project's canvas (plan 0051 D1).
+	Positions []CardPosition `json:"positions"`
 }
 
 func (e *envActions) links(ctx context.Context, in ProjectLinksIn) (ProjectLinksOut, error) {
@@ -52,6 +54,9 @@ func (e *envActions) links(ctx context.Context, in ProjectLinksIn) (ProjectLinks
 	}
 	svcs, err := e.linkServices(ctx, project)
 	if err != nil {
+		return ProjectLinksOut{}, e.fail(err, "links")
+	}
+	if out.Positions, err = e.positions(ctx, project); err != nil {
 		return ProjectLinksOut{}, e.fail(err, "links")
 	}
 	// The names on the project network: a service's own name (the alias of its

@@ -35,6 +35,7 @@ var heldRules = map[string]heldRef{
 	"environments.delete": heldProject,
 	"environments.set":    heldProject,
 	"projects.clone":      heldFrom,
+	"projects.layout_set": heldNone, // layout only
 
 	"domains.dns_fix":         heldDomain,
 	"domains.dns_set":         heldDomain,

@@ -91,6 +91,15 @@ func AppColumns() []Column {
 	return []Column{
 		versioned("service_env_versions"),
 		versioned("service_file_versions"), // plan 0038: config files
+		// Plan 0051: shared variables, known by their id. The AAD does not name the project, so
+		// a name swap can move a row without sealing it again.
+		{Table: "shared_env_versions", Column: "ciphertext", Class: "shared_env_versions", Key: []string{"id", "scope"},
+			AAD: func(k []string) string { return "shared_env_versions/" + k[0] + "/" + k[1] }, Guard: "shared_env_versions_immutable",
+			Match: func(aad string) bool {
+				rest, ok := strings.CutPrefix(aad, "shared_env_versions/")
+				id, scope, _ := strings.Cut(rest, "/")
+				return ok && id != "" && scope != "" && !strings.Contains(scope, "/")
+			}},
 		{Table: "registries", Column: "secret", Class: "registries", Key: []string{"host"}, AAD: joinAAD("registries/", "/secret"), Match: shape("registries", "/secret")},
 		// Stored certificates (plan 0027). The old table keeps its entry until the next minor
 		// release drops it, so the start check and `admin reset` see both.
