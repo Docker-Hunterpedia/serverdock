@@ -48,7 +48,7 @@ Nothing below ran after `dee70ee` or the last base merge:
 
 - The integration tests (`go test -tags integration ./internal/localops -run TestIntegrationDBHealth`, `go test -tags integration ./cmd/serverdock -run '^TestIntegrationDatabaseSlowQueries$'`). The second one has new code that reads the list from the snapshot and **has never run**.
 - The browser spec, `npm run build`, `make build`.
-- Any Go test on the merge of the newer base (size limit 40 MB, SSH output limits).
+- The full Go test run on the merge of the newer base (size limit 40 MB, SSH output limits). On that merge only `go build ./...` and the tests of `internal/release` and `internal/backup/targets` ran; they passed.
 
 Also not covered: rollback and major upgrade on a real server (unit tests of the snapshot only); wait ends and cancel are tested with fakes only.
 
