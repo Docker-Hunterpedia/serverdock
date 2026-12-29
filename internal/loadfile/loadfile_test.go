@@ -283,3 +283,16 @@ func TestVolume(t *testing.T) {
 		t.Error("a cut archive was taken")
 	}
 }
+
+func TestMariaDBCollation(t *testing.T) {
+	view := "/*!50001 SET collation_connection      = utf8mb4_uca1400_ai_ci */;\nINSERT INTO t VALUES ('_uca1400_');\n"
+	var out bytes.Buffer
+	if _, err := MySQLText(bufio.NewReader(strings.NewReader(view)), &out); err != nil || strings.Contains(out.String(), "collation") {
+		t.Errorf("%v %q", err, out.String())
+	}
+	for _, in := range []string{") ENGINE=InnoDB COLLATE=utf8mb4_uca1400_ai_ci;\n", "  `a` varchar(9) COLLATE utf8mb4_uca1400_ai_ci,\n"} {
+		if _, err := MySQLText(bufio.NewReader(strings.NewReader(in)), nil); err == nil {
+			t.Errorf("%q taken", in)
+		}
+	}
+}

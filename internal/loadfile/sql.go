@@ -192,12 +192,13 @@ func PostgresText(r *bufio.Reader, out io.Writer) (Text, error) {
 }
 
 var (
-	myTable   = regexp.MustCompile("^CREATE TABLE (?:IF NOT EXISTS )?`([A-Za-z0-9_]+)`")
-	myCreate  = regexp.MustCompile("^CREATE DATABASE (?:/\\*!32312 IF NOT EXISTS\\*/ )?`([^`]{1,64})`[^;]*(?:\\*/)?;$")
-	myUse     = regexp.MustCompile("^USE `([^`]{1,64})`;$")
-	myDefiner = regexp.MustCompile("DEFINER=`([A-Za-z0-9_]+)`@")
-	myVersion = regexp.MustCompile(`^-- Server version\s+([0-9]{1,3}(\.[0-9]{1,3})?)`)
-	myDBStmt  = regexp.MustCompile(`(?i)^(?:USE\b|(?:CREATE|DROP|ALTER)\s+(?:DATABASE|SCHEMA)\b|\\u(?:\s|$))`)
+	myTable        = regexp.MustCompile("^CREATE TABLE (?:IF NOT EXISTS )?`([A-Za-z0-9_]+)`")
+	myCreate       = regexp.MustCompile("^CREATE DATABASE (?:/\\*!32312 IF NOT EXISTS\\*/ )?`([^`]{1,64})`[^;]*(?:\\*/)?;$")
+	myUse          = regexp.MustCompile("^USE `([^`]{1,64})`;$")
+	myCollationSet = regexp.MustCompile(`^/\*!\d+ SET collation_connection\s*=\s*[a-z0-9]+_uca1400_[a-z0-9_]+\s*\*/\s*;`)
+	myDefiner      = regexp.MustCompile("DEFINER=`([A-Za-z0-9_]+)`@")
+	myVersion      = regexp.MustCompile(`^-- Server version\s+([0-9]{1,3}(\.[0-9]{1,3})?)`)
+	myDBStmt       = regexp.MustCompile(`(?i)^(?:USE\b|(?:CREATE|DROP|ALTER)\s+(?:DATABASE|SCHEMA)\b|\\u(?:\s|$))`)
 	// The start of a statement behind comments: "/*!40000 USE x*/" runs in MySQL.
 	myComment = regexp.MustCompile(`^(?:\s+|/\*!\d*|/\*M!\d*|/\*.*?\*/|;)`)
 )
@@ -237,6 +238,16 @@ func (m *mysql) line(prefix, _ []byte, n int) (bool, error) {
 		return false, nil
 	}
 	m.end = false
+	// A view or trigger of a current MariaDB is dumped with its connection's collation, which
+	// MySQL does not have. Only the session is set: left out, the load's own counts.
+	if myCollationSet.MatchString(s) {
+		return true, nil
+	}
+	// A table of a current MariaDB names a collation MySQL does not have. The load would
+	// stop there, with the database already emptied: it is said before.
+	if (s[0] == ')' || strings.HasPrefix(s, "  `") || strings.HasPrefix(s, "CREATE ")) && strings.Contains(s, "_uca1400_") {
+		return false, refuse("line %d uses a collation of MariaDB that MySQL does not have, so this dump would not load. Make the dump with tables of a collation like utf8mb4_general_ci, or load MariaDB's data folder into a volume", n)
+	}
 	var name string
 	if x := myCreate.FindStringSubmatch(s); x != nil {
 		name = x[1]

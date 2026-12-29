@@ -651,20 +651,30 @@ var (
 	errTable  = regexp.MustCompile(`(?:relation|Table|table) ["'](?:[A-Za-z0-9_]+\.)?([A-Za-z_][A-Za-z0-9_]{0,62})["']`)
 )
 
-// loadCommand is the program that reads the dump, its user, and the lines put before the dump.
-func loadCommand(a LoadArgs, restrict bool) (user string, argv, env []string, before string, err error) {
+// loadCommand is the program that reads the dump, its user in the container, and the lines
+// put before the dump. No program runs as root: what a dump can make one do, it does as the
+// database's own user. restrict is a key for psql's restricted mode, "" without one.
+func loadCommand(a LoadArgs, restrict string) (user string, argv []string, before string, err error) {
 	switch a.Kind {
 	case "postgres_custom":
-		return "", []string{"pg_restore", "-U", a.User, "-d", a.DB, "--no-owner", "--no-privileges", "--exit-on-error", "--single-transaction"}, nil, "", nil
+		return "postgres", []string{"pg_restore", "-U", a.User, "-d", a.DB + newSuffix, "--no-owner", "--no-privileges", "--exit-on-error", "--single-transaction"}, "", nil
 	case "postgres_sql":
-		return "", []string{"psql", "-X", "-v", "ON_ERROR_STOP=1", "--single-transaction", "-U", a.User, "-d", a.DB}, nil, "", nil
+		// Restricted, psql takes no command of its own from the dump: no shell, no other
+		// database, wherever on a line it stands.
+		return "postgres", []string{"psql", "-X", "-q", "-v", "ON_ERROR_STOP=1", "--single-transaction", "-U", a.User, "-d", a.DB + newSuffix, "-f", "-"}, "\\restrict " + restrict + "\n", nil
 	case "mysql_sql":
-		return "", []string{"mysql", "-uroot", a.DB}, nil, "", nil
+		// --binary-mode: the client takes none of its own commands but \C and DELIMITER.
+		return "mysql", []string{"mysql", "-uroot", "--binary-mode", a.DB}, "", nil
 	case "mongodb_archive":
-		return "", []string{"bash", "-c", mongoConfigScript, "mongorestore", "--username", a.User, "--authenticationDatabase", "admin",
-			"--stopOnError", "--archive", "--nsFrom=" + a.Source + ".*", "--nsTo=" + a.DB + ".*"}, nil, "", nil
+		// Without --nsInclude the other databases of the archive are written, and its users
+		// made.
+		if !mongoFrom.MatchString(a.Source) || a.Source == "admin" || a.Source == "config" || a.Source == "local" {
+			return "", nil, "", opErr(agent.CodeInvalid, "bad source database")
+		}
+		return "mongodb", []string{"bash", "-c", mongoConfigScript, "mongorestore", "--username", a.User, "--authenticationDatabase", "admin",
+			"--stopOnError", "--archive", "--nsInclude=" + a.Source + ".*", "--nsFrom=" + a.Source + ".*", "--nsTo=" + a.DB + ".*"}, "", nil
 	}
-	return "", nil, nil, "", opErr(agent.CodeInvalid, "bad format")
+	return "", nil, "", opErr(agent.CodeInvalid, "bad format")
 }
 
 func (h *handlers) databaseLoadIn(ctx context.Context, raw json.RawMessage, out *agent.Out) (any, error) {
@@ -688,17 +698,24 @@ func (h *handlers) databaseLoadIn(ctx context.Context, raw json.RawMessage, out 
 		if a.Engine == "redis" {
 			return h.loadRedis(ctx, a, info, fr)
 		}
-		restrict := false
+		restrict := ""
 		if a.Kind == "postgres_sql" {
-			var rerr error
-			if restrict, rerr = h.restricts(ctx, a); rerr != nil {
-				return rerr
+			ok, err := h.restricts(ctx, a)
+			if err != nil {
+				return err
+			}
+			if !ok {
+				return opErr(agent.CodeInvalid, "this database's psql cannot be restricted to SQL (it is older than August 2025): make the dump with -Fc, or upgrade the database")
+			}
+			if restrict, err = randomKey(); err != nil {
+				return err
 			}
 		}
-		user, argv, env, before, err := loadCommand(a, restrict)
+		user, argv, before, err := loadCommand(a, restrict)
 		if err != nil {
 			return err
 		}
+		var env []string
 		var src io.Reader = fr
 		if before != "" {
 			src = io.MultiReader(strings.NewReader(before), fr)

@@ -266,7 +266,11 @@ func TestIntegrationLoadHostileMySQL(t *testing.T) {
 		b.sql("", "DROP USER evil@'%'; DROP DATABASE beside")
 	})
 	t.Run("a current mariadb-dump file loads", func(t *testing.T) {
-		dump := mariaDump(t)
+		dump, defaults := mariaDump(t)
+		var none bytes.Buffer
+		if _, err := filtered(t, "mysql_sql", defaults, &none); err == nil || !strings.Contains(err.Error(), "collation") {
+			t.Errorf("a dump with MariaDB's own collation is not refused before the load: %v", err)
+		}
 		if !bytes.Contains(dump[:200], []byte("sandbox mode")) {
 			t.Fatalf("this mariadb-dump writes no sandbox line: %q", dump[:200])
 		}
@@ -285,7 +289,7 @@ func TestIntegrationLoadHostileMySQL(t *testing.T) {
 }
 
 // mariaDump is the dump of a current MariaDB.
-func mariaDump(t *testing.T) []byte {
+func mariaDump(t *testing.T) (general, defaults []byte) {
 	t.Helper()
 	name := "sd-it-maria-" + randHex(4)
 	t.Cleanup(func() { _ = exec.Command("docker", "rm", "-f", "-v", name).Run() })
@@ -298,12 +302,17 @@ func mariaDump(t *testing.T) []byte {
 			t.Fatal("mariadb did not start")
 		}
 	}
-	itDocker(t, "exec", name, "mariadb", "-uroot", "-px", "shop", "-e", "CREATE TABLE users(id int primary key, email varchar(90)); INSERT INTO users VALUES (1,'a'),(2,'b'); CREATE VIEW v AS SELECT id FROM users")
-	out, err := exec.Command("docker", "exec", name, "mariadb-dump", "-uroot", "-px", "--single-transaction", "--routines", "--triggers", "shop").Output()
-	if err != nil {
-		t.Fatal(err)
+	itDocker(t, "exec", name, "mariadb", "-uroot", "-px", "shop", "-e", "CREATE TABLE users(id int primary key, email varchar(90)) COLLATE utf8mb4_general_ci; INSERT INTO users VALUES (1,'a'),(2,'b'); CREATE VIEW v AS SELECT id FROM users")
+	dump := func() []byte {
+		out, err := exec.Command("docker", "exec", name, "mariadb-dump", "-uroot", "-px", "--single-transaction", "--routines", "--triggers", "shop").Output()
+		if err != nil {
+			t.Fatal(err)
+		}
+		return out
 	}
-	return out
+	general = dump()
+	itDocker(t, "exec", name, "mariadb", "-uroot", "-px", "shop", "-e", "CREATE TABLE late(x varchar(9))")
+	return general, dump()
 }
 
 func TestIntegrationLoadHostileMongo(t *testing.T) {
