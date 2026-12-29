@@ -171,6 +171,8 @@ var activityAudit = map[string]auditKind{
 	"databases.open_access":      {"database_access_opened", true},
 	"databases.close_access":     {"database_access_closed", true},
 	"services.restart":           {"service_restarted", true},
+	"services.stop":              {"service_stopped", true},
+	"services.start":             {"service_started", true},
 	"services.rollback":          {"service_rolled_back", true},
 	"domains.add":                {"domain_added", true},
 	"domains.remove":             {"domain_removed", true},

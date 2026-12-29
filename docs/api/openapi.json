@@ -3722,6 +3722,10 @@
           "service": {
             "description": "\u003cproject\u003e/\u003cservice\u003e",
             "type": "string"
+          },
+          "start": {
+            "description": "of a stopped service: also start it. An API token has to say true; what an administrator stopped needs an administrator",
+            "type": "boolean"
           }
         },
         "required": [
@@ -3767,6 +3771,10 @@
           "sha256": {
             "description": "the SHA-256 of the gzip tar that was sent, in lowercase hex",
             "type": "string"
+          },
+          "start": {
+            "description": "of a stopped service: also start it. An API token has to say true; what an administrator stopped needs an administrator",
+            "type": "boolean"
           },
           "upload": {
             "description": "the id of builds.upload_begin, after its archive arrived",
@@ -30353,7 +30361,7 @@
                     "type": "string"
                   },
                   "reason": {
-                    "description": "held: a restore of the server held the app; moved: a move of the app refused it",
+                    "description": "held: a restore of the server held the app; moved: a move of the app refused it; stopped: the service was stopped",
                     "type": "string"
                   }
                 },
@@ -30493,7 +30501,7 @@
                 "type": "string"
               },
               "state": {
-                "description": "not_deployed, moved (the app runs on another server now and its old version is kept for going back), running, restarting, exited, missing or unknown (the events stream is down or the first resync has not finished); a static site shows published, or missing while its files are gone",
+                "description": "not_deployed, moved (the app runs on another server now and its old version is kept for going back), running, restarting, exited, missing, stopping, stopped, stop_failed, starting, start_failed or unknown (the events stream is down or the first resync has not finished); a static site shows published, or missing while its files are gone",
                 "type": "string"
               },
               "state_age_s": {
@@ -30518,6 +30526,32 @@
                   "dir",
                   "spa"
                 ],
+                "type": [
+                  "object",
+                  "null"
+                ]
+              },
+              "stop": {
+                "additionalProperties": false,
+                "description": "set while the service is wanted stopped (services.stop), and after a Start that failed",
+                "properties": {
+                  "at": {
+                    "description": "when it was stopped; left out for a failed Start",
+                    "type": "string"
+                  },
+                  "by_admin": {
+                    "description": "an administrator stopped it: only an administrator starts it",
+                    "type": "boolean"
+                  },
+                  "reason": {
+                    "description": "why the Stop or the Start failed",
+                    "type": "string"
+                  },
+                  "waiting_for": {
+                    "description": "while stopping: the kind of job the Stop waits for (backup, deploy, build, ...); the app still runs",
+                    "type": "string"
+                  }
+                },
                 "type": [
                   "object",
                   "null"
@@ -30729,6 +30763,10 @@
           "service": {
             "description": "\u003cproject\u003e/\u003cservice\u003e",
             "type": "string"
+          },
+          "start": {
+            "description": "of a stopped service: also start it. An API token has to say true; what an administrator stopped needs an administrator",
+            "type": "boolean"
           }
         },
         "required": [
@@ -32107,7 +32145,7 @@
                 "type": "string"
               },
               "reason": {
-                "description": "held: a restore of the server held the app; moved: a move of the app refused it",
+                "description": "held: a restore of the server held the app; moved: a move of the app refused it; stopped: the service was stopped",
                 "type": "string"
               }
             },
@@ -32247,7 +32285,7 @@
             "type": "string"
           },
           "state": {
-            "description": "not_deployed, moved (the app runs on another server now and its old version is kept for going back), running, restarting, exited, missing or unknown (the events stream is down or the first resync has not finished); a static site shows published, or missing while its files are gone",
+            "description": "not_deployed, moved (the app runs on another server now and its old version is kept for going back), running, restarting, exited, missing, stopping, stopped, stop_failed, starting, start_failed or unknown (the events stream is down or the first resync has not finished); a static site shows published, or missing while its files are gone",
             "type": "string"
           },
           "state_age_s": {
@@ -32272,6 +32310,32 @@
               "dir",
               "spa"
             ],
+            "type": [
+              "object",
+              "null"
+            ]
+          },
+          "stop": {
+            "additionalProperties": false,
+            "description": "set while the service is wanted stopped (services.stop), and after a Start that failed",
+            "properties": {
+              "at": {
+                "description": "when it was stopped; left out for a failed Start",
+                "type": "string"
+              },
+              "by_admin": {
+                "description": "an administrator stopped it: only an administrator starts it",
+                "type": "boolean"
+              },
+              "reason": {
+                "description": "why the Stop or the Start failed",
+                "type": "string"
+              },
+              "waiting_for": {
+                "description": "while stopping: the kind of job the Stop waits for (backup, deploy, build, ...); the app still runs",
+                "type": "string"
+              }
+            },
             "type": [
               "object",
               "null"
@@ -33310,7 +33374,7 @@
                       "type": "string"
                     },
                     "reason": {
-                      "description": "held: a restore of the server held the app; moved: a move of the app refused it",
+                      "description": "held: a restore of the server held the app; moved: a move of the app refused it; stopped: the service was stopped",
                       "type": "string"
                     }
                   },
@@ -33450,7 +33514,7 @@
                   "type": "string"
                 },
                 "state": {
-                  "description": "not_deployed, moved (the app runs on another server now and its old version is kept for going back), running, restarting, exited, missing or unknown (the events stream is down or the first resync has not finished); a static site shows published, or missing while its files are gone",
+                  "description": "not_deployed, moved (the app runs on another server now and its old version is kept for going back), running, restarting, exited, missing, stopping, stopped, stop_failed, starting, start_failed or unknown (the events stream is down or the first resync has not finished); a static site shows published, or missing while its files are gone",
                   "type": "string"
                 },
                 "state_age_s": {
@@ -33475,6 +33539,32 @@
                     "dir",
                     "spa"
                   ],
+                  "type": [
+                    "object",
+                    "null"
+                  ]
+                },
+                "stop": {
+                  "additionalProperties": false,
+                  "description": "set while the service is wanted stopped (services.stop), and after a Start that failed",
+                  "properties": {
+                    "at": {
+                      "description": "when it was stopped; left out for a failed Start",
+                      "type": "string"
+                    },
+                    "by_admin": {
+                      "description": "an administrator stopped it: only an administrator starts it",
+                      "type": "boolean"
+                    },
+                    "reason": {
+                      "description": "why the Stop or the Start failed",
+                      "type": "string"
+                    },
+                    "waiting_for": {
+                      "description": "while stopping: the kind of job the Stop waits for (backup, deploy, build, ...); the app still runs",
+                      "type": "string"
+                    }
+                  },
                   "type": [
                     "object",
                     "null"
@@ -33588,6 +33678,10 @@
             "description": "\u003cproject\u003e/\u003cservice\u003e whose live version is copied",
             "type": "string"
           },
+          "start": {
+            "description": "of a stopped target: also start it. An API token has to say true; what an administrator stopped needs an administrator",
+            "type": "boolean"
+          },
           "to": {
             "description": "\u003cproject\u003e/\u003cservice\u003e that gets it",
             "type": "string"
@@ -33644,6 +33738,10 @@
           "service": {
             "description": "\u003cproject\u003e/\u003cservice\u003e",
             "type": "string"
+          },
+          "start": {
+            "description": "of a stopped service: also start it. An API token has to say true; what an administrator stopped needs an administrator",
+            "type": "boolean"
           }
         },
         "required": [
@@ -34948,7 +35046,7 @@
                     "type": "string"
                   },
                   "reason": {
-                    "description": "held: a restore of the server held the app; moved: a move of the app refused it",
+                    "description": "held: a restore of the server held the app; moved: a move of the app refused it; stopped: the service was stopped",
                     "type": "string"
                   }
                 },
@@ -35088,7 +35186,7 @@
                 "type": "string"
               },
               "state": {
-                "description": "not_deployed, moved (the app runs on another server now and its old version is kept for going back), running, restarting, exited, missing or unknown (the events stream is down or the first resync has not finished); a static site shows published, or missing while its files are gone",
+                "description": "not_deployed, moved (the app runs on another server now and its old version is kept for going back), running, restarting, exited, missing, stopping, stopped, stop_failed, starting, start_failed or unknown (the events stream is down or the first resync has not finished); a static site shows published, or missing while its files are gone",
                 "type": "string"
               },
               "state_age_s": {
@@ -35113,6 +35211,32 @@
                   "dir",
                   "spa"
                 ],
+                "type": [
+                  "object",
+                  "null"
+                ]
+              },
+              "stop": {
+                "additionalProperties": false,
+                "description": "set while the service is wanted stopped (services.stop), and after a Start that failed",
+                "properties": {
+                  "at": {
+                    "description": "when it was stopped; left out for a failed Start",
+                    "type": "string"
+                  },
+                  "by_admin": {
+                    "description": "an administrator stopped it: only an administrator starts it",
+                    "type": "boolean"
+                  },
+                  "reason": {
+                    "description": "why the Stop or the Start failed",
+                    "type": "string"
+                  },
+                  "waiting_for": {
+                    "description": "while stopping: the kind of job the Stop waits for (backup, deploy, build, ...); the app still runs",
+                    "type": "string"
+                  }
+                },
                 "type": [
                   "object",
                   "null"
@@ -35216,6 +35340,10 @@
           "service": {
             "description": "\u003cproject\u003e/\u003cservice\u003e",
             "type": "string"
+          },
+          "start": {
+            "description": "of a stopped service: also start it. An API token has to say true; what an administrator stopped needs an administrator",
+            "type": "boolean"
           },
           "to": {
             "description": "the number of an earlier deploy that was once live",
@@ -36517,7 +36645,7 @@
                     "type": "string"
                   },
                   "reason": {
-                    "description": "held: a restore of the server held the app; moved: a move of the app refused it",
+                    "description": "held: a restore of the server held the app; moved: a move of the app refused it; stopped: the service was stopped",
                     "type": "string"
                   }
                 },
@@ -36657,7 +36785,7 @@
                 "type": "string"
               },
               "state": {
-                "description": "not_deployed, moved (the app runs on another server now and its old version is kept for going back), running, restarting, exited, missing or unknown (the events stream is down or the first resync has not finished); a static site shows published, or missing while its files are gone",
+                "description": "not_deployed, moved (the app runs on another server now and its old version is kept for going back), running, restarting, exited, missing, stopping, stopped, stop_failed, starting, start_failed or unknown (the events stream is down or the first resync has not finished); a static site shows published, or missing while its files are gone",
                 "type": "string"
               },
               "state_age_s": {
@@ -36682,6 +36810,32 @@
                   "dir",
                   "spa"
                 ],
+                "type": [
+                  "object",
+                  "null"
+                ]
+              },
+              "stop": {
+                "additionalProperties": false,
+                "description": "set while the service is wanted stopped (services.stop), and after a Start that failed",
+                "properties": {
+                  "at": {
+                    "description": "when it was stopped; left out for a failed Start",
+                    "type": "string"
+                  },
+                  "by_admin": {
+                    "description": "an administrator stopped it: only an administrator starts it",
+                    "type": "boolean"
+                  },
+                  "reason": {
+                    "description": "why the Stop or the Start failed",
+                    "type": "string"
+                  },
+                  "waiting_for": {
+                    "description": "while stopping: the kind of job the Stop waits for (backup, deploy, build, ...); the app still runs",
+                    "type": "string"
+                  }
+                },
                 "type": [
                   "object",
                   "null"
@@ -38000,7 +38154,7 @@
                     "type": "string"
                   },
                   "reason": {
-                    "description": "held: a restore of the server held the app; moved: a move of the app refused it",
+                    "description": "held: a restore of the server held the app; moved: a move of the app refused it; stopped: the service was stopped",
                     "type": "string"
                   }
                 },
@@ -38140,7 +38294,7 @@
                 "type": "string"
               },
               "state": {
-                "description": "not_deployed, moved (the app runs on another server now and its old version is kept for going back), running, restarting, exited, missing or unknown (the events stream is down or the first resync has not finished); a static site shows published, or missing while its files are gone",
+                "description": "not_deployed, moved (the app runs on another server now and its old version is kept for going back), running, restarting, exited, missing, stopping, stopped, stop_failed, starting, start_failed or unknown (the events stream is down or the first resync has not finished); a static site shows published, or missing while its files are gone",
                 "type": "string"
               },
               "state_age_s": {
@@ -38165,6 +38319,32 @@
                   "dir",
                   "spa"
                 ],
+                "type": [
+                  "object",
+                  "null"
+                ]
+              },
+              "stop": {
+                "additionalProperties": false,
+                "description": "set while the service is wanted stopped (services.stop), and after a Start that failed",
+                "properties": {
+                  "at": {
+                    "description": "when it was stopped; left out for a failed Start",
+                    "type": "string"
+                  },
+                  "by_admin": {
+                    "description": "an administrator stopped it: only an administrator starts it",
+                    "type": "boolean"
+                  },
+                  "reason": {
+                    "description": "why the Stop or the Start failed",
+                    "type": "string"
+                  },
+                  "waiting_for": {
+                    "description": "while stopping: the kind of job the Stop waits for (backup, deploy, build, ...); the app still runs",
+                    "type": "string"
+                  }
+                },
                 "type": [
                   "object",
                   "null"
@@ -39353,7 +39533,7 @@
                     "type": "string"
                   },
                   "reason": {
-                    "description": "held: a restore of the server held the app; moved: a move of the app refused it",
+                    "description": "held: a restore of the server held the app; moved: a move of the app refused it; stopped: the service was stopped",
                     "type": "string"
                   }
                 },
@@ -39493,7 +39673,7 @@
                 "type": "string"
               },
               "state": {
-                "description": "not_deployed, moved (the app runs on another server now and its old version is kept for going back), running, restarting, exited, missing or unknown (the events stream is down or the first resync has not finished); a static site shows published, or missing while its files are gone",
+                "description": "not_deployed, moved (the app runs on another server now and its old version is kept for going back), running, restarting, exited, missing, stopping, stopped, stop_failed, starting, start_failed or unknown (the events stream is down or the first resync has not finished); a static site shows published, or missing while its files are gone",
                 "type": "string"
               },
               "state_age_s": {
@@ -39518,6 +39698,32 @@
                   "dir",
                   "spa"
                 ],
+                "type": [
+                  "object",
+                  "null"
+                ]
+              },
+              "stop": {
+                "additionalProperties": false,
+                "description": "set while the service is wanted stopped (services.stop), and after a Start that failed",
+                "properties": {
+                  "at": {
+                    "description": "when it was stopped; left out for a failed Start",
+                    "type": "string"
+                  },
+                  "by_admin": {
+                    "description": "an administrator stopped it: only an administrator starts it",
+                    "type": "boolean"
+                  },
+                  "reason": {
+                    "description": "why the Stop or the Start failed",
+                    "type": "string"
+                  },
+                  "waiting_for": {
+                    "description": "while stopping: the kind of job the Stop waits for (backup, deploy, build, ...); the app still runs",
+                    "type": "string"
+                  }
+                },
                 "type": [
                   "object",
                   "null"
@@ -40942,7 +41148,7 @@
                     "type": "string"
                   },
                   "reason": {
-                    "description": "held: a restore of the server held the app; moved: a move of the app refused it",
+                    "description": "held: a restore of the server held the app; moved: a move of the app refused it; stopped: the service was stopped",
                     "type": "string"
                   }
                 },
@@ -41082,7 +41288,7 @@
                 "type": "string"
               },
               "state": {
-                "description": "not_deployed, moved (the app runs on another server now and its old version is kept for going back), running, restarting, exited, missing or unknown (the events stream is down or the first resync has not finished); a static site shows published, or missing while its files are gone",
+                "description": "not_deployed, moved (the app runs on another server now and its old version is kept for going back), running, restarting, exited, missing, stopping, stopped, stop_failed, starting, start_failed or unknown (the events stream is down or the first resync has not finished); a static site shows published, or missing while its files are gone",
                 "type": "string"
               },
               "state_age_s": {
@@ -41107,6 +41313,32 @@
                   "dir",
                   "spa"
                 ],
+                "type": [
+                  "object",
+                  "null"
+                ]
+              },
+              "stop": {
+                "additionalProperties": false,
+                "description": "set while the service is wanted stopped (services.stop), and after a Start that failed",
+                "properties": {
+                  "at": {
+                    "description": "when it was stopped; left out for a failed Start",
+                    "type": "string"
+                  },
+                  "by_admin": {
+                    "description": "an administrator stopped it: only an administrator starts it",
+                    "type": "boolean"
+                  },
+                  "reason": {
+                    "description": "why the Stop or the Start failed",
+                    "type": "string"
+                  },
+                  "waiting_for": {
+                    "description": "while stopping: the kind of job the Stop waits for (backup, deploy, build, ...); the app still runs",
+                    "type": "string"
+                  }
+                },
                 "type": [
                   "object",
                   "null"
@@ -42249,7 +42481,7 @@
                     "type": "string"
                   },
                   "reason": {
-                    "description": "held: a restore of the server held the app; moved: a move of the app refused it",
+                    "description": "held: a restore of the server held the app; moved: a move of the app refused it; stopped: the service was stopped",
                     "type": "string"
                   }
                 },
@@ -42389,7 +42621,7 @@
                 "type": "string"
               },
               "state": {
-                "description": "not_deployed, moved (the app runs on another server now and its old version is kept for going back), running, restarting, exited, missing or unknown (the events stream is down or the first resync has not finished); a static site shows published, or missing while its files are gone",
+                "description": "not_deployed, moved (the app runs on another server now and its old version is kept for going back), running, restarting, exited, missing, stopping, stopped, stop_failed, starting, start_failed or unknown (the events stream is down or the first resync has not finished); a static site shows published, or missing while its files are gone",
                 "type": "string"
               },
               "state_age_s": {
@@ -42414,6 +42646,32 @@
                   "dir",
                   "spa"
                 ],
+                "type": [
+                  "object",
+                  "null"
+                ]
+              },
+              "stop": {
+                "additionalProperties": false,
+                "description": "set while the service is wanted stopped (services.stop), and after a Start that failed",
+                "properties": {
+                  "at": {
+                    "description": "when it was stopped; left out for a failed Start",
+                    "type": "string"
+                  },
+                  "by_admin": {
+                    "description": "an administrator stopped it: only an administrator starts it",
+                    "type": "boolean"
+                  },
+                  "reason": {
+                    "description": "why the Stop or the Start failed",
+                    "type": "string"
+                  },
+                  "waiting_for": {
+                    "description": "while stopping: the kind of job the Stop waits for (backup, deploy, build, ...); the app still runs",
+                    "type": "string"
+                  }
+                },
                 "type": [
                   "object",
                   "null"
@@ -43696,7 +43954,7 @@
                     "type": "string"
                   },
                   "reason": {
-                    "description": "held: a restore of the server held the app; moved: a move of the app refused it",
+                    "description": "held: a restore of the server held the app; moved: a move of the app refused it; stopped: the service was stopped",
                     "type": "string"
                   }
                 },
@@ -43836,7 +44094,7 @@
                 "type": "string"
               },
               "state": {
-                "description": "not_deployed, moved (the app runs on another server now and its old version is kept for going back), running, restarting, exited, missing or unknown (the events stream is down or the first resync has not finished); a static site shows published, or missing while its files are gone",
+                "description": "not_deployed, moved (the app runs on another server now and its old version is kept for going back), running, restarting, exited, missing, stopping, stopped, stop_failed, starting, start_failed or unknown (the events stream is down or the first resync has not finished); a static site shows published, or missing while its files are gone",
                 "type": "string"
               },
               "state_age_s": {
@@ -43861,6 +44119,32 @@
                   "dir",
                   "spa"
                 ],
+                "type": [
+                  "object",
+                  "null"
+                ]
+              },
+              "stop": {
+                "additionalProperties": false,
+                "description": "set while the service is wanted stopped (services.stop), and after a Start that failed",
+                "properties": {
+                  "at": {
+                    "description": "when it was stopped; left out for a failed Start",
+                    "type": "string"
+                  },
+                  "by_admin": {
+                    "description": "an administrator stopped it: only an administrator starts it",
+                    "type": "boolean"
+                  },
+                  "reason": {
+                    "description": "why the Stop or the Start failed",
+                    "type": "string"
+                  },
+                  "waiting_for": {
+                    "description": "while stopping: the kind of job the Stop waits for (backup, deploy, build, ...); the app still runs",
+                    "type": "string"
+                  }
+                },
                 "type": [
                   "object",
                   "null"
@@ -45060,7 +45344,7 @@
                     "type": "string"
                   },
                   "reason": {
-                    "description": "held: a restore of the server held the app; moved: a move of the app refused it",
+                    "description": "held: a restore of the server held the app; moved: a move of the app refused it; stopped: the service was stopped",
                     "type": "string"
                   }
                 },
@@ -45200,7 +45484,7 @@
                 "type": "string"
               },
               "state": {
-                "description": "not_deployed, moved (the app runs on another server now and its old version is kept for going back), running, restarting, exited, missing or unknown (the events stream is down or the first resync has not finished); a static site shows published, or missing while its files are gone",
+                "description": "not_deployed, moved (the app runs on another server now and its old version is kept for going back), running, restarting, exited, missing, stopping, stopped, stop_failed, starting, start_failed or unknown (the events stream is down or the first resync has not finished); a static site shows published, or missing while its files are gone",
                 "type": "string"
               },
               "state_age_s": {
@@ -45225,6 +45509,32 @@
                   "dir",
                   "spa"
                 ],
+                "type": [
+                  "object",
+                  "null"
+                ]
+              },
+              "stop": {
+                "additionalProperties": false,
+                "description": "set while the service is wanted stopped (services.stop), and after a Start that failed",
+                "properties": {
+                  "at": {
+                    "description": "when it was stopped; left out for a failed Start",
+                    "type": "string"
+                  },
+                  "by_admin": {
+                    "description": "an administrator stopped it: only an administrator starts it",
+                    "type": "boolean"
+                  },
+                  "reason": {
+                    "description": "why the Stop or the Start failed",
+                    "type": "string"
+                  },
+                  "waiting_for": {
+                    "description": "while stopping: the kind of job the Stop waits for (backup, deploy, build, ...); the app still runs",
+                    "type": "string"
+                  }
+                },
                 "type": [
                   "object",
                   "null"
@@ -46361,7 +46671,7 @@
                     "type": "string"
                   },
                   "reason": {
-                    "description": "held: a restore of the server held the app; moved: a move of the app refused it",
+                    "description": "held: a restore of the server held the app; moved: a move of the app refused it; stopped: the service was stopped",
                     "type": "string"
                   }
                 },
@@ -46501,7 +46811,7 @@
                 "type": "string"
               },
               "state": {
-                "description": "not_deployed, moved (the app runs on another server now and its old version is kept for going back), running, restarting, exited, missing or unknown (the events stream is down or the first resync has not finished); a static site shows published, or missing while its files are gone",
+                "description": "not_deployed, moved (the app runs on another server now and its old version is kept for going back), running, restarting, exited, missing, stopping, stopped, stop_failed, starting, start_failed or unknown (the events stream is down or the first resync has not finished); a static site shows published, or missing while its files are gone",
                 "type": "string"
               },
               "state_age_s": {
@@ -46526,6 +46836,32 @@
                   "dir",
                   "spa"
                 ],
+                "type": [
+                  "object",
+                  "null"
+                ]
+              },
+              "stop": {
+                "additionalProperties": false,
+                "description": "set while the service is wanted stopped (services.stop), and after a Start that failed",
+                "properties": {
+                  "at": {
+                    "description": "when it was stopped; left out for a failed Start",
+                    "type": "string"
+                  },
+                  "by_admin": {
+                    "description": "an administrator stopped it: only an administrator starts it",
+                    "type": "boolean"
+                  },
+                  "reason": {
+                    "description": "why the Stop or the Start failed",
+                    "type": "string"
+                  },
+                  "waiting_for": {
+                    "description": "while stopping: the kind of job the Stop waits for (backup, deploy, build, ...); the app still runs",
+                    "type": "string"
+                  }
+                },
                 "type": [
                   "object",
                   "null"
@@ -47671,7 +48007,7 @@
                     "type": "string"
                   },
                   "reason": {
-                    "description": "held: a restore of the server held the app; moved: a move of the app refused it",
+                    "description": "held: a restore of the server held the app; moved: a move of the app refused it; stopped: the service was stopped",
                     "type": "string"
                   }
                 },
@@ -47811,7 +48147,7 @@
                 "type": "string"
               },
               "state": {
-                "description": "not_deployed, moved (the app runs on another server now and its old version is kept for going back), running, restarting, exited, missing or unknown (the events stream is down or the first resync has not finished); a static site shows published, or missing while its files are gone",
+                "description": "not_deployed, moved (the app runs on another server now and its old version is kept for going back), running, restarting, exited, missing, stopping, stopped, stop_failed, starting, start_failed or unknown (the events stream is down or the first resync has not finished); a static site shows published, or missing while its files are gone",
                 "type": "string"
               },
               "state_age_s": {
@@ -47836,6 +48172,32 @@
                   "dir",
                   "spa"
                 ],
+                "type": [
+                  "object",
+                  "null"
+                ]
+              },
+              "stop": {
+                "additionalProperties": false,
+                "description": "set while the service is wanted stopped (services.stop), and after a Start that failed",
+                "properties": {
+                  "at": {
+                    "description": "when it was stopped; left out for a failed Start",
+                    "type": "string"
+                  },
+                  "by_admin": {
+                    "description": "an administrator stopped it: only an administrator starts it",
+                    "type": "boolean"
+                  },
+                  "reason": {
+                    "description": "why the Stop or the Start failed",
+                    "type": "string"
+                  },
+                  "waiting_for": {
+                    "description": "while stopping: the kind of job the Stop waits for (backup, deploy, build, ...); the app still runs",
+                    "type": "string"
+                  }
+                },
                 "type": [
                   "object",
                   "null"
@@ -49001,7 +49363,7 @@
                     "type": "string"
                   },
                   "reason": {
-                    "description": "held: a restore of the server held the app; moved: a move of the app refused it",
+                    "description": "held: a restore of the server held the app; moved: a move of the app refused it; stopped: the service was stopped",
                     "type": "string"
                   }
                 },
@@ -49141,7 +49503,7 @@
                 "type": "string"
               },
               "state": {
-                "description": "not_deployed, moved (the app runs on another server now and its old version is kept for going back), running, restarting, exited, missing or unknown (the events stream is down or the first resync has not finished); a static site shows published, or missing while its files are gone",
+                "description": "not_deployed, moved (the app runs on another server now and its old version is kept for going back), running, restarting, exited, missing, stopping, stopped, stop_failed, starting, start_failed or unknown (the events stream is down or the first resync has not finished); a static site shows published, or missing while its files are gone",
                 "type": "string"
               },
               "state_age_s": {
@@ -49166,6 +49528,32 @@
                   "dir",
                   "spa"
                 ],
+                "type": [
+                  "object",
+                  "null"
+                ]
+              },
+              "stop": {
+                "additionalProperties": false,
+                "description": "set while the service is wanted stopped (services.stop), and after a Start that failed",
+                "properties": {
+                  "at": {
+                    "description": "when it was stopped; left out for a failed Start",
+                    "type": "string"
+                  },
+                  "by_admin": {
+                    "description": "an administrator stopped it: only an administrator starts it",
+                    "type": "boolean"
+                  },
+                  "reason": {
+                    "description": "why the Stop or the Start failed",
+                    "type": "string"
+                  },
+                  "waiting_for": {
+                    "description": "while stopping: the kind of job the Stop waits for (backup, deploy, build, ...); the app still runs",
+                    "type": "string"
+                  }
+                },
                 "type": [
                   "object",
                   "null"
@@ -49346,6 +49734,84 @@
           "maintenance",
           "logins",
           "redirects"
+        ],
+        "type": "object"
+      },
+      "ServicesStartInput": {
+        "additionalProperties": false,
+        "properties": {
+          "service": {
+            "description": "\u003cproject\u003e/\u003cservice\u003e",
+            "type": "string"
+          }
+        },
+        "required": [
+          "service"
+        ],
+        "type": "object"
+      },
+      "ServicesStartOutput": {
+        "additionalProperties": false,
+        "properties": {
+          "deploy": {
+            "description": "set when the containers were gone, so the live version is deployed again",
+            "type": "integer"
+          },
+          "job": {
+            "type": "integer"
+          },
+          "service": {
+            "description": "\u003cproject\u003e/\u003cservice\u003e",
+            "type": "string"
+          },
+          "status": {
+            "description": "queued: it runs when the service's other work has ended; poll services.get",
+            "type": "string"
+          }
+        },
+        "required": [
+          "service",
+          "job",
+          "status"
+        ],
+        "type": "object"
+      },
+      "ServicesStopInput": {
+        "additionalProperties": false,
+        "properties": {
+          "service": {
+            "description": "\u003cproject\u003e/\u003cservice\u003e",
+            "type": "string"
+          }
+        },
+        "required": [
+          "service"
+        ],
+        "type": "object"
+      },
+      "ServicesStopOutput": {
+        "additionalProperties": false,
+        "properties": {
+          "deploy": {
+            "description": "set when the containers were gone, so the live version is deployed again",
+            "type": "integer"
+          },
+          "job": {
+            "type": "integer"
+          },
+          "service": {
+            "description": "\u003cproject\u003e/\u003cservice\u003e",
+            "type": "string"
+          },
+          "status": {
+            "description": "queued: it runs when the service's other work has ended; poll services.get",
+            "type": "string"
+          }
+        },
+        "required": [
+          "service",
+          "job",
+          "status"
         ],
         "type": "object"
       },
@@ -50455,7 +50921,7 @@
                     "type": "string"
                   },
                   "reason": {
-                    "description": "held: a restore of the server held the app; moved: a move of the app refused it",
+                    "description": "held: a restore of the server held the app; moved: a move of the app refused it; stopped: the service was stopped",
                     "type": "string"
                   }
                 },
@@ -50595,7 +51061,7 @@
                 "type": "string"
               },
               "state": {
-                "description": "not_deployed, moved (the app runs on another server now and its old version is kept for going back), running, restarting, exited, missing or unknown (the events stream is down or the first resync has not finished); a static site shows published, or missing while its files are gone",
+                "description": "not_deployed, moved (the app runs on another server now and its old version is kept for going back), running, restarting, exited, missing, stopping, stopped, stop_failed, starting, start_failed or unknown (the events stream is down or the first resync has not finished); a static site shows published, or missing while its files are gone",
                 "type": "string"
               },
               "state_age_s": {
@@ -50620,6 +51086,32 @@
                   "dir",
                   "spa"
                 ],
+                "type": [
+                  "object",
+                  "null"
+                ]
+              },
+              "stop": {
+                "additionalProperties": false,
+                "description": "set while the service is wanted stopped (services.stop), and after a Start that failed",
+                "properties": {
+                  "at": {
+                    "description": "when it was stopped; left out for a failed Start",
+                    "type": "string"
+                  },
+                  "by_admin": {
+                    "description": "an administrator stopped it: only an administrator starts it",
+                    "type": "boolean"
+                  },
+                  "reason": {
+                    "description": "why the Stop or the Start failed",
+                    "type": "string"
+                  },
+                  "waiting_for": {
+                    "description": "while stopping: the kind of job the Stop waits for (backup, deploy, build, ...); the app still runs",
+                    "type": "string"
+                  }
+                },
                 "type": [
                   "object",
                   "null"
@@ -110867,6 +111359,370 @@
         "x-sd-removes-access": false,
         "x-sd-risk": "read",
         "x-sd-scope": "read",
+        "x-sd-sensitive": false,
+        "x-sd-session-only": false
+      }
+    },
+    "/api/v1/actions/services.start": {
+      "post": {
+        "operationId": "services.start",
+        "parameters": [
+          {
+            "description": "1: report what the action would do, run nothing (only for actions with a dry run)",
+            "in": "header",
+            "name": "SD-Dry-Run",
+            "required": false,
+            "schema": {
+              "enum": [
+                "1"
+              ],
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ServicesStartInput"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "audit": {
+                      "enum": [
+                        "recorded",
+                        "unrecorded",
+                        "not_audited"
+                      ],
+                      "type": "string"
+                    },
+                    "data": {
+                      "$ref": "#/components/schemas/ServicesStartOutput"
+                    },
+                    "plan": {
+                      "properties": {
+                        "steps": {
+                          "items": {
+                            "type": "string"
+                          },
+                          "type": "array"
+                        },
+                        "summary": {
+                          "type": "string"
+                        }
+                      },
+                      "type": "object"
+                    },
+                    "request_id": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "request_id",
+                    "audit"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "The action ran (or, with SD-Dry-Run, its plan)."
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (invalid_input)."
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (unauthenticated, token_expired, idle_expired, absolute_expired or revoked)."
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (denied, mfa_required, confirm, csrf or origin)."
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (unknown_action or not_found)."
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (conflict or needs_ack)."
+          },
+          "421": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (misdirected)."
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (rate_limited)."
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (action_failed)."
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (audit_unavailable, busy or unavailable)."
+          }
+        },
+        "security": [
+          {
+            "cookieAuth": []
+          },
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "Start a stopped service again and check its health. When its containers are gone, the live version is deployed again. A service that an administrator stopped needs an administrator.",
+        "tags": [
+          "services"
+        ],
+        "x-sd-removes-access": false,
+        "x-sd-risk": "mutate",
+        "x-sd-scope": "write",
+        "x-sd-sensitive": false,
+        "x-sd-session-only": false
+      }
+    },
+    "/api/v1/actions/services.stop": {
+      "post": {
+        "operationId": "services.stop",
+        "parameters": [
+          {
+            "description": "1: report what the action would do, run nothing (only for actions with a dry run)",
+            "in": "header",
+            "name": "SD-Dry-Run",
+            "required": false,
+            "schema": {
+              "enum": [
+                "1"
+              ],
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ServicesStopInput"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "audit": {
+                      "enum": [
+                        "recorded",
+                        "unrecorded",
+                        "not_audited"
+                      ],
+                      "type": "string"
+                    },
+                    "data": {
+                      "$ref": "#/components/schemas/ServicesStopOutput"
+                    },
+                    "plan": {
+                      "properties": {
+                        "steps": {
+                          "items": {
+                            "type": "string"
+                          },
+                          "type": "array"
+                        },
+                        "summary": {
+                          "type": "string"
+                        }
+                      },
+                      "type": "object"
+                    },
+                    "request_id": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "request_id",
+                    "audit"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "The action ran (or, with SD-Dry-Run, its plan)."
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (invalid_input)."
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (unauthenticated, token_expired, idle_expired, absolute_expired or revoked)."
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (denied, mfa_required, confirm, csrf or origin)."
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (unknown_action or not_found)."
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (conflict or needs_ack)."
+          },
+          "421": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (misdirected)."
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (rate_limited)."
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (action_failed)."
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (audit_unavailable, busy or unavailable)."
+          }
+        },
+        "security": [
+          {
+            "cookieAuth": []
+          },
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "Stop a service. It stays stopped, whatever restarts, until a person starts or deploys it: its domains answer 503 and its containers are kept. What an administrator stops, only an administrator starts. A running backup is waited for.",
+        "tags": [
+          "services"
+        ],
+        "x-sd-removes-access": false,
+        "x-sd-risk": "mutate",
+        "x-sd-scope": "write",
         "x-sd-sensitive": false,
         "x-sd-session-only": false
       }

@@ -35,7 +35,7 @@ export function severalMark(list: Instance[] | undefined, short = false): Mark |
 	if (!list?.length) return;
 	const s = summary(list);
 	if (s.running === s.of) return;
-	if (!s.running) return { icon: 'error', word: 'Stopped' };
+	if (!s.running) return { icon: 'error', word: 'Exited' }; // "Stopped" means stopped on purpose (plan 0052)
 	if (!s.webUp) {
 		const others = [...new Set(list.filter((i) => i.state === 'running').map((i) => i.process))];
 		return { icon: 'error', word: short ? 'Web down' : `Web is down, ${others.join(' and ')} running` };

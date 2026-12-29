@@ -54,6 +54,73 @@ type RunPowerOut struct {
 	Status  string `json:"status"`
 }
 
+// RefusedStopped is the reason of a refused push to a stopped service.
+const RefusedStopped = "stopped"
+
+// StopOut is what is known of a Stop, or of a Start that failed.
+type StopOut struct {
+	At      string `json:"at,omitempty" doc:"when it was stopped; left out for a failed Start"`
+	ByAdmin bool   `json:"by_admin,omitempty" doc:"an administrator stopped it: only an administrator starts it"`
+	// WaitingFor is the job that holds the service while the app still runs.
+	WaitingFor string `json:"waiting_for,omitempty" doc:"while stopping: the kind of job the Stop waits for (backup, deploy, build, ...); the app still runs"`
+	Reason     string `json:"reason,omitempty" doc:"why the Stop or the Start failed"`
+}
+
+// powerState puts the wanted state into o.State (plan 0052). "stopped" is said only when the
+// service is wanted stopped and no container of it runs.
+func (d *svcDeps) powerState(ctx context.Context, o *ServiceOut, r svcRow) {
+	work := strings.SplitN(r.power.String, "\x1f", 3)
+	for len(work) < 3 {
+		work = append(work, "")
+	}
+	kind, state, reason := work[0], work[1], work[2]
+	if !r.stoppedAt.Valid {
+		if kind != jobs.KindServiceStart || o.State == ServiceUnknown || o.State == ServiceRunning || o.State == ServicePublished {
+			return
+		}
+		switch state {
+		case jobs.StateQueued, jobs.StateRunning:
+			o.State = ServiceStarting
+		case jobs.StateFailed:
+			o.State, o.Stop = ServiceStartFailed, &StopOut{Reason: reason}
+		}
+		return
+	}
+	o.Stop = &StopOut{At: r.stoppedAt.String, ByAdmin: r.stoppedByAdmin}
+	routes := d.Routes
+	if r.server.Valid {
+		routes = nil
+		if d.Servers != nil && (d.Gate == nil || !errors.Is(d.Gate.Check(ctx, RemoteServer(r.server.String), agent.CapStop), ErrAgentTooOld)) {
+			routes = d.Servers.View(ctx, r.server.String).Routes
+		} else {
+			o.State = ServiceUnknown
+		}
+	}
+	if o.State == ServiceUnknown || routes == nil {
+		// Last known: what was wanted, and seen when it was.
+		if r.server.Valid {
+			o.State, o.LastKnownState = ServiceUnknown, ServiceStopped
+		}
+		return
+	}
+	runs := slices.ContainsFunc(routes.State().snapshot(), func(c Container) bool {
+		return c.Service == r.id && (c.State == StateRunning || c.State == StateRestarting || c.State == "paused")
+	})
+	switch {
+	case r.startingUp:
+		o.State = ServiceStarting
+	case !runs:
+		o.State = ServiceStopped
+	case kind == jobs.KindServiceStop && state == jobs.StateFailed:
+		o.State, o.Stop.Reason = ServiceStopFailed, reason
+	default:
+		o.State = ServiceStopping
+		if kind == jobs.KindServiceStop && state == jobs.StateQueued {
+			o.Stop.WaitingFor = r.runningJob.String
+		}
+	}
+}
+
 // The last power work of a service, as a failed or waiting state names it.
 const (
 	ServiceStopping    = "stopping"
@@ -337,7 +404,7 @@ func (r *Runner) runStop(ctx context.Context, jobID int64) (RunPowerOut, error) 
 	})
 	final := err == nil || !jobs.IsRetryable(err) || j.Attempt >= j.MaxAttempts
 	if r.cfg.OnStop != nil && final && (err != nil || out.Status == "stopped") {
-		r.cfg.OnStop(service, err == nil, j.Actor.Kind)
+		r.cfg.OnStop(service, err == nil, j.Actor.Kind+":"+j.Actor.ID)
 	}
 	return out, err
 }

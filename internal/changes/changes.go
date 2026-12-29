@@ -53,6 +53,7 @@ const (
 var Askable = []string{
 	"backups.run", "builds.cancel", "builds.start", "cron.run", "cron.stop", "deploys.cancel", "services.delete", "services.deploy",
 	"services.redeploy", "services.restart", "services.rollback", "services.set_maintenance", "services.set_resources",
+	"services.start", "services.stop",
 }
 
 func askable(name string) bool {
@@ -610,6 +611,7 @@ func title(action, target string) string {
 		"backups.run": "Back up %s now", "builds.cancel": "Cancel a build of %s", "builds.start": "Build and deploy %s", "cron.run": "Run a scheduled job of %s now",
 		"cron.stop": "Stop a scheduled job of %s", "deploys.cancel": "Cancel a deploy of %s", "services.delete": "Delete %s", "services.deploy": "Deploy %s",
 		"services.redeploy": "Redeploy %s", "services.restart": "Restart %s", "services.rollback": "Roll back %s",
+		"services.start": "Start %s", "services.stop": "Stop %s",
 		"services.set_maintenance": "Change maintenance mode of %s", "services.set_resources": "Change the limits of %s",
 	}[action]
 	return fmt.Sprintf(verb, target)

@@ -13,6 +13,9 @@
 	import DomainState from '../../../lib/DomainState.svelte';
 	import { splitHeading } from '../../../lib/domains';
 	import StateBadge from '../../../lib/StateBadge.svelte';
+	import MenuButton from '../../../lib/MenuButton.svelte';
+	import PowerDialog from '../../../lib/PowerDialog.svelte';
+	import { powerEntries, type PowerService } from '../../../lib/power';
 	import ViewToggle from '../../../lib/ViewToggle.svelte';
 	import RestoreHold from '../../../lib/RestoreHold.svelte';
 	import { takeListNotice } from '../../../lib/flow.svelte';
@@ -125,6 +128,16 @@
 		clearTimeout(clearTimer);
 	});
 
+	// Stop and Start of a row (plan 0052).
+	let power: PowerDialog | undefined = $state();
+	const rowMenu = (r: Service) => powerEntries(r, isAdmin(), { stop: (s: PowerService) => void power?.stop(s), start: (s: PowerService) => void power?.start(s) });
+	async function powerQueued(message: string) {
+		await load(false);
+		status = `${message} Use Refresh to see how it goes.`;
+		await tick();
+		alerts?.focusStatus();
+	}
+
 	// Apps a state restore held (plan 0046).
 	const held = $derived((services ?? []).filter((s) => s.restore_held).map((s) => s.service));
 	async function heldDone(message: string) {
@@ -217,9 +230,10 @@
 		{ key: 'name', label: 'Service' },
 		{ key: 'state', label: 'State' },
 		{ key: 'address', label: 'Address' },
-		{ key: 'last', label: 'Last deploy' }
+		{ key: 'last', label: 'Last deploy' },
+		{ key: 'actions', label: 'Actions' }
 	];
-	const colClasses = ['c-svc', 'c-state', 'c-addr', 'c-last'];
+	const colClasses = ['c-svc', 'c-state', 'c-addr', 'c-last', 'c-act'];
 	const utcClock = (ms: number) => new Date(ms).toISOString().slice(11, 16) + ' UTC';
 	/** The time of day of an event today's list shows ("02:23 UTC"). */
 	const timeOfDay = (iso: string) => (Number.isNaN(Date.parse(iso)) ? 'at an unknown time' : new Date(iso).toISOString().slice(11, 16) + ' UTC');
@@ -245,6 +259,7 @@
 </div>
 
 <Alerts {error} {status} bind:this={alerts} />
+<PowerDialog bind:this={power} queued={powerQueued} failed={heldFailed} />
 
 {#if deleteState === 'done'}
 	<div class="stack">
@@ -326,6 +341,9 @@
 							{#if r.restore_held}<span class="sl oom"><b>Held after a restore</b></span>{/if}
 							{#if r.oom}<span class="sl oom"><b>Out of memory {timeOfDay(r.oom.at)}</b></span>{/if}
 							{#if r.server && r.server !== 'local'}<span class="sl" data-testid="svc-server">on <a href={serverPath(r.server)}>{r.server}</a>{#if r.server_status && r.server_status !== 'connected'}{' · '}<span class="nw">{statusMark(r.server_status).word}</span>: its state may be out of date{/if}</span>{/if}
+						{:else if key === 'actions'}
+							{const menu = $derived(rowMenu(r))}
+							{#if menu.length}<MenuButton compact label="Actions for {r.service}" items={menu} />{:else}<span class="sr">None</span>{/if}
 						{:else if key === 'address'}
 							{const ds = $derived(r.domains ?? [])}
 							{#if ds.length > 0}
@@ -488,21 +506,24 @@
 	.tw {
 		padding: 0.25rem 1.125rem 0.625rem;
 	}
-	/* Four fixed shared widths, so the columns line up across projects. A long value is cut with an ellipsis (its full
+	/* Fixed shared widths, so the columns line up across projects. A long value is cut with an ellipsis (its full
 	   text is in the title and in hidden text), never wrapped, so nothing scrolls sideways from 900 px up. */
 	.svc :global(col.c-svc) {
-		width: 30%;
+		width: 28%;
 	}
 	.svc :global(col.c-state) {
 		width: 17%;
 	}
 	.svc :global(col.c-addr) {
-		width: 26%;
+		width: 24%;
 	}
 	.svc :global(col.c-last) {
-		width: 27%;
+		width: 23%;
 	}
-	/* The same four columns under every project: the header row is said to screen readers, not repeated on screen. */
+	.svc :global(col.c-act) {
+		width: 8%;
+	}
+	/* The same columns under every project: the header row is said to screen readers, not repeated on screen. */
 	.svc :global(thead) {
 		position: absolute;
 		width: 1px;
