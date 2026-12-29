@@ -234,6 +234,15 @@ export async function joinComplete(body: { token: string; enrollment_id: string;
 	return r;
 }
 
+// A new login with a reset code (plan 0055): the same two steps.
+export const resetBegin = (token: string) => call<Enrollment & { username: string }>('POST', '/api/v1/reset/begin', { body: { token } });
+
+export async function resetComplete(body: { token: string; enrollment_id: string; password: string; code: string }) {
+	const r = await call<SignedIn>('POST', '/api/v1/reset/complete', { body });
+	csrf = r.csrf;
+	return r;
+}
+
 // ---- passkeys (plan 0013): the panel domain only ---------------------------------
 
 export const passkeyBegin = () => call<import('./passkey').PasskeyRequest>('POST', '/api/v1/auth/passkey/begin', { body: {} });
