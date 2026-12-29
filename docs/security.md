@@ -445,7 +445,7 @@ Moved to the evidence page: [M4a close-out status](security-evidence.md#m4a-clos
 
 ## Restore from the dashboard
 
-Plan 0054, [decision 0058](decisions/0058-restore-from-the-dashboard.md). A signed-in administrator can replace the whole state. No API token, MCP client, webhook or member can, and nothing here is offered to the AI tools.
+Plan 0054, [decision 0063](decisions/0063-restore-from-the-dashboard.md). A signed-in administrator can replace the whole state. No API token, MCP client, webhook or member can, and nothing here is offered to the AI tools.
 
 | Threat | Answer | What stays |
 |---|---|---|

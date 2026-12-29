@@ -1,4 +1,4 @@
-# 0058 — ServerDock is restored from the dashboard, and a restart puts it in place
+# 0063 — ServerDock is restored from the dashboard, and a restart puts it in place
 
 **Status:** accepted (plan 0054 part A, approved by review). **Date:** 2026-12-29. Changes [0023](0023-state-archives-off-site.md) point 13.
 
