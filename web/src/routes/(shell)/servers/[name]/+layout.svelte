@@ -2,7 +2,7 @@
 	// The head of one server's page, its menus and its tabs (plan 0049 S6). What only the server that ServerDock runs on
 	// has (services, logs, updates, …) says so on the tabs of another server.
 	import { page } from '$app/state';
-	import { onDestroy, tick, type Snippet } from 'svelte';
+	import { onDestroy, onMount, tick, type Snippet } from 'svelte';
 	import Badge from '../../../../lib/Badge.svelte';
 	import Card from '../../../../lib/Card.svelte';
 	import GuideLink from '../../../../lib/GuideLink.svelte';
@@ -75,6 +75,14 @@
 			: [s?.agent_version && `ServerDock ${s.agent_version}`, s?.docker_version && `Docker ${s.docker_version}`].filter((x): x is string => !!x)
 	);
 
+	/** A change is told on the pages of the server it was about. */
+	// Filled a moment after the region is on the page: a region that arrives already filled is not read out.
+	let listening = $state(false);
+	onMount(() => {
+		const t = setTimeout(() => (listening = true), 150);
+		return () => clearTimeout(t);
+	});
+	const ended = $derived(listening && runs.ended?.server === name ? runs.ended : undefined);
 	/** The button goes with the message: the heading takes the focus. */
 	function dismiss() {
 		runs.ended = undefined;
@@ -118,11 +126,11 @@
 		</nav>
 	{/if}
 	<!-- How a change ended whose dialog was closed. The status is always there, so that it is heard. -->
-	<div class={['run-end', { shown: !!runs.ended }]}>
+	<div class={['run-end', { shown: !!ended }]}>
 		<div role="status" data-testid="run-ended">
-			{#if runs.ended}<p><StatusIcon name={runs.ended.ok ? 'ok' : runs.ended.unknown ? 'info' : 'error'} /> <span>{runs.ended.text}</span></p>{/if}
+			{#if ended}<p><StatusIcon name={ended.ok ? 'ok' : ended.unknown ? 'info' : 'error'} /> <span>{ended.text}</span></p>{/if}
 		</div>
-		{#if runs.ended}<button type="button" onclick={dismiss}>Dismiss<span class="sr"> the message about the last change</span></button>{/if}
+		{#if ended}<button type="button" onclick={dismiss}>Dismiss<span class="sr"> the message about the last change</span></button>{/if}
 	</div>
 	{#if sub !== '' && loadError}<p class="note"><span aria-hidden="true">◌</span> Status unknown: could not read this server's row. {loadError}</p>{/if}
 	{#if sub === '' || local}

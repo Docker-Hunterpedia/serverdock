@@ -25,7 +25,10 @@
 	let run: HostRun | undefined = $state();
 	let addDialog: Dialog | undefined = $state();
 	let ctrl: AbortController | undefined;
-	onDestroy(() => ctrl?.abort());
+	onDestroy(() => {
+		ctrl?.abort();
+		keyText = ''; // what was pasted does not outlive the page
+	});
 
 	let zone = $state('');
 	let day = $state('daily');
@@ -134,28 +137,34 @@
 	const nameOf = (k: Row['key']) => k.name || `${k.fingerprint.slice(0, 18)}…`;
 	/** Two keys of one user with one name are told apart by their fingerprints. */
 	const which = (r: Row) => (rows.some((x) => x !== r && x.account === r.account && nameOf(x.key) === nameOf(r.key)) ? `, fingerprint ${r.key.fingerprint}` : '');
-	// The pasted key stays until the server has added it: a refusal or a cancelled question does not lose it.
+	// A public key that was sent on stays until the server has added it, so that a refusal or a question that was closed
+	// does not lose it. Cancel empties it, and so does leaving the page.
+	let sentOn = false;
+	const PUBLIC_KEY = /^(ssh-ed25519|ssh-rsa|ecdsa-sha2-\S+|sk-\S+)\s+([A-Za-z0-9+/=]{20,})(?:\s+(.*))?$/;
 	function openAdd() {
 		keyError = '';
+		sentOn = false;
 		account ||= (keys?.accounts.find((a) => a.keys.length) ?? keys?.accounts[0])?.name ?? '';
 		addDialog?.open();
 	}
 	async function addKey(e: SubmitEvent) {
 		e.preventDefault();
-		const text = keyText.trim();
-		const m = /^(ssh-ed25519|ssh-rsa|ecdsa-sha2-\S+|sk-\S+)\s+([A-Za-z0-9+/=]{20,})(?:\s+(.*))?$/.exec(text);
+		const pasted = keyText;
+		const text = pasted.trim();
+		const m = PUBLIC_KEY.exec(text);
 		keyError = /PRIVATE KEY/.test(text) ? 'This is a private key. Never paste it anywhere; paste the .pub file.' : !m ? 'Paste one line of a public key. It starts with ssh-ed25519, ecdsa-sha2 or ssh-rsa.' : '';
 		if (keyError) {
-			if (/PRIVATE KEY/.test(text)) keyText = '';
+			keyText = ''; // whatever is not a public key line may be a private one
 			await tick();
 			return keyEl?.focus();
 		}
 		const label = (keyName.trim() || m![3] || '').replace(/\s+/g, '-');
 		const line = [m![1], m![2], label].filter(Boolean).join(' ');
 		const who = account;
+		sentOn = true;
 		addDialog?.close();
 		const root = keys?.accounts.find((a) => a.name === who)?.can_become_root;
-		change({ title: `Add an SSH key for ${who} on this server?`, happens: `Whoever holds its private half can sign in as ${who}${root ? ', who can do anything on this server' : ''}.`, confirm: 'Add key', code: 'own', doing: 'Adding the SSH key', done: `The key${label ? ` “${label}”` : ''} is added for ${who}.`, onend: (ok) => ok && (keyName = keyText = '') }, 'Add the key and check it', 'host.ssh_key_add', (code) => ({ account: who, key: line, code }));
+		change({ title: `Add an SSH key for ${who} on this server?`, happens: `Whoever holds its private half can sign in as ${who}${root ? ', who can do anything on this server' : ''}.`, confirm: 'Add key', code: 'own', doing: 'Adding the SSH key', done: `The key${label ? ` “${label}”` : ''} is added for ${who}.`, onend: (ok) => ok && keyText === pasted && (keyName = keyText = '') }, 'Add the key and check it', 'host.ssh_key_add', (code) => ({ account: who, key: line, code }));
 	}
 	const removeKey = (r: Row) => change({ title: `Remove the SSH key “${nameOf(r.key)}” of ${r.account} from this server?`, happens: 'It can no longer be used to sign in.', lines: [`Fingerprint: ${r.key.fingerprint}`], keeps: 'Sessions that are open stay open. When it is the last way in, the server refuses.', confirm: 'Remove key', danger: true, code: 'recent', doing: 'Removing the SSH key', done: 'The key is removed.' }, 'Check that another way in is left, then remove it', 'host.ssh_key_remove', { account: r.account, fingerprint: r.key.fingerprint });
 	const UNSURE = 'Who can sign in cannot be said for sure on this server: its SSH settings have rules ServerDock does not read. Keep an open session when you remove a key.';
@@ -294,7 +303,7 @@
 	{:else if !error}<p class="note">Reading the settings…</p>{/if}
 </JobsGate>
 
-<Dialog bind:this={addDialog} title="Add an SSH key" onclose={() => /PRIVATE KEY/.test(keyText) && (keyText = '')}>
+<Dialog bind:this={addDialog} title="Add an SSH key" onclose={() => !sentOn && (keyText = '')}>
 	<form onsubmit={addKey} novalidate>
 		<div class="field"><label for="key-account">Linux user it signs in as</label><select id="key-account" bind:value={account}>{#each keys?.accounts ?? [] as a (a.name)}<option>{a.name}</option>{/each}</select></div>
 		<Field id="key-name" label="Name (optional)" bind:value={keyName} hint="It is written after the key. Left empty, the key keeps its own." />

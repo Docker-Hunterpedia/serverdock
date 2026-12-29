@@ -20,7 +20,7 @@ They work on Debian and Ubuntu with systemd, when ServerDock was installed with 
 
 **When a code is asked.** A change that can cut you off, or that gives access, asks for the 6-digit code of your authenticator. A code you gave a few minutes ago counts, so you are not asked twice in a row. Two changes always ask for a new one: adding an SSH key and turning the terminal on.
 
-**What you see is what the server said.** A job shows **Waiting**, **Now**, then **Done**, **Failed** with the reason, or **Unknown** when ServerDock could not see how it ended. You can close the window or open another tab; the job goes on, and the server's page says how it ended. One change runs at a time. Do not reload or close the browser during **Clean all**: the steps still waiting would not run.
+**What you see is what the server said.** A job shows **Waiting**, **Now**, then **Done**, **Failed** with the reason, or **Unknown** when ServerDock could not see how it ended. You can close the window or open another tab; the job goes on, and the server's page says how it ended. One change runs at a time. Do not reload or close the browser during **Clean all**: the steps still waiting would not run. Signing out also stops them. When ServerDock cannot tell how a change ended, it says so: look at the result before you try again.
 
 ## The two menus
 

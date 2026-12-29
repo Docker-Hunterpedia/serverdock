@@ -27,13 +27,14 @@ export function currentOpener(): HTMLElement | null {
  */
 export function giveFocus(opener: HTMLElement, home: HTMLElement | null) {
 	const usable = () => opener.isConnected && !opener.matches(':disabled') && opener.getClientRects().length > 0;
-	const lost = () => !document.activeElement || document.activeElement === document.body || document.activeElement === opener;
+	const lost = () => !document.activeElement || document.activeElement === document.body || document.activeElement === opener || !!document.activeElement.closest('dialog:not([open])');
 	const fall = () => {
 		const h = home?.isConnected ? home : document.querySelector<HTMLElement>('main h1');
 		h?.setAttribute('tabindex', '-1');
 		h?.focus();
 	};
-	if (!usable()) return fall();
+	// Somebody who put the focus somewhere meanwhile keeps it there.
+	if (!usable()) return void (lost() && fall());
 	opener.focus();
 	const stop = () => {
 		watch.disconnect();

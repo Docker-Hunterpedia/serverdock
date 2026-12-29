@@ -3,6 +3,7 @@ import type { Page } from '@playwright/test';
 import { SERVER_READS } from '../scripts/demo-server.mjs';
 import { expect, expectNoAxeViolations, signIn, test } from './fixtures';
 import { mockHost } from './seed';
+import { PASSWORD, type Admin } from './server';
 
 // Plan 0049 S6: the tabs of the server that ServerDock runs on. A test server has no root helper, so host.* is answered
 // from the demo's own data, and each test says what the server answers next.
@@ -214,7 +215,7 @@ test.describe('The pages of the server: focus, announcements and a change that g
 		const end = page.getByTestId('run-ended');
 		await expect(end).toBeEmpty();
 		h.job = DONE;
-		await expect(end).toContainText('Making the swap file: A 2 GB swap file is in use');
+		await expect(end).toContainText('Done. This server: Making the swap file: A 2 GB swap file is in use', { timeout: 15_000 });
 		await noScroll(page);
 		await expectNoAxeViolations(page, 'the end of a closed change');
 		await page.getByRole('button', { name: /^Dismiss/ }).click();
@@ -240,12 +241,12 @@ test.describe('The pages of the server: focus, announcements and a change that g
 		await opener.click();
 		await expect(dlg.getByRole('alert').filter({ hasText: 'Not started' })).toBeVisible();
 		answer();
-		await expect(page.getByTestId('run-ended')).toContainText('Making the swap file: not started. The disk has no room.');
+		await expect(page.getByTestId('run-ended')).toContainText('Failed. This server: Making the swap file: not started. The disk has no room.');
 		await expect(dlg).toHaveCount(0);
 		await expect(opener).toBeFocused();
 	});
 
-	test('Clean all: the steps still waiting run after the dialog is closed and the tab is left; a reason is shown where nothing can be freed', async ({ page, server, admin, allow5xx }) => {
+	test('Clean all: the steps still waiting run after the dialog is closed and the tab is left, one after another, once each', async ({ page, server, admin, allow5xx }) => {
 		allow5xx(); // a test server has no Docker
 		const h = await fake(page, { 'host.disk_clean_logs': queued, 'host.disk_clean_packages': queued, 'cleanup.run': () => ({ summary: 'Removed 2 images.' }), 'docker.prune': () => ({ summary: 'Removed 1 container.' }) });
 		h.job = { ...DONE, state: 'running', outcome: 'running' };
@@ -258,9 +259,12 @@ test.describe('The pages of the server: focus, announcements and a change that g
 		await expect(dlg).toContainText('Reloading or closing the browser stops the steps that are still waiting.');
 		await page.keyboard.press('Escape');
 		await tabs(page).getByRole('link', { name: 'Logs' }).click();
+		// The job before it still runs: the next one is not asked for.
+		await page.waitForTimeout(2000);
+		expect(bodies(h, 'host.disk_clean_packages')).toHaveLength(0);
 		h.job = DONE;
-		await expect.poll(() => bodies(h, 'host.disk_clean_packages').length).toBe(1);
-		await expect(page.getByTestId('run-ended')).toContainText('Freeing space on this server:');
+		await expect(page.getByTestId('run-ended')).toContainText('Freeing space on this server: All of these are removed.', { timeout: 15_000 });
+		for (const name of ['cleanup.run', 'docker.prune', 'host.disk_clean_logs', 'host.disk_clean_packages']) expect(bodies(h, name), name).toHaveLength(1);
 	});
 
 	test('Menus on a low screen stay inside it and scroll; a disabled item says why and takes focus', async ({ page, server, admin, allow5xx }) => {
@@ -329,7 +333,7 @@ test.describe('The pages of the server: focus, announcements and a change that g
 		await expect(remove).toBeFocused();
 		folders = [];
 		h.job = DONE;
-		await expect(remove).toHaveCount(0);
+		await expect(remove).toHaveCount(0, { timeout: 15_000 }); // closed: looked at every 5 seconds
 		await expect(card.getByRole('heading', { name: 'Backup folders on this server' })).toBeFocused();
 	});
 
@@ -370,6 +374,9 @@ test.describe('The pages of the server: focus, announcements and a change that g
 		await expect(card.getByText('The Linux users could not be read, so the terminal cannot be turned on here now.')).toBeVisible();
 		await expect(card.getByRole('button', { name: /^Turn on/ })).toBeDisabled();
 		await expect(card.getByLabel('Linux user it runs as')).toHaveAccessibleDescription(/could not be read/);
+		// Off, and still reached with the keyboard, so that the reason is heard there.
+		await card.getByRole('button', { name: /^Turn on/ }).focus();
+		await expect(card.getByRole('button', { name: /^Turn on/ })).toBeFocused();
 	});
 
 	test('Check: when the server cannot be checked the counts say Unknown and the panel lines are shown, focus stays usable', async ({ page, server, admin, allow5xx }) => {
@@ -437,5 +444,247 @@ test.describe('The pages of the server: focus, announcements and a change that g
 		await expect(page.getByRole('button', { name: 'Free space' })).toHaveCount(0);
 		await expect(page.getByRole('button', { name: 'Server', exact: true })).toHaveCount(0);
 		expect(h.sent).toHaveLength(0);
+	});
+});
+
+// The code review of the runner: whose it is, what a lost or refused answer means, and what a key field keeps.
+test.describe('The pages of the server: a change that goes on belongs to who asked for it, and is told honestly', () => {
+	const local = (server: { baseURL: string }, sub = '') => `${server.baseURL}/servers/local${sub}`;
+	const tabs = (page: Page) => page.getByRole('navigation', { name: 'This server pages' });
+	const end = (page: Page) => page.getByTestId('run-ended');
+	const error = (status: number, code: string, message: string) => ({ status, contentType: 'application/json', body: JSON.stringify({ error: { code, message } }) });
+	/** Another page of the app without a reload: what the app holds stays. */
+	const goTo = (page: Page, href: string) =>
+		page.evaluate((h) => {
+			const a = Object.assign(document.createElement('a'), { href: h, textContent: 'there' });
+			document.body.append(a);
+			a.click();
+			a.remove();
+		}, href);
+	async function outAndIn(page: Page, admin: Admin) {
+		await page.getByRole('banner').getByRole('button', { name: 'Account menu' }).click();
+		await page.getByRole('banner').getByRole('button', { name: 'Sign out' }).click();
+		await expect(page).toHaveURL(/\/signed-out/);
+		await goTo(page, '/login');
+		await page.getByLabel('Username').fill('admin');
+		await page.getByLabel('Password', { exact: true }).fill(PASSWORD);
+		await page.getByRole('button', { name: 'Sign in', exact: true }).click();
+		await page.getByRole('button', { name: 'Use a recovery code instead' }).click();
+		await page.getByLabel('Recovery code').fill(admin.recoveryCodes[1]);
+		await page.getByRole('button', { name: 'Verify' }).click();
+		await expect(page).toHaveURL(/\/$/);
+	}
+	async function makeSwap(page: Page, server: { baseURL: string }) {
+		await page.goto(local(server, '/settings'));
+		await page.getByRole('button', { name: 'Make swap file' }).click();
+		await page.getByRole('dialog').getByRole('button', { name: 'Make swap file' }).click();
+	}
+
+	test('Signing out drops a change that goes on: the next session sends none of its steps', async ({ page, server, admin, allow5xx }) => {
+		allow5xx();
+		const h = await fake(page, { 'host.disk_clean_logs': queued, 'host.disk_clean_packages': queued, 'docker.prune': () => ({ summary: 'Removed 1 container.' }) });
+		h.job = DONE;
+		let answer!: () => void;
+		const held = new Promise<void>((r) => (answer = r));
+		let asked = false;
+		await page.route('**/api/v1/actions/cleanup.run', async (r) => {
+			asked = true;
+			await held;
+			await r.fulfill({ contentType: 'application/json', body: JSON.stringify({ audit: 'recorded', data: { summary: 'Removed 2 images.' } }) });
+		});
+		await signIn(page, server, admin);
+		await page.goto(local(server, '/disk'));
+		await page.getByRole('button', { name: /^Clean all, up to/ }).click();
+		await page.getByRole('dialog').getByRole('button', { name: 'Clean all of these' }).click();
+		await expect.poll(() => asked).toBe(true);
+		await page.keyboard.press('Escape');
+		await outAndIn(page, admin);
+		answer();
+		await goTo(page, '/servers/local/logs');
+		await expect(tabs(page)).toBeVisible();
+		await page.waitForTimeout(3000);
+		for (const name of ['docker.prune', 'host.disk_clean_logs', 'host.disk_clean_packages']) expect(bodies(h, name), name).toHaveLength(0);
+		await expect(end(page)).toBeEmpty();
+	});
+
+	test('Signing out drops the message about a change that had ended', async ({ page, server, admin }) => {
+		const h = await fake(page, { 'host.swap_make': queued });
+		h.job = { ...DONE, state: 'running', outcome: 'running' };
+		await signIn(page, server, admin);
+		await makeSwap(page, server);
+		await page.keyboard.press('Escape');
+		h.job = DONE;
+		await expect(end(page)).toContainText('Making the swap file:', { timeout: 15_000 });
+		await outAndIn(page, admin);
+		await goTo(page, '/servers/local/logs');
+		await expect(tabs(page)).toBeVisible();
+		await expect(end(page)).toBeEmpty();
+	});
+
+	test('A lost answer is not "not started": the server\'s jobs are read, and it is said to be unknown, also with the dialog closed', async ({ page, server, admin }) => {
+		const h = await fake(page);
+		let lose!: () => void;
+		const held = new Promise<void>((r) => (lose = r));
+		await page.route('**/api/v1/actions/host.swap_make', async (r) => {
+			await held;
+			await r.abort();
+		});
+		await signIn(page, server, admin);
+		await makeSwap(page, server);
+		await page.keyboard.press('Escape');
+		h.job = { ...DONE, state: 'running', outcome: 'running' };
+		const before = bodies(h, 'host.jobs_status').length;
+		lose();
+		await expect(end(page)).toContainText('ServerDock does not know whether it started', { timeout: 10_000 });
+		await expect(end(page)).toContainText('A job is running on the server now');
+		await expect(end(page)).toContainText('Not known how it ended. This server: Making the swap file:');
+		await expect(end(page)).not.toContainText('not started');
+		expect(bodies(h, 'host.jobs_status').length).toBeGreaterThan(before);
+	});
+
+	test('A lost answer with the dialog open is Unknown, and no button there asks again', async ({ page, server, admin }) => {
+		await fake(page);
+		await page.route('**/api/v1/actions/host.swap_make', (r) => r.abort());
+		await signIn(page, server, admin);
+		await makeSwap(page, server);
+		const dlg = page.getByRole('dialog');
+		await expect(dlg.getByTestId('run-result')).toContainText('ServerDock does not know whether it started');
+		await expect(dlg.getByTestId('run-steps')).toContainText('Unknown');
+		await expect(dlg.getByRole('button', { name: 'Make swap file' })).toHaveCount(0);
+		await noScroll(page);
+		await expectNoAxeViolations(page, 'a lost answer');
+	});
+
+	test('One answer that cannot be read while following is a failed look, not the end', async ({ page, server, admin }) => {
+		const h = await fake(page, { 'host.swap_make': queued });
+		h.job = DONE;
+		let bad = 1;
+		await signIn(page, server, admin);
+		await page.goto(local(server, '/settings'));
+		await page.getByRole('button', { name: 'Make swap file' }).click();
+		await page.route('**/api/v1/actions/host.jobs_status', (r) => (bad-- > 0 ? r.fulfill({ contentType: 'text/html', body: '<p>Just a moment</p>' }) : r.fallback()));
+		await page.getByRole('dialog').getByRole('button', { name: 'Make swap file' }).click();
+		await expect(result(page)).toContainText('A 2 GB swap file is in use', { timeout: 10_000 });
+	});
+
+	test('A refusal while following stops at once, says this session may not see the job, and frees the place', async ({ page, server, admin }) => {
+		const h = await fake(page, { 'host.swap_make': queued });
+		let looks = 0;
+		await signIn(page, server, admin);
+		await page.goto(local(server, '/settings'));
+		await page.getByRole('button', { name: 'Make swap file' }).click();
+		await page.route('**/api/v1/actions/host.jobs_status', (r) => (looks++, r.fulfill(error(403, 'denied', 'Only an administrator may do this.'))));
+		await page.getByRole('dialog').getByRole('button', { name: 'Make swap file' }).click();
+		await expect(result(page)).toContainText('This session may not see the job, so how it ended is not known here.');
+		// The look that was refused, and the page reading its state again as the change ended. Then nothing.
+		await page.waitForTimeout(500);
+		const then = looks;
+		expect(then).toBeLessThanOrEqual(2);
+		await page.waitForTimeout(3500);
+		expect(looks).toBe(then);
+		await page.keyboard.press('Escape');
+		await page.getByRole('button', { name: 'Make swap file' }).click();
+		await expect(page.getByRole('dialog').getByRole('button', { name: 'Make swap file' })).toBeVisible();
+		expect(bodies(h, 'host.swap_make')).toHaveLength(1);
+	});
+
+	test('A session that ended while following signs out, and nothing more is asked', async ({ page, server, admin }) => {
+		await fake(page, { 'host.swap_make': queued });
+		let looks = 0;
+		await signIn(page, server, admin);
+		await page.goto(local(server, '/settings'));
+		await page.getByRole('button', { name: 'Make swap file' }).click();
+		await page.route('**/api/v1/actions/host.jobs_status', (r) => (looks++, r.fulfill(error(401, 'revoked', 'The session was ended.'))));
+		await page.getByRole('dialog').getByRole('button', { name: 'Make swap file' }).click();
+		await expect(page).toHaveURL(/\/signed-out\?reason=revoked/);
+		await page.waitForTimeout(3500);
+		expect(looks).toBe(1);
+	});
+
+	test('A closed change is looked at every five seconds, and not at all once it ended', async ({ page, server, admin }) => {
+		const h = await fake(page, { 'host.swap_make': queued });
+		h.job = { ...DONE, state: 'running', outcome: 'running' };
+		await signIn(page, server, admin);
+		await makeSwap(page, server);
+		await page.keyboard.press('Escape');
+		await tabs(page).getByRole('link', { name: 'Logs' }).click();
+		await page.waitForTimeout(1600);
+		const at = bodies(h, 'host.jobs_status').length;
+		await page.waitForTimeout(6000);
+		expect(bodies(h, 'host.jobs_status').length - at).toBeLessThanOrEqual(2);
+		h.job = DONE;
+		await expect(end(page)).toContainText('Making the swap file:', { timeout: 15_000 });
+		const ended = bodies(h, 'host.jobs_status').length;
+		await page.waitForTimeout(6000);
+		expect(bodies(h, 'host.jobs_status').length).toBe(ended);
+	});
+
+	test('The end of a change names its server and is not shown on another server\'s pages', async ({ page, server, admin }) => {
+		const h = await fake(page, { 'host.swap_make': queued });
+		h.job = { ...DONE, state: 'running', outcome: 'running' };
+		await signIn(page, server, admin);
+		await page.route('**/api/v1/actions/servers.get', async (r) => {
+			if (r.request().postDataJSON()?.name !== 'web-2') return r.fallback();
+			await r.fulfill({ contentType: 'application/json', body: JSON.stringify({ audit: 'not_audited', data: { name: 'web-2', status: 'active' } }) });
+		});
+		await makeSwap(page, server);
+		await page.keyboard.press('Escape');
+		await goTo(page, '/servers/web-2/logs');
+		await expect(page.getByTestId('only-here')).toBeVisible();
+		const looked = bodies(h, 'host.jobs_status').length;
+		h.job = DONE;
+		await expect.poll(() => bodies(h, 'host.jobs_status').length, { timeout: 15_000 }).toBeGreaterThan(looked);
+		await page.waitForTimeout(500);
+		await expect(page.getByText('Making the swap file:')).toHaveCount(0);
+		await goTo(page, '/servers/local/logs');
+		await expect(end(page)).toContainText('This server: Making the swap file:');
+	});
+
+	test('The key field is emptied on Cancel and on refusal, keeps a second key being typed, and empties the one the server added', async ({ page, server, admin }) => {
+		const h = await fake(page, { 'host.ssh_key_add': queued });
+		h.job = { ...DONE, state: 'running', outcome: 'running' };
+		await signIn(page, server, admin);
+		await page.goto(local(server, '/settings'));
+		const dlg = page.getByRole('dialog');
+		const field = dlg.getByLabel('Public key');
+		const add = () => page.getByRole('button', { name: 'Add key' }).click();
+		// Not a public key line: PuTTY's file, and a key body without its header. Emptied and refused; Cancel empties too.
+		for (const text of ['PuTTY-User-Key-File-3: ssh-ed25519\nPrivate-Lines: 1\nAAAAIsecret', 'b3BlbnNzaC1rZXktdjEAAAAABG5vbmUAAAAEbm9uZQ']) {
+			await add();
+			await field.fill(text);
+			await dlg.getByRole('button', { name: 'Continue' }).click();
+			await expect(dlg.getByRole('alert')).toContainText(/public/i);
+			await expect(field).toHaveValue('');
+			await field.fill(text);
+			await dlg.getByRole('button', { name: 'Cancel' }).click();
+			await add();
+			await expect(field).toHaveValue('');
+			await page.keyboard.press('Escape');
+		}
+		const key = (c: string) => `ssh-ed25519 ${c.repeat(40)} me@laptop`;
+		await add();
+		await field.fill(key('A'));
+		await dlg.getByRole('button', { name: 'Continue' }).click();
+		await dlg.getByLabel('6-digit code').fill('123456');
+		await dlg.getByRole('button', { name: 'Add key' }).click();
+		await expect(dlg.getByTestId('run-steps')).toBeVisible();
+		await dlg.getByRole('button', { name: 'Close' }).click();
+		// A second one is being typed while the first is added: it is left alone.
+		await add();
+		await field.fill(key('B'));
+		h.job = DONE;
+		await expect(end(page)).toContainText('Adding the SSH key:', { timeout: 15_000 });
+		await expect(field).toHaveValue(key('B'));
+		await page.keyboard.press('Escape');
+		// The one the server added is not kept.
+		await add();
+		await field.fill(key('C'));
+		await dlg.getByRole('button', { name: 'Continue' }).click();
+		await dlg.getByLabel('6-digit code').fill('123456');
+		await dlg.getByRole('button', { name: 'Add key' }).click();
+		await expect(result(page)).toContainText('is added');
+		await dlg.getByRole('button', { name: 'Close' }).click();
+		await add();
+		await expect(field).toHaveValue('');
 	});
 });

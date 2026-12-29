@@ -75,8 +75,8 @@
 	/** The jobs of the system updates are told by their own status. */
 	const followUpdates =
 		(id: number): Follow =>
-		async () => {
-			const j = (await hostStatus()).job;
+		async (signal) => {
+			const j = (await hostStatus(signal)).job;
 			if (!j || j.id < id || j.state === 'queued') return { state: 'queued' };
 			if (j.state === 'running') return { state: 'running' };
 			return j.state === 'succeeded' ? { state: 'done' } : { state: 'failed', text: j.error || 'The server did not say why.' };

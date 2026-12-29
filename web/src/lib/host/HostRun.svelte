@@ -30,6 +30,8 @@
 		ask?: boolean;
 		/** Steps do not depend on each other: the rest still runs when one fails. */
 		apart?: boolean;
+		/** The server it changes; left out: the one ServerDock runs on. */
+		server?: string;
 		/** The page follows the work itself: the dialog closes once the server took it. */
 		hand?: (w: Went) => void;
 		onend?: (ok: boolean) => void;
@@ -48,7 +50,7 @@
 	import { ApiError, reauth, runAction } from '../api';
 	import { closeOnLeave } from '../leave';
 	import { mutationMessage } from '../services';
-	import { busyWith, claim, release, runs, signedOut, work, type Live } from './run.svelte';
+	import { busyWith, claim, dropped, isLost, release, runs, say, signedOut, work, type Live } from './run.svelte';
 
 	let dialog: Dialog | undefined = $state();
 	let spec: Run | undefined = $state();
@@ -164,41 +166,51 @@
 		said = 'Asking the server…';
 		const l = claim(r);
 		let first: Went;
+		let asked = false;
+		let lost: unknown;
 		try {
 			if (wantsCode && r.code === 'recent') {
 				await reauth(c);
 				wantsCode = false; // it counts from here on, also when the change itself is refused
 			}
+			if (dropped(l)) return;
+			asked = true;
 			first = await r.steps[0].go(c);
 		} catch (x) {
-			release(l);
-			const refusal = x instanceof ApiError ? mutationMessage(x) : '';
-			if (mine !== turn) {
-				// Closed and asked again meanwhile: a dialog that shows this one closes, and the refusal is said on the page.
-				if (shown === l) dialog?.close();
-				if (refusal) runs.ended = { ok: false, text: `${r.doing}: not started. ${refusal}` };
+			if (x instanceof ApiError && x.status === 401) {
+				dialog?.close();
+				return void (l.left || (await signedOut(x, wantsCode)));
+			}
+			if (dropped(l)) return;
+			// Asked, and no answer: it may run. It is looked up below, never said to be not started.
+			if (asked && isLost(x)) lost = x;
+			else {
+				release(l);
+				if (!(x instanceof ApiError)) throw x;
+				const refusal = mutationMessage(x);
+				if (mine !== turn) {
+					// Closed and asked again meanwhile: a dialog that shows this one closes, and the refusal is said on the page.
+					if (shown === l) dialog?.close();
+					say(r, false, `not started. ${refusal}`);
+					return;
+				}
+				said = '';
+				// Closed while the server was asked: the refusal is said on the page.
+				if (!open || gone) say(r, false, `not started. ${refusal}`);
+				if (!(await codeRefused(x))) await complain('form', refusal);
 				return;
 			}
-			said = '';
-			if (!(x instanceof ApiError)) throw x;
-			if (x.status === 401) {
-				dialog?.close();
-				return void (await signedOut(x, wantsCode));
-			}
-			// Closed while the server was asked: the refusal is said on the page.
-			if (!open || gone) runs.ended = { ok: false, text: `${r.doing}: not started. ${refusal}` };
-			if (!(await codeRefused(x))) await complain('form', mutationMessage(x));
-			return;
 		} finally {
 			if (mine === turn) {
 				sending = false;
 				code = '';
 			}
 		}
-		if (r.hand) {
+		if (dropped(l)) return;
+		if (r.hand && lost === undefined) {
 			release(l);
 			if (mine === turn || shown === l) dialog?.close();
-			r.hand(first);
+			r.hand(first!);
 			return;
 		}
 		if (mine === turn && open && !gone) {
@@ -207,7 +219,7 @@
 			await tick();
 			title?.closest('dialog')?.querySelector<HTMLElement>('h2')?.focus();
 		}
-		await work(l, first);
+		await work(l, first!, lost);
 	}
 
 	const WORD = { waiting: 'Waiting', now: 'Now', done: 'Done', failed: 'Failed', unknown: 'Unknown' };

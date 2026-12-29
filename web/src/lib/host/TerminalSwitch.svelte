@@ -40,13 +40,13 @@
 	{#if error}<p role="alert"><StatusIcon name="error" /> {error} <button type="button" onclick={read}>Try again</button></p>{/if}
 	<div class="field">
 		<label for={id}>Linux user it runs as</label>
-		<select {id} value={user} onchange={(e) => (chosen = e.currentTarget.value)} disabled={!list.length} aria-describedby={picked?.can_become_root ? `${id}-root` : reason ? `${id}-why` : undefined}>
+		<select {id} value={user} onchange={(e) => (chosen = e.currentTarget.value)} aria-disabled={!list.length ? 'true' : undefined} aria-describedby={picked?.can_become_root ? `${id}-root` : reason ? `${id}-why` : undefined}>
 			{#each list as a (a.name)}<option value={a.name}>{a.name}{a.can_become_root ? ' (root)' : ''}</option>{/each}
 		</select>
 		{#if reason}<p class="hint" id="{id}-why">{reason}</p>{/if}
 		{#if picked?.can_become_root}<p class="hint" id="{id}-root">This user is root or can become root without a password.</p>{/if}
 	</div>
-	<button type="button" class={{ primary }} disabled={!picked || (picked.can_become_root && !host)} aria-describedby={reason ? `${id}-why` : undefined} onclick={() => picked && run?.ask(terminalOn(picked.name, picked.can_become_root, host, onchange))}>{#if primary}Turn on terminal{:else}Turn on<span class="sr"> the terminal</span>{/if}</button>
+	<button type="button" class={{ primary }} aria-disabled={!picked || (picked.can_become_root && !host) ? 'true' : undefined} aria-describedby={reason ? `${id}-why` : undefined} onclick={() => picked && !(picked.can_become_root && !host) && run?.ask(terminalOn(picked.name, picked.can_become_root, host, onchange))}>{#if primary}Turn on terminal{:else}Turn on<span class="sr"> the terminal</span>{/if}</button>
 {/if}
 
 <style>

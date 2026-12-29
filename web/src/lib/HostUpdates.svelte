@@ -232,7 +232,7 @@
 		}
 	}
 	/** The words the server compares are its name, which is sent with the request: the question already names it. */
-	const ask = (r: Omit<Run, 'code' | 'steps' | 'doing' | 'done' | 'hand'>, label: string, go: () => Promise<{ job: number }>) => dialog?.ask({ ...r, code: 'recent', doing: label, steps: [{ label, go }], done: '', hand: taken });
+	const ask = (r: Omit<Run, 'code' | 'steps' | 'doing' | 'done' | 'hand'>, label: string, go: () => Promise<{ job: number }>) => dialog?.ask({ ...r, code: 'recent', doing: label, steps: [{ label, go }], done: '', hand: taken, onend: () => void poll() });
 	const countText = $derived(s?.pending === 1 ? '1 update' : `${s?.pending ?? 0} updates`);
 	const install = () => {
 		if (!s || blocked()) return;

@@ -80,6 +80,17 @@ export function signedOutReason(code: string | undefined): string {
 
 let csrf = '';
 
+// Who is signed in changes in this file only: the token is one per session. What was started for one session listens
+// here and forgets it.
+const sessionEnds: ((signedOutHere: boolean) => void)[] = [];
+export const onSessionEnd = (fn: (signedOutHere: boolean) => void) => void sessionEnds.push(fn);
+const sessionEnded = (signedOutHere = false) => sessionEnds.forEach((fn) => fn(signedOutHere));
+function setCsrf(next: string) {
+	const another = csrf !== '' && next !== csrf;
+	csrf = next;
+	if (another) sessionEnded();
+}
+
 /** What a request refused for want of a code had sent. */
 type Sent = { to: string; body?: string; confirm?: string };
 /** Set while withStepUp asks again: that request then sends this, not what the form shows by now. */
@@ -112,6 +123,7 @@ async function call<T>(method: string, path: string, opts: Options = {}): Promis
 		throw lostAnswer(e, opts.signal);
 	}
 	if (!res.ok) {
+		if (res.status === 401) setCsrf('');
 		let code = 'error';
 		let message = res.statusText;
 		let triesLeft: number | undefined;
@@ -153,7 +165,7 @@ function lostAnswer(e: unknown, signal?: AbortSignal) {
 /** The signed-in session; also learns the CSRF token. Throws ApiError (401 = signed out). */
 export async function getSession(): Promise<Session> {
 	const s = await call<Session>('GET', '/api/v1/auth/session');
-	csrf = s.csrf;
+	setCsrf(s.csrf);
 	return s;
 }
 
@@ -211,7 +223,7 @@ export const setupEnroll = (token: string, username: string) =>
 
 export async function setupComplete(body: { token: string; enrollment_id: string; username: string; password: string; code: string }) {
 	const r = await call<SignedIn>('POST', '/api/v1/setup/complete', { body });
-	csrf = r.csrf;
+	setCsrf(r.csrf);
 	return r;
 }
 
@@ -220,7 +232,7 @@ export const login = (username: string, password: string) =>
 
 export async function twoFactor(body: { code: string } | { recovery_code: string } | { passkey: import('./passkey').PasskeyAssertion }) {
 	const r = await call<SignedIn>('POST', '/api/v1/auth/2fa', { body });
-	csrf = r.csrf;
+	setCsrf(r.csrf);
 	return r;
 }
 
@@ -230,7 +242,7 @@ export const joinBegin = (token: string) => call<Enrollment & { username: string
 
 export async function joinComplete(body: { token: string; enrollment_id: string; password: string; code: string }) {
 	const r = await call<SignedIn>('POST', '/api/v1/join/complete', { body });
-	csrf = r.csrf;
+	setCsrf(r.csrf);
 	return r;
 }
 
@@ -240,7 +252,7 @@ export const passkeyBegin = () => call<import('./passkey').PasskeyRequest>('POST
 export const twoFactorPasskeyBegin = () => call<import('./passkey').PasskeyRequest>('POST', '/api/v1/auth/2fa/passkey/begin', { body: {} });
 export async function passkeyLogin(assertion: import('./passkey').PasskeyAssertion) {
 	const r = await call<SignedIn>('POST', '/api/v1/auth/passkey/login', { body: { assertion } });
-	csrf = r.csrf;
+	setCsrf(r.csrf);
 	return r;
 }
 
@@ -292,6 +304,7 @@ export const reauth = (code: string) => call<{ mfa_fresh_until?: string }>('POST
 
 /** Signs out (always runs) and forgets the CSRF token. */
 export async function logout() {
+	sessionEnded(true); // before the request: nothing is sent for this session from now on
 	try {
 		await call<unknown>('POST', '/api/v1/auth/logout');
 	} finally {
