@@ -70,7 +70,7 @@ test('a reading: figures, what stands out, no text until it is asked for', async
 	await show.click();
 	await expect(show).toHaveAttribute('aria-pressed', 'true');
 	await expect(main.getByText(`SELECT ${HTML}`).filter({ visible: true })).toBeVisible();
-	await expect(main.getByText('not shown: ServerDock cannot tell what in it is a value').filter({ visible: true })).toBeVisible();
+	await expect(main.getByText('Not shown: ServerDock cannot tell what in it is a value').filter({ visible: true })).toBeVisible();
 	await expect(announced(page)).toHaveText('Query texts are shown.');
 	expect(await page.evaluate(() => (window as { pwned?: number }).pwned)).toBeUndefined();
 	await sound(page, 'the health with query texts');
@@ -96,11 +96,13 @@ test('turning on asks first, then for a code, and says so only when it is done',
 	const dialog = page.getByRole('dialog');
 	await expect(dialog).toContainText('its apps lose their connection');
 	await expect(dialog.getByRole('button', { name: 'Cancel' })).toBeFocused();
-	await dialog.getByRole('button', { name: 'Turn on and restart' }).click();
+	await dialog.getByRole('button', { name: 'Turn on' }).click();
 	await expect(page.getByTestId('changing')).toContainText('answers when the database runs again');
 	await expect(page.locator('main')).not.toContainText('recorded from now on');
+	await expect(page.getByRole('button', { name: 'Read again' })).toHaveAttribute('aria-disabled', 'true');
 	release();
-	await expect(announced(page)).toHaveText('Slow queries are recorded from now on.');
+	await expect(page.getByTestId('said')).toHaveText('Slow queries are recorded from now on.');
+	await expect(page.getByTestId('said')).toBeVisible();
 	await expect(page.getByRole('heading', { name: 'Slow queries' })).toBeFocused();
 	expect(sent).toEqual([{ service: 'shop/db', on: true }]);
 });
@@ -111,11 +113,11 @@ test('an old code is asked for again, and Cancel changes nothing', async ({ page
 	expireStepUp(server);
 	await open(page, server);
 	await page.getByRole('button', { name: 'Turn on slow queries…' }).click();
-	await page.getByRole('dialog').getByRole('button', { name: 'Turn on and restart' }).click();
+	await page.getByRole('dialog').getByRole('button', { name: 'Turn on' }).click();
 	// The real server refuses the old code, and the page asks for a new one.
 	await expect(page.getByRole('dialog', { name: 'Confirm it is you' })).toBeVisible();
 	await page.keyboard.press('Escape');
-	await expect(announced(page)).toHaveText('Cancelled. Nothing was changed.');
+	await expect(page.getByTestId('said')).toHaveText('Cancelled. Nothing was changed.');
 });
 
 test('unread shows no old number; ClickHouse and MongoDB say what is not there', async ({ page, server, admin, allow5xx }) => {
@@ -151,7 +153,8 @@ test('unread shows no old number; ClickHouse and MongoDB say what is not there',
 // A proxy's error page is not ServerDock's answer: the work may go on.
 for (const [what, answer] of [
 	['no answer', null],
-	["a proxy's 524", { status: 524, contentType: 'text/html', body: '<h1>A timeout occurred</h1>' }]
+	["a proxy's 524", { status: 524, contentType: 'text/html', body: '<h1>A timeout occurred</h1>' }],
+	["a proxy's 502", { status: 502, contentType: 'text/html', body: 'Bad gateway' }]
 ] as const) {
 	test(`turning on with ${what} says that it may still be working`, async ({ page, server, admin, allow5xx }) => {
 		allow5xx();
@@ -160,7 +163,7 @@ for (const [what, answer] of [
 		await page.route('**/api/v1/actions/databases.slow_queries_set', (route) => (answer ? route.fulfill(answer) : route.abort()));
 		await open(page, server);
 		await page.getByRole('button', { name: 'Turn on slow queries…' }).click();
-		await page.getByRole('dialog').getByRole('button', { name: 'Turn on and restart' }).click();
+		await page.getByRole('dialog').getByRole('button', { name: 'Turn on' }).click();
 		await expect(page.getByRole('alert')).toContainText('It may still be working');
 	});
 }

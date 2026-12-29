@@ -17,7 +17,7 @@ Open the database, then choose **Health** under its name. It works for databases
 
 A number that the database did not give says "Not available". It is never shown as zero. The size is asked for last and by itself: on a very large database it can be missing while the rest is there.
 
-**What we found** lists at most five things that stand out, each with what to try: more than 80 % of the connections used, a query that has run for more than 5 minutes, a transaction that is open and idle for more than 15 minutes, cache hits under 90 %, keys that Redis removed for space, and a disk with less free room than the database is large. "Nothing stands out in this reading" means these rules found nothing. It does not mean that the database is healthy.
+**What we found** lists at most five things that stand out, each with what to try: more than 80 % of the connections used, a query that has run for more than 5 minutes, a transaction that is open and idle for more than 15 minutes (a piece of work an app started and never finished), cache hits (reads answered from memory) under 90 %, keys that Redis removed for space, and a disk with less free room than the database is large. "Nothing stands out in this reading" means these rules found nothing. It does not mean that the database is healthy.
 
 ## Turn on slow queries (Postgres)
 

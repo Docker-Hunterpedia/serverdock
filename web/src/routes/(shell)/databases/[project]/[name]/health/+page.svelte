@@ -15,6 +15,7 @@
 	import StepUpDialog from '../../../../../../lib/StepUpDialog.svelte';
 	import { figures, lasted, took, type Health, type SlowQuery } from '../../../../../../lib/dbhealth';
 	import { isAdmin } from '../../../../../../lib/me.svelte';
+	import { loadErrorMessage } from '../../../../../../lib/services';
 	import { docUrl } from '../../../../../../lib/site';
 
 	const ref = $derived(`${page.params.project ?? ''}/${page.params.name ?? ''}`);
@@ -22,7 +23,10 @@
 	/** Why the last reading failed: then no old number is shown. */
 	let unread = $state('');
 	let problem = $state('');
+	/** Said to screen readers only: what the page itself already shows. */
 	let status = $state('');
+	/** How the last change ended, shown to everybody. */
+	let said = $state('');
 	let busy = $state(false);
 	/** What is being changed: the database restarts, so nothing else is asked meanwhile. */
 	let changing = $state('');
@@ -32,7 +36,16 @@
 	let stepUp: StepUpDialog | undefined = $state();
 	let ctrl: AbortController | undefined;
 	// Turning slow queries on or off asks for a fresh code.
-	onMount(() => setStepUpHandler(() => stepUp!.ask('This changes how the database starts, and restarts it.', 'Confirm')));
+	// "Turning on" is not said while the code is asked for.
+	onMount(() =>
+		setStepUpHandler(async () => {
+			const was = changing;
+			changing = '';
+			const ok = await stepUp!.ask(`This changes how ${ref} starts, and restarts it.`, 'Confirm');
+			if (ok) changing = was;
+			return ok;
+		})
+	);
 	onDestroy(() => {
 		setStepUpHandler(undefined);
 		ctrl?.abort();
@@ -41,7 +54,7 @@
 		void ref;
 		untrack(() => {
 			view = undefined;
-			unread = problem = changing = '';
+			unread = problem = changing = said = '';
 			if (isAdmin()) void read(false);
 		});
 	});
@@ -50,11 +63,17 @@
 		status = '';
 		void tick().then(() => (status = text));
 	};
+	/** A result of a change: visible, and announced by being a status line. */
+	const tell = (text: string) => {
+		said = '';
+		void tick().then(() => (said = text));
+	};
 
 	/** One reading; texts: with the texts of the slow queries. A newer one ends the older. */
 	async function read(texts: boolean, announce = '') {
 		ctrl?.abort();
 		const c = (ctrl = new AbortController());
+		const hid = !texts && !!view?.texts;
 		busy = true;
 		problem = '';
 		try {
@@ -63,12 +82,17 @@
 			view = out;
 			unread = '';
 			readAt = new Date().toLocaleTimeString('en-GB');
-			if (announce) say(announce);
+			const hidden = hid && announce !== 'Query texts are hidden.' ? ' Query texts are hidden again.' : '';
+			if (announce || hidden) say((announce + hidden).trim());
 		} catch (e) {
 			if (c !== ctrl || c.signal.aborted) return;
+			const message = e instanceof ApiError ? await loadErrorMessage(e) : 'It could not be read.';
+			if (message === undefined || c !== ctrl) return; // signed out
 			view = undefined;
-			unread = e instanceof ApiError ? e.message : 'It could not be read.';
+			unread = message;
 			say(unread);
+			await tick();
+			if (document.activeElement === document.body) document.querySelector<HTMLElement>('[data-testid="unread"]')?.focus();
 		} finally {
 			if (c === ctrl) busy = false;
 		}
@@ -85,46 +109,48 @@
 
 	async function turn(on: boolean) {
 		if (busy || changing) return;
-		const restart = 'The database is deployed again: its apps lose their connection for some seconds.';
+		const at = ref;
+		const down = 'the database is deployed again, and its apps lose their connection for some seconds.';
 		const noWait = 'It is refused while the service has saved changes that are not deployed, or other work of this database is under way.';
 		const ok = await confirm!.ask(
 			on
 				? {
-						title: `Turn on slow queries for ${ref}?`,
+						title: `Turn on slow queries for ${at}?`,
 						lines: [
+							`Usually ${down}`,
 							'Postgres records query times only with the module pg_stat_statements, which is loaded when it starts. It uses about 2 MB of the database’s memory.',
-							restart,
 							'If it does not start with it, the setting is taken back and it is started as before.',
-							noWait,
-							'If the module is loaded already, nothing restarts.'
+							noWait
 						],
-						confirm: 'Turn on and restart'
+						confirm: 'Turn on'
 					}
 				: {
-						title: `Turn off slow queries for ${ref}?`,
-						lines: ['If the database runs with the module: ' + restart.charAt(0).toLowerCase() + restart.slice(1), noWait, 'The recorded times are no longer shown.'],
+						title: `Turn off slow queries for ${at}?`,
+						lines: [`If the database runs with the module, ${down}`, 'The recorded times are no longer shown.', noWait],
 						confirm: 'Turn off'
 					}
 		);
-		if (!ok) return;
-		changing = on ? 'Turning on slow queries. This answers when the database runs again.' : 'Turning off slow queries. This answers when the database runs again.';
-		problem = '';
+		if (!ok || at !== ref) return;
+		changing = `Turning ${on ? 'on' : 'off'} slow queries. The database may restart, which can take a few minutes. Leaving this page does not stop it.`;
+		problem = said = '';
 		say(changing);
 		try {
-			const out = await withStepUp(() => runAction<{ note: string }>('databases.slow_queries_set', { service: ref, on }));
+			const out = await withStepUp(() => runAction<{ note: string }>('databases.slow_queries_set', { service: at, on }));
+			if (at !== ref) return; // another database's page by now
 			changing = '';
-			await read(false, out.note);
+			await read(false);
+			tell(out.note);
 		} catch (e) {
+			if (at !== ref) return;
 			changing = '';
-			if (e instanceof Cancelled) return say('Cancelled. Nothing was changed.');
+			if (e instanceof Cancelled) return tell('Cancelled. Nothing was changed.');
 			const message =
-				// A proxy's own error page (502, 504, 524) says nothing about what the server did.
-				e instanceof ApiError && e.code !== 'network' && !(e.status >= 500 && e.code === 'error')
+				// A proxy's own error page (502, 504, 524) says nothing about what the server did, and on HTTP/2 has no words.
+				e instanceof ApiError && e.code !== 'network' && e.code !== 'error' && e.message
 					? e.message
 					: 'The answer was lost. It may still be working: read again, and look at the database’s deploys.';
 			await read(false);
 			problem = message;
-			say(message);
 		} finally {
 			await refocus();
 		}
@@ -140,7 +166,8 @@
 			problem = e instanceof ApiError ? e.message : 'The numbers could not be cleared.';
 			return say(problem);
 		}
-		await read(false, 'The numbers start again from zero.');
+		await read(false);
+		tell('The numbers start again from zero.');
 		await refocus();
 	}
 
@@ -170,7 +197,7 @@
 	</div>
 	<div class="actions">
 		<GuideLink href={docUrl('guides/database-health/')} about="database health" />
-		<button type="button" disabled={!!changing} onclick={() => !busy && void read(false, 'Read again.')}>Read again</button>
+		<button type="button" aria-disabled={!!changing} onclick={() => !busy && !changing && void read(false, 'Read again.')}>Read again</button>
 	</div>
 </div>
 
@@ -178,18 +205,19 @@
 
 	{#if problem}<p class="banner" role="alert"><StatusIcon name="error" /> {problem}</p>{/if}
 	{#if changing}<p class="unknown-note" data-testid="changing"><StatusIcon name="info" /> {changing}</p>{/if}
+	<p class={said ? 'said' : 'sr'} role="status" data-testid="said">{#if said}<StatusIcon name="info" />{/if} {said}</p>
 
 	{#if unread}
-		<p class="unknown-note" data-testid="unread"><StatusIcon name="error" /> <b>{unread}</b> Its health is unknown. This does not always mean that it is down: look at its service, then read again.</p>
+		<p class="unknown-note" data-testid="unread" tabindex="-1"><StatusIcon name="error" /> <b>{unread}</b> Its health is unknown. This does not always mean that it is down: look at its service, then read again.</p>
 	{:else if view?.unread}
-		<p class="unknown-note" data-testid="unread"><StatusIcon name="info" /> <b>{view.unread}</b></p>
+		<p class="unknown-note" data-testid="unread" tabindex="-1"><StatusIcon name="info" /> <b>{view.unread}</b></p>
 		{#if view.slow.can_turn_off || view.slow.why}
 			<div class="stack" bind:this={slowCard}>
 				<Card id="slow" title="Slow queries" landmark={false}>
 					{#if view.slow.why}<p>{view.slow.why}</p>{/if}
 					{#if view.slow.can_turn_off}
 						<p>ServerDock turned on the module for this database. Turning it off does not need the database to answer.</p>
-						<button type="button" disabled={!!changing} onclick={() => turn(false)}>Turn off slow queries…</button>
+						<button type="button" aria-disabled={!!changing} onclick={() => turn(false)}>Turn off slow queries…</button>
 					{/if}
 				</Card>
 			</div>
@@ -214,7 +242,7 @@
 			{#if view.findings.length}
 				<ul class="found" role="list">
 					{#each view.findings as f (f.text)}
-						<li><StatusIcon name="warn" /><span><b>Look.</b> {f.text}<span class="try"><b>Try:</b> {f.try}</span></span></li>
+						<li><StatusIcon name="warn" /><span><b>Worth a look:</b> {f.text}<span class="try"><b>Try:</b> {f.try}</span></span></li>
 					{/each}
 				</ul>
 			{:else}
@@ -245,10 +273,10 @@
 					{/if}
 					<div class="actions">
 						{#if !redis}
-							<button type="button" aria-pressed={view.texts} disabled={!!changing} onclick={() => !busy && void read(!view?.texts, view?.texts ? 'Query texts are hidden.' : 'Query texts are shown.')}>Show query texts</button>
+							<button type="button" aria-pressed={view.texts} aria-disabled={!!changing} onclick={() => !busy && !changing && void read(!view?.texts, view?.texts ? 'Query texts are hidden.' : 'Query texts are shown.')}>Show query texts</button>
 						{/if}
-						{#if view.slow.can_reset}<button type="button" disabled={!!changing} onclick={reset}>Start again from zero…</button>{/if}
-						{#if view.slow.can_turn_off}<button type="button" disabled={!!changing} onclick={() => turn(false)}>Turn off slow queries…</button>{/if}
+						{#if view.slow.can_reset}<button type="button" aria-disabled={!!changing} onclick={reset}>Start again from zero…</button>{/if}
+						{#if view.slow.can_turn_off}<button type="button" aria-disabled={!!changing} onclick={() => turn(false)}>Turn off slow queries…</button>{/if}
 					</div>
 					{#if !view.reading.slow_unread}
 					<ResponsiveTable
@@ -265,7 +293,8 @@
 									{ key: 'q', label: 'Query' },
 									{ key: 'calls', label: 'Times run' },
 									{ key: 'mean', label: 'Average' },
-									{ key: 'worst', label: 'Slowest' }
+									{ key: 'worst', label: 'Slowest' },
+									...(view.texts ? [{ key: 'text', label: 'Text' }] : [])
 								]}
 						{rows}
 						rowKey={(q) => q.id}
@@ -275,9 +304,11 @@
 						{#snippet cell(q, key)}
 							{#if key === 'q'}
 								{#if redis}<code>{q.command}</code>
-								{:else if !view?.texts}<span class="hidden">Query {number(q)} (text hidden)</span>
-								{:else if q.text !== undefined}<code class="text">{q.text}</code>
-								{:else}<span class="hidden">Query {number(q)} (not shown: ServerDock cannot tell what in it is a value)</span>{/if}
+								{:else if view?.texts}Query {number(q)}
+								{:else}<span class="hidden">Query {number(q)} (text hidden)</span>{/if}
+							{:else if key === 'text'}
+								{#if q.text !== undefined}<code class="text">{q.text}</code>
+								{:else}<span class="hidden">Not shown: ServerDock cannot tell what in it is a value</span>{/if}
 							{:else if key === 'at'}{new Date((q.at ?? 0) * 1000).toLocaleString('en-GB')}
 							{:else if key === 'calls'}{q.calls}
 							{:else if key === 'mean'}{took(q.mean_ms ?? 0)}
@@ -293,8 +324,8 @@
 								: 'Slow queries are not available.')}
 					</p>
 					<div class="actions">
-						{#if view.slow.can_turn_on}<button type="button" class="primary" disabled={!!changing} onclick={() => turn(true)}>Turn on slow queries…</button>{/if}
-						{#if view.slow.can_turn_off}<button type="button" disabled={!!changing} onclick={() => turn(false)}>Turn off slow queries…</button>{/if}
+						{#if view.slow.can_turn_on}<button type="button" class="primary" aria-disabled={!!changing} onclick={() => turn(true)}>Turn on slow queries…</button>{/if}
+						{#if view.slow.can_turn_off}<button type="button" aria-disabled={!!changing} onclick={() => turn(false)}>Turn off slow queries…</button>{/if}
 					</div>
 				{/if}
 			</Card>
@@ -324,6 +355,10 @@
 	}
 	.stack {
 		margin-top: 1.125rem;
+	}
+	button[aria-disabled='true'] {
+		opacity: 0.6;
+		cursor: default;
 	}
 	.actions {
 		flex-wrap: wrap;

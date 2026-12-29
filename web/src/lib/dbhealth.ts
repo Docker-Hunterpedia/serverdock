@@ -72,7 +72,7 @@ export function figures(engine: string, r: Reading): Figure[] {
 	if (engine === 'redis') out.push({ label: 'Keys removed for space', value: known(r.evicted_keys, String), sub: 'since it started' });
 	else {
 		out.push({ label: 'Size', value: known(r.size_bytes, bytes) });
-		out.push({ label: 'Cache hits', value: known(r.cache_hit_pct, (v) => `${v.toFixed(1)} %`), sub: 'reads found in memory' });
+		out.push({ label: 'Cache hits', value: known(r.cache_hit_pct, (v) => `${v.toFixed(1)} %`), sub: 'reads answered from memory, without the disk' });
 	}
 	if (engine === 'postgres' || engine === 'mysql') {
 		out.push({ label: 'Longest query now', value: known(r.longest_query_s, (v) => (v === 0 ? 'None' : lasted(v))) });

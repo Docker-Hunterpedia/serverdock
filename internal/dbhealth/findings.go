@@ -58,7 +58,7 @@ func Findings(r agentops.DBHealthResult, diskFree *int64) []Finding {
 	}
 	if r.IdleTxnS != nil && *r.IdleTxnS > idleTxnS {
 		add("Find the app that does not end its transactions. It can block other work.",
-			"A transaction has been open and idle for %s.", lasted(*r.IdleTxnS))
+			"A transaction (a piece of work an app started and did not finish) has been open and idle for %s.", lasted(*r.IdleTxnS))
 	}
 	if r.Evicted != nil && *r.Evicted > 0 {
 		add("Give it more memory, or store less in it.", "Redis has removed %d keys to make room.", *r.Evicted)
