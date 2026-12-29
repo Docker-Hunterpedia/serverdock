@@ -40,7 +40,10 @@ func TestEnrolledAllowlistPinned(t *testing.T) {
 		// serves none of them.
 		OpImageRemove, OpDiskUsage, OpDockerInventory, OpDockerVolumeSizes, OpDockerPrunePreview, OpDockerRemove,
 		// Plan 0046 D: a key made on the server and the chain signed for it; no key moves.
-		OpSiteCertRequest, OpSiteCertInstall} {
+		OpSiteCertRequest, OpSiteCertInstall,
+		// Plan 0063 (security review done with the plan): addresses are asked once. The agent
+		// judges every address, allows one call at a time and keeps nothing.
+		OpProbeRun} {
 		want[n] = true
 	}
 	got := map[string]bool{}

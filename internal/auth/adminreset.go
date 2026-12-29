@@ -68,6 +68,8 @@ type AppSecretsReport struct {
 	ImageHooks []string
 	// InternalCAs are the internal CAs whose issuer key is sealed (plan 0046).
 	InternalCAs []string
+	// Plan 0063: uptime checks whose sealed address is lost.
+	UptimeChecks []string `json:"uptime_checks,omitempty"`
 }
 
 // AtRisk reports whether app ciphertexts exist and the key cannot be trusted with them.
@@ -174,7 +176,10 @@ func (s *Store) AppSecrets(ctx context.Context) (AppSecretsReport, error) {
 	if err != nil {
 		return rep, err
 	}
-	rep.InternalCAs, err = textColumn(ctx, s.st.R, `SELECT name FROM internal_ca WHERE issuer_key IS NOT NULL ORDER BY name`)
+	if rep.InternalCAs, err = textColumn(ctx, s.st.R, `SELECT name FROM internal_ca WHERE issuer_key IS NOT NULL ORDER BY name`); err != nil {
+		return rep, err
+	}
+	rep.UptimeChecks, err = textColumn(ctx, s.st.R, `SELECT name FROM uptime_checks WHERE address IS NOT NULL ORDER BY name`)
 	return rep, err
 }
 
@@ -485,6 +490,10 @@ func (s *Store) AdminReset(ctx context.Context, forgetApp bool) (ResetResult, er
 				return err
 			}
 			res.LookupTokensCleared, _ = r.RowsAffected()
+			// Plan 0063: the check stays, paused, until its address is entered again.
+			if _, err = tx.ExecContext(ctx, `UPDATE uptime_checks SET address = NULL, word = NULL, paused = 1, state = 'unknown', reason = 'address_lost' WHERE address IS NOT NULL OR word IS NOT NULL`); err != nil {
+				return err
+			}
 			// Plan 0047: the explorer is off until it is turned on again.
 			if err := del("database_readers", &res.DatabaseReadersDeleted); err != nil {
 				return err

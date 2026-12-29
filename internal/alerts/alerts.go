@@ -105,6 +105,12 @@ const (
 	// KindServerAccess: an SSH key, the terminal or a backup folder was added from the
 	// dashboard (plan 0049; loud).
 	KindServerAccess = "server_access"
+	// Plan 0063: uptime checks. An address is down, is back (quiet), every check of one
+	// server fails, and a certificate that a check sees is close to its end.
+	KindUptimeDown        = "uptime_down"
+	KindUptimeBack        = "uptime_back"
+	KindUptimeChecker     = "uptime_checker"
+	KindUptimeCertificate = "uptime_certificate"
 )
 
 // Thresholds (plan 0011 decisions D9, D10).
@@ -148,9 +154,12 @@ type Alert struct {
 	ServiceRef string // "<project>/<service>"
 	// Also lists further services the alert is about (a certificate that several services
 	// use), so it reaches the channels of their projects too.
-	Also   []int64
-	Title  string
-	Detail string
+	Also []int64
+	// Project reaches that project's channels for an alert that is about no app of it (an
+	// uptime check, plan 0063). 0: none. It is not stored.
+	Project int64
+	Title   string
+	Detail  string
 	// Quiet marks an alert known not to need action at once: it is sent silently.
 	// Handled marks one that healed itself: it is not sent on its own and goes into the
 	// daily digest. Both zero is loud, so a code path that forgets to say never
@@ -725,6 +734,9 @@ func (e *Engine) route(ctx context.Context, a Alert, chans []notify.Channel) []n
 			continue
 		}
 		projects, services = append(projects, p), append(services, service)
+	}
+	if a.Project > 0 && len(services) == 0 {
+		projects, unknown = append(projects, a.Project), false
 	}
 	var out []notify.Channel
 	for _, c := range chans {

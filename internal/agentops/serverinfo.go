@@ -69,6 +69,7 @@ func (h *handlers) serverInfo(ctx context.Context, raw json.RawMessage, _ *agent
 			r.IPv6 = st
 		}
 	}
+	r.Caps = append(r.Caps, agent.CapProbe)
 	if h.Upgrade != nil {
 		r.Caps = append(r.Caps, agent.CapUpgrade)
 		r.LastUpgrade = h.Upgrade.Last()

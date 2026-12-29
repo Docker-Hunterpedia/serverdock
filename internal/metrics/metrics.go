@@ -144,6 +144,10 @@ type Config struct {
 	// (the alert checks and the daily housekeeping trigger, plan 0011 D6). It runs on
 	// the collector's goroutine and must not block.
 	OnRollup func(ctx context.Context, avg []Average)
+	// OnTick, if set, is told the time of each tick, before the sampling (plan 0063: the
+	// uptime checks that are due). It runs on the collector's goroutine and must not
+	// block.
+	OnTick func(time.Time)
 	// ProcStat is the file the host CPU figure is read from; "" means /proc/stat.
 	ProcStat string
 }
@@ -201,6 +205,9 @@ func (c *Collector) Run(ctx context.Context) {
 // Tick takes one sample of every target (exported for tests and the bench).
 func (c *Collector) Tick(ctx context.Context) {
 	now := c.cfg.Now()
+	if c.cfg.OnTick != nil {
+		c.cfg.OnTick(now)
+	}
 	c.readHost(now)
 	var targets []Target
 	if c.cfg.Targets != nil {

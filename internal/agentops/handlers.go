@@ -230,6 +230,8 @@ type handlers struct {
 	imageWait time.Duration // how long image_in waits for it
 	// building holds the one build_run that runs.
 	building chan struct{}
+	// probing is held by the one probe_run that runs (plan 0063).
+	probing sync.Mutex
 
 	// ports and ipv6 are the state of plan 0043's tracks D (ports.go) and E (network6.go).
 	forwarded portState
@@ -323,6 +325,7 @@ func Handlers(d Deps) (map[string]agent.Handler, error) {
 		agent.OpHealthCheck:      h.health,
 		agent.OpProxyApply:       h.proxyApply,
 		agent.OpServerInfo:       h.serverInfo,
+		agent.OpProbeRun:         h.probeRun,
 
 		agent.OpTaskStart: h.taskStart,
 		agent.OpTaskWait:  h.taskWait,

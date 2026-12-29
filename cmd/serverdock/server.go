@@ -74,6 +74,7 @@ import (
 	"github.com/Docker-Hunterpedia/serverdock/internal/terminal"
 	"github.com/Docker-Hunterpedia/serverdock/internal/update"
 	"github.com/Docker-Hunterpedia/serverdock/internal/uploads"
+	"github.com/Docker-Hunterpedia/serverdock/internal/uptime"
 	catalogfiles "github.com/Docker-Hunterpedia/serverdock/templates"
 	"github.com/Docker-Hunterpedia/serverdock/web"
 )
@@ -1041,6 +1042,18 @@ func runServer(ctx context.Context, cfg serverConfig, log *slog.Logger, ready fu
 	maint.announce = alertEngine.Announce
 	alerts.Register(reg, st)
 	defer alertEngine.Close()
+	// Plan 0063: uptime checks. No clock of its own: the metrics collector's tick asks
+	// what is due, its rollup writes what was seen.
+	checker := uptime.New(uptime.Config{DB: st, Box: box, Probe: uptimeProbe(opsClient, resolver), Alerts: alertEngine, Log: log})
+	if err := checker.Load(ctx); err != nil {
+		return fmt.Errorf("reading the uptime checks: %w", err)
+	}
+	defer func() {
+		cctx, cancel := context.WithTimeout(context.Background(), bootTimeout)
+		defer cancel()
+		checker.Close(cctx)
+	}()
+	uptime.Register(reg, uptime.Deps{Checker: checker})
 	// Auto-update (plan 0021): one hub for the policy actions, the daily check, the job
 	// and the outcome recorder: where they send alerts and write system audit rows.
 	autoHub := &autoupdate.Hub{Audit: auditLog, Log: log, Notify: autoUpdateNotifier(alertEngine)}
@@ -1401,7 +1414,7 @@ func runServer(ctx context.Context, cfg serverConfig, log *slog.Logger, ready fu
 	}
 	dailyHK = &deploy.Housekeeping{Servers: resolver, Gate: dfGate, Hooks: tr.Hooks, DNS: dnsSide, DB: st, Ops: opsClient, Registries: registries, Run: inv, Log: log, Disk: diskUse,
 		Tags: &registry.Client{Creds: registries, AllowLoopback: cfg.AllowLoopbackRegistry}, AutoUpdate: autoHub, Backups: backupRunner, Sched: sched, Queue: sched,
-		Daily: dailyWithBuildSweep(dailyWithRestartCheck(dailyWithDNS(dailyHook(alertEngine, routes, st, domStore, dailyCerts, log), dnsSide, log), shieldDeps), builds.builder.Sweep, builds.engine.UntagLateImages, builds.engine.CleanBuiltImages), Notice: noticeHook(alertEngine), Resolve: alertEngine.Resolve}
+		Daily: dailyWithUptime(dailyWithBuildSweep(dailyWithRestartCheck(dailyWithDNS(dailyHook(alertEngine, routes, st, domStore, dailyCerts, log), dnsSide, log), shieldDeps), builds.builder.Sweep, builds.engine.UntagLateImages, builds.engine.CleanBuiltImages), checker), Notice: noticeHook(alertEngine), Resolve: alertEngine.Resolve}
 	dailyHK.ServerCerts = ss.DailyServerCerts
 	restOfDaily := dailyHK.Daily
 	dailyHK.Daily = func(ctx context.Context) {
@@ -1483,8 +1496,8 @@ func runServer(ctx context.Context, cfg serverConfig, log *slog.Logger, ready fu
 	deploy.RegisterNetdataActions(reg, guardDeps)
 	cfanalytics.Register(reg, cfanalytics.Deps{DB: st, Box: box, Log: log,
 		HidePath: func(p string) string { return reqlog.HidePath(p, nil, false) }})
-	collector = metrics.New(metrics.Config{Targets: routes.RunningTargets, DB: st.R, Exec: st.WriteTx, Log: log,
-		OnRollup: withGuardRead(rollupHook(alertEngine, engine, cfg.Data), guardDeps)})
+	collector = metrics.New(metrics.Config{Targets: routes.RunningTargets, DB: st.R, Exec: st.WriteTx, Log: log, OnTick: checker.Tick,
+		OnRollup: withUptimeRollup(withGuardRead(rollupHook(alertEngine, engine, cfg.Data), guardDeps), checker)})
 	deploy.RegisterMetricsActions(reg, deploy.MetricsDeps{DB: st, Collector: collector})
 	deploy.RegisterRuntimeActions(reg, deploy.RuntimeDeps{DB: st, Routes: routes, Collector: collector, Inspect: opsClient.ContainerInspect, Servers: ss})
 	// The base config of the proxy (plan 0006 D4): uploaded certificates first, the

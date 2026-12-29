@@ -122,6 +122,10 @@ const (
 	// local (capability site_certs/1). No key is in a request or an answer.
 	OpSiteCertRequest = "site_cert_request"
 	OpSiteCertInstall = "site_cert_install"
+	// Plan 0063: asks the addresses of uptime checks once, from this server. EnrolledOK
+	// (capability probe/1). The agent limits the calls and judges every address itself
+	// (netpolicy.ProbeRule).
+	OpProbeRun = "probe_run"
 	// Plan 0047, all local-only. exec_tty is one terminal, both ways on its stream; exec_end
 	// ends what a terminal left behind (at the panel's start); the two explorer ops read a
 	// database and manage its read-only account. internal/localops serves them.
@@ -333,6 +337,8 @@ var opSpecs = []OpSpec{
 	{Name: OpBuildRun, EnrolledOK: true, Timeout: buildRunOpTimeout, Data: true},
 	{Name: OpImageIn, EnrolledOK: true, Timeout: imageInOpTimeout, Input: true},
 	{Name: OpBuiltImagesRemove, EnrolledOK: true, Timeout: helperOpTimeout},
+	// Plan 0063: at most 25 checks, 5 at once, 10 s each.
+	{Name: OpProbeRun, EnrolledOK: true, MaxResult: MaxProbeResult, Timeout: probeOpTimeout},
 	// Plan 0047. A terminal is at most one hour; the minute beyond it is for its ending.
 	{Name: OpExecTTY, Timeout: execTTYOpTimeout, Duplex: true},
 	{Name: OpExecEnd, Timeout: shortOpTimeout},
@@ -386,6 +392,10 @@ const (
 	// to a chain (plan 0046 D).
 	MaxSiteCertRequestResult = 8 << 10
 	MaxSiteCertInstallResult = 1 << 10
+	// MaxProbeResult bounds probe_run's answer; probeOpTimeout is 25 checks of 10 s, 5 at
+	// once, with a margin.
+	MaxProbeResult = 16 << 10
+	probeOpTimeout = 70 * time.Second
 	// MaxTunnelResult bounds the tunnel ops' answers; applying may pull an image and waits for
 	// the new container to report ready.
 	MaxTunnelResult    = 1 << 10

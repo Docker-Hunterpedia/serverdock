@@ -39,6 +39,8 @@ var memberApps = map[string]bool{
 	"investigate.overview": true,
 	"investigate.deploy":   true,
 	"investigate.changes":  true,
+	"uptime.list":          true,
+	"uptime.get":           true,
 	"system.info":          true,
 	"system.host":          true,
 	// Read logs and output.

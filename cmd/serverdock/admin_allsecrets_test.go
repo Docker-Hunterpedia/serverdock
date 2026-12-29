@@ -44,6 +44,7 @@ func TestAdminResetLeavesNoCiphertextOfAnyAppColumn(t *testing.T) {
 		`INSERT INTO github_app(id, app_id, slug, html_url, client_id, private_key, webhook_secret, client_secret, created_at) VALUES (1, 1, 's', 'u', 'c', ?1, ?1, ?1, 'x')`,
 		`INSERT INTO backup_target(id, endpoint, region, bucket, access_key, secret, updated_at) VALUES (1, 'https://h', 'r', 'b', 'a', ?, 'x')`,
 		`INSERT INTO backup_targets(name, kind, settings_json, secret, marker, place_since, created_at, updated_at) VALUES ('nas', 'sftp', '{}', ?, 'm', 'x', 'x', 'x')`,
+		`INSERT INTO uptime_checks(name, kind, address, word, interval_s, state_since, created_at) VALUES ('site', 'http', ?1, ?1, 60, 1, 1)`,
 		`INSERT INTO notify_channels(name, kind, config_json, secret, created_at, updated_at) VALUES ('n', 'webhook', '{}', ?, 1, 1)`,
 		`INSERT INTO dns_zones(name, cf_zone_id, cf_account_id, token, state, created_at, updated_at) VALUES ('example.com', 'z', 'a', ?, 'ok', 'x', 'x')`,
 		`INSERT INTO tunnels(cf_account_id, cf_tunnel_id, name, secret, state, created_at, updated_at) VALUES ('a', 't', 'n', ?, 'on', 'x', 'x')`,

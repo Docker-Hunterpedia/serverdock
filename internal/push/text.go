@@ -55,6 +55,14 @@ func text(kind string) (sentence, lead string, ok bool) {
 		return "Two machines connected as one server", "", true
 	case alerts.KindServerOldCert:
 		return "A replaced server certificate is still used", "", true
+	case alerts.KindUptimeDown:
+		return "An address does not answer", "Down: ", true
+	case alerts.KindUptimeBack:
+		return "An address answers again", "Back: ", true
+	case alerts.KindUptimeChecker:
+		return "All checks of a server fail", "", true
+	case alerts.KindUptimeCertificate:
+		return "A certificate that a check sees ends soon", "", true
 	case alerts.KindServerAccess:
 		return "Access to the server changed", "", true
 	case alerts.KindPersonJoined:

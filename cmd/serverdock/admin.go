@@ -172,6 +172,9 @@ func adminReset(args []string, stdin io.Reader, tty bool, euid int, stdout, stde
 		for _, n := range rep.ImageHooks {
 			fmt.Fprintf(stdout, "  CI deploy hook of %s (make it again and store its new secret)\n", n)
 		}
+		for _, n := range rep.UptimeChecks {
+			fmt.Fprintf(stdout, "  address of the uptime check %s (the check is paused; enter the address again)\n", n)
+		}
 		for _, n := range rep.InternalCAs {
 			_, _ = fmt.Fprintf(stdout, "  key of the internal CA %s (it signs nothing any more; make a new one and remove the old root from every device)\n", n)
 		}

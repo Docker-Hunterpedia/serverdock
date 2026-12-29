@@ -27,6 +27,10 @@ var pinnedReads = map[string]pinned{
 	"host.server_settings": {scope: ScopeAdmin, sessionOnly: true},
 	"host.ssh_keys":        {scope: ScopeAdmin, sessionOnly: true},
 	"host.check":           {scope: ScopeAdmin, sessionOnly: true},
+	// Plan 0063: an address is shown by who asks (uptime.showFor): all of it only to an
+	// administrator's session, scheme and host to tokens, nothing to AI clients.
+	"uptime.list": {scope: ScopeRead},
+	"uptime.get":  {scope: ScopeRead},
 }
 
 // pinnedChanges is the same for the actions of plan 0047 that change something.
@@ -44,6 +48,13 @@ var pinnedChanges = map[string]pinned{
 	// An SSH key and the terminal outlive the session: a code of their own each time (D4).
 	"host.ssh_key_add": {risk: RiskMutate, scope: ScopeAdmin, sensitive: true, sessionOnly: true, ownCode: true},
 	"host.terminal_on": {risk: RiskMutate, scope: ScopeAdmin, sensitive: true, sessionOnly: true, ownCode: true},
+	// Plan 0063: an address is asked from a server, so a signed-in administrator only.
+	"uptime.create": {risk: RiskMutate, scope: ScopeAdmin, sessionOnly: true},
+	"uptime.update": {risk: RiskMutate, scope: ScopeAdmin, sessionOnly: true},
+	"uptime.pause":  {risk: RiskMutate, scope: ScopeAdmin, sessionOnly: true},
+	"uptime.resume": {risk: RiskMutate, scope: ScopeAdmin, sessionOnly: true},
+	"uptime.remove": {risk: RiskDestructive, scope: ScopeAdmin, sessionOnly: true},
+	"uptime.test":   {risk: RiskMutate, scope: ScopeAdmin, sessionOnly: true},
 }
 
 type pinned struct {

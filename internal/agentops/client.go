@@ -13,6 +13,7 @@ import (
 
 	"github.com/Docker-Hunterpedia/serverdock/internal/agent"
 	"github.com/Docker-Hunterpedia/serverdock/internal/agent/dockerapi"
+	"github.com/Docker-Hunterpedia/serverdock/internal/probe"
 	"github.com/Docker-Hunterpedia/serverdock/internal/proxyspec"
 )
 
@@ -369,6 +370,24 @@ func (c *Client) HealthCheck(ctx context.Context, a HealthArgs) (HealthResult, e
 	}
 	r.Err = agent.CleanText(r.Err, 128)
 	return r, nil
+}
+
+// ProbeRun asks at most probe.MaxChecks addresses once (probe_run, plan 0063). The answer
+// is checked: one result for each check, in order, with a known reason.
+func (c *Client) ProbeRun(ctx context.Context, checks []probe.Request) ([]probe.Result, error) {
+	var r ProbeResults
+	if err := c.call(ctx, agent.OpProbeRun, ProbeArgs{Checks: checks}, &r, nil); err != nil {
+		return nil, err
+	}
+	if len(r.Results) != len(checks) {
+		return nil, bad(agent.OpProbeRun, "result")
+	}
+	for i, x := range r.Results {
+		if x.ID != checks[i].ID || !probe.KnownReason(x.Reason) || x.OK != (x.Reason == "") || x.MS < 0 || x.MS > 600_000 || x.Status < 0 || x.Status > 999 {
+			return nil, bad(agent.OpProbeRun, "result")
+		}
+	}
+	return r.Results, nil
 }
 
 // AppPassword replaces the published password of one app (app_password).

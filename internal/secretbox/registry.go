@@ -107,6 +107,9 @@ func AppColumns() []Column {
 		// Plan 0042: one per backup target; NULL once the target is removed or its secret forgotten.
 		{Table: "backup_targets", Column: "secret", Class: "backup_targets", Key: []string{"id"}, AAD: joinAAD("backup_targets/", "/secret"), Match: shape("backup_targets", "/secret")},
 		{Table: "notify_channels", Column: "secret", Class: "notify_channels", Key: []string{"name"}, AAD: joinAAD("notify_channels/", ""), Match: shape("notify_channels", "")}, // plan 0011 (M8): webhook URL and key, bot token, SMTP password
+		// Plan 0063: an uptime check's address and word (an address may hold a token).
+		{Table: "uptime_checks", Column: "address", Class: "uptime_checks", Key: []string{"id"}, AAD: joinAAD("uptime_checks/", "/address"), Match: shape("uptime_checks", "/address")},
+		{Table: "uptime_checks", Column: "word", Class: "uptime_checks", Key: []string{"id"}, AAD: joinAAD("uptime_checks/", "/word"), Match: shape("uptime_checks", "/word")},
 		// Plan 0041: a Cloudflare zone's token and a tunnel's own secret.
 		{Table: "dns_zones", Column: "token", Class: "dns_zones", Key: []string{"id"}, AAD: joinAAD("dns_zones/", "/token"), Match: shape("dns_zones", "/token")},
 		{Table: "tunnels", Column: "secret", Class: "tunnels", Key: []string{"id"}, AAD: joinAAD("tunnels/", "/secret"), Match: shape("tunnels", "/secret")},
