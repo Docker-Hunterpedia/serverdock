@@ -3,8 +3,12 @@ package restore
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"io"
+	"io/fs"
 	"log/slog"
 	"os"
 	"path/filepath"
@@ -306,5 +310,55 @@ func TestSettleAfterAReturn(t *testing.T) {
 	}
 	if state != jobs.StateFailed || !strings.Contains(msg, "it did not start") || rows != 2 {
 		t.Errorf("job %s %q, %d audit rows", state, msg, rows)
+	}
+}
+
+// A copy from storage counts only when it is the recorded one, and the passphrase is in no
+// file of the data directory afterwards.
+func TestTheStorageCopyAndThePassphrase(t *testing.T) {
+	g := newWebRig(t)
+	raw, err := os.ReadFile(filepath.Join(g.data, statebackup.StateDir, g.archive))
+	if err != nil {
+		t.Fatal(err)
+	}
+	sum := sha256.Sum256(raw)
+	served := raw
+	g.web.cfg.Storage = func(context.Context) (*Storage, error) {
+		return &Storage{Label: "a bucket", Copies: []Copy{{Name: g.archive, Size: int64(len(raw))}}, SHA256: map[string]string{g.archive: hex.EncodeToString(sum[:])},
+			Fetch: func(_ context.Context, _ string, w io.Writer) error {
+				_, err := w.Write(served)
+				return err
+			}}, nil
+	}
+	in := TryIn{Source: SourceStorage, Name: g.archive, Passphrase: pass}
+	served = append(bytes.Clone(raw[:len(raw)-1]), raw[len(raw)-1]^1)
+	if v := g.tried("s1", in); v.State != "failed" || !strings.Contains(v.Error, "not the one that was uploaded") {
+		t.Fatalf("%+v", v)
+	}
+	served = append(bytes.Clone(raw), 'x')
+	if v := g.tried("s1", in); v.State != "failed" {
+		t.Fatalf("%+v", v)
+	}
+	served = raw
+	view := g.tried("s1", in)
+	if view.State != "ok" {
+		t.Fatalf("%+v", view)
+	}
+	job, err := g.web.Restore(context.Background(), "s1", "1", RestoreIn{Try: view.ID, Name: "panel.example.com", Code: "123456", Passphrase: pass}, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	g.restart(job)
+	if err := filepath.WalkDir(g.data, func(path string, d fs.DirEntry, err error) error {
+		if err != nil || !d.Type().IsRegular() {
+			return err
+		}
+		b, err := os.ReadFile(path)
+		if bytes.Contains(b, []byte(pass)) {
+			t.Errorf("the passphrase is in %s", path)
+		}
+		return err
+	}); err != nil {
+		t.Fatal(err)
 	}
 }
