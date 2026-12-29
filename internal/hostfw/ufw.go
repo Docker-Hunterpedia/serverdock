@@ -307,7 +307,7 @@ func coveredBy(a string, from []string) bool {
 func (h *Host) checkUFW(ctx context.Context, in ApplyInput) string {
 	scan, err := h.Sys.Scan(ctx)
 	if err != nil {
-		return ReasonCommand
+		return ReasonScan
 	}
 	u, err := h.readUFW(ctx, scan)
 	switch {

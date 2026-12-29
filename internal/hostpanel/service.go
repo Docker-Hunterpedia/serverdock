@@ -222,6 +222,8 @@ func reasonText(job, reason string) string {
 		return "The way to the internet leaves by an interface these rules would let everything in from, so nothing was changed."
 	case hostfw.ReasonGone:
 		return "That change already went back."
+	case hostfw.ReasonScan:
+		return "The server could not read everything that listens, so nothing was changed. Try again."
 	case hostfw.ReasonNft:
 		return "nft is missing and the package nftables could not be installed."
 	case hostfw.ReasonUFWChanged:

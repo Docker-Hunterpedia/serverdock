@@ -135,7 +135,8 @@ func (h *Host) Read(ctx context.Context) Data {
 
 	scan, err := h.Sys.Scan(ctx)
 	if err != nil {
-		out.State = StateUnknown
+		out.Blocker = ReasonScan
+		out.Warnings = append(out.Warnings, "What listens on the server could not be read as a whole, so the list is not shown and no port is opened or closed.")
 		return out
 	}
 	// The rules say what is open; with the firewall on, a port that opened since the last

@@ -3,6 +3,7 @@ package hostfw
 import (
 	"context"
 	"errors"
+	"io/fs"
 	"os"
 	"slices"
 	"strconv"
@@ -38,12 +39,14 @@ type Scan struct {
 	Listens []Listen
 	// SSHBroken: `sshd -T` fails, so the SSH ports are not known.
 	SSHBroken bool
+	// ServerDock: its main process was seen listening. Without it nothing may be closed.
+	ServerDock bool
 }
 
-const (
-	sshdPath = "/usr/sbin/sshd"
-	maxFD    = 200000
-)
+const sshdPath = "/usr/sbin/sshd"
+
+// maxFD bounds the descriptors a scan reads; a test lowers it.
+var maxFD = 200000
 
 var proxyPaths = []string{"/usr/bin/docker-proxy", "/usr/libexec/docker/docker-proxy", "/usr/sbin/docker-proxy"}
 
@@ -67,20 +70,26 @@ type proc struct {
 	exe  string
 }
 
-// owners finds the processes that hold the sockets, by /proc/<pid>/fd.
-func (s *Sys) owners(want map[uint64]bool) map[uint64][]proc {
+// errShort: what listens could not be read as a whole. A scan that fails closes nothing.
+var errShort = errors.New("what listens could not be read as a whole")
+
+// owners finds the processes that hold the sockets, by /proc/<pid>/fd. The processes of
+// first are read first, so that others cannot use up the bound before them.
+func (s *Sys) owners(want map[uint64]bool, first []int) (map[uint64][]proc, error) {
 	out := map[uint64][]proc{}
 	dirs, err := os.ReadDir(s.P("/proc"))
 	if err != nil {
-		return out
+		return nil, errShort
+	}
+	var pids []int
+	for _, d := range dirs {
+		if pid, err := strconv.Atoi(d.Name()); err == nil && pid > 0 && !slices.Contains(first, pid) {
+			pids = append(pids, pid)
+		}
 	}
 	fds := 0
-	for _, d := range dirs {
-		pid, err := strconv.Atoi(d.Name())
-		if err != nil || pid <= 0 {
-			continue
-		}
-		base := "/proc/" + d.Name()
+	for _, pid := range append(slices.Clone(first), pids...) {
+		base := "/proc/" + strconv.Itoa(pid)
 		entries, err := os.ReadDir(s.P(base + "/fd"))
 		if err != nil {
 			continue
@@ -88,7 +97,7 @@ func (s *Sys) owners(want map[uint64]bool) map[uint64][]proc {
 		var p *proc
 		for _, e := range entries {
 			if fds++; fds > maxFD {
-				return out
+				return nil, errShort
 			}
 			target, err := os.Readlink(s.P(base + "/fd/" + e.Name()))
 			if err != nil {
@@ -110,16 +119,17 @@ func (s *Sys) owners(want map[uint64]bool) map[uint64][]proc {
 			out[ino] = append(out[ino], *p)
 		}
 	}
-	return out
+	return out, nil
 }
 
-func (s *Sys) mainPID(ctx context.Context, unit string) int {
+// mainPID is 0 when the unit has none.
+func (s *Sys) mainPID(ctx context.Context, unit string) (int, error) {
 	out, err := s.Run(ctx, "systemctl", "show", "--property=MainPID", "--value", unit)
 	if err != nil {
-		return 0
+		return 0, errShort
 	}
 	n, _ := strconv.Atoi(strings.TrimSpace(string(out)))
-	return n
+	return n, nil
 }
 
 // sshPorts are the ports of `sshd -T` and of ssh.socket.
@@ -136,9 +146,10 @@ func (s *Sys) sshPorts(ctx context.Context) (ports []int, installed bool, err er
 	}
 	ports = ParseSSHD(out)
 	sock, err := s.Run(ctx, "systemctl", "show", "--property=ActiveState,Listen", "ssh.socket")
-	if err == nil {
-		ports = append(ports, ParseSocketListen(sock)...)
+	if err != nil {
+		return nil, true, errShort
 	}
+	ports = append(ports, ParseSocketListen(sock)...)
 	return ports, true, nil
 }
 
@@ -168,13 +179,18 @@ func sortNames(names []string) []string {
 // Scan finds the ports by itself: nothing about a port of SSH or ServerDock comes from the
 // panel (D2). A process's name proves nothing: SSH and docker-proxy count only with a
 // socket of root's and the packaged program, ServerDock only as its unit's main process.
+// What cannot be read as a whole is an error, never a shorter list.
 func (s *Sys) Scan(ctx context.Context) (Scan, error) {
 	var socks []Socket
 	read := 0
 	for _, f := range []struct{ proto, file string }{{"tcp", "tcp"}, {"tcp", "tcp6"}, {"udp", "udp"}, {"udp", "udp6"}} {
-		b, err := s.read("/proc/net/"+f.file, maxProc)
-		if err != nil {
+		b, err := s.read("/proc/net/"+f.file, maxProc+1)
+		if errors.Is(err, fs.ErrNotExist) {
+			// A kernel without this family.
 			continue
+		}
+		if err != nil || len(b) > maxProc {
+			return Scan{}, errShort
 		}
 		read++
 		socks = append(socks, ParseProcNet(f.proto, b)...)
@@ -187,23 +203,42 @@ func (s *Sys) Scan(ctx context.Context) (Scan, error) {
 	for _, x := range socks {
 		want[x.Inode] = true
 	}
-	owners := s.owners(want)
-
-	var out Scan
-	sshSet, sshInstalled, err := s.sshPorts(ctx)
-	out.SSHBroken = err != nil
+	mainSD, err := s.mainPID(ctx, "serverdock.service")
+	if err != nil {
+		return Scan{}, err
+	}
 	mainSSH := []int{}
 	for _, u := range []string{"ssh.service", "sshd.service"} {
-		if p := s.mainPID(ctx, u); p > 0 {
+		p, err := s.mainPID(ctx, u)
+		if err != nil {
+			return Scan{}, err
+		}
+		if p > 0 {
 			mainSSH = append(mainSSH, p)
 		}
 	}
-	mainSD := s.mainPID(ctx, "serverdock.service")
+	first := slices.Clone(mainSSH)
+	if mainSD > 0 {
+		first = append(first, mainSD)
+	}
+	owners, err := s.owners(want, first)
+	if err != nil {
+		return Scan{}, err
+	}
+
+	var out Scan
+	sshSet, sshInstalled, err := s.sshPorts(ctx)
+	if errors.Is(err, errShort) {
+		return Scan{}, err
+	}
+	out.SSHBroken = err != nil
 	var wg []int
 	if s.has("wg") {
-		if b, err := s.Run(ctx, "wg", "show", "all", "listen-port"); err == nil {
-			wg = ParseWG(b)
+		b, err := s.Run(ctx, "wg", "show", "all", "listen-port")
+		if err != nil {
+			return Scan{}, errShort
 		}
+		wg = ParseWG(b)
 	}
 	// packaged says p runs one of paths, and that program is root's.
 	packaged := func(p proc, paths ...string) bool {
@@ -249,6 +284,7 @@ func (s *Sys) Scan(ctx context.Context) (Scan, error) {
 			switch {
 			case mainSD > 0 && p.pid == mainSD:
 				l.Owner, l.Name = OwnerServerDock, "ServerDock"
+				out.ServerDock = true
 				own = append(own, name)
 			case x.UID == 0 && packaged(p, proxyPaths...):
 				if l.Owner == OwnerOther {

@@ -269,7 +269,7 @@
 							</li>
 						{/each}
 					</ul>
-				{:else}<p class="note">{f.state === 'unknown' ? 'What listens is not known.' : 'Nothing listens for the internet.'}</p>{/if}
+				{:else}<p class="note">{f.state === 'unknown' || f.blocker === 'firewall_scan' ? 'What listens is not known.' : 'Nothing listens for the internet.'}</p>{/if}
 				{#if f.docker.length}
 					<h3>Published by Docker</h3>
 					<ul class="ports" role="list">

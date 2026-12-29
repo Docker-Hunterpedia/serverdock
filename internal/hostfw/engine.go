@@ -228,8 +228,8 @@ func (h *Host) Apply(ctx context.Context, in ApplyInput) string {
 		return ReasonIface
 	}
 	scan, err := h.Sys.Scan(ctx)
-	if err != nil {
-		return ReasonCommand
+	if err != nil || !scan.ServerDock {
+		return ReasonScan
 	}
 	if scan.SSHBroken {
 		return ReasonSSHConfig
@@ -462,8 +462,8 @@ func (h *Host) Sync(ctx context.Context) (Synced, string) {
 		return out, ""
 	}
 	scan, err := h.Sys.Scan(ctx)
-	if err != nil {
-		return out, ReasonCommand
+	if err != nil || !scan.ServerDock {
+		return out, ReasonScan
 	}
 	next := cur
 	next.Found = scan.Found
