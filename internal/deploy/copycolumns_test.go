@@ -47,6 +47,8 @@ var copyColumns = map[string]map[string]string{
 		"open_unchecked": reset,
 		// Plan 0047: an old reader account that stayed is in the original's database; a copy's database is new.
 		"reader_kept": reset,
+		// Plan 0064: a copy's database is new and starts without the module; slow queries are turned on for it again.
+		"slow_queries": reset,
 	},
 	"cron_jobs": {
 		"id": reset, "service_id": reset, "name": copied, "schedule": copied, "timezone": copied, "command_json": copied,

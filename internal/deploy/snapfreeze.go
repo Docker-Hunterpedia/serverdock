@@ -217,7 +217,7 @@ func (f frozen) comparable(was frozen) frozen {
 func (f frozen) equal(g frozen, withEnv bool) bool {
 	if f.lost != g.lost || f.filesLost != g.filesLost || f.memoryMB != g.memoryMB || f.cpusMilli != g.cpusMilli || f.nnp != g.nnp || len(f.mounts) != len(g.mounts) || !slices.Equal(f.command, g.command) ||
 		f.staticFolder != g.staticFolder || f.git != g.git || (f.configPath == nil) != (g.configPath == nil) || f.configPath != nil && *f.configPath != *g.configPath ||
-		f.replicas != g.replicas || !f.run.equal(g.run) || !f.static.equal(g.static) || !slices.EqualFunc(f.processes, g.processes, Process.equal) {
+		f.replicas != g.replicas || f.preload != g.preload || !f.run.equal(g.run) || !f.static.equal(g.static) || !slices.EqualFunc(f.processes, g.processes, Process.equal) {
 		return false
 	}
 	if withEnv && (f.envID != g.envID || f.fileID != g.fileID || !f.before.equal(g.before) || !f.after.equal(g.after)) {
