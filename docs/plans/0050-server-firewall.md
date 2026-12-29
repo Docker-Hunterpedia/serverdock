@@ -1,6 +1,6 @@
 # Plan 0050 — The server's firewall by button (Phase 3A: A5)
 
-**Status:** Approved with changes by `systems` and `security`, all required changes in (revision 3). Nothing built. **Author:** AI · **Date:** 2026-12-29
+**Status:** Approved with changes by `systems` and `security`, all required changes in (revision 3). Built; see "Notes from building". **Author:** AI · **Date:** 2026-12-29
 **Parent:** [plan 0048](0048-phase-3.md). **Builds on:** [plan 0049](0049-root-helper-and-server-pages.md). **Decisions:** [ADR 0054](../decisions/0054-root-helper-for-buttons.md), [0019](../decisions/0019-abuse-and-host-protection.md), [plan 0015](0015-abuse-and-host-protection.md) D12 and D13. **Proof:** [research 10](../research/10-phase-3a-proof.md). **Screen:** `servers/[name]/firewall` of the approved preview.
 
 **Revision 2** (systems): a failed restore opens the server; one firewall lock; `pending/` counts only for this boot, with the missing checks as work; the proof is the age of the panel's connection; turning off does not wait; root read and `sync` bounded; D9 added. **Revision 3** (security): which process may open a port; no default route through a trusted interface; a lock the service cannot open; alerts and activity entries; Keep only by the applying session; a stricter ufw take-over; accepted risks in plain words.
@@ -61,10 +61,10 @@ Root finds them itself. Nothing about a port of SSH or ServerDock comes from the
 - **Other programs:** closed, unless the administrator keeps the port open (at most 32, chosen from what listens).
 - **Names** on the page: SSH, "ServerDock's proxy", the app's name (the panel joins its own database), the container's name (Docker), else the process name, cleaned, as text.
 
-**Ports that open later.** `firewall.sync` takes **no values**: root reads the listeners again and rewrites the rules from the confirmed settings. It can only let in what SSH, ServerDock, docker-proxy or WireGuard listen on now.
+**Ports that open later.** `firewall.sync` takes **no values**: root reads the listeners again and rewrites the rules from the confirmed settings. It adds what SSH, ServerDock, docker-proxy or WireGuard listen on now, and **closes only ServerDock's own ports**: SSH, a VPN or a container may not be up yet, so their ports stay until the next change with a way back. A scan that is not whole changes nothing.
 
 - It acts only when the table is loaded, no change waits, there is no console marker and the saved rules have this format version. So a new generator takes effect only through a change with a way back.
-- The panel calls it after the forwarder's first apply (before that the ports are not bound and a sync would remove them, so it is not called, also not for a page view), after every confirmed open or close of a port (also one that was waiting), after Keep and after a go-back. While a change waits it holds one timer for the deadline, so that a go-back nobody watches is followed; there is none otherwise. Busy: retried.
+- The panel calls it after the forwarder's first apply (before that the ports are not bound and a sync would remove them, so it is not called, also not for a page view), after every confirmed open or close of a port (also one that was waiting), after Keep and after a go-back. While a change waits it holds one timer for the deadline, so that a go-back nobody watches is followed; there is none otherwise. Any failure is tried again five times; one that stays raises an alert until a sync succeeds.
 - A sync that changes the ports writes an activity log entry with what opened and closed.
 - When `sshd -T` fails, the saved SSH ports stay. A change of SSH's port by hand is seen at the next sync or page view; until then new SSH connections are refused and the panel stays open.
 
@@ -128,13 +128,15 @@ The rules load before the network is up and **no ServerDock program runs** (0015
 
 **Apply** (root, install lock and firewall lock):
 
-1. Refusals of D7. Write `active.json` if there is none. Write `pending/`.
-2. Stop and `reset-failed` any leftover undo units, then arm `systemd-run --collect --unit=serverdock-firewall-undo --on-active=60s --timer-property=AccuracySec=100ms systemctl start serverdock-firewall.service`. Without `AccuracySec` 60 s became 84 s (research 10). Arming fails: remove `pending/`, apply nothing.
+1. Refusals of D7. Write `active.json` if there is none.
+2. Stop and `reset-failed` any leftover undo units, then arm `systemd-run --collect --unit=serverdock-firewall-undo --on-active=60s --timer-property=AccuracySec=100ms systemctl start serverdock-firewall.service`. Without `AccuracySec` 60 s became 84 s (research 10). Arming fails: apply nothing. Only then write `pending/`.
 3. Enable the boot unit, load the new rules, check that the table is there, write the load time, answer. The job ends; the change waits.
 
 **Keep** is taken only from the session that applied the change (the job's payload carries its public id; `change.json` saves it). If that session has ended, nobody can keep it and it goes back; the page says so. **Go back** is open to any administrator. Keep calls the helper in the request, not through the job queue, and takes only the firewall lock; the page retries while the helper is busy. No `pending/`: success when the id is the one last kept, else "it already went back". Otherwise move the new `active.json`, then `settings.json`, into place, remove `pending/`, load `active.json`, release the lock and stop the timer. A timer that fires meanwhile waits for the lock and then loads the confirmed new rules. So does one after Keep was killed midway, and a second Keep finishes the job.
 
 **Go back** starts the restore unit, then stops the timer.
+
+**The timer is stopped only after a reading of the kernel shows the settled rules**, also after a failed step and in `firewall off`. **Overdue:** whoever next takes the lock (apply, Keep, sync, a job, upgrade, uninstall) takes back a change that is past its time or cannot be read, so a killed helper or a lost timer blocks nothing. No job of any kind runs while a change waits.
 
 **Proof of a new connection.** The browser would confirm over the connection it already has, which "established" lets through whatever the new rules say. The panel is served by the embedded Caddy in front of the API, so:
 
@@ -162,7 +164,7 @@ The rules load before the network is up and **no ServerDock program runs** (0015
 - **SSH:** its ports are found by root and are never closed while the firewall is on; only *who* may use them can be limited. Open sessions go on.
 - **"These addresses only":** the panel refuses a list without the address the person is connected from. When it cannot know it (a local tunnel, Cloudflare) the dialog says so and that Keep proves the browser only, not SSH (ADR 0054, point 6). Changes 0019 point 4: the address is in the visible list, not added in secret.
 - **SSH only through a VPN:** rule 6, and WireGuard's port stays open.
-- **The console:** `sudo serverdock firewall off` needs no free space: take the lock, stop the timer, delete the table, remove `pending/`, disable the unit, unlink `active.json`. Last it writes `/etc/serverdock/firewall.off`; if that fails it says that the dashboard can turn the firewall on again. No job removes the marker; only `sudo serverdock firewall enable` does (it turns nothing on). `firewall status` says what is loaded. Without ServerDock: `sudo nft delete table inet serverdock` and `sudo systemctl disable serverdock-firewall`.
+- **The console:** `sudo serverdock firewall off` needs no free space (the program's wrapper works in `/run`): take the lock, delete the table, stop the timer, remove `pending/`, disable the unit, unlink `active.json`. Last it writes `/etc/serverdock/firewall.off`; if that fails it says that the dashboard can turn the firewall on again. No job removes the marker; only `sudo serverdock firewall enable` does (it turns nothing on). `firewall status` says what is loaded. Without ServerDock: `sudo nft delete table inet serverdock` and `sudo systemctl disable serverdock-firewall`.
 - **`host-jobs disable`** stops the buttons, not the firewall: the rules stay and are loaded at boot. It says so and names `firewall off`. Without the helper, later public ports are not let in.
 
 ### D7 — Jobs and actions
@@ -257,7 +259,7 @@ New: root parses `/proc`, `sshd -T` and `ufw` output, two units, one transient t
 
 - **Idle: nothing.** No process or timer; a oneshot unit at boot; one time value for each panel connection.
 - Page view: one root process (0.05 s, about 8 MB, as measured for 0049). Sync: the same, only on port changes with the firewall on.
-- Program under +60 KB gzip and page JavaScript under +5 KB gzip expected. The connection handler is linked into the agent too, which is close to its ceiling. Measured in S6; a raise needs a written reason.
+- Program **about +135 KB gzip** and page JavaScript about +8 KB gzip. The first guess of 60 KB was wrong, not the code wasteful: it is our own code with no new dependency (the root side about 125 KB of machine code, the panel's side 35, the commands 18, with Go's line tables), and about 10 KB of it is the ufw button (D9). The connection handler is linked into the agent too, which is close to its ceiling. Measured in S6; a raise needs a written reason.
 
 ## Steps
 
@@ -297,3 +299,24 @@ Review S1 to S2 together, S3 to S4 together, S5 to S6 together. S3 is the risky 
 
 1. **The screen loses "Local only" and gains buttons for other programs' ports.** Recommended: yes. The first cannot be true; without the second a mail or game server cannot run with the firewall on.
 2. **"Turn ufw off and use this firewall" (D9):** approved on 2026-12-29. ufw stays on until Keep.
+
+## Notes from building
+
+**The FORWARD policy after `ufw disable` (D9), measured on 2026-12-29** in containers (Ubuntu 24.04 with Docker 29.1 and Debian 13 with Docker 26.1): where Docker had set `-P FORWARD DROP`, `ufw enable` then `ufw disable` leaves `ACCEPT` for IPv4 and IPv6, and a restart of Docker does not set `DROP` again. So `dropUFW` reads both policies before `ufw disable` and sets `DROP` again where it was. If they cannot be read, ufw is not turned off; if they cannot be set, the page says the commands.
+
+**Differences from the text above.**
+
+- The job socket's connection and payload limits were already higher than D7 asks; they are unchanged.
+- `next-settings.json` makes the two-file move of Keep recoverable.
+- Root also checks the ufw ticks (`ufw_wider`, `ufw_lost`), not only `ufw_seen`. New reasons: `firewall_session`, `firewall_ufw_changed`, `firewall_ufw_docker`, `firewall_ufw_still_on`, `firewall_ufw_forward`.
+- A change that went back while ServerDock was not running is not put into the activity log at the next start; the in-process timer records the others.
+- `serverdock firewall off` also removes `settings.json`.
+- `host.firewall_recorded` is the system action behind the activity entries.
+- **Sizes** (built without the web files): the program grew by about 135 KB gzip (see Footprint). JavaScript in normal use is 693.7 KB gzip of the 800 KB budget (about 8 KB more, 5 KB expected).
+- **System scenario** `TestE2EHostFirewall` passed on Ubuntu 22.04, 24.04, Debian 12 and 13 (on four of them nftables was installed by the job where the image had none; the timer brought the old rules back after 56 to 57 s). Ubuntu 26.04 was not run: the build machine ran out of disk. The machine's kernel has no IPv6, so nothing was tested over IPv6 with a real kernel. The scenario drives root's helper, not the dashboard over HTTPS.
+
+**After the reviews (2026-12-29).**
+
+- D9: what ufw has beyond the rules it lists (lines in its own files, a hook that runs, a rule from a source port) is named and ufw stays on. Which FORWARD policy was DROP is written down before `ufw disable`, put back whatever it answers, and read back before success is said.
+- The shared pieces of a change that waits (lock, timer, state file) are in `internal/hostchange`, for SSH protection to use.
+- ShieldDock says "on" only from what root last read.

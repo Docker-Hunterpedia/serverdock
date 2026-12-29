@@ -33,8 +33,10 @@ maintenance mean other things and are not reused.
 
 - Both jobs take `service:<id>`, so they never run beside a deploy, restart, backup hold, restore or
   delete.
-- The stop transaction **cancels every queued deploy, build, restart and scheduled run** and asks a
-  running build or deploy to cancel. A deploy past its switch finishes; the stop job runs after it.
+- The stop transaction **cancels every queued deploy, build and restart** and asks a
+  running build or deploy to cancel. The waiting next scheduled backup is **not** cancelled: only a
+  run queues its successor, so a due run is recorded as skipped and queues the next (corrected
+  after the systems review, R2). A deploy past its switch finishes; the stop job runs after it.
 - **Stop is refused while a data deploy, restore or volume restore is queued or running.**
 - A build holds the same lock and queues its deploy as it ends (`buildrun.go`). That transaction
   checks again: **a build queued before Stop never leads to a deploy that starts the app**; the
@@ -202,3 +204,17 @@ accessibility, footprint).
 
 Reviewer (plan and each group), systems (D1 to D7, D9), security (D4, D6, D8), accessibility (S6),
 footprint. No questions for the maintainer.
+
+## Built differently, or read one way
+
+- **Going back a move** of a stopped app is refused ("start it first"), instead of coming back
+  stopped: the safest reading.
+- **"Moved or copied"** (D7, Moves) is read as a move. Copying a project's settings to a new
+  environment starts nothing and is not refused.
+- **A skipped scheduled database dump** is a backup row marked failed with "skipped: the database is
+  stopped" (the table has no skipped state), and raises no `backup_failed` alert. Restore tests read
+  dumps already made and run as before.
+- **The Services list** does not follow a Stop or Start by itself, as it follows no deploy: it says
+  to use Refresh. The service's page follows it.
+- **A container that exits** in a service of several containers, all of them down, now reads
+  "Exited" (it read "Stopped"), which now means stopped on purpose.
