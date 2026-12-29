@@ -17,6 +17,8 @@
 	import { ApiError, changedSince, signedOutReason } from '../../../lib/api';
 	import { SEC6_DOCS_URL, DOCKER_N13_URL, getChecks, getDocker, getExposure, mutationMessage, withCommands as serverCommands, type DockerInfo, type Exposure, type SystemChecks } from '../../../lib/services';
 	import { checkState as serverState } from '../../../lib/labels';
+	import { me } from '../../../lib/me.svelte';
+	import { securityStatus, vulnLine, type SecurityStatus } from '../../../lib/security';
 	import {
 		DOCS,
 		checkAccess,
@@ -50,6 +52,9 @@
 	let checksFailed = $state(false);
 	/** Undefined when it could not be read. */
 	let host: HostStatus | undefined = $state();
+	/** Undefined when it could not be read, or for a member. */
+	let security: SecurityStatus | undefined = $state();
+	const soon = $derived(security?.end_of_support.filter((t) => t.state === 'ending' || t.state === 'ended').length ?? 0);
 	let exposureFailed = $state(false);
 	let exposureOpen = $state(false);
 	let loadFailed = $state(false);
@@ -106,6 +111,7 @@
 					}
 				);
 			const [s, a, chk, exp, dock, hu] = await Promise.all([getShield(c.signal), getAccess(c.signal), soft(getChecks(c.signal)), soft(getExposure(c.signal)), soft(getDocker(c.signal)), soft(hostStatus(c.signal))]);
+			const sec = me.role === 'member' ? undefined : (await soft(securityStatus(c.signal))).x;
 			if (c !== ctrl) return;
 			shield = s;
 			access = a;
@@ -115,6 +121,7 @@
 			exposureFailed = !exp.ok;
 			docker = dock.x;
 			host = hu.x;
+			security = sec;
 			void openAnchor();
 			loadFailed = false;
 			if (announce) await say('Updated.');
@@ -348,6 +355,18 @@
 	{/snippet}
 
 	<div class="duo">
+		{#if me.role !== 'member'}
+			<Card id="lists" title="Known problems" testid="security-lists" wide>
+				{#if !security}
+					<p class="note">◌ Unknown: could not be read.</p>
+				{:else}
+					<ul>
+						<li><a href="/shield/vulnerabilities">Vulnerabilities</a>: {vulnLine(security.vulnerabilities)}</li>
+						<li><a href="/shield/end-of-support">End of support</a>: {soon ? `${soon} ended or ending within 90 days.` : 'nothing ended or ending within 90 days among what is known.'}</li>
+					</ul>
+				{/if}
+			</Card>
+		{/if}
 		<Card id="host" title="Server checks" testid="host-checks">
 			<ul class="rows" role="list">
 				{#each hostRows as c (c.id)}
