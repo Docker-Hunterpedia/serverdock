@@ -307,7 +307,7 @@ test.describe('Server (Linux) updates', () => {
 		await noScroll(page);
 		if ((page.viewportSize()?.width ?? 1280) <= 480) {
 			const w = await card.getByRole('button', { name: 'Check for updates' }).evaluate((b) => b.getBoundingClientRect().width);
-			const cw = await card.locator('.actions').first().evaluate((b) => b.getBoundingClientRect().width);
+			const cw = await card.getByRole('button', { name: 'Check for updates' }).locator('xpath=..').evaluate((b) => b.getBoundingClientRect().width);
 			expect(w).toBeGreaterThanOrEqual(cw - 1);
 		}
 		await card.getByRole('log', { name: 'Update output' }).focus();
