@@ -136,6 +136,7 @@ jobs:
           # 11b
           - TestE2ERestoreForm1ThenDowngrade
           - TestE2ERestoreForm2ThenInstallShReinstall
+          - TestE2ERestoreAtStart
           - TestE2EFloorLoweredOnlyByAllowBelowFloor
           - TestE2EMigrationCapReachedExit78
           - TestE2ELostTOTPAdminResetNewSetupToken

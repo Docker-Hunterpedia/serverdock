@@ -561,7 +561,6 @@ func stateBack(args []string, stdin io.Reader, tty bool, euid int, stdout, stder
 	}
 	res, err := statebackup.Back(ctx, statebackup.RestoreConfig{Data: *data, KnownSchema: store.KnownSchema()}, name)
 	unlock()
-	unlock = func() {}
 	if err != nil {
 		return fail(err)
 	}

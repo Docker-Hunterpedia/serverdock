@@ -337,6 +337,19 @@ Order: U1, U2 at any time. S3 → S1 → S2 → S4 → S5 → S6 → S7 → S8. 
 | Sys should 1 to 4 | D6 and D1 (counters), D2 (two tries), D1 (disk), D2 (job result) |
 | Sys should 5 (news file) | Part B; not changed here |
 
+### Built differently in S3, S1 and S2
+
+| Point | As built | Why |
+|---|---|---|
+| Outside rule, second case | "the active deploy has no **running** container" | The safer reading: a stopped one does not serve |
+| After a new deploy of the service | Older containers are ordinary orphans | The person decided |
+| Marks | Deploys, services and projects | Networks and folders are keyed by the last two |
+| Stopped for a deploy | The ids are in `meta restore_stopped:<service>`; a resync starts them with `reconciler.start_outside` (system action, console and server only) | A kill between stop and commit |
+| `state.outside_remove` | Takes `{id, name}` | The typed name of D8 |
+| Code | `internal/restore` (boot, expiry) on top of `internal/statebackup` (journal, staging, placing, kept states) | Boot is small and runs before the store |
+| `state back` with an unfinished journal | Returns the replaced state at once; a journal that cannot be read is renamed to `journal.json.unreadable` and a kept state is chosen | The console takes over |
+| 7 days | A file `made-by-dashboard` in the kept folder holds the date; a folder without it is never deleted. Deleted by the daily state backup task. The audit rows go to `DATA/backups/audit-<folder>.jsonl` | No new task |
+
 ## Test plan
 
 - **Unit:** journal cut, foreign, of a newer format; placing with and without `keys`, `pki`, `-wal`; no hard links; comparison (added, deleted, deployed, restricted, people, servers, other installation); key setting above the cap; wrong passphrase count; try of another session or another file refused; roles, tokens and MCP refused; restore against update, host job, adoption, firewall change; news file too long, wrong version, wrong signature, HTML in it; the passphrase is nowhere on disk or in the logs.
