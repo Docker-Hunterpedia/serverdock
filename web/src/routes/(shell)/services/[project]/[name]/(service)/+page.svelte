@@ -8,6 +8,7 @@
 	import StateBadge from '../../../../../../lib/StateBadge.svelte';
 	import StatusIcon from '../../../../../../lib/StatusIcon.svelte';
 	import UpdateCard from '../../../../../../lib/UpdateCard.svelte';
+	import UptimeCard from '../../../../../../lib/UptimeCard.svelte';
 	import UsageCard from '../../../../../../lib/UsageCard.svelte';
 	import { isAdmin } from '../../../../../../lib/me.svelte';
 	import { COMPOSE_APPLIED_URL } from '../../../../../../lib/databases';
@@ -272,6 +273,8 @@
 		</div>
 	</div>
 {/if}
+
+{#key ctx.ref}<UptimeCard service={ctx.ref} domain={domains?.[0]?.name} />{/key}
 
 {#key ctx.ref}<UsageCard service={ctx.ref} />{/key}
 {/if}

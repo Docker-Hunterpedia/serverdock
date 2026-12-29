@@ -7,6 +7,12 @@ All notable changes are listed here. Each release has an honest **Breaking chang
 ### Breaking changes
 - **Security: two-factor at sign-in now counts for the whole session** (up to 7 days, or 12 hours without use). Deploys, domains, DNS, secrets, app terminals, deletes, new API tokens and invitations no longer ask for a code again. Changing how you sign in (password, authenticator, passkeys, recovery codes), making a person an administrator or a member, changing the panel's domain, setting the backup passphrase and opening a shell on the server still do. Somebody with your open session can now do all the rest, so sign out on shared computers and check Settings › Security. API tokens, AI clients and webhooks can do no more than before, and deleting still asks for the name. A queued job now runs while the sign-in that queued it counts, not only for 5 minutes. A session ended by the 5th wrong code, by the 20-session limit or by a change of the panel's name now cancels its jobs. [Decision](docs/decisions/0052-two-factor-at-sign-in-counts-for-the-session.md).
 
+### Uptime checks
+- **Infrastructure › Uptime:** ServerDock asks a web address or a port, from this server or a connected one, and alerts after 3 failures in a row. One alert when every check of a server fails, a quiet one when an address is back, and one 14 and 3 days before a certificate ends. A day of answer times, 90 days of history and the outages. A linked app shows its checks on its page. Without checks nothing runs.
+- A state is **Unknown**, never up or down, when the address could not be asked. ServerDock cannot tell you when its own server is down.
+- An address may hold a token: it is stored sealed, and tokens, alerts and members see less of it.
+- New guide: [Uptime checks](docs/guides/uptime-checks.md).
+
 ### Your server without SSH
 - **The page of a server has tabs:** Overview, Services, Logs, Updates, Disk, Terminal and Settings, with a **Server** and a **Free space** menu. Restart a service, read the system's logs, free space, set the time zone, make a swap file, set automatic security updates, allow a backup folder, and add or remove SSH keys with buttons. For the server ServerDock runs on; other servers follow.
 - **Check everything** looks at ServerDock, Docker, your apps, the network, security and the disk, and has a **Fix** button where a button helps. **Repair ServerDock** puts back its own files from the signed release; **Repair update** finishes an update that was interrupted.

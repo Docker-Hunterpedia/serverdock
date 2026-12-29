@@ -38,6 +38,7 @@ const list: [title: string, guides: [slug: string, label: string, text: string][
 		['restore-from-s3', 'Restore ServerDock from S3', 'Rebuild a server from an off-site copy of ServerDock’s own data.'],
 	]],
 	['Logs and alerts', [
+		['uptime-checks', 'Uptime checks', 'Be told when a site or port stops answering, and see its history.'],
 		['request-logs', 'Search request logs', 'See every request to an app and follow one by its ID.'],
 		['terminal', 'Open a terminal in an app', 'Get a shell inside an app’s container, in the browser.'],
 		['phone-app', 'Get alerts on your phone', 'Receive urgent alerts as notifications on a phone or computer.'],

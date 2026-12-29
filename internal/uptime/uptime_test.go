@@ -22,7 +22,11 @@ type fakeAlerts struct {
 	resolved []string
 }
 
-func (f *fakeAlerts) Raise(a alerts.Alert) { f.mu.Lock(); f.raised = append(f.raised, a); f.mu.Unlock() }
+func (f *fakeAlerts) Raise(a alerts.Alert) {
+	f.mu.Lock()
+	f.raised = append(f.raised, a)
+	f.mu.Unlock()
+}
 func (f *fakeAlerts) Resolve(k string) {
 	f.mu.Lock()
 	f.resolved = append(f.resolved, k)

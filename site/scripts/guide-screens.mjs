@@ -69,6 +69,8 @@ const SHOTS = [
 	['request-logs-cloudflare', '/shield/cloudflare', null, panel('Zones', 'Look up')],
 	['restore-from-s3-targets', '/settings/backups/storage', null, panel('Backup targets')],
 	['safe-server-updates-card', '/servers/local/updates', null, main],
+	['uptime-checks-list', '/uptime', null, panel('Checks')],
+	['uptime-checks-detail', '/uptime', null, panel('Shop')],
 	['server-shell-card', '/servers/local/terminal', null, panel('Terminal on the server')],
 	['your-server-overview', '/servers/local', null, main, 760],
 	['your-server-services', '/servers/local/services', null, main],

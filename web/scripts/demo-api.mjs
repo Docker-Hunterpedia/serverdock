@@ -25,6 +25,16 @@ const service = (project, name, tag, over = {}) => {
 };
 const domain = (svc, name, over = {}) => ({ name, service: svc, source: 'automatic', state: 'secure', primary: true, issuer: "Let's Encrypt", not_after: ahead(71), days_left: 71, ...over });
 
+// Uptime checks (plan 0063): one that is well, one with a past outage, one unknown.
+const bars = (bad) => Array.from({ length: 90 }, (_, i) => (bad.includes(i) ? 'd' : i < 6 ? '-' : 'u')).join('');
+const check = (name, address, over = {}) => ({ name, kind: 'http', address, project: 'shop', server: 'web1', interval_s: 60, paused: false, state: 'up', state_since: ago(9 * DAY), ms: 182, certificate_days: 64, certificate_ends: ahead(64).slice(0, 10), bars: bars([]), uptime_90d: 100, expected: '200-399', ...over });
+const CHECKS = [
+	check('Shop', 'https://shop.example.com', { service: 'shop/web', bars: bars([80]), uptime_90d: 99.97 }),
+	check('API', 'https://api.example.com/health', { ms: 96, certificate_days: 12 }),
+	check('Database port', 'db1.example.com:5432', { kind: 'tcp', state: 'unknown', reason: 'address_refused', reason_text: 'This address is not checked: it is not allowed, or it needs the tick for private networks', ms: null, certificate_days: undefined, certificate_ends: undefined, bars: bars([]), uptime_90d: null, expected: undefined })
+];
+const SLOTS = Array.from({ length: 48 }, (_, i) => ({ at: ago((48 - i) * 30), good: 30, failed: 0, ms_avg: i === 20 ? null : Math.round(180 + 30 * Math.sin(i)), ms_max: 320 }));
+
 const DOMAINS = [
 	domain('shop/web', 'shop.example.com'),
 	domain('shop/web', 'www.shop.example.com', { primary: false, redirect_to: 'shop.example.com', redirect_permanent: true }),
@@ -144,6 +154,8 @@ const READS = {
 	'databases.list': () => ({ databases: [{ service: 'shop/db', engine: 'postgres', image: 'postgres:17', host: 'db', port: 5432, db_name: 'shop', user: 'shop', url: 'postgres://shop:***@db:5432/shop', password_variable: 'POSTGRES_PASSWORD', keep: 7, schedule: '0 3 * * *', timezone: 'UTC', last_backup_at: ago(400), created_at: ago(40 * DAY) }, { service: 'blog/cache', engine: 'redis', image: 'redis:7', host: 'cache', port: 6379, url: 'redis://cache:6379', password_variable: 'REDIS_PASSWORD', keep: 7, timezone: 'UTC', created_at: ago(20 * DAY) }] }),
 	'backups.list': (b) => ({ service: b.service, engine: b.service === 'blog/cache' ? 'redis' : 'postgres', keep: 7, schedule: '0 3 * * *', next_run: ahead(0.6), timezone: 'UTC', target: true, backups: [backup(12, 400), backup(11, 400 + DAY), backup(10, 400 + 2 * DAY)], restores: [] }),
 	'backups.target_get': () => ({ configured: true, endpoint: 'https://s3.example.com', bucket: 'serverdock-backups', region: 'eu-central-1', prefix: 'demo', access_key: 'DEMO', has_secret: true, allow_http: false, allow_private: false, path_style: false, updated_at: ago(30 * DAY) }),
+	'uptime.list': () => ({ checks: CHECKS, servers_failing: [] }),
+	'uptime.get': (i) => ({ check: CHECKS.find((c) => c.name === i.name) ?? CHECKS[0], days: [], slots: SLOTS, outages: [{ started: ago(9 * DAY), ended: ago(9 * DAY - 14), seconds: 840, reason_text: 'No answer in 10 seconds' }] }),
 	'servers.list': () => ({ enabled: true, servers: SERVERS }),
 	'servers.get': (b) => ({ ...(SERVERS.find((s) => s.name === (b.name ?? b.server)) ?? SERVERS[0]), apps: b.name === 'web1' ? [] : SERVICES.map((s) => ({ service: s.service })), caps: [], docker_root_free_bytes: 97 * GIB, docker_version: '29.7.2' }),
 	'shield.status': () => ({ access: { enabled: false, entries: 0, pending: false, unreadable: false }, alerts: [], alerts_delivered: true, app_protection: 'not_available', checks }),
