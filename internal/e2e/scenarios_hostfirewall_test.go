@@ -379,20 +379,15 @@ systemd-run --unit fw-echo python3 /usr/local/lib/fw-echo.py
 		h.expectCode(h.sd("firewall", "enable"), 0, "firewall enable")
 		turnOn()
 		full("/etc/serverdock")
-		r := h.sd("firewall", "off")
-		h.expectText(r, "with /etc full", "marker could not be written")
+		h.expectCode(h.sd("firewall", "off"), 0, "firewall off with /etc full")
 		gone("/etc full")
+		h.must(h.rootSh("test -e /etc/serverdock/firewall.off"), "the marker")
 		free("/etc/serverdock")
 
-		// The wrapper copies the manifests before it runs the program: on a disk with nothing
-		// left at all it may not start. What the guide then says must work.
+		h.expectCode(h.sd("firewall", "enable"), 0, "firewall enable")
 		turnOn()
 		full("/var/lib/serverdock-cli")
-		r = h.sd("firewall", "off")
-		h.summary("firewall off with no room for the wrapper: exit %d: %s", r.Code, tail(r.All(), 300))
-		if r.Code != 0 {
-			h.must(h.rootSh("nft delete table inet serverdock && systemctl disable serverdock-firewall.service"), "the way without ServerDock")
-		}
+		h.expectCode(h.sd("firewall", "off"), 0, "firewall off with no room beside the program")
 		gone("wrapper's disk full")
 		free("/var/lib/serverdock-cli")
 		h.expectCode(h.sd("firewall", "off"), 0, "firewall off again")
