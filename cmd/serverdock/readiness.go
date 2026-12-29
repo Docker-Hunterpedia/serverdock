@@ -38,10 +38,14 @@ const (
 	healthPause    = 100 * time.Millisecond
 	healthTimeout  = 5 * time.Second
 	// diskRetry is how long a start waits for space on a full disk before it exits, and
-	// diskPause the wait between two tries. Longer than the unit's start limit can count
-	// five starts in.
-	diskRetry = 3 * time.Minute
+	// diskPause the wait between two tries. It is longer than the window of the unit's start
+	// limit (StartLimitIntervalSec), so the start after a wait begins a new window, however
+	// many quick starts came before.
+	diskRetry = 10*time.Minute + 10*time.Second
 	diskPause = 5 * time.Second
+	// diskFull is the free space below which a start that failed counts as failed for the
+	// full disk, whatever the error says (SQLite reports it as an I/O error of its own).
+	diskFull = 1 << 20
 )
 
 // startTuning holds the start-up durations; tests shorten them.

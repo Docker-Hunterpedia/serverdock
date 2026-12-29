@@ -33,7 +33,7 @@ All notable changes are listed here. Each release has an honest **Breaking chang
 - A service's page follows a restart or a deploy by itself.
 - Checkboxes line up with their labels.
 - Domains behind Cloudflare's proxy are described correctly.
-- A full disk during an update no longer leaves ServerDock stopped for good: it sets a little space aside for the way back, waits for free space, and keeps the new version when it has passed its check. If it cannot record the result of the check, it does not open the new version half-way.
+- A full disk during an update is handled: ServerDock sets a little space aside for the way back, waits for free space instead of restarting until systemd gives up (versions before this one do not wait like that), and keeps the new version when it has passed its check. If it cannot record the result of the check, it does not open the new version half-way.
 - Warnings about pending updates, a needed restart and low disk space have a button to the page that fixes them, on ShieldDock and the Projects page. A command shows only when the button cannot be used, with the reason.
 - API: `shield.status` checks and `system.checks` give the command in a new `command` field; it is no longer part of `detail`.
 - Help links in the panel that opened a guide, the install page or the Compose page on GitHub now open the same page on https://serverdock.oday-bakkour.com.

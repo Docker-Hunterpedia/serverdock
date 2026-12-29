@@ -11,7 +11,9 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"sync/atomic"
 	"syscall"
@@ -330,5 +332,77 @@ func TestTrialThatPassedOnAFullDiskOpens(t *testing.T) {
 	}
 	if s != nil && !update.SnapshotGone(data, s) {
 		t.Fatalf("the trial's snapshot is still there: %+v", s)
+	}
+}
+
+// A start that fails with the disk full does not exit at once, whatever the error says (the
+// database reports it as its own I/O error): it waits for space. With space it exits at once.
+func TestFailedStartOnAFullDiskWaits(t *testing.T) {
+	data := installedData(t)
+	f := newRelFixture(t, suNew, newBinary, nil)
+	cfg := suConfig(t, data, f, selfCheckOK(suNew))
+	cfg.hooks.Health = func(context.Context) error { return errors.New("disk I/O error") }
+	cfg.tune.HealthDeadline = 50 * time.Millisecond
+	cfg.tune.DiskPause = 10 * time.Millisecond
+	cfg.tune.DiskRetry = startWait
+	var full atomic.Bool
+	var asked atomic.Int32
+	full.Store(true)
+	cfg.update.FreeSpace = func(string) (uint64, error) {
+		asked.Add(1)
+		if full.Load() {
+			return 0, nil
+		}
+		return 1 << 30, nil
+	}
+	_, done, _ := runUntilExit(t, cfg)
+	for end := time.Now().Add(startWait); asked.Load() < 3; time.Sleep(10 * time.Millisecond) {
+		select {
+		case err := <-done:
+			t.Fatalf("it exited with a full disk: %v", err)
+		default:
+		}
+		if time.Now().After(end) {
+			t.Fatal("free space was never looked at")
+		}
+	}
+	full.Store(false)
+	select {
+	case err := <-done:
+		if err == nil || serverExitCode(err) == exitConfig {
+			t.Fatalf("%v (exit %d)", err, serverExitCode(err))
+		}
+	case <-time.After(startWait):
+		t.Fatal("it did not exit after the space came back")
+	}
+}
+
+// The wait outlasts the window in which systemd counts starts.
+func TestDiskRetryOutlastsTheStartLimitWindow(t *testing.T) {
+	m := regexp.MustCompile(`(?m)^StartLimitIntervalSec=(\d+)min$`).FindStringSubmatch(unitTemplate)
+	if m == nil {
+		t.Fatal("no StartLimitIntervalSec in minutes in the unit")
+	}
+	n, _ := strconv.Atoi(m[1])
+	if window := time.Duration(n) * time.Minute; (startTuning{}).withDefaults().DiskRetry <= window {
+		t.Fatalf("DiskRetry is not longer than %s", window)
+	}
+}
+
+// A passed update that could not be recorded is recorded by the next housekeeping run.
+func TestHousekeepingRecordsAPassedUpdate(t *testing.T) {
+	data := installedData(t)
+	st, err := store.Open(context.Background(), data)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	if err := update.Write(data, &update.State{Format: 1, From: suOld, To: suNew, Phase: update.PhaseTrial, Snapshot: "gone.db", StartedAt: time.Now().UTC()}); err != nil {
+		t.Fatal(err)
+	}
+	m := &maintenance{data: data, version: suNew, st: st, jobs: jobs.NewStore(st, time.Now), log: quietLog(), now: time.Now}
+	m.finishLeftover(context.Background())
+	if s, err := update.Read(data); err != nil || s != nil {
+		t.Fatalf("still under way: %+v %v", s, err)
 	}
 }

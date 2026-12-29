@@ -143,3 +143,41 @@ func TestRolledBackOutcomeStartsSo(t *testing.T) {
 		t.Fatal(msg)
 	}
 }
+
+// The second try of a way back that stopped after the database was restored keeps the audit head
+// read the first time, and writes rolling_back before it goes on.
+func TestRollbackAgainKeepsTheAuditHead(t *testing.T) {
+	dir, s := fixture(t)
+	fail := true
+	was := WriteFile
+	t.Cleanup(func() { WriteFile = was })
+	WriteFile = func(path string, b []byte, mode os.FileMode) error {
+		if fail && strings.Contains(string(b), `"phase": "rolled_back"`) {
+			return syscall.EIO
+		}
+		return was(path, b, mode)
+	}
+	if err := Rollback(dir, s); err == nil {
+		t.Fatal("no error")
+	}
+	s.TrialHead, s.TrialRows, fail = "first", 7, false
+	if err := Rollback(dir, s); err != nil {
+		t.Fatal(err)
+	}
+	if got := phase(t, dir); got.Phase != PhaseRolledBack || got.TrialHead != "first" || got.TrialRows != 7 {
+		t.Fatalf("%+v", got)
+	}
+	binIs(t, dir, "old")
+}
+
+func TestReleaseRemovesAHalfWrittenReserve(t *testing.T) {
+	dir := t.TempDir()
+	left := filepath.Join(dir, ReserveName+".tmp123")
+	if err := os.WriteFile(left, []byte("x"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	Release(dir)
+	if exists(left) {
+		t.Fatal("left behind")
+	}
+}

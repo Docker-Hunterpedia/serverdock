@@ -108,14 +108,23 @@ const (
 // WriteFile writes update.json (tests replace it to fail a write).
 var WriteFile = datadir.WriteAtomic
 
-// Reserve sets disk space aside for as long as an update runs: the way back writes
-// update.json, and that must not depend on free space. The bytes are written, not only sized.
+// Reserve sets disk space aside for as long as an update runs, for the writes of update.json
+// on the way back. The bytes are written, not only sized. It helps when the disk is just full;
+// not when also the part a file system keeps for root (ext4: 5%) is used up, by processes that
+// run as root. Then only free space helps, and the start waits for it.
 func Reserve(dir string) error {
 	return datadir.WriteAtomic(filepath.Join(dir, ReserveName), make([]byte, reserveSize), 0o600)
 }
 
 // Release removes what Reserve set aside.
-func Release(dir string) { _ = os.Remove(filepath.Join(dir, ReserveName)) }
+func Release(dir string) {
+	_ = os.Remove(filepath.Join(dir, ReserveName))
+	// What a process killed while it wrote the reserve left behind.
+	tmp, _ := filepath.Glob(filepath.Join(dir, ReserveName+".tmp*"))
+	for _, p := range tmp {
+		_ = os.Remove(p)
+	}
+}
 
 // releaseStep gives up a part of the reserve; false when nothing is left.
 func releaseStep(dir string) bool {
@@ -124,7 +133,17 @@ func releaseStep(dir string) bool {
 	if err != nil || !st.Mode().IsRegular() || st.Size() == 0 {
 		return false
 	}
-	return os.Truncate(p, max(st.Size()-reserveStep, 0)) == nil
+	f, err := os.OpenFile(p, os.O_WRONLY, 0o600)
+	if err != nil {
+		return false
+	}
+	defer f.Close()
+	if f.Truncate(max(st.Size()-reserveStep, 0)) != nil {
+		return false
+	}
+	// A copy-on-write file system gives the space back only after a commit.
+	_ = f.Sync()
+	return true
 }
 
 // Path is DATA/update.json.
@@ -275,6 +294,17 @@ func Rollback(dir string, s *State) error {
 	unlock, err := store.Lock(dir)
 	if err != nil {
 		return err
+	}
+	// A second try: the database may be the snapshot again, so the audit head read the first
+	// time stays. rolling_back is written again before anything else is touched.
+	if s.Phase != PhaseTrial {
+		s.Phase = PhaseRollingBack
+		err := Write(dir, s)
+		unlock()
+		if err != nil {
+			return err
+		}
+		return continueRollback(dir, s)
 	}
 	// The trial's last audit head, before its writes are discarded (best effort: a
 	// crashed trial can leave a log that cannot be read without the server).

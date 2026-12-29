@@ -42,7 +42,7 @@ It says **ServerDock is updated** only when the new version answers and has pass
 | The update was interrupted | ServerDock restarted before the update ended. The window says which version runs. |
 | Not updated: a job was still running | ServerDock waited 10 minutes. Try again when the job has ended. |
 | A version did not start properly | ServerDock put the version you had back by itself. Changes made in ServerDock during the try are gone. Your apps were not touched. |
-| ServerDock does not answer yet | No answer for 5 minutes. On the server, run `sudo serverdock status`. If the disk is full, free space, then run `sudo systemctl restart serverdock`. |
+| ServerDock does not answer yet | No answer for 5 minutes. On the server, run `sudo serverdock status`. If the disk is full, free space, then run `sudo systemctl reset-failed serverdock`, then `sudo systemctl restart serverdock`. Free space with your own files, logs or images; do not delete files in ServerDock's data folder. |
 
 ## If the window says this install cannot update itself
 

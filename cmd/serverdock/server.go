@@ -450,13 +450,18 @@ func capMessage(limit time.Duration, mc *store.MigrationCanceled) string {
 	return b.String()
 }
 
-// diskFullAction is what a person does about a full disk during an update.
-const diskFullAction = "the disk is full: free disk space, then run: sudo systemctl restart serverdock"
+// diskFullAction is what a person does about a full disk. reset-failed comes first: after
+// the start limit was reached, a restart alone is refused.
+const diskFullAction = "the disk is full: free disk space, then run: sudo systemctl reset-failed serverdock && sudo systemctl restart serverdock"
+
+// errStillFull is the step of a wait for space.
+var errStillFull = fmt.Errorf("less than %d bytes free: %w", diskFull, syscall.ENOSPC)
 
 // retryFullDisk runs step again while the disk is full, for tune.DiskRetry: space may come back,
 // and quick exits would reach the unit's start limit, which leaves ServerDock down for good.
 // Starts that each wait this long never reach it.
-func retryFullDisk(ctx context.Context, tune startTuning, status func(string) error, log *slog.Logger, step func() error) error {
+func retryFullDisk(ctx context.Context, tune startTuning, notify *sdnotify.Notifier, log *slog.Logger, step func() error) error {
+	status, extend := notify.Status, notify.ExtendTimeout
 	end := time.Now().Add(tune.DiskRetry)
 	for {
 		err := step()
@@ -464,7 +469,8 @@ func retryFullDisk(ctx context.Context, tune startTuning, status func(string) er
 			return err
 		}
 		_ = status(diskFullAction)
-		log.Error("update: "+diskFullAction+" (ServerDock also tries again by itself)", "err", err.Error())
+		_ = extend(tune.Window)
+		log.Error("start: "+diskFullAction+" (ServerDock also tries again by itself)", "err", err.Error())
 		select {
 		case <-ctx.Done():
 			return err
@@ -503,8 +509,11 @@ func runServer(ctx context.Context, cfg serverConfig, log *slog.Logger, ready fu
 	// the server answers a health request. Without NOTIFY_SOCKET none of it sends.
 	notify := cfg.notify
 	_ = notify.Status("starting")
-	hb := sdnotify.StartHeartbeat(sdnotify.HeartbeatConfig{N: notify, Interval: tune.Interval, Window: tune.Window, Cap: tune.MigrationCap, Tail: tune.Tail, AfterRunner: tune.Window + tune.HealthDeadline})
-	defer hb.Stop()
+	beat := func() *sdnotify.Heartbeat {
+		return sdnotify.StartHeartbeat(sdnotify.HeartbeatConfig{N: notify, Interval: tune.Interval, Window: tune.Window, Cap: tune.MigrationCap, Tail: tune.Tail, AfterRunner: tune.Window + tune.HealthDeadline})
+	}
+	hb := beat()
+	defer func() { hb.Stop() }()
 	// Startup order (plan 0003): Prepare, then the data-directory lock inside
 	// store.Open, then keys, certificates and the agent token, then every
 	// listener. Nothing writes under DATA before the lock, so a second server on
@@ -517,7 +526,7 @@ func runServer(ctx context.Context, cfg serverConfig, log *slog.Logger, ready fu
 	// attempt 3, or finish an interrupted rollback (those exit so systemd starts the
 	// old binary).
 	var upd update.Decision
-	err := retryFullDisk(ctx, tune, notify.Status, log, func() (err error) {
+	err := retryFullDisk(ctx, tune, notify, log, func() (err error) {
 		upd, err = update.Boot(cfg.Data, version)
 		return err
 	})
@@ -526,13 +535,38 @@ func runServer(ctx context.Context, cfg serverConfig, log *slog.Logger, ready fu
 			return nil
 		}
 		// A full disk or another I/O error is not a refusal: exit 78 would keep ServerDock down.
-		return refuseUnlessIO(fmt.Errorf("%s could not be used, so it is not known whether an update is under way (look at it, and see docs/install.md; after a full disk, free space, then run: sudo systemctl restart serverdock): %w", update.Path(cfg.Data), err))
+		return refuseUnlessIO(fmt.Errorf("%s could not be used, so it is not known whether an update is under way (look at it, and see docs/install.md; after a full disk, free space, then run: sudo systemctl reset-failed serverdock && sudo systemctl restart serverdock): %w", update.Path(cfg.Data), err))
 	}
 	if upd.Mode == update.Exit {
 		log.Warn("update: the trial failed; the previous version was put back and starts next", "from", upd.State.From, "to", upd.State.To, "attempts", upd.State.Attempts)
 		return errRestartForRollback
 	}
 	trial := upd.Mode == update.Trial
+	// The cap on the migration counts from here, not through a wait for space.
+	hb.Stop()
+	hb = beat()
+	// A start that fails with the disk full waits for space before it exits, wherever it
+	// failed (opening the database, or anything after it): quick exits would reach the
+	// unit's start limit. Deferred before the store opens, so it runs after all is closed.
+	// A start that works on a nearly full disk is not delayed.
+	parent := ctx
+	defer func() {
+		var refusal *startRefusal
+		if retErr == nil || parent.Err() != nil || errors.Is(retErr, errRestartForRollback) || errors.As(retErr, &refusal) || store.IsRefusal(retErr) {
+			return
+		}
+		free := cfg.update.FreeSpace
+		if free == nil {
+			free = store.FreeSpace
+		}
+		cause := retErr
+		_ = retryFullDisk(parent, tune, notify, log, func() error {
+			if n, err := free(cfg.Data); err != nil || n >= diskFull {
+				return nil
+			}
+			return fmt.Errorf("%w (the start failed: %v)", errStillFull, cause)
+		})
+	}()
 	if upd.Stale {
 		log.Warn("update: update.json is addressed to another version and is ignored", "from", upd.State.From, "to", upd.State.To, "phase", upd.State.Phase)
 	}
@@ -567,7 +601,7 @@ func runServer(ctx context.Context, cfg serverConfig, log *slog.Logger, ready fu
 			// its trial: roll back now, as a failed trial does, and restart into the
 			// previous version (exit 75).
 			log.Error("update: the candidate's database step was refused; rolling back to the previous version", "err", err.Error())
-			if rerr := retryFullDisk(ctx, tune, notify.Status, log, func() error { return update.Rollback(cfg.Data, upd.State) }); rerr != nil {
+			if rerr := retryFullDisk(ctx, tune, notify, log, func() error { return update.Rollback(cfg.Data, upd.State) }); rerr != nil {
 				return refuseUnlessIO(fmt.Errorf("update: the candidate's database step was refused (%v) and the rollback failed: %w", err, rerr))
 			}
 			return errRestartForRollback

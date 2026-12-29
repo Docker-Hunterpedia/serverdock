@@ -191,6 +191,7 @@ func (m *maintenance) runHousekeeping(ctx context.Context) error {
 		m.log.Info("expired webhook delivery ids pruned", "rows", n)
 	}
 	m.pruneAccess(ctx) // plan 0047
+	m.finishLeftover(ctx)
 	err := housekeeping.Run(ctx, housekeeping.DB{R: m.st.R, W: m.st.W}, m.tasks(), m.now, m.log)
 	if _, qerr := m.jobs.EnsureRecurring(context.WithoutCancel(ctx), jobs.KindHousekeeping, m.now().Add(housekeeping.Interval)); qerr != nil {
 		m.log.Warn("the next housekeeping run could not be queued; it is queued again at the next start", "err", qerr.Error())
@@ -199,6 +200,23 @@ func (m *maintenance) runHousekeeping(ctx context.Context) error {
 		m.sched.Notify()
 	}
 	return err
+}
+
+// finishLeftover records an update that passed and could not be recorded then (a full disk),
+// so that it does not stay "under way" until the next restart.
+func (m *maintenance) finishLeftover(ctx context.Context) {
+	if m.data == "" {
+		return
+	}
+	s, err := update.Read(m.data)
+	if err != nil || s == nil || s.To != m.version {
+		return
+	}
+	if s.Phase == update.PhaseDone || (s.Phase == update.PhaseTrial && update.SnapshotGone(m.data, s)) {
+		if err := m.finish(ctx, s); err != nil {
+			m.log.Warn("update: could not record a passed update", "err", err.Error())
+		}
+	}
 }
 
 // availableUpdate is meta update_available.
@@ -352,10 +370,10 @@ func (m *maintenance) finish(ctx context.Context, s *update.State) error {
 		on, rerr := update.Read(m.data)
 		if (rerr != nil || on == nil || on.Phase != update.PhaseDone) && !update.SnapshotGone(m.data, s) {
 			s.Phase, s.EndedAt = was, ended
-			return fmt.Errorf("the update could not be recorded as done (if the disk is full, free space, then run: sudo systemctl restart serverdock): %w", err)
+			return fmt.Errorf("the update could not be recorded as done (if the disk is full, free space, then run: sudo systemctl reset-failed serverdock && sudo systemctl restart serverdock): %w", err)
 		}
 		// Done is on disk, or the snapshot is gone, which the next start reads as done.
-		m.log.Warn("update: the update passed, but it could not be completely recorded; free disk space, then run: sudo systemctl restart serverdock", "err", err.Error())
+		m.log.Warn("update: the update passed, but it could not be completely recorded; free disk space, then run: sudo systemctl reset-failed serverdock && sudo systemctl restart serverdock", "err", err.Error())
 	}
 	if s.JobID > 0 {
 		if _, err := m.jobs.SettleRunning(ctx, s.JobID, jobs.StateSucceeded, ""); err != nil {
