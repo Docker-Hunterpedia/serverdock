@@ -167,10 +167,17 @@ type SharedScope struct {
 	Variables []SharedVariable `json:"variables"`
 }
 
+// StaleService is a service whose live version runs older shared values.
+type StaleService struct {
+	Service    string `json:"service" doc:"<project>/<service>"`
+	BuildAgain bool   `json:"build_again,omitempty" doc:"one of the values went into the build as a secret: build it again, a deploy keeps the old one"`
+}
+
 // VariablesOut is the output of projects.variables. It holds no value.
 type VariablesOut struct {
-	Project string        `json:"project"`
-	Scopes  []SharedScope `json:"scopes"`
+	Project string         `json:"project"`
+	Scopes  []SharedScope  `json:"scopes"`
+	Stale   []StaleService `json:"stale" doc:"the services that see these sets and need a deploy to get the current values"`
 }
 
 // SharedVarIn is one variable to add or change.
@@ -315,7 +322,7 @@ func sharedProject(ctx context.Context, q rowQuerier, name string) (sharedRows, 
 }
 
 func (e *envActions) variables(ctx context.Context, in VariablesIn) (VariablesOut, error) {
-	out := VariablesOut{Project: in.Project, Scopes: []SharedScope{}}
+	out := VariablesOut{Project: in.Project, Scopes: []SharedScope{}, Stale: []StaleService{}}
 	rows, err := sharedProject(ctx, e.DB.R, in.Project)
 	if err != nil {
 		return VariablesOut{}, e.fail(err, "variables")
@@ -345,7 +352,39 @@ func (e *envActions) variables(ctx context.Context, in VariablesIn) (VariablesOu
 		}
 		out.Scopes = append(out.Scopes, set)
 	}
+	if out.Stale, err = e.stale(ctx, rows); err != nil {
+		return VariablesOut{}, e.fail(err, "variables")
+	}
 	return out, nil
+}
+
+// stale lists the services of this project and of the environments that share its project
+// variables whose live version runs older values.
+func (e *envActions) stale(ctx context.Context, rows sharedRows) ([]StaleService, error) {
+	type live struct {
+		ref    string
+		id     int64
+		active sql.NullString
+	}
+	var list []live
+	err := queryEach(ctx, e.DB.R, `SELECT p.name || '/' || s.name, s.id, d.snapshot_json FROM services s
+		JOIN projects p ON p.id = s.project_id JOIN deploys d ON d.id = s.active_deploy_id
+		WHERE p.id IN (?1, ?2) OR p.environment_of = (SELECT name FROM projects WHERE id = ?2) ORDER BY 1`,
+		[]any{rows.id, rows.production}, func(found *sql.Rows) error {
+			var l live
+			if err := found.Scan(&l.ref, &l.id, &l.active); err != nil {
+				return err
+			}
+			list = append(list, l)
+			return nil
+		})
+	out := []StaleService{}
+	for _, l := range list {
+		if pending, build := sharedPending(ctx, e.DB.R, e.Box, l.id, l.active); pending {
+			out = append(out, StaleService{Service: l.ref, BuildAgain: build})
+		}
+	}
+	return out, err
 }
 
 // usedBy scans the current variables of the services that see a scope for marked references.

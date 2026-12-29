@@ -206,3 +206,49 @@ func (d *svcDeps) sharedMissing(ctx context.Context, q rowQuerier, app, to int64
 	}
 	return out, nil
 }
+
+// usesProjectVariables names the services of a project row that refer to a variable of the
+// project scope, when the row is an environment.
+func (d *svcDeps) usesProjectVariables(ctx context.Context, tx *sql.Tx, project int64) ([]string, error) {
+	var environment bool
+	if err := tx.QueryRowContext(ctx, `SELECT environment_of IS NOT NULL FROM projects WHERE id = ?`, project).Scan(&environment); err != nil || !environment {
+		return nil, err
+	}
+	refs, _, err := d.projectReferences(ctx, tx, project)
+	return refs, err
+}
+
+// projectReferences names the services of a project row whose current variables refer to the
+// project scope. unread says one of them could not be read, so the list may be short.
+func (d *svcDeps) projectReferences(ctx context.Context, tx *sql.Tx, project int64) (refs []string, unread bool, err error) {
+	type row struct {
+		ref     string
+		id      int64
+		version int
+		ct      []byte
+	}
+	var list []row
+	err = queryEach(ctx, tx, `SELECT p.name || '/' || s.name, s.id, v.version, v.ciphertext FROM services s
+		JOIN projects p ON p.id = s.project_id JOIN service_env_versions v ON v.id = s.env_version_id
+		WHERE p.id = ? ORDER BY 1`, []any{project}, func(found *sql.Rows) error {
+		var r row
+		if err := found.Scan(&r.ref, &r.id, &r.version, &r.ct); err != nil {
+			return err
+		}
+		list = append(list, r)
+		return nil
+	})
+	for _, r := range list {
+		doc, err := decodeEnvVersion(d.Box, r.id, r.version, r.ct)
+		if err != nil {
+			unread = true
+			continue
+		}
+		if slices.ContainsFunc(doc.Vars, func(v envDocVar) bool {
+			return v.Ref && slices.ContainsFunc(policy.ParseEnvRefs(v.Value), func(p policy.EnvPart) bool { return p.Scope == policy.ScopeProject })
+		}) {
+			refs = append(refs, r.ref)
+		}
+	}
+	return refs, unread, err
+}

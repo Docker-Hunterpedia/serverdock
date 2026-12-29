@@ -311,7 +311,7 @@ type EnvironmentSetOut struct {
 	Notice        string   `json:"notice"`
 }
 
-func (d *svcDeps) environmentSet(ctx context.Context, in EnvironmentSetIn) (EnvironmentSetOut, error) {
+func (d *svcDeps) environmentSet(ctx context.Context, c actions.Call, in EnvironmentSetIn) (EnvironmentSetOut, error) {
 	out := EnvironmentSetOut{Project: in.Project, Environment: policy.EnvProduction, EnvironmentOf: in.Of, Services: []string{}}
 	var server string
 	if in.Of != "" {
@@ -346,6 +346,28 @@ func (d *svcDeps) environmentSet(ctx context.Context, in EnvironmentSetIn) (Envi
 				return actions.Conflict("%s has project variables of its own: remove them before it becomes an environment", in.Project)
 			}
 		}
+		// Attaching gives the references of this project another production's values (plan
+		// 0051): that is adding a reference, which only a signed-in administrator does.
+		var parent string
+		if err := tx.QueryRowContext(ctx, `SELECT ifnull(environment_of, '') FROM projects WHERE id = ?`, id).Scan(&parent); err != nil {
+			return err
+		}
+		if in.Of != "" && in.Of != parent && !signedInAdmin(c.Actor) {
+			refs, unread, err := d.projectReferences(ctx, tx, id)
+			if err != nil {
+				return err
+			}
+			if len(refs) > 0 || unread {
+				return &actions.DeniedError{Reason: "its apps refer to project variables, which would then come from " + in.Of + ": this needs a signed-in administrator"}
+			}
+		}
+		var lost []string
+		if in.Of == "" {
+			// Detached, it has no production to take project variables from.
+			if lost, err = d.usesProjectVariables(ctx, tx, id); err != nil {
+				return err
+			}
+		}
 		if _, err := tx.ExecContext(ctx, `UPDATE projects SET environment = ?, environment_of = (SELECT name FROM projects WHERE name = ?) WHERE id = ?`, out.Environment, in.Of, id); err != nil {
 			return err
 		}
@@ -366,6 +388,9 @@ func (d *svcDeps) environmentSet(ctx context.Context, in EnvironmentSetIn) (Envi
 		// may still run with the old value.
 		if len(out.Services) > 0 {
 			out.Notice = "SD_ENV is now " + out.Environment + ". A scheduled job or one-off command sees it at its next run, an app at its next deploy: redeploy the apps so both agree."
+		}
+		if len(lost) > 0 {
+			out.Notice = strings.TrimSpace(out.Notice + " These services refer to project variables that will be missing now, so their next deploy fails until you change them: " + strings.Join(lost, ", ") + ".")
 		}
 		return rows.Err()
 	})
@@ -408,8 +433,8 @@ func registerEnvironmentActions(r *actions.Registry, d *svcDeps) {
 	actions.Register(r, actions.Def[EnvironmentSetIn, EnvironmentSetOut]{
 		Name: "environments.set", Summary: "Make an existing project an environment of another one, or (with an empty of) let it stand alone again. Its apps see the new SD_ENV at their next deploy.",
 		Risk: actions.RiskMutate, Scope: actions.ScopeAdmin, Target: func(in EnvironmentSetIn) string { return in.Project },
-		Execute: func(ctx context.Context, _ actions.Call, in EnvironmentSetIn) (EnvironmentSetOut, error) {
-			return d.environmentSet(ctx, in)
+		Execute: func(ctx context.Context, c actions.Call, in EnvironmentSetIn) (EnvironmentSetOut, error) {
+			return d.environmentSet(ctx, c, in)
 		},
 	})
 }

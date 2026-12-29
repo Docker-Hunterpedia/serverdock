@@ -13,6 +13,7 @@
 	import type { components } from '../../../../lib/api-types';
 	import { PRODUCTION, QUICK_NAMES, environmentNameError, isPreview, projectNameError, type ProjectRef } from '../../../../lib/environments';
 	import { mutationMessage, servicePath } from '../../../../lib/services';
+	import { acceptNames } from '../../../../lib/sharedvars';
 
 	type Cloned = components['schemas']['ProjectsCloneOutput'];
 	type Created = Cloned & { environment?: string; environment_of?: string };
@@ -35,6 +36,9 @@
 	let links: { id: string; text: string }[] = $state([]);
 	let status = $state('');
 	let busy = $state(false);
+	/** Project variables that would take the new environment into production's database: named by a refusal, ticked to go on. */
+	let shared: string[] = $state([]);
+	let accept = $state(false);
 	let done: Created | undefined = $state();
 	let alerts: Alerts | undefined = $state();
 	const derivedName = $derived(envName.trim() ? `${from}-${envName.trim()}` : '');
@@ -94,7 +98,7 @@
 		status = asEnv ? 'Adding the environment…' : 'Cloning the project…';
 		try {
 			done = asEnv
-				? await runAction<Created>('environments.create', { project: from, name: env, secrets, ...(tooLong ? { project_name: name } : {}), ...(source !== PRODUCTION ? { from: source } : {}) })
+				? await runAction<Created>('environments.create', { project: from, name: env, secrets, ...(tooLong ? { project_name: name } : {}), ...(source !== PRODUCTION ? { from: source } : {}), ...(accept && shared.length ? { accept_shared: shared } : {}) })
 				: await runAction<Cloned>('projects.clone', { from, to: name, secrets });
 			status = `The project ${done.project} was created. Nothing is deployed yet.`;
 			await tick();
@@ -104,6 +108,12 @@
 			if (!(e instanceof ApiError)) throw e;
 			if (e.status === 401) return void (await goto(`/signed-out?reason=${signedOutReason(e.code)}`));
 			const field = asEnv && !tooLong ? { id: 'f-env', text: 'Go to the name of the environment' } : { id: 'f-to', text: 'Go to the name' };
+			const asked = asEnv ? acceptNames(e.message) : [];
+			if (asked.length) {
+				shared = asked;
+				accept = false;
+				return void (await fail('The environment was not added. Read the question above the button.', [{ id: 'f-accept', text: 'Go to the question' }]));
+			}
 			await fail(mutationMessage(e), e.status === 409 && e.code !== 'server_agent_old' ? [field] : []);
 		} finally {
 			busy = false;
@@ -196,6 +206,12 @@
 					</div>
 				</div>
 			</fieldset>
+			{#if asEnv && shared.length}
+				<label class="accept">
+					<input id="f-accept" type="checkbox" bind:checked={accept} />
+					<span>Use production's database in the new environment through these project variables: {shared.join(', ')}. What it writes there is real.</span>
+				</label>
+			{/if}
 			<div class="actions">
 				<button type="submit" class="primary" aria-disabled={busy ? 'true' : undefined}>{#if asEnv}{busy ? 'Adding…' : 'Add environment…'}{:else}{busy ? 'Cloning…' : 'Clone…'}{/if}</button>
 				<a class="button" href={asEnv ? `/services/environments?project=${encodeURIComponent(from)}` : '/services'}>Cancel</a>
@@ -232,5 +248,12 @@
 	}
 	li {
 		overflow-wrap: anywhere;
+	}
+	.accept {
+		display: flex;
+		align-items: flex-start;
+		gap: 0.625rem;
+		min-height: var(--target);
+		margin-bottom: 0.875rem;
 	}
 </style>

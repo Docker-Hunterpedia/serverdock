@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	"github.com/Docker-Hunterpedia/serverdock/internal/actions"
+	"github.com/Docker-Hunterpedia/serverdock/internal/appconfig"
 	"github.com/Docker-Hunterpedia/serverdock/internal/policy"
 	"github.com/Docker-Hunterpedia/serverdock/internal/secretbox"
 	"github.com/Docker-Hunterpedia/serverdock/internal/store"
@@ -56,6 +57,9 @@ func currentSharedIDs(ctx context.Context, q rowQuerier, service int64) (sharedI
 	return ids, false, nil
 }
 
+// errSharedGone is a version that was removed, apart from one that is there and does not open.
+var errSharedGone = actions.Conflict("the shared variables this deploy names no longer exist; deploy again")
+
 // sharedByID opens one version by its id, wherever its row is now.
 func sharedByID(ctx context.Context, q rowQuerier, box *secretbox.Box, id int64, scope string) (map[string]string, error) {
 	out := map[string]string{}
@@ -65,7 +69,7 @@ func sharedByID(ctx context.Context, q rowQuerier, box *secretbox.Box, id int64,
 	var ct []byte
 	err := q.QueryRowContext(ctx, `SELECT ciphertext FROM shared_env_versions WHERE id = ? AND scope = ?`, id, scope).Scan(&ct)
 	if errors.Is(err, sql.ErrNoRows) {
-		return nil, actions.Conflict("the shared variables this deploy names no longer exist; deploy again")
+		return nil, errSharedGone
 	}
 	if err != nil {
 		return nil, err
@@ -206,4 +210,61 @@ func sharedRefsDiffer(ctx context.Context, q rowQuerier, box *secretbox.Box, var
 	x, errX := resolveShared(ctx, q, box, vars, false, a)
 	y, errY := resolveShared(ctx, q, box, vars, false, b)
 	return errX != nil || errY != nil || !sameVars(x, y)
+}
+
+// sharedPending says the live version runs a value filled in from a shared variable that has
+// changed since, and whether one of those went into the build as a secret: then a deploy of
+// the same image keeps the old one, and it has to be built again. A version that cannot be
+// read says nothing here.
+func sharedPending(ctx context.Context, q rowQuerier, box *secretbox.Box, service int64, active sql.NullString) (pending, buildAgain bool) {
+	if !active.Valid || box == nil {
+		return false, false
+	}
+	snap, err := ParseSnapshot(active.String)
+	if err != nil || snap.EnvVersionID == 0 {
+		return false, false
+	}
+	ids, preview, err := currentSharedIDs(ctx, q, service)
+	if err != nil || preview || ids == snap.sharedIDs() {
+		return false, false
+	}
+	_, doc, err := openEnvVersion(ctx, q, box, service, snap.EnvVersionID)
+	if err != nil || !sharedRefsDiffer(ctx, q, box, doc.Vars, snap.sharedIDs(), ids) {
+		return false, false
+	}
+	if snap.ConfigFileID == 0 || !builtHere(snap.ImageRef) {
+		return true, false
+	}
+	data, err := openConfig(ctx, q, box, service, snap.ConfigFileID)
+	if err != nil {
+		return true, false
+	}
+	file, err := appconfig.Read(data, appconfig.Options{})
+	if err != nil {
+		return true, false
+	}
+	secrets := slices.DeleteFunc(slices.Clone(doc.Vars), func(v envDocVar) bool { return !slices.Contains(file.Build.Secrets, v.Name) })
+	return true, sharedRefsDiffer(ctx, q, box, secrets, snap.sharedIDs(), ids)
+}
+
+// rollbackSharedGate is what env_set asks of whoever is not a signed-in administrator, at a
+// rollback (plan 0051 D9): an earlier version that refers to a shared variable may not come
+// back when its variables are not the current ones, or would be filled in differently. What
+// cannot be read counts as different. An admin's token is refused too.
+func (d *svcDeps) rollbackSharedGate(ctx context.Context, q queryer, service int64, snap Snapshot, now frozen) error {
+	if snap.EnvVersionID == 0 {
+		return nil
+	}
+	refused := &actions.DeniedError{Reason: "that version would fill in shared variables differently than now, or brings back a reference to one: rolling back to it needs a signed-in administrator"}
+	_, doc, err := openEnvVersion(ctx, q, d.Box, service, snap.EnvVersionID)
+	if errors.Is(err, errEnvGone) {
+		return nil // the rollback is refused as removed
+	}
+	if err != nil {
+		return refused
+	}
+	if hasRefs(doc.Vars) && (snap.EnvVersionID != now.envID || sharedRefsDiffer(ctx, q, d.Box, doc.Vars, snap.sharedIDs(), now.shared)) {
+		return refused
+	}
+	return nil
 }

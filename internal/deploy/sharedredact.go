@@ -81,15 +81,18 @@ func Composed(ctx context.Context, q queryer, box *secretbox.Box, service int64)
 			}
 			versions[v.id] = true
 			set, err := sharedByID(ctx, q, box, v.id, v.scope)
-			var gone *actions.UserError
-			if errors.As(err, &gone) && box != nil {
+			if errors.Is(err, errSharedGone) {
 				continue // pruned: nothing left to hide
 			}
 			if err != nil {
 				return nil, nil, err
 			}
 			for _, value := range set {
-				piece(value)
+				// A short one is not searched for, as the page says (ADR 0058): it would
+				// blank ordinary text and so tell what it is.
+				if len(value) >= policy.MinSecretLen {
+					piece(value)
+				}
 			}
 		}
 		if p.env == 0 {
@@ -118,14 +121,17 @@ func Composed(ctx context.Context, q queryer, box *secretbox.Box, service int64)
 		}
 		// What cannot be filled in never ran, so there is nothing more of it to hide.
 		filled, err := resolveShared(ctx, q, box, vars, false, p.ids)
-		if err != nil {
+		if errors.Is(err, actions.ErrConflict) {
 			continue
+		}
+		if err != nil {
+			return nil, nil, err
 		}
 		for i, v := range filled {
 			if !vars[i].Ref {
 				continue
 			}
-			if !seen[v.Value] {
+			if len(v.Value) >= policy.MinSecretLen && !seen[v.Value] {
 				seen[v.Value] = true
 				exact = append(exact, v.Value)
 			}

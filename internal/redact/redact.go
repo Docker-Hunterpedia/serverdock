@@ -418,5 +418,7 @@ func (r *Redactor) Plus(values ...string) *Redactor {
 	if r == nil {
 		return New(values...)
 	}
-	return New(append(slices.Clone(r.values), values...)...)
+	out := New(append(slices.Clone(r.values), values...)...)
+	out.lines = r.lines
+	return out
 }

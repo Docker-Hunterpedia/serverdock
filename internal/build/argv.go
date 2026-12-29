@@ -79,6 +79,9 @@ type Request struct {
 	// name, and travels in the exec environment like the git credential.
 	BuildArgs    map[string]string
 	BuildSecrets []BuildSecret
+	// Hide are further values the log is scrubbed of: the parts of filled-in shared
+	// variables. They stay with the panel.
+	Hide []string
 	// Config, when set, has the app's serverdock.toml read before the build (plan 0044, A).
 	Config *ConfigStep
 	// Preview, when set, makes this a preview's build (plan 0045, C5): a cache of its own,
@@ -109,6 +112,9 @@ type Sink func(ctx context.Context, archive io.Reader) (imageID string, err erro
 type BuildSecret struct {
 	Name  string `json:"name"`
 	Value string `json:"value"`
+	// Unsearched: a short value from a shared variable, which the log is not scrubbed of
+	// (ADR 0058). A secret variable of a service is never that short.
+	Unsearched bool `json:"unsearched,omitempty"`
 }
 
 // The limits of build arguments and secrets. They keep the exec within Docker's limits here
@@ -409,10 +415,15 @@ func (r Request) Secrets() []string {
 func (r Request) buildSecretValues() []string {
 	var out []string
 	for _, s := range r.BuildSecrets {
-		out = append(out, s.Value)
+		if !s.Unsearched {
+			out = append(out, s.Value)
+		}
 	}
-	return out
+	return append(out, r.Hide...)
 }
+
+// LogSecrets are the values of the build's own secrets to scrub its output of.
+func (r Request) LogSecrets() []string { return r.buildSecretValues() }
 
 // pruneArgv keeps the cache under capMB.
 func pruneArgv(capMB int) []string {

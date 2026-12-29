@@ -20,6 +20,7 @@ import (
 	"github.com/Docker-Hunterpedia/serverdock/internal/compose"
 	"github.com/Docker-Hunterpedia/serverdock/internal/deploy"
 	notifych "github.com/Docker-Hunterpedia/serverdock/internal/notify"
+	"github.com/Docker-Hunterpedia/serverdock/internal/policy"
 	"github.com/Docker-Hunterpedia/serverdock/internal/redact"
 	"github.com/Docker-Hunterpedia/serverdock/internal/secretbox"
 	"github.com/Docker-Hunterpedia/serverdock/internal/store"
@@ -46,7 +47,7 @@ func bundleDecoders() map[string]bundleDecoder {
 		"setup_state.pending_seed":           seed,
 		"member_invites.pending_seed":        seed,
 		"service_env_versions.ciphertext":    envSecrets,
-		"shared_env_versions.ciphertext":     envSecrets,
+		"shared_env_versions.ciphertext":     sharedSecrets,
 		"service_file_versions.ciphertext":   fileSecrets,
 		"registries.secret":                  text,
 		"certificates.key_ciphertext":        pem,
@@ -132,6 +133,13 @@ func envSecrets(pt []byte) ([]string, error) {
 		}
 	}
 	return out, nil
+}
+
+// sharedSecrets leaves out a short shared value, which may be saved and is not searched for
+// (ADR 0058).
+func sharedSecrets(pt []byte) ([]string, error) {
+	out, err := envSecrets(pt)
+	return slices.DeleteFunc(out, func(v string) bool { return len(v) < policy.MinSecretLen }), err
 }
 
 func fileSecrets(pt []byte) ([]string, error) {

@@ -59,17 +59,17 @@ type Snapshot struct {
 	// with; both are zero for a deploy with no variables.
 	EnvVersion   int   `json:"env_version,omitempty"`
 	EnvVersionID int64 `json:"env_version_id,omitempty"`
-	// StrategyForced: the service's setting was blue_green, but a writable mount
-	// makes Strategy stop_first.
 	// SharedProjectID and SharedEnvironmentID name the versions of the shared variables the
 	// deploy fills references from (plan 0051); zero when there are none.
-	SharedProjectID     int64       `json:"shared_project_id,omitempty"`
-	SharedEnvironmentID int64       `json:"shared_environment_id,omitempty"`
-	StrategyForced      bool        `json:"strategy_forced,omitempty"`
-	Mounts              []SnapMount `json:"mounts,omitempty"`
-	MemoryMB            int         `json:"memory_mb,omitempty"`
-	CPUsMilli           int         `json:"cpus_milli,omitempty"`
-	NoNewPrivileges     bool        `json:"no_new_privileges,omitempty"`
+	SharedProjectID     int64 `json:"shared_project_id,omitempty"`
+	SharedEnvironmentID int64 `json:"shared_environment_id,omitempty"`
+	// StrategyForced: the service's setting was blue_green, but a writable mount
+	// makes Strategy stop_first.
+	StrategyForced  bool        `json:"strategy_forced,omitempty"`
+	Mounts          []SnapMount `json:"mounts,omitempty"`
+	MemoryMB        int         `json:"memory_mb,omitempty"`
+	CPUsMilli       int         `json:"cpus_milli,omitempty"`
+	NoNewPrivileges bool        `json:"no_new_privileges,omitempty"`
 	// Commit is the git commit a build made the image from (plan 0007), when known: it
 	// becomes SD_COMMIT. Empty for image deploys and for a build of a branch head.
 	Commit string `json:"commit,omitempty"`

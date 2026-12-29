@@ -544,6 +544,11 @@ func (d *svcDeps) rollback(ctx context.Context, c actions.Call, in RollbackIn) (
 	// admin has replaced since). All are "what runs / where it is exposed" decisions:
 	// administrators only.
 	tokenRules := func(q queryer, imageRef string, publicPort, containerPort sql.NullInt64, now frozen) error {
+		if !signedInAdmin(c.Actor) {
+			if err := d.rollbackSharedGate(ctx, q, r.id, snap, now); err != nil {
+				return err
+			}
+		}
 		if isAdmin(c.Actor) {
 			return nil
 		}
@@ -590,13 +595,6 @@ func (d *svcDeps) rollback(ctx context.Context, c actions.Call, in RollbackIn) (
 		}
 		if snap.EnvVersionID != now.envID {
 			return &actions.DeniedError{Reason: "that version ran with other environment variables than the service's current ones: rolling back to it needs an administrator"}
-		}
-		if snap.sharedIDs() != now.shared && snap.EnvVersionID != 0 {
-			// The same saved variables, filled in from other shared ones: an old secret.
-			_, doc, err := openEnvVersion(ctx, q, d.Box, r.id, snap.EnvVersionID)
-			if err != nil || sharedRefsDiffer(ctx, q, d.Box, doc.Vars, snap.sharedIDs(), now.shared) {
-				return &actions.DeniedError{Reason: "that version ran with other shared variables than the current ones: rolling back to it needs an administrator"}
-			}
 		}
 		if snap.FileVersionID != now.fileID {
 			return &actions.DeniedError{Reason: "that version ran with other config files than the service's current ones: rolling back to it needs an administrator"}

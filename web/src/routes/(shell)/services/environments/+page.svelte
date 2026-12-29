@@ -20,6 +20,7 @@
 	import { deletionRecords } from '../../../../lib/dns';
 	import { PRODUCTION, adoptable, environmentNameError, isPreview, onlyChannels, type ProjectRef } from '../../../../lib/environments';
 	import { promoteFlow, type Promoted } from '../../../../lib/promote';
+	import { lastServiceLines } from '../../../../lib/sharedvars';
 	import { deployPath, getService, listServices, loadErrorMessage, mutationMessage, servicePath, type Service } from '../../../../lib/services';
 
 	type Schemas = components['schemas'];
@@ -27,6 +28,7 @@
 	type Env = NonNullable<Info['environments']>[number];
 	type EnvService = NonNullable<Env['services']>[number];
 	type Diff = Schemas['EnvironmentsDiffOutput'];
+	type SharedSets = Schemas['ProjectsVariablesOutput'];
 
 	const project = $derived(page.url.searchParams.get('project') ?? '');
 
@@ -312,8 +314,10 @@
 		let after: string[];
 		let dns: Awaited<ReturnType<typeof deletionRecords>>;
 		let found: Service[];
+		let variables: string[] = [];
 		try {
 			after = await channelLines(name);
+			variables = await runAction<SharedSets>('projects.variables', { project: name }).then((v) => lastServiceLines(v, true)).catch(() => []);
 			dns = await deletionRecords(list.map((s) => `${name}/${s}`));
 			// Read now, the detached ones too (only services.get lists them): these are what may be deleted.
 			found = await Promise.all(list.map((s) => getService(`${name}/${s}`)));
@@ -335,7 +339,8 @@
 				...(why ? [why] : []),
 				`This deletes every service of ${name}: ${list.join(', ')}. Their containers stop, and their deploy history and logs go. Databases are deleted last. This cannot be undone.`,
 				`The environment goes with its last service. A service created in ${name} again makes a project that stands alone, with SD_ENV=production.`,
-				...dns.lines
+				...dns.lines,
+				...variables
 			],
 			option: dns.option,
 			...(volumes.length ? { list: { heading: 'Volumes of these services:', items: volumes.map((v) => v.words) } } : {}),

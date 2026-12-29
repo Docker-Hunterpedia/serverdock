@@ -15,7 +15,10 @@ and changed in each of them.
 - Versions are sealed rows known by their id only, never by owner and number, so that a row can
   change its project without being sealed again. A deploy records the two ids it used.
 - A variable is marked as a reference only when a new or changed value holds the syntax. Old
-  literal text never becomes a reference. Only a signed-in administrator adds or changes one.
+  literal text never becomes a reference. Only a signed-in administrator adds or changes one. So an
+  API token, also an admin's, can neither make a project with references an environment of another
+  one, nor roll back to a version that would fill them in differently. Every action that moves a
+  service between projects or brings back a version has a line in `deploy.sharedRules`.
 - References are filled in at deploy, build and comparison, in one pass, never at save or read.
 - A preview never fills one in: its branch can write variables. Managed databases cannot use them.
 - Setting and revealing shared values need a signed-in administrator; revealing also a one-time
@@ -24,7 +27,9 @@ and changed in each of them.
 ## Consequences
 
 - A change reaches a service at its next deploy.
-- Rolling back to a version that would fill in other values than a redeploy needs an
+- Rolling back to a version that would fill in other values than a redeploy needs a signed-in
   administrator; a side that cannot be filled in counts as different.
-- Values under 8 characters are not hidden in logs, as for other variables.
+- A shared value under 8 characters may be saved and used; it is not searched for in logs, and the
+  page says so where it is typed.
+- A shared set that is there and does not open hides the logs that would need it.
 - Going back to v0.2.0 needs the database backup made before the upgrade.

@@ -20,6 +20,8 @@
 	import { deletionRecords } from '../../../../../../../lib/dns';
 	import { listNotice } from '../../../../../../../lib/flow.svelte';
 	import { builtHere } from '../../../../../../../lib/versions';
+	import { lastServiceLines } from '../../../../../../../lib/sharedvars';
+	import type { components } from '../../../../../../../lib/api-types';
 	import { useService } from '../../../../../../../lib/servicectx.svelte';
 	import MoveSection from '../../../../../../../lib/MoveSection.svelte';
 	import {
@@ -30,6 +32,7 @@
 		SEC6_DOCS_URL,
 		appAddress,
 		intField,
+		listServices,
 		mutationMessage,
 		panelHost,
 		sharesPanelDraft,
@@ -41,6 +44,8 @@
 
 	import { page } from '$app/state';
 	import { partOf, partsOf } from '../../../../../../../lib/servicesettings';
+
+	type SharedSets = components['schemas']['ProjectsVariablesOutput'];
 
 	const ctx = useService();
 	// The sub-page is only rendered once the service is loaded, so these start from it.
@@ -428,8 +433,13 @@
 		const preview = previewNumber(svc.environment) > 0;
 		let dns: Awaited<ReturnType<typeof deletionRecords>>;
 		reading = true;
+		let variables: string[] = [];
 		try {
 			dns = await deletionRecords([ref]);
+			// Only the last service takes variables along; a list that cannot be read adds nothing.
+			variables = await listServices()
+				.then(async (all) => (all.filter((s) => s.project === project).length > 1 ? [] : lastServiceLines(await runAction<SharedSets>('projects.variables', { project }), !!svc.environment_of)))
+				.catch(() => []);
 		} catch (e) {
 			return void (await ctx.fail(e));
 		} finally {
@@ -442,6 +452,7 @@
 				...(why ? [why] : []),
 				`This stops and removes the containers of ${ref}, so the app goes offline, and deletes its deploy history and logs. Anything stored inside its containers is lost. If it is the last service in project ${project}, the project goes too. This cannot be undone.`,
 				...dns.lines,
+				...variables,
 				'Queued and running deploys of this service are cancelled when the delete is queued.'
 			],
 			option: dns.option,

@@ -26644,11 +26644,33 @@
               "type": "object"
             },
             "type": "array"
+          },
+          "stale": {
+            "description": "the services that see these sets and need a deploy to get the current values",
+            "items": {
+              "additionalProperties": false,
+              "properties": {
+                "build_again": {
+                  "description": "one of the values went into the build as a secret: build it again, a deploy keeps the old one",
+                  "type": "boolean"
+                },
+                "service": {
+                  "description": "\u003cproject\u003e/\u003cservice\u003e",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "service"
+              ],
+              "type": "object"
+            },
+            "type": "array"
           }
         },
         "required": [
           "project",
-          "scopes"
+          "scopes",
+          "stale"
         ],
         "type": "object"
       },

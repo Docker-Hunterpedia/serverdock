@@ -14815,6 +14815,13 @@ export interface components {
                 /** @description give it back as base_version; 0 when there is none */
                 version: number;
             }[];
+            /** @description the services that see these sets and need a deploy to get the current values */
+            stale: {
+                /** @description one of the values went into the build as a secret: build it again, a deploy keeps the old one */
+                build_again?: boolean;
+                /** @description <project>/<service> */
+                service: string;
+            }[];
         };
         ProjectsVariablesRevealInput: {
             /**
