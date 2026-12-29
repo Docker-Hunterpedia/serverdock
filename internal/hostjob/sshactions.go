@@ -209,7 +209,7 @@ func (d *Deps) DailySSH(ctx context.Context) {
 func (d *Deps) sshWait(c actions.Call) SSHWaitOut {
 	s, _ := ReadSSHSettings(d.FS)
 	last := ReadSSHLast(d.FS)
-	out := SSHWaitOut{LastID: last.ID, LastKept: last.Kept, Password: s.Password, Root: s.Root}
+	out := SSHWaitOut{LastID: last.ID, LastKept: SSHKept(d.FS, last, last.ID), Password: s.Password, Root: s.Root}
 	_, err := d.FS.Lstat(SSHOffMarker)
 	out.ConsoleOff = err == nil
 	change, waiting, err := ReadSSHChange(d.FS, d.currentBootID())

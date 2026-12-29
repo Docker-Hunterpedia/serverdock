@@ -148,6 +148,10 @@ const (
 	// ReasonSSHGone: the change to keep or take back is not there any more.
 	ReasonSSHGone    = "ssh_gone"
 	ReasonSSHSession = "ssh_session"
+	// What is true after a way back that did not work, and a Go back that came after Keep.
+	ReasonSSHBackFailed  = "ssh_back_failed"
+	ReasonSSHNotRestored = "ssh_not_restored"
+	ReasonSSHWasKept     = "ssh_was_kept"
 
 	// DetailNoDocker goes with ReasonDockerRoot: there is no docker command on root's PATH.
 	DetailNoDocker = "docker-command-missing"
@@ -165,7 +169,8 @@ var reasons = []string{"", ReasonBadRequest, ReasonTooLarge, ReasonTimeout, Reas
 	ReasonDockerRoot, ReasonRestart, ReasonRestartLeft,
 	ReasonDownload, ReasonUnfinished, ReasonStillDiffers, ReasonPackagesBroken, ReasonNoCompare,
 	ReasonSSHUnsure, ReasonSSHUnloaded, ReasonSSHNoAnswer, ReasonSSHNoInclude, ReasonSSHNoKey, ReasonSSHRootOnly, ReasonSSHMethods,
-	ReasonSSHLoosens, ReasonSSHChanged, ReasonSSHConsole, ReasonChangeWaiting, ReasonSSHDied, ReasonSSHGone, ReasonSSHSession}
+	ReasonSSHLoosens, ReasonSSHChanged, ReasonSSHConsole, ReasonChangeWaiting, ReasonSSHDied, ReasonSSHGone, ReasonSSHSession,
+	ReasonSSHBackFailed, ReasonSSHNotRestored, ReasonSSHWasKept}
 
 // Request is the one JSON object a caller sends.
 type Request struct {

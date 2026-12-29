@@ -6,6 +6,7 @@ import (
 	"io"
 	"io/fs"
 	"os"
+	"slices"
 	"strings"
 
 	"github.com/Docker-Hunterpedia/serverdock/internal/checks"
@@ -134,20 +135,30 @@ func (e *installEnv) sshLeft() bool {
 	return exists && ours
 }
 
+// errSSHNotLoaded: the files are removed, and SSH does not run with what is left.
+var errSSHNotLoaded = errors.New("ServerDock's settings are removed from the files, but SSH did not load them")
+
+// errSSHOff: the files are removed, and SSH is turned off on this server.
+var errSSHOff = errors.New("ServerDock's settings are removed. SSH is turned off on this server, and ServerDock did not turn it on")
+
 // reset takes ServerDock's settings of SSH away and ends a change that waits. It needs no
-// free space. running is what to start.
-func (g sshGuard) reset(ctx context.Context) error {
+// free space. had says a file of ours was there.
+//
+// console is `serverdock ssh reset`, the way back in: it loads SSH whatever it finds, starts
+// an SSH that should run, and answers for it. Uninstall only loads, and only what it changed:
+// it starts nothing.
+func (g sshGuard) reset(ctx context.Context, console bool) (had bool, err error) {
 	unlock, err := g.lock(ctx)
 	if err != nil {
-		return errors.New("another change of SSH holds its lock; try again")
+		return false, errors.New("another change of SSH holds its lock; try again")
 	}
 	defer unlock()
-	g.stopTimer(ctx)
-	running := hostjob.ReadSSHLast(g.fsys()).Active
-	if c, waiting, err := hostjob.ReadSSHChange(g.fsys(), g.bootID()); err == nil && waiting {
-		running = c.Active
+	c, waiting, err := hostjob.ReadSSHChange(g.fsys(), g.bootID())
+	waiting = waiting && err == nil
+	recorded := hostjob.ReadSSHLast(g.fsys()).Active
+	if waiting {
+		recorded = c.Active
 	}
-	had := false
 	// Only files that ServerDock wrote.
 	for _, p := range []string{hostjob.SSHDropIn, hostjob.SSHOldFile} {
 		b, _, exists, ours := g.file(p)
@@ -162,33 +173,76 @@ func (g sshGuard) reset(ctx context.Context) error {
 			}
 		}
 		if err := g.removeFile(p); err != nil {
-			return err
+			return had, err
 		}
 		had = true
 	}
 	g.removePending()
-	if err := removeIfExists(g.e.p(hostjob.SSHLastFile)); err != nil {
-		return err
+	g.stopTimer(ctx)
+	// The way back may be waiting for the lock: from here on systemd is asked without it.
+	unlock()
+	if console {
+		err = g.bringUp(ctx, waiting, recorded)
+	} else if had && g.load(ctx) != nil {
+		err = errSSHNotLoaded
 	}
-	if had {
-		if err := g.load(ctx); err != nil {
-			g.e.say("Note: SSH could not be reloaded. Run: sudo systemctl try-reload-or-restart ssh")
-		}
-		if len(running) > 0 {
-			if _, err := g.run(ctx, append([]string{"systemctl", "start"}, running...)...); err != nil {
-				g.e.say("Note: %s could not be started: %v", strings.Join(running, " "), err)
-			}
-		}
+	if err != nil {
+		return had, err // what failed stays shown, and last.json says what ran
+	}
+	if err := removeIfExists(g.e.p(hostjob.SSHLastFile)); err != nil {
+		return had, err
 	}
 	g.clearNotice(ctx)
+	return had, nil
+}
+
+func (g sshGuard) unitSays(ctx context.Context, verb, unit string) string {
+	lines, _ := g.run(ctx, "systemctl", verb, unit)
+	if len(lines) == 0 {
+		return ""
+	}
+	return strings.TrimSpace(lines[0])
+}
+
+// bringUp has SSH read its files and says whether it then answers. It starts what is enabled
+// and what a change that waits or a failure has stopped, never a unit that was turned off.
+func (g sshGuard) bringUp(ctx context.Context, waiting bool, recorded []string) error {
+	loadErr := g.load(ctx)
+	listening := func() []string {
+		if l := g.listens(ctx, g.active(ctx)); len(l) > 0 {
+			return l
+		}
+		return places(g.sshdListen(ctx))
+	}
+	var start []string
+	for _, u := range hostjob.SSHUnits {
+		ran := slices.Contains(recorded, u)
+		if waiting && ran || g.unitSays(ctx, "is-enabled", u) == "enabled" || ran && g.unitSays(ctx, "is-failed", u) == "failed" {
+			start = append(start, u)
+		}
+	}
+	if len(start) == 0 && len(g.active(ctx)) == 0 {
+		return errSSHOff
+	}
+	if len(start) > 0 {
+		_, _ = g.run(ctx, append([]string{"systemctl", "reset-failed"}, start...)...)
+		if _, err := g.run(ctx, append([]string{"systemctl", "start"}, start...)...); err != nil {
+			g.e.say("Note: %s could not be started: %v", strings.Join(start, " "), err)
+		}
+	}
+	if loadErr != nil || !g.healthy(ctx, start, listening()) {
+		return errSSHNotLoaded
+	}
 	return nil
 }
 
 // removeSSH is uninstall's part: the settings, the units, the state and the marker.
 func (e *installEnv) removeSSH(ctx context.Context) error {
 	g := e.sshGuard()
-	_, _, had, ours := g.file(hostjob.SSHDropIn)
-	if err := g.reset(ctx); err != nil {
+	_, _, _, ours := g.file(hostjob.SSHDropIn)
+	had, err := g.reset(ctx, false)
+	notLoaded := errors.Is(err, errSSHNotLoaded)
+	if err != nil && !notLoaded {
 		return err
 	}
 	if exists, mine := e.ourUnitFile(sshUnitDir + hostjob.SSHRestoreUnit); exists && mine {
@@ -209,10 +263,13 @@ func (e *installEnv) removeSSH(ctx context.Context) error {
 	if err := removeIfExists(e.p(hostjob.SSHOffMarker)); err != nil {
 		return err
 	}
-	if had && ours {
+	switch {
+	case notLoaded:
+		e.say("Note: ServerDock's SSH settings are removed, but SSH did not load that. Run: sudo systemctl restart ssh")
+	case had && ours:
 		e.say("Password sign-in follows the server's own setting again, and so does root's sign-in.")
 	}
-	_, err := g.run(ctx, "systemctl", "daemon-reload")
+	_, err = g.run(ctx, "systemctl", "daemon-reload")
 	return err
 }
 
@@ -259,8 +316,15 @@ func runSSHCmd(ctx context.Context, e *installEnv, verb string) int {
 	// The marker first: nothing may change SSH while it is reset. A full disk does not stop
 	// the reset.
 	markErr := e.writeMarker(hostjob.SSHOffMarker, sshOffText)
-	if err := e.sshGuard().reset(ctx); err != nil {
-		e.say("serverdock ssh: %v. By hand: sudo rm %s && sudo systemctl try-reload-or-restart ssh", err, hostjob.SSHDropIn)
+	switch _, err := e.sshGuard().reset(ctx, true); {
+	case errors.Is(err, errSSHNotLoaded):
+		e.say("serverdock ssh: %v. Do this before you close this console: sudo systemctl restart ssh (and if that fails: sudo sshd -t).", err)
+		return 1
+	case errors.Is(err, errSSHOff):
+		e.say("serverdock ssh: %v. To turn it on: sudo systemctl enable --now ssh", err)
+		return 1
+	case err != nil:
+		e.say("serverdock ssh: %v. By hand: sudo rm %s && sudo systemctl restart ssh", err, hostjob.SSHDropIn)
 		return 1
 	}
 	e.say("ServerDock's SSH settings are removed: password and root sign-in follow the server's own settings again.")

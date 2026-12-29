@@ -85,6 +85,10 @@ func (g sshGuard) bootID() string { return hostjob.ReadBootID(g.fsys()) }
 
 // lock takes the flock that the restore unit takes too: 0600 and root's, so that the
 // service cannot open it and hold the way back up.
+//
+// The restore unit waits for it, and systemd holds SSH's units back while that unit runs. So
+// once a way back may run, nobody asks systemd for anything of SSH's while holding it: apply
+// is the one exception, and its job ends before the timer fires.
 func (g sshGuard) lock(ctx context.Context) (release func(), err error) {
 	p := g.e.p(hostjob.SSHLockPath)
 	if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
@@ -487,13 +491,20 @@ func (g sshGuard) arm(ctx context.Context, active []string) error {
 	return err
 }
 
-// goBack runs the way back now and starts what ran before. A reason when SSH is not as it
-// should be afterwards. The caller does not hold the lock: the restore unit takes it.
+// settled says nothing is left to go back to: the files of the way back are gone.
+func (g sshGuard) settled() bool {
+	_, old := os.Lstat(g.e.p(hostjob.SSHOldFile))
+	_, pending := os.Lstat(g.e.p(hostjob.SSHPendingDir))
+	return errors.Is(old, fs.ErrNotExist) && errors.Is(pending, fs.ErrNotExist)
+}
+
+// goBack runs the way back now and starts what ran before. A reason when the files or SSH are
+// not as they should be afterwards; the timer then stays. The caller does not hold the lock:
+// the restore unit takes it.
 func (g sshGuard) goBack(ctx context.Context, active, listening []string) string {
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), time.Minute)
 	defer cancel()
 	_, err := g.run(ctx, append([]string{"systemctl", "start", hostjob.SSHUndoUnit}, active...)...)
-	g.stopTimer(ctx)
 	if len(listening) == 0 {
 		listening = places(g.sshdListen(ctx))
 	}
@@ -504,14 +515,16 @@ func (g sshGuard) goBack(ctx context.Context, active, listening []string) string
 		_, _ = g.run(ctx, append([]string{"systemctl", "start"}, active...)...)
 		up = g.healthy(ctx, active, listening)
 	}
-	switch {
-	case !up:
-		return hostjob.ReasonSSHNoAnswer
-	case err != nil:
-		g.say("the way back reported an error: %v", err)
-		return hostjob.ReasonCommand
+	settled := g.settled()
+	if settled && up && err == nil {
+		g.stopTimer(ctx)
+		return ""
 	}
-	return ""
+	g.say("the way back did not finish: files %v, SSH answers %v, %v", settled, up, err)
+	if settled && !up {
+		return hostjob.ReasonSSHBackFailed
+	}
+	return hostjob.ReasonSSHNotRestored
 }
 
 // sshdListen asks sshd where its files say it listens.
@@ -758,6 +771,12 @@ func (g sshGuard) apply(ctx context.Context, id, session, seen string, next host
 		cleanup()
 		return hostjob.ReasonCommand
 	}
+	// Written once, before the way back is armed: a change that dies from here on is known.
+	if err := g.writeState(hostjob.SSHLastFile, hostjob.SSHLast{Format: hostjob.SSHFormat, ID: id, New: next, Active: active}); err != nil {
+		g.say("the change could not be noted: %v", err)
+		cleanup()
+		return hostjob.ReasonCommand
+	}
 	if g.hook("saved") != nil {
 		return hostjob.ReasonCommand
 	}
@@ -810,7 +829,9 @@ func (g sshGuard) apply(ctx context.Context, id, session, seen string, next host
 	if err != nil || !g.healthy(ctx, active, listening) {
 		g.say("SSH did not come back from the reload: going back")
 		unlock() // the restore unit takes the lock
-		g.goBack(ctx, active, listening)
+		if reason := g.goBack(ctx, active, listening); reason != "" {
+			return reason
+		}
 		return hostjob.ReasonSSHDied
 	}
 	if g.hook("loaded") != nil {
@@ -820,7 +841,7 @@ func (g sshGuard) apply(ctx context.Context, id, session, seen string, next host
 	change.Provers = provers(after, after.conf, accounts, keys)
 	if !stricter(s.conf, after.conf) && !mixed(old, next) {
 		// Nothing lets fewer in than before: kept at once.
-		if err := g.commit(change, ""); err != nil {
+		if err := g.commit(); err != nil {
 			g.say("the change could not be kept: %v", err)
 			return hostjob.ReasonCommand // it goes back by itself
 		}
@@ -828,13 +849,11 @@ func (g sshGuard) apply(ctx context.Context, id, session, seen string, next host
 		g.clearNotice(ctx)
 		return ""
 	}
-	err = g.writeState(hostjob.SSHLastFile, hostjob.SSHLast{Format: hostjob.SSHFormat, ID: id, Active: active})
-	if err == nil {
-		err = g.writeState(hostjob.SSHChangeFile, change)
-	}
-	if err != nil {
+	if err := g.writeState(hostjob.SSHChangeFile, change); err != nil {
 		unlock() // the restore unit takes the lock
-		g.goBack(ctx, active, listening)
+		if reason := g.goBack(ctx, active, listening); reason != "" {
+			return reason
+		}
 		return hostjob.ReasonCommand
 	}
 	g.clearNotice(ctx)
@@ -848,13 +867,9 @@ func (g sshGuard) hook(step string) error {
 	return g.h.hook("ssh-" + step)
 }
 
-// commit keeps a change: last.json first, then the old file goes (from here on it is kept),
-// then pending/.
-func (g sshGuard) commit(c hostjob.SSHChange, proof string) error {
-	err := g.writeState(hostjob.SSHLastFile, hostjob.SSHLast{Format: hostjob.SSHFormat, ID: c.ID, Kept: true, Proof: proof, Active: c.Active})
-	if err != nil {
-		return err
-	}
+// commit keeps a change: the old settings go (from here on it is kept), then pending/. It
+// writes nothing, so a full disk does not stop it.
+func (g sshGuard) commit() error {
 	if err := g.removeFile(hostjob.SSHOldFile); err != nil {
 		return err
 	}
@@ -862,8 +877,12 @@ func (g sshGuard) commit(c hostjob.SSHChange, proof string) error {
 	return nil
 }
 
+func (g sshGuard) kept(id string) bool {
+	return hostjob.SSHKept(g.fsys(), hostjob.ReadSSHLast(g.fsys()), id)
+}
+
 // keep confirms the change id of the session that applied it.
-func (g sshGuard) keep(ctx context.Context, id, session, proof string) string {
+func (g sshGuard) keep(ctx context.Context, id, session string) string {
 	unlock, err := g.lock(ctx)
 	if err != nil {
 		return hostjob.ReasonBusy
@@ -873,10 +892,8 @@ func (g sshGuard) keep(ctx context.Context, id, session, proof string) string {
 	if err != nil {
 		return hostjob.ReasonCommand
 	}
-	last := hostjob.ReadSSHLast(g.fsys())
-	kept := last.ID == id && last.Kept
 	if !waiting {
-		if kept {
+		if g.kept(id) {
 			return ""
 		}
 		return hostjob.ReasonSSHGone
@@ -888,7 +905,7 @@ func (g sshGuard) keep(ctx context.Context, id, session, proof string) string {
 		return hostjob.ReasonSSHSession
 	}
 	if _, err := os.Lstat(g.e.p(hostjob.SSHOldFile)); errors.Is(err, fs.ErrNotExist) {
-		if !kept {
+		if !g.kept(id) {
 			return hostjob.ReasonSSHGone // it went back
 		}
 		g.removePending() // a Keep that was cut short
@@ -898,7 +915,7 @@ func (g sshGuard) keep(ctx context.Context, id, session, proof string) string {
 	if _, got, exists, ours := g.file(hostjob.SSHDropIn); !exists || !ours || got != c.New {
 		return hostjob.ReasonSSHGone
 	}
-	if err := g.commit(c, proof); err != nil {
+	if err := g.commit(); err != nil {
 		g.say("the change could not be kept: %v", err)
 		return hostjob.ReasonCommand
 	}
@@ -918,8 +935,12 @@ func (g sshGuard) back(ctx context.Context, id string) string {
 	if err != nil || !waiting || c.ID != id {
 		return hostjob.ReasonSSHGone
 	}
-	// The restore unit takes the lock itself.
-	return g.goBack(ctx, c.Active, nil)
+	// The restore unit takes the lock itself. A Keep may get in first: the files say who won.
+	reason := g.goBack(ctx, c.Active, nil)
+	if g.kept(id) {
+		return hostjob.ReasonSSHWasKept
+	}
+	return reason
 }
 
 // ---- what the page reads ----
@@ -980,7 +1001,7 @@ func (g sshGuard) protection(ctx context.Context, s sshState, accounts []sshAcco
 	p.Notice = g.notice(ctx)
 	active := g.active(ctx)
 	p.Listens = places(g.listens(ctx, active))
-	if last := hostjob.ReadSSHLast(g.fsys()); p.Notice == "" && !waiting && last.ID != "" && !last.Kept && !g.answers(ctx, p.Listens) {
+	if last := hostjob.ReadSSHLast(g.fsys()); p.Notice == "" && !waiting && last.ID != "" && !g.kept(last.ID) && !g.answers(ctx, p.Listens) {
 		p.Notice = hostjob.SSHNoticeNoAnswer
 	}
 	keys := g.adminKeys(ctx, s, accounts)
@@ -1010,7 +1031,7 @@ func runSSHSet(ctx context.Context, h *hostJobEnv, v map[string]string, step fun
 // quickRuns are the quick changes: under the SSH lock only, so that Keep is not held up.
 var quickRuns = map[string]func(context.Context, *hostJobEnv, map[string]string) string{
 	hostjob.QuickSSHKeep: func(ctx context.Context, h *hostJobEnv, v map[string]string) string {
-		return h.sshGuard().keep(ctx, v["id"], v["session"], v["proof"])
+		return h.sshGuard().keep(ctx, v["id"], v["session"])
 	},
 	hostjob.QuickSSHBack: func(ctx context.Context, h *hostJobEnv, v map[string]string) string {
 		return h.sshGuard().back(ctx, v["id"])

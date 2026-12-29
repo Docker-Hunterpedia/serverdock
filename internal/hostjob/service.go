@@ -231,6 +231,12 @@ func reasonText(job, reason string) string {
 		return "A change of the server's protection waits for Keep, so nothing was changed."
 	case ReasonSSHDied:
 		return "SSH did not answer after the reload, so the old settings were put back."
+	case ReasonSSHBackFailed:
+		return "SSH does not answer, and going back did not bring it back. Do not close an open session. Use your provider's console and run: sudo serverdock ssh reset"
+	case ReasonSSHNotRestored:
+		return "The old settings could not be put back, or SSH did not load them. Do not close an open session. In it, or in your provider's console, run: sudo serverdock ssh reset"
+	case ReasonSSHWasKept:
+		return "The change had been kept already, so it was not taken back. Make another change to return to the old setting."
 	case ReasonSSHGone:
 		return "That change already went back."
 	case ReasonSSHSession:

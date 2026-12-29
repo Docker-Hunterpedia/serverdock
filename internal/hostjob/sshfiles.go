@@ -128,14 +128,27 @@ type SSHChange struct {
 	Provers []SSHProver `json:"provers"`
 }
 
-// SSHLast is the last change (last.json).
+// SSHLast is the last change that was asked for (last.json). It is written once, before the
+// way back is armed. Whether the change was kept is not stored: SSHKept reads it.
 type SSHLast struct {
-	Format int    `json:"format"`
-	ID     string `json:"id"`
-	// Kept: the change stands. Otherwise it was asked for and went back, or waits.
-	Kept   bool     `json:"kept"`
-	Proof  string   `json:"proof,omitempty"`
+	Format int         `json:"format"`
+	ID     string      `json:"id"`
+	New    SSHSettings `json:"new"`
+	// Active are the units of SSH that ran before the change.
 	Active []string `json:"active"`
+}
+
+// SSHKept says the change id stands: it is the last one, the old settings are not there to go
+// back to, and the file says what it asked for.
+func SSHKept(fsys checks.FS, last SSHLast, id string) bool {
+	if id == "" || last.ID != id {
+		return false
+	}
+	if _, err := fsys.Lstat(SSHOldFile); !errors.Is(err, fs.ErrNotExist) {
+		return false
+	}
+	now, ok := ReadSSHSettings(fsys)
+	return ok && now == last.New
 }
 
 // SSHUnits are the units of sshd that may be active.

@@ -316,7 +316,7 @@ func TestSSHJobKeep(t *testing.T) {
 		len(c.Provers) != 1 || c.Provers[0].Account != "me" {
 		t.Fatalf("waiting %v, armed %v, loaded %v, %+v", waiting, r.armed, r.loaded, c)
 	}
-	if last := hostjob.ReadSSHLast(checks.OSFS{Root: r.root}); last.Kept || last.ID != c.ID {
+	if last := hostjob.ReadSSHLast(checks.OSFS{Root: r.root}); r.kept(c.ID) || last.ID != c.ID {
 		t.Errorf("last before Keep: %+v", last)
 	}
 	// One change at a time, and only its own session keeps it.
@@ -333,7 +333,7 @@ func TestSSHJobKeep(t *testing.T) {
 		t.Fatalf("keep: %q", got)
 	}
 	last := hostjob.ReadSSHLast(checks.OSFS{Root: r.root})
-	if _, waiting := r.change(); waiting || r.armed || !r.loaded || !last.Kept || last.ID != c.ID || last.Proof != hostjob.ProofTick {
+	if _, waiting := r.change(); waiting || r.armed || !r.loaded || !r.kept(c.ID) || last.ID != c.ID {
 		t.Errorf("after Keep: waiting %v, armed %v, %+v", waiting, r.armed, last)
 	}
 	// Keep again is still a yes; nothing is left to take back.
