@@ -150,7 +150,7 @@ These are features competitors have that the first draft missed. They were found
 | Feature | Phase | From |
 |---|---|---|
 | Private registry credentials (GHCR, Docker Hub, self-hosted) | P1 | all |
-| Persistent volumes & bind mounts (policy-checked), per-project private network with service DNS names | P1 | all, Uncloud |
+| Persistent volumes & bind mounts (policy-checked), per-project private network with service DNS names | P1 | all, Uncloud. Own and shared networks and "no internet" per service (plan 0053; [guide](guides/networks.md)) |
 | Automatic disk cleanup: old images (per-service versions kept, 1–10), with a disk-use breakdown; never removes what ServerDock did not pull | P1 | common pain (disk full) |
 | Docker resources view: all containers, images, volumes, networks on a server (incl. ones ServerDock didn't create), prune with preview | P1 | Dokploy, Portainer. **Built (plan 0022, ADR 0025):** a read-only Docker page with four tabs; clean-up of foreign objects only by an admin after a preview, a typed confirmation, in a signed-in session; never unattended |
 | Multiple processes from one repo (web + worker), replicas on one server (**built, plan 0043**; [guide](guides/workers-and-copies.md)) | P2 | Dokku (Procfile), Coolify |

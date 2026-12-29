@@ -90,7 +90,7 @@
 <Alerts {error} {status} bind:this={alerts} />
 
 <Card id="made" title="Made by ServerDock">
-	{#snippet actions()}<GuideLink href={docUrl('networks/')} about="networks" />{#if data && !data.unsupported}<button type="button" onclick={create}>Add shared network</button>{/if}{/snippet}
+	{#snippet actions()}<GuideLink href={docUrl('guides/networks/')} about="networks" />{#if data && !data.unsupported}<button type="button" onclick={create}>Add shared network</button>{/if}{/snippet}
 	{#if !data}
 		<p class="note">{error ? 'Status unknown: could not read the networks.' : 'Reading the networks…'}</p>
 	{:else}

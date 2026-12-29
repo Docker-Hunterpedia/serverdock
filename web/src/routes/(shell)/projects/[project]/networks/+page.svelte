@@ -20,7 +20,7 @@
 		<PageHeading>Networks</PageHeading>
 		<p class="sub">Which services of {project} can reach each other.</p>
 	</div>
-	<div class="actions"><GuideLink href={docUrl('networks/')} about="networks" /></div>
+	<div class="actions"><GuideLink href={docUrl('guides/networks/')} about="networks" /></div>
 </div>
 
 {#key project}<ProjectNetworks {project} />{/key}

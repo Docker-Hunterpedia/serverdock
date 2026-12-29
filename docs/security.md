@@ -423,6 +423,12 @@ On a page of its own: [Unattended destructive actions](security-unattended.md#un
 
 Moved to the evidence page: [M1 close-out status](security-evidence.md#m1-close-out-status). The status as it stood when that milestone closed is kept there.
 
+## Own and shared networks (plan 0053)
+
+What is promised: two containers of this install reach each other only through the project network, an own or a shared network they are both in (tested from inside real containers, by name and at every address: `TestSeparatedAppsCannotReachEachOther`, `TestNoInternetCutsTheWayOut`, build tag `integration`). Changes are an administrator's signed-in session only, and a change that lets anything reach more is named and sent back before it is stored.
+
+Accepted risks: the isolation rests on Docker's firewall rules, and ServerDock does not detect a host whose rules are off; published public ports and database access from outside are open to everyone, whatever the networks say; "no internet" leaves the host's own address on the internal bridge reachable from the container; IPv6 link-local traffic between containers on one bridge was not measured; a shared network is all ports in both directions.
+
 ## M2 close-out status
 
 Moved to the evidence page: [M2 close-out status](security-evidence.md#m2-close-out-status). The status as it stood when that milestone closed is kept there.
