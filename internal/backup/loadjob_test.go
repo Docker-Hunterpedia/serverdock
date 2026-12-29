@@ -164,7 +164,7 @@ func (g *loadRig) press(a actions.Actor, id string, more map[string]any) (loads.
 func TestLoadIntoAnEmptyDatabase(t *testing.T) {
 	g := newLoadRig(t, databases.Postgres)
 	l, err := g.press(person(false), g.upload(loadedDump), nil)
-	if err != nil || l.State != loads.Done || l.Stage != stageExchanged || l.PreBackup != 0 || len(g.ops.runs) != 0 {
+	if err != nil || l.State != loads.Done || l.Stage != stageLoaded || l.PreBackup != 0 || len(g.ops.runs) != 0 {
 		t.Fatalf("%v %+v", err, l)
 	}
 	want := []string{"inspect", "inspect", "inspect", "inspect", "prepare", "load postgres_sql", "check", "exchange", "drop_old", "inspect"}

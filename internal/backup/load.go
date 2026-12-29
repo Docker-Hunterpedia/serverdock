@@ -59,7 +59,6 @@ const (
 	stagePreparing  = "preparing"
 	stageLoading    = "loading"
 	stageExchanging = "exchanging"
-	stageExchanged  = "exchanged"
 	stageLoaded     = "loaded"
 	// A load that failed and was cleaned up: from here, too, the apps may write.
 	stageCleared = "cleared"
@@ -479,8 +478,9 @@ func (r *Runner) LoadInto(ctx context.Context, x *loadRun, src LoadSource, stop 
 		if _, err := x.step(ctx, agentops.LoadExchange); err != nil {
 			return finish(x.failed(ctx, before, pre, upper(loadErrText(err))+".", true))
 		}
-		if err := x.stage(ctx, stageExchanged); err != nil {
-			x.r.d.Log.Warn("the end of an exchange could not be written", "service", x.args.Service)
+		// The old database stays until it is on the disk that the load is over.
+		if !x.written(ctx, stageLoaded) {
+			return outcome{}
 		}
 		if _, err := x.step(context.WithoutCancel(ctx), agentops.LoadDropOld); err != nil {
 			x.r.d.Log.Warn("the old database could not be removed", "service", x.args.Service, "err", loadErrText(err))

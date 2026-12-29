@@ -372,9 +372,26 @@ func (r *Runner) settleOnce(ctx context.Context, l loads.Load) error {
 	}
 	// The load was over and written down: forward only. The apps may have written since.
 	const unchecked = " The accounts could not be compared: check them before you open access from outside."
+	loaded := func() error {
+		return finish(loads.Done, restarted+" The data was loaded."+unchecked, LoadReport{ListsUnknown: true})
+	}
 	switch l.Stage {
 	case stageLoaded:
-		return finish(loads.Done, restarted+" The data was loaded."+unchecked, LoadReport{ListsUnknown: true})
+		// Postgres: the old database may still be there.
+		info, args, _, err := r.loadArgs(ctx, l.Service, l.ID)
+		if err != nil {
+			return err
+		}
+		if info.Engine == databases.Postgres {
+			if x.ops, err = r.loadOps(); err != nil {
+				return err
+			}
+			x.args = args
+			if _, err := x.step(ctx, agentops.LoadDropOld); err != nil {
+				return err
+			}
+		}
+		return loaded()
 	case stageCleared:
 		return finish(loads.Failed, restarted+" The load had failed. Nothing of the file is in use."+unchecked, LoadReport{ListsUnknown: true})
 	}
@@ -413,6 +430,9 @@ func (r *Runner) settleOnce(ctx context.Context, l loads.Load) error {
 		}
 		switch {
 		case at.Has && at.HasOld: // the exchange was done
+			if !x.written(ctx, stageLoaded) {
+				return ctx.Err()
+			}
 			if _, err := x.step(ctx, agentops.LoadDropOld); err != nil {
 				return err
 			}
@@ -424,17 +444,22 @@ func (r *Runner) settleOnce(ctx context.Context, l loads.Load) error {
 		case !at.Has:
 			return errors.New("the database is not there")
 		}
-		if l.Stage == stageExchanged {
-			return done()
-		}
 		if _, err := x.step(ctx, agentops.LoadDiscard); err != nil {
 			return err
 		}
 		return nothing()
 	}
-	if info.Engine != databases.Redis && l.WasEmpty {
-		if _, err := x.step(ctx, agentops.LoadPrepare); err != nil {
+	if l.WasEmpty {
+		step := agentops.LoadPrepare
+		if info.Engine == databases.Redis {
+			step = agentops.LoadDiscard
+		}
+		if _, err := x.step(ctx, step); err != nil {
 			return err
+		}
+		// Before the apps start: a later start of ServerDock must not empty it again.
+		if !x.written(ctx, stageCleared) {
+			return ctx.Err()
 		}
 		return finish(loads.Failed, restarted+" Nothing was loaded. The database is empty, as before."+check, unknown)
 	}
