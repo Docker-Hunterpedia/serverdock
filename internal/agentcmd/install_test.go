@@ -970,3 +970,33 @@ func TestInstallFixesAnOldRootLock(t *testing.T) {
 		t.Errorf("fchown %v", got)
 	}
 }
+
+// A level of the root helper given to one panel does not wait for it while the server is
+// with another: coming back, nobody was asked (plan 0062 D4).
+func TestInstallDropsTheHelperLevelOfAnotherPanel(t *testing.T) {
+	f := newFake(t)
+	o := f.opts(t, false)
+	level := f.Host.path(HostLevelFile)
+	install := func() {
+		t.Helper()
+		if code := RunInstall(context.Background(), f.Host, Shape{}, o); code != 0 {
+			t.Fatalf("%d %s", code, f.out.String())
+		}
+		o.TokenFile, f.jcalls = "", 0
+	}
+	install()
+	given := "care " + o.CAFingerprint + "\n"
+	if err := os.WriteFile(level, []byte(given), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	install()
+	if b, err := os.ReadFile(level); err != nil || string(b) != given {
+		t.Fatalf("the same panel: %q %v", b, err)
+	}
+	o.CAFingerprint = "sha256:" + strings.Repeat("cd", 32)
+	f.out.Reset()
+	install()
+	if _, err := os.Lstat(level); err == nil || !strings.Contains(f.out.String(), "root helper was turned off") {
+		t.Errorf("another panel: %v %s", err, f.out.String())
+	}
+}

@@ -144,6 +144,24 @@ func (o *InstallOptions) Validate(shape Shape) error {
 	return nil
 }
 
+// dropOtherPanelsLevel removes what root here allowed another panel's root helper to do
+// (plan 0062 D4). serverdock-host refuses it anyway; removed, it does not come back into
+// force when this server returns to that panel.
+func (h *Host) dropOtherPanelsLevel(fingerprint string) error {
+	b, err := os.ReadFile(h.path(HostLevelFile))
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	if f := strings.Fields(string(b)); err == nil && len(f) == 2 && f[1] == fingerprint {
+		return nil
+	}
+	if err := os.Remove(h.path(HostLevelFile)); err != nil {
+		return err
+	}
+	h.say("The root helper was turned off: it was allowed for a panel with another certificate authority.")
+	return nil
+}
+
 // flagOf is the value of one flag among an agent.env's flags, in either form; the last wins, as
 // the agent reads them.
 func flagOf(flags, flag string) string {
@@ -227,6 +245,10 @@ func RunInstall(ctx context.Context, h *Host, shape Shape, o InstallOptions) (co
 		} else {
 			h.say("Docker page: own. The last install allowed %s for a hub with another certificate authority; to allow it for this one, run the install again with --docker-page=%s.", was, was)
 		}
+	}
+	if err := h.dropOtherPanelsLevel(o.CAFingerprint); err != nil {
+		h.say("serverdock-agent install: the level of the root helper, given to another panel, could not be removed: %v", err)
+		return 1
 	}
 	base := o.BaseURL
 	if base == "" {

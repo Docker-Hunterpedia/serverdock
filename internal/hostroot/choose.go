@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"io/fs"
 	"os"
+	"path/filepath"
 )
 
 // What root on a connected server chooses (plan 0062 D4). Only root's own commands call
@@ -21,7 +22,9 @@ var (
 var Words = map[Level]string{
 	LevelUpdates: "The panel can install waiting updates and restart this server, at most 3 times in 24 hours.",
 	LevelCare: "The panel can install waiting updates and restart this server, at most 3 times in 24 hours. " +
-		"It can read the system's logs, stop services that are not protected, turn automatic updates off and restart Docker.",
+		"It can read the system's logs and settings, delete cached packages and logs older than 14 days, " +
+		"start, stop and restart services that are not protected, restart Docker and SSH, turn automatic updates off, " +
+		"make or remove swap and set the time zone.",
 }
 
 func (g Gate) there(abs string) bool {
@@ -68,7 +71,24 @@ func (g Gate) Install() error {
 	return g.write(LevelUpdates)
 }
 
-// Off is `serverdock-host off`. It lasts over later installs.
+// Off is `serverdock-host off`. The level goes first: that needs no space, so it works on a
+// full disk, and without a level everything is refused. The marker makes it last over
+// later installs.
 func (g Gate) Off() error {
-	return writeRootFile(g.p(OffMarker), "# Written by `serverdock-host off`. Turn the root helper on with: sudo serverdock-host on\n")
+	level := g.p(LevelFile)
+	rerr := os.Remove(level)
+	if errors.Is(rerr, fs.ErrNotExist) {
+		rerr = nil
+	}
+	if rerr == nil {
+		rerr = syncDir(filepath.Dir(level))
+	}
+	err := writeRootFile(g.p(OffMarker), "# Written by `serverdock-host off`. Turn the root helper on with: sudo serverdock-host on\n")
+	switch {
+	case err == nil:
+		return nil
+	case rerr != nil:
+		return fmt.Errorf("the helper could NOT be turned off: %w", errors.Join(rerr, err))
+	}
+	return fmt.Errorf("the helper is off now, but a later install with --host updates would turn it on again, because this could not be recorded: %w", err)
 }

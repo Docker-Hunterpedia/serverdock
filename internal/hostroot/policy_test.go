@@ -7,6 +7,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/Docker-Hunterpedia/serverdock/internal/agentcmd"
 	"github.com/Docker-Hunterpedia/serverdock/internal/hostjob"
 )
 
@@ -174,17 +175,40 @@ func TestLevels(t *testing.T) {
 // Stopping what protects the server is never done here: a code protects nothing on a
 // connected server, since only the panel knows whether one was given.
 func TestProtectionIsNotStopped(t *testing.T) {
+	x := hostjob.Unit{ID: "x.service"}
 	for _, unit := range []string{"fail2ban.service", "rsyslog.service", "auditd.service", "crowdsec.service",
 		"crowdsec-firewall-bouncer.service", "unattended-upgrades.service", "apt-daily.timer", "apt-daily-upgrade.service"} {
-		if Refused(hostjob.OpStop, unit) != hostjob.ReasonProtected {
+		u := hostjob.Unit{ID: unit}
+		if Refused(hostjob.OpStop, u, unit) != hostjob.ReasonProtected {
 			t.Errorf("%s can be stopped", unit)
 		}
-		if Refused(hostjob.OpRestart, "x.service", unit) != "" || Refused(hostjob.OpStart, unit) != "" {
+		if Refused(hostjob.OpRestart, u, unit) != "" || Refused(hostjob.OpStart, u, unit) != "" {
 			t.Errorf("%s cannot be started or restarted", unit)
 		}
+		// What needs it stops with it: the unit cannot be stopped either.
+		if Refused(hostjob.OpStop, hostjob.Unit{ID: "x.service", Holds: []string{unit}}, "x.service") != hostjob.ReasonProtected {
+			t.Errorf("%s hangs on x and x can be stopped", unit)
+		}
 	}
-	// Also under another name of the unit.
-	if Refused(hostjob.OpStop, "x.service", "fail2ban.service") != hostjob.ReasonProtected {
+	// Also under another name of the unit, or the name it was asked by.
+	if Refused(hostjob.OpStop, hostjob.Unit{ID: "x.service", Names: []string{"fail2ban.service"}}, "x.service") != hostjob.ReasonProtected ||
+		Refused(hostjob.OpStop, x, "fail2ban.service") != hostjob.ReasonProtected {
 		t.Error("an alias passes")
+	}
+}
+
+// A file that is cut could name another panel than the agent reads (review, should 3).
+func TestFileTooLargeIsRefused(t *testing.T) {
+	g, put := machine(t)
+	put(EnvFile, "SERVERDOCK_AGENT_FLAGS=--ca-fingerprint "+fpA+"\n"+strings.Repeat("#\n", 5000), 0o644)
+	if reason(g.Check("ping")) != hostjob.ReasonLevel {
+		t.Error("a cut file was read")
+	}
+}
+
+// The agent's installer and serverdock-host name the same files.
+func TestInstallerNamesTheSameFiles(t *testing.T) {
+	if LevelFile != agentcmd.HostLevelFile || EnvFile != agentcmd.EnvFile {
+		t.Error(agentcmd.HostLevelFile, agentcmd.EnvFile)
 	}
 }

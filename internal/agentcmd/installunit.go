@@ -15,6 +15,8 @@ const (
 	BinDir      = DataDir + "/bin"
 	EtcDir      = "/etc/serverdock-agent"
 	EnvFile     = EtcDir + "/agent.env"
+	// HostLevelFile is serverdock-host's (hostroot.LevelFile).
+	HostLevelFile = EtcDir + "/host-level"
 	// KeysDir is the root-owned key set the agent's own upgrade checks a release's signing key
 	// against (plan 0032 D5): <id>.pem for each trusted key, and "retired" for the ids that are not.
 	KeysDir  = EtcDir + "/keys"

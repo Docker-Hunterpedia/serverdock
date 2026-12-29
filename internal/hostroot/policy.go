@@ -5,6 +5,7 @@ package hostroot
 
 import (
 	"errors"
+	"io"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -163,6 +164,9 @@ func (g Gate) Panel() (string, error) {
 	return out, nil
 }
 
+// maxRootFile bounds one of root's files; a longer one is refused, not cut.
+const maxRootFile = 8 << 10
+
 // rootFile reads a small file of root's: a regular file, not writable by others, in a folder
 // of root's that others cannot write either.
 func (g Gate) rootFile(abs string) ([]byte, error) {
@@ -182,24 +186,27 @@ func (g Gate) rootFile(abs string) ([]byte, error) {
 		return nil, err
 	}
 	defer f.Close()
-	b := make([]byte, 8<<10)
-	n, err := f.Read(b)
-	if n == 0 && err != nil {
+	b, err := io.ReadAll(io.LimitReader(f, maxRootFile+1))
+	if err == nil && len(b) > maxRootFile {
+		err = errors.New(abs + " is too large")
+	}
+	if err != nil {
 		return nil, err
 	}
-	return b[:n], nil
+	return b, nil
 }
 
 // kept are the units that protect the server: never stopped on a connected server.
 var kept = []string{"fail2ban", "rsyslog", "auditd", "unattended-upgrades", "apt-daily", "apt-daily-upgrade"}
 
-// Refused is the rule a connected server adds to hostjob.Protected: why op is never done to a
-// unit with these names, or "".
-func Refused(op string, names ...string) string {
+// Refused is the rule a connected server adds to hostjob.Judge: why op is never done to u,
+// which was asked for as name, or "". u.Holds are all that need it, directly or through
+// others: they stop with it.
+func Refused(op string, u hostjob.Unit, name string) string {
 	if op != hostjob.OpStop {
 		return ""
 	}
-	for _, n := range names {
+	for _, n := range slices.Concat([]string{u.ID, name}, u.Names, u.Holds) {
 		b := strings.TrimSuffix(strings.TrimSuffix(n, ".service"), ".timer")
 		if slices.Contains(kept, b) || strings.HasPrefix(b, "crowdsec") {
 			return hostjob.ReasonProtected

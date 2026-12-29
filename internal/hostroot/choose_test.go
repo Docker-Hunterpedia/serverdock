@@ -3,6 +3,7 @@ package hostroot
 import (
 	"errors"
 	"os"
+	"strings"
 	"testing"
 
 	"github.com/Docker-Hunterpedia/serverdock/internal/hostjob"
@@ -71,5 +72,27 @@ func TestOnWithoutAPanel(t *testing.T) {
 	_ = os.Remove(g.p(EnvFile))
 	if err := g.On(LevelUpdates); err == nil {
 		t.Error("on without a panel")
+	}
+}
+
+// Off works on a full disk: the level goes first, which needs no space (review C4).
+func TestOffWhenTheMarkerCannotBeWritten(t *testing.T) {
+	g, put := machine(t)
+	// Something in the marker's place that a rename cannot replace.
+	put(OffMarker+"/x", "", 0o644)
+	err := g.Off()
+	if err == nil || !strings.Contains(err.Error(), "off now") {
+		t.Errorf("%v", err)
+	}
+	if _, serr := os.Lstat(g.p(LevelFile)); serr == nil {
+		t.Error("the level is still there")
+	}
+}
+
+func TestWordsNameWhatCareAllows(t *testing.T) {
+	for _, w := range []string{"14 days", "time zone", "swap", "restart Docker", "automatic updates"} {
+		if !strings.Contains(Words[LevelCare], w) {
+			t.Errorf("care does not say %q", w)
+		}
 	}
 }
