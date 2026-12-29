@@ -8,7 +8,9 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
+	"sync"
 	"syscall"
 	"time"
 
@@ -67,6 +69,10 @@ type Setup struct {
 	Reason string    `json:"reason,omitempty"`
 }
 
+// wordRe is a reason or a part, also one that only a later version knows. Neither is shown as
+// it is: each has a fixed text here, or none.
+var wordRe = sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(`^[a-z0-9_-]{0,64}$`) })
+
 func (r *Record) valid() error {
 	if r.Format != recordFormat || len(r.Jobs) > maxEntries {
 		return errors.New("not a record of this format")
@@ -77,10 +83,10 @@ func (r *Record) valid() error {
 		default:
 			return errors.New("an entry with another state")
 		}
-		if !ValidID(e.ID) || !slices.Contains(reasons, e.Reason) || e.Detail != "" && !ValidDetail(e.Detail) || e.StartedAt.IsZero() {
+		if !ValidID(e.ID) || !wordRe().MatchString(e.Reason) || e.Detail != "" && !ValidDetail(e.Detail) || e.StartedAt.IsZero() {
 			return errors.New("an entry is not complete")
 		}
-		if len(e.Found) > len(parts) || slices.ContainsFunc(e.Found, func(id string) bool { return !ValidPart(id) }) {
+		if len(e.Found) > 50 || slices.ContainsFunc(e.Found, func(id string) bool { return id == "" || !wordRe().MatchString(id) }) {
 			return errors.New("an entry names no part of the install")
 		}
 	}
@@ -274,7 +280,8 @@ func (w Writer) WriteSetup(s Setup) error {
 }
 
 // read reads one of root's files: the directory and the file are real entries of uid and
-// gid with modes 0750 and 0640, and the content is one strict JSON value.
+// gid with modes 0750 and 0640, and the content is one JSON value. A field that a
+// later version adds is passed over: after going back to this version the rest still counts.
 func read(fsys checks.FS, dir, name string, uid, gid uint32, v any) error {
 	for path, mode := range map[string]os.FileMode{dir: 0o750, dir + "/" + name: 0o640} {
 		st, err := fsys.Lstat(path)
@@ -290,7 +297,6 @@ func read(fsys checks.FS, dir, name string, uid, gid uint32, v any) error {
 		return err
 	}
 	dec := json.NewDecoder(bytes.NewReader(b))
-	dec.DisallowUnknownFields()
 	if err := dec.Decode(v); err != nil {
 		return err
 	}

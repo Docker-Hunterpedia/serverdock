@@ -7,12 +7,14 @@ import (
 	"errors"
 	"io"
 	"io/fs"
+	"maps"
 	"os"
 	"path"
 	"slices"
 	"strings"
 	"syscall"
 
+	"github.com/Docker-Hunterpedia/serverdock/internal/build"
 	"github.com/Docker-Hunterpedia/serverdock/internal/checks"
 	"github.com/Docker-Hunterpedia/serverdock/internal/hostjob"
 	"github.com/Docker-Hunterpedia/serverdock/internal/release"
@@ -31,8 +33,28 @@ const (
 	wrapperMark = "#!/bin/sh\n# Written by `serverdock install`"
 )
 
-// diff collects what differs and what is not ours.
-type diff struct{ differs, foreign []string }
+// diff collects what differs and what is not ours. unknown: systemd did not answer, so
+// nothing may be concluded.
+type diff struct {
+	differs, foreign []string
+	unknown          bool
+}
+
+// enabled judges what systemd says of a unit that must be enabled. No answer is not "not
+// enabled", unless a file is missing: then there is nothing it could answer about.
+func (d *diff) enabled(ctx context.Context, e *installEnv, part, unit string, missing bool) {
+	switch strings.TrimSpace(e.systemctlOut(ctx, "is-enabled", unit)) {
+	case "enabled":
+	case "":
+		if !missing {
+			d.unknown = true
+			return
+		}
+		d.add(part)
+	default:
+		d.add(part)
+	}
+}
 
 // file judges a file of root: missing and changed differ; a link, another kind of entry or
 // a file that does not begin as ours do is foreign. mode is 0 where it does not matter.
@@ -79,17 +101,17 @@ func (d *diff) units(ctx context.Context, e *installEnv, part string, files map[
 		return
 	}
 	for _, name := range enabled {
-		if strings.TrimSpace(e.systemctlOut(ctx, "is-enabled", name)) != "enabled" {
-			one.add(part)
-		}
+		one.enabled(ctx, e, part, name, len(one.differs) > 0)
 	}
+	d.unknown = d.unknown || one.unknown
 	if len(one.differs) > 0 {
 		d.add(part)
 	}
 }
 
-// readInData reads a file below DATA, which the service can change: it is opened without
-// following a link and without waiting on a FIFO, and nothing outside DATA is reached.
+// readInData reads a file below DATA, which the service can change: it does not wait on a
+// FIFO and reaches nothing outside DATA. A link that stays inside DATA may be followed: what
+// is read is only hashed or held against a signature.
 func readInData(r *os.Root, rel string, limit int64, w io.Writer) error {
 	f, err := r.OpenFile(rel, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
 	if err != nil {
@@ -108,6 +130,21 @@ func readInData(r *os.Root, rel string, limit int64, w io.Writer) error {
 		err = errors.New("too large")
 	}
 	return err
+}
+
+// unitDockerGroup is the Docker group that install wrote in our unit, or "".
+func (e *installEnv) unitDockerGroup() string {
+	if exists, ours := e.ourUnitFile(instUnit); !exists || !ours {
+		return ""
+	}
+	b, err := readCapped(e.p(instUnit), 64<<10)
+	if err != nil {
+		return ""
+	}
+	if m := unitGroupRe().FindSubmatch(b); m != nil && validDockerGroup(string(m[1])) {
+		return string(m[1])
+	}
+	return ""
 }
 
 // signedProgram is the hash of this version's program and its floor, from the signed list
@@ -147,8 +184,7 @@ func (e *installEnv) keysCurrent() bool {
 			return false
 		}
 		p := e.p(path.Join(instKeys, k.ID+".pem"))
-		kind, _, _ := lstatKind(p)
-		if have, err := readCapped(p, 16<<10); kind != "file" || err != nil || string(have) != string(want) {
+		if have, err := readCapped(p, 16<<10); err != nil || string(have) != string(want) {
 			return false
 		}
 	}
@@ -200,16 +236,9 @@ func (h *hostJobEnv) installDiff(ctx context.Context) (differs, foreign []string
 	d.file(e, hostjob.PartWrapper, instWrapper, wrapperMark, wrapperScript, 0o755)
 
 	// The service's unit: ours, with the Docker group that install chose.
-	group := ""
-	if b, err := readCapped(e.p(instUnit), 64<<10); err == nil {
-		if m := unitGroupRe().FindSubmatch(b); m != nil && validDockerGroup(string(m[1])) {
-			group = string(m[1])
-		}
-	}
-	d.file(e, hostjob.PartUnit, instUnit, unitHeader+"\n", unitText(group), 0)
-	if strings.TrimSpace(e.systemctlOut(ctx, "is-enabled", "serverdock")) != "enabled" {
-		d.add(hostjob.PartAutostart)
-	}
+	d.file(e, hostjob.PartUnit, instUnit, unitHeader+"\n", unitText(e.unitDockerGroup()), 0)
+	unitKind, _, _ := lstatKind(e.p(instUnit))
+	d.enabled(ctx, e, hostjob.PartAutostart, "serverdock", unitKind == "")
 
 	if !e.keysCurrent() {
 		d.add(hostjob.PartKeys)
@@ -236,7 +265,11 @@ func (h *hostJobEnv) installDiff(ctx context.Context) (differs, foreign []string
 		}
 		d.units(ctx, e, hostjob.PartButtonUnits, files, checks.HostJobsSockets)
 	}
-	if !e.hostMarker() {
+	// Server updates that were never set up are a state, not damage.
+	if !e.hostMarker() && slices.ContainsFunc(slices.Collect(maps.Keys(hostUnitFiles())), func(abs string) bool {
+		kind, _, err := lstatKind(e.p(abs))
+		return err != nil || kind != ""
+	}) {
 		d.units(ctx, e, hostjob.PartUpdateUnits, hostUnitFiles(), hostPathUnits())
 	}
 	// The terminal's units are only there once it was turned on, and only ours are written.
@@ -247,14 +280,22 @@ func (h *hostJobEnv) installDiff(ctx context.Context) (differs, foreign []string
 			}
 		}
 	}
+	// The profile for builds, where the installer writes it.
+	if _, err := os.Lstat(e.p(build.UserNSRestrictSysctl)); err == nil {
+		if fi, err := os.Stat(e.p(path.Dir(build.AppArmorProfilePath))); err == nil && fi.IsDir() {
+			d.file(e, hostjob.PartBuildProfile, build.AppArmorProfilePath, "", build.AppArmorProfileText, 0)
+		}
+	}
 	slices.Sort(d.differs)
 	slices.Sort(d.foreign)
-	return d.differs, d.foreign, ctx.Err() == nil
+	return d.differs, d.foreign, !d.unknown && ctx.Err() == nil
 }
 
 // reinstall runs `serverdock upgrade --reinstall --yes` for the installed version, from the
 // release page and never below the floor, as a person at the console would. started says the
-// new program's install was run: before that nothing is changed.
+// new program's install was run: before that nothing is changed. The install lock is kept
+// over the download and given up only for that program, which takes it: an uninstall at the
+// console that fitted in between would be undone.
 func (h *hostJobEnv) reinstall(ctx context.Context) (code int, started bool) {
 	e := *h.Install
 	if e.Life.HTTP == nil {
@@ -267,6 +308,7 @@ func (h *hostJobEnv) reinstall(ctx context.Context) (code int, started bool) {
 	}
 	e.Life.RunNew = func(ctx context.Context, path string, args []string, out io.Writer) (int, error) {
 		started = true
+		h.releaseLock()
 		return run(ctx, path, args, out)
 	}
 	// The unit's 0077 is for the job's own files; an install is made with the usual mask.
@@ -297,13 +339,13 @@ func runRepair(ctx context.Context, h *hostJobEnv, _ map[string]string, step fun
 		}
 		return ""
 	}
-	h.note(differs)
+	if !h.note(differs) {
+		return hostjob.ReasonNoRecord
+	}
 	step(hostjob.StepWorking)
 	if h.hook("compared") != nil {
 		return hostjob.ReasonStopped
 	}
-	// The installer takes the lock itself.
-	h.releaseLock()
 	code, started := h.reinstall(ctx)
 	cctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), cleanupLimit)
 	defer cancel()
@@ -350,20 +392,25 @@ func runRepairPackages(ctx context.Context, h *hostJobEnv, _ map[string]string, 
 		return ""
 	case hostjob.PackagesBusy:
 		return hostjob.ReasonPackages
+	case hostjob.PackagesBroken:
+		return hostjob.ReasonPackagesBroken
 	case hostjob.PackagesUnknown:
 		return failedReason(ctx)
 	}
-	h.note([]string{hostjob.PartPackages})
+	if !h.note([]string{hostjob.PartPackages}) {
+		return hostjob.ReasonNoRecord
+	}
 	step(hostjob.StepWorking)
 	// The options of the dashboard's updates (ADR 0028): settings that were changed stay.
 	err := h.do(ctx, out, "dpkg", "--force-confdef", "--force-confold", "--configure", "-a")
-	switch {
-	case ctx.Err() != nil:
+	if ctx.Err() != nil {
 		return hostjob.ReasonStopped
-	case h.packagesState(ctx) != hostjob.PackagesFine:
+	}
+	switch state := h.packagesState(ctx); {
+	case state == hostjob.PackagesInterrupted || state == hostjob.PackagesBroken:
 		return hostjob.ReasonPackagesBroken
-	case err != nil:
+	case err != nil || state == hostjob.PackagesUnknown:
 		return hostjob.ReasonCommand
 	}
-	return ""
+	return "" // also when another program has begun to install packages since
 }

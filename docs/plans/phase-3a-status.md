@@ -9,20 +9,16 @@ A handover for whoever continues. State of 2026-12-29, branch `feat/phase-3a`. R
 | Web packages, PostgreSQL 17.11 templates (takes over #91, #92, #93) | 0048 A15 | Built. The full browser tests have not run |
 | Root helper: frame, services, logs, time zone, disk, swap, automatic updates (S1 to S3) | 0049 | Built, reviewed by `security` and `systems`, passes on Ubuntu 22.04, 24.04, 26.04 and Debian 12, 13. The swap file is **not tested yet**: the test machine had its own |
 | SSH keys, terminal switch, backup folder (S4) | 0049 | Built, reviewed, `TestE2EHostAccess` passes on the same five |
-
-## Unfinished: check and repair (0049, S5)
-
-The last commit whose title starts with "WIP" holds it. It builds for Linux and was stopped in the middle: **no tests, no scenario, not reviewed, OpenAPI not regenerated**. Files: `internal/hostjob/{check,repair}.go`, `cmd/serverdock/hostjobs_{check,repair}.go`, `internal/checks/own.go` and small changes beside them. Read it against the plan before going on, or start again. It needs a scenario `TestE2EHostRepair`, entered in `.github/workflows/install-e2e.yml`.
+| Check and repair (S5) | 0049 | Built, reviewed by `security` and `systems`, their required changes are in; `TestE2EHostRepair` passes on the same five |
 
 ## Next, in this order
 
-1. Finish S5. Reviews by `security` and `systems`, then the real systems.
-2. S6: the server pages, from the approved screens on the branch `mock/phase-3-screens`: `web/src/routes/(shell)/servers/[name]/` and `web/src/lib/preview/`; the index of all screens is `/preview`. That branch is a model with demo data and is never merged.
-3. [Plan 0050](0050-server-firewall.md): firewall, with the ufw button.
-4. [Plan 0051](0051-project-page-and-shared-variables.md): project page and shared variables; [plan 0052](0052-stop-and-start.md): Stop and Start.
-5. [Plan 0053](0053-networks.md): networks. Its S1 measures first.
-6. Still without a detailed plan: A7 restore ServerDock (needs reviews), A8 update button, A12 why it failed, A14 lost login.
-7. 0049 S7 and A13: guides with pictures, website data, `docs/security.md`, sizes.
+1. S6: the server pages, from the approved screens on the branch `mock/phase-3-screens`: `web/src/routes/(shell)/servers/[name]/` and `web/src/lib/preview/`; the index of all screens is `/preview`. That branch is a model with demo data and is never merged.
+2. [Plan 0050](0050-server-firewall.md): firewall, with the ufw button.
+3. [Plan 0051](0051-project-page-and-shared-variables.md): project page and shared variables; [plan 0052](0052-stop-and-start.md): Stop and Start.
+4. [Plan 0053](0053-networks.md): networks. Its S1 measures first.
+5. Still without a detailed plan: A7 restore ServerDock (needs reviews), A8 update button, A12 why it failed, A14 lost login.
+6. 0049 S7 and A13: guides with pictures, website data, `docs/security.md`, sizes.
 
 Plans 0050, 0051 and 0053 are approved by `systems` and `security`, 0052 by `security`; all required changes are in them.
 
@@ -44,10 +40,13 @@ Set by the author of the plans and told to the maintainer, who may change them: 
 - Follow in the logs reads again every 3 seconds; Download saves the lines shown.
 - A backup target is a folder **inside** the allowed one. A disk mounted later needs a restart of ServerDock.
 - `docs/api/openapi.json` changed: regenerate the web types; the `screens` check is stale until its pictures are refreshed from the CI artifact.
+- Check page: `host.check` gives the lines, with `fix.code` saying whether a code is asked. The approved screen also has Version, Backup, Apps, DNS and IPv6: compose them from what the panel already knows.
 - The other servers' tabs say "On this server only" until 3D.
 
 ## Testing
 
+- The five systems were run as privileged containers with systemd (not as whole machines), on amd64. `/.dockerenv` has to be removed in them, or ServerDock takes them for containers and offers no server buttons; Ubuntu 26.04 needs a cgroup v2 mount.
+- Some tests of `cmd/serverdock` (SSH keys, terminal, updates.set) fail when they are run as root; run them as another user.
 - `cmd/serverdock` tests do not compile on macOS (`Ctim` in `hostupdate_test.go`); use Linux.
 - The scenarios `TestE2EHost*` change the whole machine: only in a throwaway system with systemd, as root, with `SERVERDOCK_E2E_SYSTEMD=1` and a release set from `internal/e2e/mkrelease`. They also need `openssh-server`, `openssh-client`, `sudo` and Docker. In CI the label `ci:full` runs them; use it once, at the end.
 - Not tested yet: swap, arm64, a real upgrade from v0.2.0 with the button "Turn on server buttons", a restart of a whole server, `golangci-lint`, the browser tests.

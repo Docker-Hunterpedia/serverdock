@@ -190,7 +190,6 @@ func TestReadRecordRefuses(t *testing.T) {
 		"two documents":  string(good) + string(good),
 		"another format": strings.Replace(string(good), `"format":1`, `"format":2`, 1),
 		"another state":  strings.Replace(string(good), StateSucceeded, "done", 1),
-		"an unknown key": strings.Replace(string(good), `"format":1`, `"format":1,"x":1`, 1),
 		"another reason": strings.Replace(string(good), `"state":"succeeded"`, `"state":"succeeded","reason":"<b>"`, 1),
 		"too large":      string(good) + strings.Repeat(" ", maxFile),
 	} {

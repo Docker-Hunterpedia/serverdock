@@ -4,6 +4,8 @@ import (
 	"context"
 	"encoding/json"
 	"net"
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -73,7 +75,7 @@ func TestCheckJoinsAndFixes(t *testing.T) {
 		t.Errorf("%+v", c.Repair)
 	}
 	for id, want := range map[string]struct{ state, group, fix string }{
-		"files":                           {LineProblem, GroupServerDock, ActionRepair},
+		"files":                           {LineWarning, GroupServerDock, ActionRepair},
 		checks.IDWrapper:                  {LineProblem, GroupServerDock, ActionRepair},
 		checks.IDUnit:                     {LineWarning, GroupServerDock, ""}, // the unit itself is as signed: a drop-in is a person's
 		checks.IDDocker:                   {LineProblem, GroupDocker, ActionServiceImportant},
@@ -130,10 +132,11 @@ func TestFilesLine(t *testing.T) {
 	}{
 		"not compared":         {RootCheck{Differs: []string{PartProgram}}, LineUnknown, ""},
 		"the same":             {RootCheck{Compared: true}, LineOK, ""},
-		"differs":              {RootCheck{Compared: true, Differs: []string{PartFloor}}, LineProblem, ActionRepair},
+		"after an update":      {RootCheck{Compared: true, Differs: []string{PartFloor, PartUnit}}, LineWarning, ActionRepair},
+		"differs":              {RootCheck{Compared: true, Differs: []string{PartProgram, PartUnit}}, LineProblem, ActionRepair},
 		"blocked":              {RootCheck{Compared: true, Differs: []string{PartFloor}, Foreign: []string{PartUnit}}, LineProblem, ""},
 		"a foreign extra":      {RootCheck{Compared: true, Foreign: []string{PartShellUnits}}, LineWarning, ""},
-		"differs with a guest": {RootCheck{Compared: true, Differs: []string{PartKeys}, Foreign: []string{PartUpdateUnits}}, LineProblem, ActionRepair},
+		"differs with a guest": {RootCheck{Compared: true, Differs: []string{PartAutostart}, Foreign: []string{PartUpdateUnits}}, LineProblem, ActionRepair},
 	} {
 		if l := filesLine(repairInfo(c.in)); l.State != c.state || fixOf(l) != c.fix || l.Detail == "" {
 			t.Errorf("%s: %+v", name, l)
@@ -159,6 +162,9 @@ func TestCheckWithoutTheHelper(t *testing.T) {
 		if id != "reboot" && l.State != LineUnknown || l.State == LineProblem {
 			t.Errorf("%+v", l)
 		}
+	}
+	if l := r.d.packagesLine(PackagesBroken); l.State != LineProblem || l.Fix != nil || l.Command == "" {
+		t.Errorf("%+v", l)
 	}
 	for _, s := range []string{PackagesBusy, PackagesUnknown, "", "x"} {
 		if l := r.d.packagesLine(s); l.State != LineUnknown || l.Fix != nil {
@@ -188,8 +194,48 @@ func TestRepairIsRefused(t *testing.T) {
 	if l := r.d.packagesLine(PackagesInterrupted); l.Fix != nil || l.Command == "" {
 		t.Errorf("%+v", l)
 	}
+	r.d.checking.Lock()
+	if _, err := invoke(t, r, reg, ActionCheck, `{}`); err == nil || !strings.Contains(err.Error(), TextChecking) {
+		t.Errorf("two checks at once: %v", err)
+	}
+	r.d.checking.Unlock()
 	if len(r.q.payloads) != 0 {
 		t.Error("queued")
+	}
+}
+
+type hold struct {
+	paused, resumed int
+	then            func()
+}
+
+func (h *hold) Pause()  { h.paused++; h.then() }
+func (h *hold) Resume() { h.resumed++ }
+
+// Nothing of ServerDock may start between the question and the installer's stop.
+func TestRepairHoldsOtherJobs(t *testing.T) {
+	r := newRig(t)
+	h := &hold{then: func() {}}
+	r.d.Hold = h
+	asked := 0
+	r.helper(func(_ Request, conn net.Conn) {
+		asked++
+		if h.paused != 1 || h.resumed != 0 {
+			t.Errorf("asked with %+v", h)
+		}
+		NewAnswer(conn).Result(Result{State: StateSucceeded})
+	})
+	b, err := json.Marshal(Payload{Job: JobRepair, RequestID: id(1)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := r.d.RunJob(context.Background(), jobs.Job{ID: 7, Payload: b}); err != nil || asked != 1 || h.resumed != 1 {
+		t.Errorf("%v, asked %d, %+v", err, asked, h)
+	}
+	// A job that began just before the pause.
+	h.paused, h.resumed, h.then = 0, 0, func() { r.jobs.others = []jobs.RunningJob{{}} }
+	if err := r.d.RunJob(context.Background(), jobs.Job{ID: 8, Payload: b}); err == nil || err.Error() != TextOtherJobs || asked != 1 || h.resumed != 1 {
+		t.Errorf("%v, asked %d, %+v", err, asked, h)
 	}
 }
 
@@ -212,7 +258,20 @@ func TestRecordOfARepair(t *testing.T) {
 	}
 	rec.Jobs[0].Found = []string{"<b>"}
 	if rec.valid() == nil {
-		t.Error("a part nobody knows")
+		t.Error("not a name")
+	}
+	// What a later version wrote is read after going back to this one.
+	b, err := os.ReadFile(filepath.Join(w.Dir, RecordFile))
+	if err != nil {
+		t.Fatal(err)
+	}
+	later := strings.Replace(string(b), `"state":"running"`, `"state":"failed","reason":"a_later_reason","later":{"a":1}`, 1)
+	if err := os.WriteFile(filepath.Join(w.Dir, RecordFile), []byte(strings.Replace(later, `"floor"`, `"later-part"`, 1)), 0o640); err != nil {
+		t.Fatal(err)
+	}
+	rec, err = load(w)
+	if err != nil || rec.Jobs[0].State != StateFailed || len(namedParts(rec.Jobs[0].Found)) != 1 {
+		t.Fatalf("%+v %v", rec, err)
 	}
 	for _, reason := range []string{ReasonDownload, ReasonUnfinished, ReasonStillDiffers, ReasonNoCompare, ReasonPackagesBroken} {
 		if s := reasonText(JobRepair, reason); s == "" || s == reasonText(JobRepair, "no such reason") {

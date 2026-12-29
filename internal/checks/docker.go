@@ -23,12 +23,19 @@ func (r *runner) docker() (DockerFacts, error) {
 		case r.dockerNonDefault():
 			r.dockerErr = errors.New("DOCKER_HOST is not the default")
 		default:
-			ctx, cancel := context.WithTimeout(r.ctx, dockerCallTimeout)
+			ctx, cancel := context.WithTimeout(r.ctx, r.dockerWait())
 			defer cancel()
 			r.dockerFacts, r.dockerErr = r.env.Docker.Facts(ctx)
 		}
 	}
 	return r.dockerFacts, r.dockerErr
+}
+
+func (r *runner) dockerWait() time.Duration {
+	if r.env.DockerWait > 0 {
+		return r.env.DockerWait
+	}
+	return dockerCallTimeout
 }
 
 // dockerNonDefault reports a DOCKER_HOST that is set to anything but the default socket.
@@ -253,6 +260,11 @@ func (r *runner) checkDocker() []Result {
 		if errors.Is(err, ErrPermission) {
 			res.State = Unknown
 			res.Detail = "This user may not use the Docker socket, so Docker was not queried. Run as root."
+			return []Result{res}
+		}
+		if r.ctx.Err() != nil {
+			// Not Docker's fault: advice to restart it would stop every app for nothing.
+			res.State, res.Detail = Unknown, "Docker was not asked: the check ran out of time."
 			return []Result{res}
 		}
 		// The socket is there, so Docker is installed: installing it again would not help (exit 1, not 10).

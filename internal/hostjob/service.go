@@ -8,6 +8,7 @@ import (
 	"errors"
 	"io/fs"
 	"log/slog"
+	"sync"
 	"time"
 
 	"github.com/Docker-Hunterpedia/serverdock/internal/actions"
@@ -77,6 +78,7 @@ const (
 	TextReadBusy      = "The server gave no answer: it may be busy with other readers. Try again in a moment."
 	TextReadFailed    = "The server's helper could not be reached. See `systemctl status serverdock-host-read.socket` on the server."
 	TextNoSecrets     = "ServerDock could not read its own secrets to hide them in these lines, so none are shown."
+	TextChecking      = "The server is being checked already. Try again in a moment."
 	TextFollowExpired = "These logs have not been followed for a while. Open them again."
 )
 
@@ -90,7 +92,7 @@ func reasonText(job, reason string) string {
 	case ReasonDownload:
 		return "The signed release of the installed version could not be downloaded or checked, so nothing was changed. See `journalctl -u 'serverdock-host-job@*'`."
 	case ReasonUnfinished:
-		return "The repair did not finish. Some files may have been put back already. Repair again, or run `sudo serverdock upgrade --reinstall` on the server."
+		return "The repair did not finish. Some files may have been put back already. `journalctl -u 'serverdock-host-job@*'` on the server says why; then repair again."
 	case ReasonStillDiffers:
 		return "The release was installed again and something still differs. On the server run `sudo serverdock doctor`."
 	case ReasonNoCompare:
@@ -272,6 +274,12 @@ type Deps struct {
 	// Hide replaces ServerDock's known secrets in lines of the journal, keeping their number.
 	// Nil or an error: no line is shown.
 	Hide func(ctx context.Context, lines []string, follow bool) ([]string, error)
+	// Hold stops new jobs of ServerDock from starting (nil: none are stopped).
+	Hold interface {
+		Pause()
+		Resume()
+	}
+	checking sync.Mutex // one check at a time
 	// followKey signs where a follow of the logs goes on; Register makes it.
 	followKey []byte
 	// DiskFree says the free space where ServerDock keeps its data.
@@ -588,6 +596,19 @@ func (d *Deps) RunJob(ctx context.Context, j jobs.Job) error {
 	}
 	if text := d.Refuse(ctx, p.Job, p.Values, j.ID); text != "" {
 		return d.end(ctx, j, p, failure{text + atConsole(p.Job, p.Values)})
+	}
+	if p.Job == JobRepair && d.Hold != nil {
+		// The download takes minutes, and ServerDock is stopped after it: nothing may start
+		// meanwhile. What began since the question above is asked for once more.
+		d.Hold.Pause()
+		defer func() {
+			if !errors.Is(context.Cause(ctx), jobs.ErrShutdown) {
+				d.Hold.Resume()
+			}
+		}()
+		if text := d.cutOff(ctx, UnitServerDock, j.ID); text != "" {
+			return d.end(ctx, j, p, failure{text})
+		}
 	}
 	cctx, cancel := context.WithTimeout(ctx, followFor)
 	defer cancel()

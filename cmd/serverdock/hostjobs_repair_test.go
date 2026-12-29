@@ -7,12 +7,14 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/Docker-Hunterpedia/serverdock/internal/build"
 	"github.com/Docker-Hunterpedia/serverdock/internal/checks"
 	"github.com/Docker-Hunterpedia/serverdock/internal/hostjob"
 )
@@ -256,11 +258,78 @@ func TestRepairRespectsTheMarkers(t *testing.T) {
 	}
 }
 
+// Updates that were never set up are not damage, and a group chosen at the install stays.
+func TestRepairKnowsTheInstall(t *testing.T) {
+	r := newRepairRig(t)
+	for abs := range hostUnitFiles() {
+		_ = os.Remove(r.p(abs))
+	}
+	if d, f := r.diff(); len(d) != 0 || len(f) != 0 {
+		t.Errorf("updates never set up: %v %v", d, f)
+	}
+	r.write(instUnit, unitText("containers"))
+	if d, f := r.diff(); len(d) != 0 || len(f) != 0 || r.env.Install.unitDockerGroup() != "containers" {
+		t.Errorf("another group: %v %v %q", d, f, r.env.Install.unitDockerGroup())
+	}
+	r.write(instUnit, "[Service]\nSupplementaryGroups=containers\n")
+	if g := r.env.Install.unitDockerGroup(); g != "" {
+		t.Errorf("the group of a unit that is not ours: %q", g)
+	}
+	r.write(instUnit, unitText("docker"))
+	r.write(build.UserNSRestrictSysctl, "1\n")
+	r.write(build.AppArmorProfilePath, "old")
+	if d, _ := r.diff(); !slices.Equal(d, []string{hostjob.PartBuildProfile}) {
+		t.Errorf("another profile: %v", d)
+	}
+}
+
+// holdDpkg makes another process hold dpkg's lock: a lock of this one would not count.
+func holdDpkg(t *testing.T, path string) {
+	t.Helper()
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	c := exec.Command(os.Args[0], "-test.run=^TestHoldDpkgHelper$")
+	c.Env = append(os.Environ(), "SD_HOLD_DPKG="+path)
+	out, err := c.StdoutPipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := c.Start(); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = c.Process.Kill(); _ = c.Wait() })
+	if _, err := out.Read(make([]byte, 1)); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestHoldDpkgHelper(t *testing.T) {
+	path := os.Getenv("SD_HOLD_DPKG")
+	if path == "" {
+		t.Skip("only as a helper of another test")
+	}
+	if _, err := lockDpkg(path); err != nil {
+		t.Fatal(err)
+	}
+	_, _ = os.Stdout.WriteString("x")
+	time.Sleep(time.Minute)
+}
+
 func TestRepairFailures(t *testing.T) {
 	r := newRepairRig(t)
 	damage := func() { _ = os.Remove(r.p(instFloor)) }
 
 	// No download: nothing changed, and the lock is free again.
+	r.silent = true
+	damage()
+	if got := r.job(hostjob.JobRepair, nil); got != hostjob.ReasonNoCompare || len(r.up.ran) != 0 {
+		t.Errorf("systemd does not answer: %q", got)
+	}
+	r.silent = false
 	files := r.up.files
 	r.up.files = map[string][]byte{}
 	damage()
@@ -282,6 +351,15 @@ func TestRepairFailures(t *testing.T) {
 
 	// The installer fails and leaves ServerDock down: it is started again.
 	run := r.up.onRun
+	r.up.onRun = func(string, []string) {
+		if unlock, err := r.env.Install.acquireLock(); err != nil {
+			t.Errorf("the installer cannot have the lock: %v", err)
+		} else {
+			unlock()
+		}
+		r.up.runCode = 1
+	}
+	_ = r.job(hostjob.JobRepair, nil)
 	r.up.onRun = func(string, []string) { r.up.runCode = 1 }
 	r.prog.out[activeCmd] = []string{"inactive"}
 	if got := r.job(hostjob.JobRepair, nil); got != hostjob.ReasonUnfinished || !r.ran("systemctl start -- serverdock.service") {
@@ -321,7 +399,7 @@ func TestRepairPackages(t *testing.T) {
 	if got := do(); got != "" || r.ran("dpkg --") || len(r.record().Jobs[len(r.record().Jobs)-1].Found) != 0 {
 		t.Errorf("nothing half installed: %q %v", got, r.prog.joined())
 	}
-	for _, s := range []string{"unpacked", "half-configured", "half-installed", "triggers-pending", "triggers-awaited"} {
+	for _, s := range []string{"unpacked", "half-configured", "triggers-pending", "triggers-awaited"} {
 		state(s)
 		r.prog.during = func(argv []string) {
 			if strings.Join(argv, " ") == dpkgConfigure {
@@ -344,11 +422,33 @@ func TestRepairPackages(t *testing.T) {
 	}
 	// It ran and did not help.
 	r.prog.during = nil
-	state("half-installed")
+	state("half-configured")
 	r.prog.exit[dpkgConfigure] = 1
 	if got := do(); got != hostjob.ReasonPackagesBroken {
 		t.Errorf("still broken: %q", got)
 	}
+	// It ended well, and another program has begun to install since: done, not broken.
+	delete(r.prog.exit, dpkgConfigure)
+	r.prog.during = func(argv []string) {
+		if strings.Join(argv, " ") == dpkgConfigure {
+			holdDpkg(t, r.p(dpkgLock))
+		}
+	}
+	if got := do(); got != "" {
+		t.Errorf("busy afterwards: %q", got)
+	}
+	if got := do(); got != hostjob.ReasonPackages || r.ran("dpkg") {
+		t.Errorf("busy before: %q", got)
+	}
+	_ = os.Remove(r.p(dpkgLock))
+	r.prog.during = nil
+	// A package that has to be installed again is not ours to choose.
+	state("half-installed")
+	if got := do(); got != hostjob.ReasonPackagesBroken || r.ran(dpkgConfigure) {
+		t.Errorf("half installed: %q", got)
+	}
+	state("half-configured")
+	r.prog.exit[dpkgConfigure] = 1
 	// The question itself fails: nothing is done.
 	r.prog.exit[dpkgAsk] = 1
 	if got := do(); got != hostjob.ReasonCommand || r.ran(dpkgConfigure) {

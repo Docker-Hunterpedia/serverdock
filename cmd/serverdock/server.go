@@ -1242,7 +1242,7 @@ func runServer(ctx context.Context, cfg serverConfig, log *slog.Logger, ready fu
 	}
 	// The server buttons (plan 0049): the actions and the job's dependencies. A restart of
 	// ServerDock ends here: its job is queued again and follows what root records.
-	hostJobs = &hostjob.Deps{FS: checks.OSFS{}, GID: uint32(os.Getegid()), Queue: sched, Jobs: jobStore, Paused: sched.Paused,
+	hostJobs = &hostjob.Deps{FS: checks.OSFS{}, GID: uint32(os.Getegid()), Queue: sched, Hold: sched, Jobs: jobStore, Paused: sched.Paused,
 		SelfUpdating: maint.selfUpdating, BootID: sched.BootID, Alive: hostupdate.RunnerAlive(checks.HostJobAlivePath),
 		EnableUpdates: hostUpd.EnableServerButtons, Act: inv, Log: log, Hide: journalHider(st.R, secrets, cfg.Data),
 		DiskFree: func() (uint64, error) { _, free, err := statfs(cfg.Data); return free, err },

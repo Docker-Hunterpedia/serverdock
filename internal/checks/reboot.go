@@ -146,14 +146,7 @@ func (r *Reboot) kernel(fsys FS, now time.Time) {
 	if !re.MatchString(run) {
 		return
 	}
-	var names []string
-	if p, ok := fsys.(interface {
-		ReadDirPrefix(name, prefix string) ([]string, error)
-	}); ok {
-		names, err = p.ReadDirPrefix(BootDir, "vmlinuz-") // only the kernel names are kept
-	} else {
-		names, err = fsys.ReadDir(BootDir)
-	}
+	names, err := readDirPrefix(fsys, BootDir, "vmlinuz-") // only the kernel names are kept
 	if err != nil {
 		return
 	}
@@ -293,4 +286,15 @@ func compareNonDigit(a, b string) int {
 		}
 	}
 	return 0
+}
+
+// readDirPrefix keeps only the names with the prefix, where the file system can do that. The
+// caller still looks at the names.
+func readDirPrefix(fsys FS, dir, prefix string) ([]string, error) {
+	if p, ok := fsys.(interface {
+		ReadDirPrefix(name, prefix string) ([]string, error)
+	}); ok {
+		return p.ReadDirPrefix(dir, prefix)
+	}
+	return fsys.ReadDir(dir)
 }

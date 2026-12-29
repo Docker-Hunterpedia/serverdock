@@ -7,16 +7,17 @@ import "github.com/Docker-Hunterpedia/serverdock/internal/checks"
 
 // The parts of an install that a repair compares and puts back.
 const (
-	PartProgram     = "program"
-	PartManifest    = "release-file"
-	PartWrapper     = "wrapper"
-	PartUnit        = "unit"
-	PartAutostart   = "autostart"
-	PartKeys        = "keys"
-	PartFloor       = "floor"
-	PartButtonUnits = "button-units"
-	PartUpdateUnits = "update-units"
-	PartShellUnits  = "terminal-units"
+	PartProgram      = "program"
+	PartManifest     = "release-file"
+	PartWrapper      = "wrapper"
+	PartUnit         = "unit"
+	PartAutostart    = "autostart"
+	PartKeys         = "keys"
+	PartFloor        = "floor"
+	PartButtonUnits  = "button-units"
+	PartUpdateUnits  = "update-units"
+	PartShellUnits   = "terminal-units"
+	PartBuildProfile = "build-profile"
 	// PartPackages is what repair.packages found: not a part of ServerDock.
 	PartPackages = "packages"
 )
@@ -38,6 +39,7 @@ var parts = []Part{
 	{PartButtonUnits, "the units of the server buttons (/etc/systemd/system/serverdock-host-read*, serverdock-host-job*)"},
 	{PartUpdateUnits, "the units of server updates (/etc/systemd/system/serverdock-host-update-*)"},
 	{PartShellUnits, "the units of the terminal (/etc/systemd/system/serverdock-host-shell*)"},
+	{PartBuildProfile, "the AppArmor profile for builds (/etc/apparmor.d)"},
 	{PartPackages, "the server's unfinished packages"},
 }
 
@@ -68,7 +70,17 @@ func namedParts(ids []string) []Part {
 // the install cannot be put back. The other units are left alone and the rest is repaired.
 func Blocking(id string) bool {
 	switch id {
-	case PartProgram, PartWrapper, PartUnit, PartFloor, PartKeys:
+	case PartProgram, PartWrapper, PartUnit, PartFloor:
+		return true
+	}
+	return false
+}
+
+// afterUpdate says a part that an update from the dashboard cannot write: it differs after
+// an update that changed it, and a repair brings it up to date.
+func afterUpdate(id string) bool {
+	switch id {
+	case PartWrapper, PartUnit, PartKeys, PartFloor, PartButtonUnits, PartUpdateUnits, PartShellUnits, PartBuildProfile:
 		return true
 	}
 	return false
@@ -78,8 +90,10 @@ func Blocking(id string) bool {
 const (
 	PackagesFine        = "ok"
 	PackagesInterrupted = "interrupted"
-	PackagesBusy        = "busy"
-	PackagesUnknown     = "unknown"
+	// PackagesBroken: a package has to be installed again; `dpkg --configure -a` cannot help.
+	PackagesBroken  = "broken"
+	PackagesBusy    = "busy"
+	PackagesUnknown = "unknown"
 )
 
 // RootCheck is the answer of the read "check.run": `doctor` as root without the parts that

@@ -43,12 +43,13 @@ type hostJobEnv struct {
 	// GiB is the unit of a swap file's size (0: a GiB; a test makes small files).
 	GiB uint64
 	// Doctor is `doctor` as root without the parts that read ServerDock's data (nil: the
-	// real host). BaseURL and HTTP stay empty: a repair downloads from the release page only.
+	// real host).
 	Doctor func(ctx context.Context) *checks.Report
 	// releaseLock gives up the install lock of the job, for the installer a repair starts.
 	releaseLock func()
 	// note records what a repair found, before it changes it.
-	note func(found []string)
+	// False: it could not be recorded, so nothing may be changed.
+	note func(found []string) bool
 	// Hook is called after each step of a job; an error ends the process there (a test's kill).
 	Hook func(step string) error
 }
@@ -262,10 +263,12 @@ func runHostJob(ctx context.Context, h *hostJobEnv, conn net.Conn) int {
 			e.say("host-job: the units could not be written again: %v", err)
 		}
 	}
-	h.note = func(found []string) {
-		if err := rec.Found(req.ID, found); err != nil {
+	h.note = func(found []string) bool {
+		err := rec.Found(req.ID, found)
+		if err != nil {
 			e.say("host-job: %s request %s: what was found could not be recorded: %v", job.Name, req.ID, err)
 		}
+		return err == nil
 	}
 
 	// A key to add is named by its fingerprint: its text and name stay out of the journal.

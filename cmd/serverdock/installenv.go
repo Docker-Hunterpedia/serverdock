@@ -172,12 +172,18 @@ func realInstallEnv(out io.Writer, o installOpts) (*installEnv, error) {
 	// The runner's own timeout is only a backstop above the longest limit a caller gives
 	// (the stop's 150 seconds); every call site sets its own limit through installEnv.run.
 	run := checks.ExecRunner{Timeout: 160 * time.Second, OwnGroup: true}
-	e := &installEnv{
+	var e *installEnv
+	e = &installEnv{
 		EUID: os.Geteuid(), RootUID: 0, Run: run, Exec: execFile,
 		Detached: checks.ExecRunner{Timeout: limitBinary, NewSession: true},
 		Ask:      askTTY, LocalAddrs: interfaceAddrs,
 		LookupUser: lookupOSUser,
 		Checks: func(ctx context.Context) *checks.Report {
+			// An install over an earlier one keeps the group that was chosen then; the check
+			// still holds it against the socket.
+			if o.DockerGroup == "" {
+				o.DockerGroup = e.unitDockerGroup()
+			}
 			env, closeDocker := systemEnv(checks.ModeInstall, instData, o.DockerGroup, o.Skip)
 			defer closeDocker()
 			return checks.Run(ctx, env)

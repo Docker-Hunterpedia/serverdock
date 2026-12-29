@@ -405,7 +405,7 @@ func (r *runner) checkBinaryHash() []Result {
 		}
 	}
 
-	names, derr := fsys.ReadDir(bin)
+	names, derr := readDirPrefix(fsys, bin, "serverdock-release-")
 	if derr != nil {
 		res.State, res.Detail = Unknown, "Could not list "+bin+"."
 		return []Result{res}

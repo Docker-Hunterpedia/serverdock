@@ -12376,7 +12376,7 @@ export interface components {
                 state: string;
                 title: string;
             }[];
-            /** @description ok, interrupted, busy or unknown */
+            /** @description ok, interrupted, broken, busy or unknown */
             packages: string;
             repair: {
                 /** @description a foreign file stops the whole repair */

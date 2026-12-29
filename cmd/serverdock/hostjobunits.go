@@ -74,6 +74,13 @@ StandardError=journal
 ` + rest
 }
 
+// startAgain brings ServerDock back when a job was killed (out of memory, a signal) after the
+// installer it started had stopped ServerDock: nothing else would before the next restart of
+// the server. It starts what a restart would. A job that ended by itself is not touched, so a
+// person's own stop stays.
+const startAgain = `ExecStopPost=-/bin/sh -c 'case "$$SERVICE_RESULT" in signal|core-dump|oom-kill|timeout) exec systemctl --no-block start serverdock.service;; esac'
+`
+
 // hostJobUnits are the four unit texts by name.
 func hostJobUnits() map[string]string {
 	return map[string]string{
@@ -87,7 +94,7 @@ func hostJobUnits() map[string]string {
 			"Environment=HOME=/nonexistent\nRuntimeMaxSec=1min\nMemoryMax=128M\nSyslogLevel=notice\nLogLevelMax=notice\n"),
 		// No memory limit: killing dpkg or the installer halfway is worse than waiting.
 		hostJobService: hostHelperText("one job on the server", "host-job",
-			"Environment=HOME=/root LC_ALL=C PATH="+hostEnvPath+"\nRuntimeMaxSec=2h\nPrivateTmp=yes\nUMask=0077\n"),
+			"Environment=HOME=/root LC_ALL=C PATH="+hostEnvPath+"\nRuntimeMaxSec=2h\nPrivateTmp=yes\nUMask=0077\n"+startAgain),
 	}
 }
 

@@ -128,6 +128,9 @@ type Env struct {
 	// that read ServerDock's data, which the service makes itself (plan 0049 D4).
 	Omit []string
 
+	// DockerWait bounds each question to Docker (0: 10 seconds).
+	DockerWait time.Duration
+
 	// The fields below are used by status, start, stop and bench only.
 	Status    func(dir string, since time.Time) (StatusDB, error) // a read-only look at the database
 	Lifecycle func(dir string) (LifecycleState, error)            // DATA/lifecycle.json, read-only

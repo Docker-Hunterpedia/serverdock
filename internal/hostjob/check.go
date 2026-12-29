@@ -82,7 +82,7 @@ type CheckOut struct {
 	Lines  []CheckLine `json:"lines"`
 	Repair RepairInfo  `json:"repair"`
 	// Packages: interrupted is what host.repair_packages finishes.
-	Packages string `json:"packages" doc:"ok, interrupted, busy or unknown"`
+	Packages string `json:"packages" doc:"ok, interrupted, broken, busy or unknown"`
 }
 
 var groupOf = map[string]string{
@@ -158,6 +158,10 @@ func filesLine(info RepairInfo) CheckLine {
 		l.Advice = "A repair changes nothing while it is there. Move it away on the server, then check again."
 	case len(info.Differs) > 0:
 		l.State, l.Detail = LineProblem, "Differs from the signed release: "+names(info.Differs)+"."
+		if !slices.ContainsFunc(info.Differs, func(p Part) bool { return !afterUpdate(p.ID) }) {
+			l.State = LineWarning
+			l.Detail += " This is normal after an update from the dashboard, which cannot write these files."
+		}
 		f := repairFix
 		l.Fix = &f
 	case len(info.Foreign) > 0:
@@ -181,9 +185,9 @@ func (d *Deps) rootLines(c RootCheck) []CheckLine {
 		}
 		if l.State != LineOK && l.State != LineUnknown {
 			switch r.ID {
-			case checks.IDWrapper, checks.IDBinaryHash, checks.IDUnit, checks.IDHostJobs:
+			case checks.IDWrapper, checks.IDBinaryHash, checks.IDUnit, checks.IDHostJobs, checks.IDBuildKitProfile:
 				part := map[string]string{checks.IDWrapper: PartWrapper, checks.IDBinaryHash: PartProgram,
-					checks.IDUnit: PartUnit, checks.IDHostJobs: PartButtonUnits}[r.ID]
+					checks.IDUnit: PartUnit, checks.IDHostJobs: PartButtonUnits, checks.IDBuildKitProfile: PartBuildProfile}[r.ID]
 				if repairable && slices.Contains(c.Differs, part) {
 					f := repairFix
 					l.Fix = &f
@@ -213,6 +217,9 @@ func (d *Deps) packagesLine(state string) CheckLine {
 		} else {
 			l.Fix = &CheckFix{Action: ActionRepairPackages, Code: true, Does: "Finishes the packages that are half installed (dpkg --configure -a). Services of those packages may restart."}
 		}
+	case PackagesBroken:
+		l.State, l.Detail = LineProblem, "A package is half installed and has to be installed again. ServerDock does not choose that for you."
+		l.Command = "sudo dpkg --audit"
 	case PackagesBusy:
 		l.State, l.Detail = LineUnknown, "Packages are being installed right now."
 		l.Advice = "Check again when that has finished."
@@ -314,6 +321,8 @@ func (d *Deps) check(ctx context.Context) CheckOut {
 			Detail: "They did not run: " + err.Error(), Command: "sudo serverdock doctor"}
 		if checks.HostJobsAvailability(d.FS) != checks.HostJobsOn {
 			l.Advice = "They need the server buttons."
+		} else {
+			l.Advice = "If this stays, ServerDock's command on the server may be damaged. Then run the installer again with --reinstall (docs/install.md)."
 		}
 		out.Lines = append(out.Lines, l)
 	}
@@ -334,6 +343,12 @@ func registerCheck(r *actions.Registry, d *Deps) {
 		Name: ActionCheck, Summary: "Check everything on the server: ServerDock's files against the signed release, Docker, ports, firewall, SSH, disk, updates and failed services, each with the action that repairs it. Changes nothing. Session only.",
 		Risk: actions.RiskRead, Scope: actions.ScopeAdmin, SessionOnly: true,
 		Execute: func(ctx context.Context, _ actions.Call, _ actions.None) (CheckOut, error) {
+			// Each check is a process of root for some seconds: one at a time is enough, and
+			// leaves the server's places to the jobs.
+			if !d.checking.TryLock() {
+				return CheckOut{}, actions.RateLimited(TextChecking)
+			}
+			defer d.checking.Unlock()
 			return d.check(ctx), nil
 		},
 	})

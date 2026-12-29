@@ -181,7 +181,7 @@ func (r *runner) checkPorts() []Result {
 	// Containers that publish either port. A failed look is "unknown", not "none".
 	published := ""
 	if r.env.Docker != nil && !r.dockerNonDefault() {
-		ctx, cancel := context.WithTimeout(r.ctx, dockerCallTimeout)
+		ctx, cancel := context.WithTimeout(r.ctx, r.dockerWait())
 		ps, perr := r.env.Docker.PublishedPorts(ctx)
 		cancel()
 		switch {

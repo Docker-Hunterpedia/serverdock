@@ -84,9 +84,8 @@ func TestE2EHostRepair(t *testing.T) {
 		}
 		return c
 	}
-	// run presses a button and follows it over the restart of ServerDock. meanwhile runs once
-	// the job is queued.
-	run := func(action string, meanwhile ...func()) jobAnswer {
+	// run presses a button and follows it over the restart of ServerDock.
+	run := func(action string) jobAnswer {
 		h.t.Helper()
 		var q struct{ Job int64 }
 		if err := p.reauth(); err != nil {
@@ -94,9 +93,6 @@ func TestE2EHostRepair(t *testing.T) {
 		}
 		if err := p.action(action, map[string]any{}, &q); err != nil {
 			h.t.Fatalf("%s: %v", action, err)
-		}
-		for _, f := range meanwhile {
-			f()
 		}
 		var st struct{ Job *jobAnswer }
 		h.waitFor(action+" to end", 5*time.Minute, time.Second, func() bool {
@@ -259,13 +255,9 @@ func TestE2EHostRepair(t *testing.T) {
 
 	h.sub("killed-during-the-repair", func() {
 		h.must(h.rootSh("rm "+etcDir+"/floor && printf wrapper > "+killAfter), "cutting the installer after a step")
-		// The cut kills the installer and the helper with it, after ServerDock was stopped.
-		j := run("host.repair_serverdock", func() {
-			h.waitFor("the cut", 2*time.Minute, time.Second, func() bool {
-				return h.systemctlShow("ActiveState")["ActiveState"] != "active" && h.rootSh("systemctl is-active 'serverdock-host-job@*'").Code != 0
-			})
-			h.must(h.rootSh("systemctl start serverdock"), "starting ServerDock at the console")
-		})
+		// The cut kills the installer and the helper with it, after ServerDock was stopped:
+		// the helper's unit starts it again.
+		j := run("host.repair_serverdock")
 		if j.State != "failed" || j.Outcome == "succeeded" {
 			h.t.Errorf("a cut repair: %+v", j)
 		}

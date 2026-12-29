@@ -160,6 +160,15 @@ The only job that takes a path. It is narrow on purpose:
 - The page joins the service's own checks with root's. A check that did not run is "not known", never "ok".
 - A Fix button is one of the jobs in D4 or an action that exists. There is no other fix.
 - Repair compares the installed files with the signed manifest first and says what differs. "Nothing to repair" is an answer.
+- Decided in the reviews of S5:
+  - No answer from systemd is "not compared", never "differs". Updates that were never set up are not damage.
+  - While a repair runs no other job of ServerDock starts: the download takes minutes and the installer then stops ServerDock.
+  - The job keeps the install lock until the new program takes it, so an uninstall at the console cannot be undone by a repair.
+  - A job that is killed after ServerDock was stopped starts it again (`ExecStopPost=` of the helper's unit).
+  - Files that only root can write differ after an update from the dashboard that changed them: a warning, with the repair as its Fix.
+  - A package that must be installed again (`half-installed`) gets a command, no button: `dpkg --configure -a` cannot finish it.
+  - One check runs at a time.
+- **What the browser cannot repair:** root's helper starts through `/usr/local/bin/serverdock`, which needs the signed list and a release key. When one of these is gone, the check says that the server's own checks did not run, and the way out is the installer with `--reinstall`.
 
 ### D13 — Getting the helper, and the way out
 

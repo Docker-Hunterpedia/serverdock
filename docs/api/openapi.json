@@ -19052,7 +19052,7 @@
             "type": "array"
           },
           "packages": {
-            "description": "ok, interrupted, busy or unknown",
+            "description": "ok, interrupted, broken, busy or unknown",
             "type": "string"
           },
           "repair": {
