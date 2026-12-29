@@ -14,6 +14,11 @@
 	import EnvironmentSwitcher from '../../../../../lib/EnvironmentSwitcher.svelte';
 	import Field from '../../../../../lib/Field.svelte';
 	import FormDialog from '../../../../../lib/FormDialog.svelte';
+	import LoadDialog, { type App } from '../../../../../lib/LoadDialog.svelte';
+	import LoadStatus from '../../../../../lib/LoadStatus.svelte';
+	import { lastLoad, type Load, type Stopped } from '../../../../../lib/loads';
+	import StepUpDialog from '../../../../../lib/StepUpDialog.svelte';
+	import { setStepUpHandler } from '../../../../../lib/api';
 	import { focusStatus } from '../../../../../lib/focus';
 	import TargetSelect from '../../../../../lib/TargetSelect.svelte';
 	import { leftWords, type Target, type Targets, type TargetUse } from '../../../../../lib/targets';
@@ -46,6 +51,42 @@
 	let targets: Target[] = $state([]);
 	let targetChoice = $state('0');
 	let pooler: PoolerCard | undefined = $state();
+	/** The newest "Load a dump" of this database (plan 0057). */
+	let loaded: Load | undefined = $state();
+	let loader: LoadDialog | undefined = $state();
+	let stepUp: StepUpDialog | undefined = $state();
+	const loadable = $derived(!!db && !db.on_another_server && !preview && ['postgres', 'mysql', 'redis', 'mongodb'].includes(db.engine));
+	const stillStopped = $derived((loaded?.stopped ?? []) as Stopped[]);
+	const before = $derived(list?.backups.find((b) => b.id === loaded?.pre_backup && b.state === 'verified'));
+
+	/** The apps of the project a load stops: those whose variables point at this database are ticked. */
+	async function appsOfProject(): Promise<App[]> {
+		const [project, name] = [page.params.project ?? '', page.params.name ?? ''];
+		const [services, dbs, links] = await Promise.all([
+			listServices(),
+			listDatabases(),
+			runAction<{ links: { from: string; to: string }[]; unread: string[] }>('projects.links', { project })
+		]);
+		return services
+			.filter((s) => s.service.startsWith(`${project}/`) && !dbs.some((d) => d.service === s.service))
+			.map((s) => {
+				const app = s.service.slice(project.length + 1);
+				return { service: s.service, uses: links.links.some((l) => l.from === app && l.to === name), unknown: links.unread.includes(app) };
+			});
+	}
+
+	async function startAgain() {
+		status = 'Starting the apps…';
+		alert = null;
+		try {
+			for (const s of stillStopped) await runAction('services.start', { service: s.ref });
+			status = 'Start queued. An app is running once its health check passes.';
+			await load();
+		} catch (err) {
+			status = '';
+			await showAlert(err instanceof ApiError ? err.message : 'The apps could not be started.');
+		}
+	}
 	let access: DatabaseAccess | undefined = $state();
 	/** A target was saved and could not be read back: the one shown before is not the truth. */
 	let targetStale = $state(false);
@@ -94,6 +135,8 @@
 					scheduleFilled = scheduleForm();
 				}
 			}
+			// an unread load keeps what was shown
+			if (may) loaded = await lastLoad(ref, undefined, c.signal).catch(() => loaded);
 			// only an administrator may read them; without them the choice is simply not offered
 			if (may) targets = await runAction<Targets>('backups.targets', {}, c.signal).then((t) => t.targets, () => []);
 			if (c !== ctrl) return;
@@ -108,10 +151,12 @@
 	onMount(() => {
 		const made = takeDbCreated(ref);
 		if (made) status = `${ref} created. ${made}`;
+		setStepUpHandler(() => stepUp!.ask('Loading a dump needs a new code from your authenticator app.', 'Confirm'));
 		void load();
 	});
 	onDestroy(() => {
 		ctrl?.abort();
+		setStepUpHandler(undefined);
 	});
 
 	/** A card's refused or failed action: said and focused. */
@@ -383,7 +428,18 @@
 			{#if may && !preview}
 				<div class="actions">
 					<button type="button" onclick={() => queue('backups.test_restore')} aria-disabled={busy || !list.target ? 'true' : undefined}>Test a restore now</button>
+					{#if loadable}<button type="button" onclick={() => loader?.open()} aria-disabled={loaded?.state === 'running' ? 'true' : undefined}>Load a dump</button>{/if}
 				</div>
+			{/if}
+			{#if loaded}
+				<LoadStatus load={loaded} database />
+				{#if loaded.state === 'incomplete' && before}
+					<div class="actions"><button type="button" onclick={() => restore(before!)}>Put back the backup from {absolute(before.started_at)}</button></div>
+				{/if}
+				{#if loaded.state !== 'running' && stillStopped.length}
+					<p class="wrap"><StatusIcon name="warn" /> Left stopped by the load: {stillStopped.map((s) => s.ref).join(', ')}.</p>
+					<div class="actions"><button type="button" onclick={startAgain}>Start them anyway</button></div>
+				{/if}
 			{/if}
 			<ResponsiveTable
 				caption="Backups"
@@ -449,6 +505,10 @@
 </div>
 
 <FormDialog bind:this={formDialog} />
+{#if loadable && db}
+	<LoadDialog bind:this={loader} service={ref} engine={db.engine} apps={appsOfProject} onqueued={(m) => ((alert = null), (status = m), void load())} />
+{/if}
+<StepUpDialog bind:this={stepUp} />
 
 <style>
 	.when {

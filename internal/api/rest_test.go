@@ -40,6 +40,7 @@ import (
 	"github.com/Docker-Hunterpedia/serverdock/internal/hostupdate"
 	"github.com/Docker-Hunterpedia/serverdock/internal/housekeeping"
 	"github.com/Docker-Hunterpedia/serverdock/internal/hub"
+	"github.com/Docker-Hunterpedia/serverdock/internal/loads"
 	"github.com/Docker-Hunterpedia/serverdock/internal/jobs"
 	"github.com/Docker-Hunterpedia/serverdock/internal/notify"
 	"github.com/Docker-Hunterpedia/serverdock/internal/previews"
@@ -243,6 +244,7 @@ func registerServiceActions(reg *actions.Registry, st *store.Store, now func() t
 	st.W.Exec(`INSERT OR IGNORE INTO databases(service_id, engine, db_name, db_user, created_at) VALUES (1, 'postgres', 'app', 'app', 'x')`)
 	backup.Register(reg, &backup.Deps{DB: st, Box: box, Jobs: bq, Now: now})
 	volumes.Register(reg, &volumes.Deps{DB: st, Now: now})
+	loads.New(loads.Config{DB: st, Dir: os.TempDir()}).Register(reg, func(context.Context, int64, string) error { return nil })
 	adopt.Register(reg, adopt.Deps{DB: st, Ops: noDocker{}})
 	adopt.RegisterStart(reg, adopt.Deps{DB: st})
 }

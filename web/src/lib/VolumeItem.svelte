@@ -7,6 +7,10 @@
 	import ConfirmDialog from './ConfirmDialog.svelte';
 	import Field from './Field.svelte';
 	import FormDialog from './FormDialog.svelte';
+	import LoadDialog from './LoadDialog.svelte';
+	import LoadStatus from './LoadStatus.svelte';
+	import { lastLoad, type Load } from './loads';
+	import { isAdmin } from './me.svelte';
 	import StatusIcon from './StatusIcon.svelte';
 	import type { Targets } from './targets';
 	import { noteLines } from './upgrades';
@@ -35,6 +39,22 @@
 		notes = [];
 		return run(label, work);
 	};
+
+	/** The newest "Load files" of this volume (plan 0057), read again with the volume. A database's volume takes a dump instead. */
+	let loaded: Load | undefined = $state();
+	let loader: LoadDialog | undefined = $state();
+	const may = isAdmin();
+	const loadable = $derived(may && !preview && !server && !v.database);
+	$effect(() => {
+		void v;
+		if (!loadable) return;
+		const c = new AbortController();
+		void lastLoad(service, v.name, c.signal).then(
+			(l) => (loaded = l),
+			() => {}
+		);
+		return () => c.abort();
+	});
 
 	const uid = $derived(`vol-${v.name}`);
 	const found = $derived((v.spares ?? []).some((s) => s.state === 'found'));
@@ -246,8 +266,10 @@
 			<button type="button" aria-expanded={panel === 'copies'} onclick={() => show('copies')}>Copies<span class="sr"> of {v.name}</span></button>
 		</div>
 		{#if !v.database}<p class="hint">Keeping it running: {LIVE_SAYS}</p>{/if}
-
-		
+	{/if}
+	{#if loadable}
+		<div class="actions"><button type="button" onclick={() => loader?.open()} aria-disabled={loaded?.state === 'running' ? 'true' : undefined}>Load files<span class="sr"> into {v.name}</span></button></div>
+		{#if loaded}<LoadStatus load={loaded} />{/if}
 	{/if}
 
 	{#if panel === 'schedule'}
@@ -320,6 +342,7 @@
 
 <ConfirmDialog bind:this={confirm} />
 <FormDialog bind:this={typed} />
+{#if loadable}<LoadDialog bind:this={loader} {service} volume={v.name} onqueued={say} />{/if}
 
 <style>
 	/* volume names, paths and server texts may have nowhere to break */
