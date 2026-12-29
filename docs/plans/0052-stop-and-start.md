@@ -219,8 +219,6 @@ footprint. No questions for the maintainer.
   to use Refresh. The service's page follows it.
 - **A container that exits** in a service of several containers, all of them down, now reads
   "Exited" (it read "Stopped"), which now means stopped on purpose.
-<<<<<<< ours
-=======
 - **Containers gone on a remote server:** Start does not redeploy there. The Start is queued, the
   stop is cleared, and the job fails with "use Redeploy"; the person presses Redeploy.
 - **No alert about old backups.** ServerDock has no "backup is old" alert, so nothing reminds
@@ -228,4 +226,3 @@ footprint. No questions for the maintainer.
   Stop says that backups are skipped; nothing may rely on an alert.
 - **A Stop that came with a restored state** (systems review R3) stops nothing and closes no domain
   while the restore hold is on: if the app runs, the page offers Start and Retry stop.
->>>>>>> theirs
