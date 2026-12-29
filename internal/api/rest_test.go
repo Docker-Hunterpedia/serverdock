@@ -430,6 +430,12 @@ func validInput(name string) string {
 		return `{"account":"deploy","fingerprint":"SHA256:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"}`
 	case "host.terminal_on":
 		return `{"account":"deploy","code":"123456"}`
+	case "host.ssh_set":
+		return `{"password":"off","root":"keys","seen":"0123456789abcdef0123456789abcdef"}`
+	case "host.ssh_keep":
+		return `{"id":"0123456789abcdef0123456789abcdef","proof":"tick"}`
+	case "host.ssh_back":
+		return `{"id":"0123456789abcdef0123456789abcdef"}`
 	case "host.folder_allow", "host.folder_remove":
 		return `{"path":"/srv/backups"}`
 	case "host.updates_set":
@@ -797,7 +803,7 @@ func TestRESTActionPolicyMatrix(t *testing.T) {
 						want = 409 // the fixture's service is a database: no CI job deploys it
 					case "moves.get":
 						want = 404 // the fixture has no move
-					case "host.services", "host.logs", "host.server_settings", "host.ssh_keys":
+					case "host.services", "host.logs", "host.server_settings", "host.ssh_keys", "host.ssh_signins":
 						want = 409 // the server buttons are not on in the fixture
 					case "host.logs_follow":
 						want = 409 // the fixture's token is not of an opening

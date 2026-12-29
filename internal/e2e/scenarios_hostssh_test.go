@@ -189,6 +189,9 @@ func (r *sshRig) settled() {
 func (r *sshRig) startAs(mode string) {
 	r.h.t.Helper()
 	r.mode = mode
+	// Stop both and every listener first: Debian 13 can lose track of the listener when the
+	// socket is disabled and the service restarted at once. The pattern does not match itself.
+	r.h.rootSh("systemctl stop ssh.socket ssh.service 2>/dev/null; pkill -f 'sshd -[D]' 2>/dev/null; sleep 1")
 	script := "systemctl disable --now ssh.socket 2>/dev/null; systemctl reset-failed ssh.service 2>/dev/null; systemctl enable ssh.service && systemctl restart ssh.service"
 	if mode == "socket" {
 		script = "systemctl disable --now ssh.service 2>/dev/null; systemctl stop ssh.service; systemctl daemon-reload; systemctl enable ssh.socket && systemctl restart ssh.socket"
@@ -390,10 +393,10 @@ func TestE2EHostSSH(t *testing.T) {
 		r.want("sudo without a password", reason, "ssh_root_only")
 		r.sh("userdel -r sdnopw 2>/dev/null; rm /root/.ssh/authorized_keys; mv "+keys+".away "+keys, "as before")
 
-		r.sh("cp "+sshOwnFile+" "+sshWork+"/own && echo 'AuthenticationMethods publickey,keyboard-interactive' >> "+sshOwnFile+" && systemctl reload ssh", "a key and a code")
+		r.sh("cp "+sshOwnFile+" "+sshWork+"/own && echo 'AuthenticationMethods publickey,keyboard-interactive' >> "+sshOwnFile+" && systemctl reload ssh && sleep 1", "a key and a code")
 		_, reason = r.set("off", "own")
 		r.want("a key and a code", reason, "ssh_methods")
-		r.sh("cp "+sshWork+"/own "+sshOwnFile+" && systemctl reload ssh", "as before")
+		r.sh("cp "+sshWork+"/own "+sshOwnFile+" && systemctl reload ssh && sleep 1", "as before")
 
 		// Changed and not loaded: the reload would move SSH.
 		r.sh("echo 'Port 2222' >> "+sshOwnFile, "a port change that was not loaded")
@@ -404,9 +407,9 @@ func TestE2EHostSSH(t *testing.T) {
 		r.sh("cp "+sshWork+"/own "+sshOwnFile, "as before")
 
 		// A value above the Include wins over ours: seen before any reload.
-		r.sh("cp /etc/ssh/sshd_config "+sshWork+"/main && sed -i '1i PasswordAuthentication yes' /etc/ssh/sshd_config && systemctl reload ssh", "above the include")
+		r.sh("cp /etc/ssh/sshd_config "+sshWork+"/main && sed -i '1i PasswordAuthentication yes' /etc/ssh/sshd_config && systemctl reload ssh && sleep 1", "above the include")
 		refused("a value above the Include", "off", "own", "ssh_no_include")
-		r.sh("cp "+sshWork+"/main /etc/ssh/sshd_config && systemctl reload ssh", "as before")
+		r.sh("cp "+sshWork+"/main /etc/ssh/sshd_config && systemctl reload ssh && sleep 1", "as before")
 
 		r.sh("echo 'mine' > "+sshOurFile+".tmp && mv "+sshOurFile+".tmp "+sshOurFile+"; sed -i 's/^mine/# mine/' "+sshOurFile, "a file of somebody else")
 		_, reason = r.set("off", "own")
@@ -540,7 +543,7 @@ func TestE2EHostSSHBootWaiting(t *testing.T) {
 func (r *sshRig) booted() {
 	r.h.t.Helper()
 	r.h.rootSh("systemctl is-system-running --wait")
-	if res := r.h.rootSh("journalctl -b --no-pager | grep -i 'ordering cycle'"); res.Out != "" {
+	if res := r.h.rootSh("journalctl -b --no-pager _PID=1 | grep -i 'ordering cycle'"); res.Out != "" {
 		r.h.t.Error("an ordering cycle at boot:\n", res.Out)
 	}
 }
