@@ -164,7 +164,7 @@ const failed = [];
 try {
 	const encoder = await browser.newPage();
 	// Tall, so that a card is never taken while it is scrolled under the panel's fixed bars.
-	const context = await browser.newContext({ viewport: { width: 1100, height: 2600 }, deviceScaleFactor: 2, colorScheme: 'dark', reducedMotion: 'reduce', permissions: ['notifications'], bypassCSP: true });
+	const context = await browser.newContext({ viewport: { width: 1100, height: 2600 }, deviceScaleFactor: 2, colorScheme: 'dark', reducedMotion: 'reduce', permissions: ['notifications', 'clipboard-read', 'clipboard-write'], bypassCSP: true });
 	const queue = [...SHOTS];
 	await Promise.all(
 		[0, 1, 2, 3].map(async () => {

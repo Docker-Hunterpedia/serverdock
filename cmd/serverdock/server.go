@@ -537,7 +537,9 @@ func runServer(ctx context.Context, cfg serverConfig, log *slog.Logger, ready fu
 	// attempt 3, or finish an interrupted rollback (those exit so systemd starts the
 	// old binary).
 	var upd update.Decision
+	boots := 0
 	err := retryFullDisk(ctx, tune, notify, log, func() (err error) {
+		boots++
 		upd, err = update.Boot(cfg.Data, version)
 		return err
 	})
@@ -554,8 +556,10 @@ func runServer(ctx context.Context, cfg serverConfig, log *slog.Logger, ready fu
 	}
 	trial := upd.Mode == update.Trial
 	// The cap on the migration counts from here, not through a wait for space.
-	hb.Stop()
-	hb = beat()
+	if boots > 1 {
+		hb.Stop()
+		hb = beat()
+	}
 	// A start that fails with the disk full waits for space before it exits, wherever it
 	// failed (opening the database, or anything after it): quick exits would reach the
 	// unit's start limit. Deferred before the store opens, so it runs after all is closed.
