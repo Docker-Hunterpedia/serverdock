@@ -23,16 +23,18 @@ async function stubCredentials(page: Page, mode: 'ok' | 'cancel' = 'ok') {
 				clientDataJSON: buf('{}'),
 				authenticatorData: buf('ad'),
 				signature: buf('sig'),
-				userHandle: null,
 				getPublicKey: () => buf('spki'),
 				getAuthenticatorData: () => buf('ad'),
 				getPublicKeyAlgorithm: () => -7,
 				getTransports: () => ['internal']
 			}
 		};
-		const answer = async () => {
+		// As a real authenticator does: it keeps the user handle it was given, and returns it at every sign-in.
+		let kept: BufferSource = buf('handle');
+		const answer = async (o?: CredentialCreationOptions) => {
 			if (m === 'cancel') throw new DOMException('cancelled', 'NotAllowedError');
-			return fake;
+			kept = o?.publicKey?.user?.id ?? kept;
+			return { ...fake, response: { ...fake.response, userHandle: kept } };
 		};
 		Object.defineProperty(window, 'PublicKeyCredential', { value: function PublicKeyCredential() {}, configurable: true });
 		Object.defineProperty(navigator, 'credentials', { value: { create: answer, get: answer }, configurable: true });
@@ -66,7 +68,8 @@ test.describe('sign-in', () => {
 		await btn.click();
 		await expect(page).toHaveURL(`${server.baseURL}/`);
 		const sent = seen[0] as { assertion: Record<string, string> };
-		expect(Object.keys(sent.assertion).sort()).toEqual(['authenticator_data', 'client_data_json', 'credential_id', 'signature']);
+		expect(Object.keys(sent.assertion).sort()).toEqual(['authenticator_data', 'client_data_json', 'credential_id', 'signature', 'user_handle']);
+		expect(sent.assertion.user_handle).toBe('aGFuZGxl'); // base64url of "handle"
 		expect(sent.assertion.credential_id).toBe('Y3JlZC0x'); // base64url of "cred-1"
 	});
 
@@ -86,7 +89,7 @@ test.describe('sign-in', () => {
 		// Now an authenticator that answers, and a server that refuses.
 		await page.evaluate(() => {
 			const buf = (s: string) => new TextEncoder().encode(s).buffer;
-			const r = { clientDataJSON: buf('{}'), authenticatorData: buf('a'), signature: buf('s'), userHandle: null };
+			const r = { clientDataJSON: buf('{}'), authenticatorData: buf('a'), signature: buf('s'), userHandle: buf('handle') };
 			Object.defineProperty(navigator, 'credentials', { value: { get: async () => ({ rawId: buf('x'), response: r }) }, configurable: true });
 		});
 		await page.getByRole('button', { name: 'Sign in with a passkey' }).click();

@@ -57,7 +57,9 @@ test.describe('The pages of the server', () => {
 		const menu = page.getByRole('button', { name: 'Actions for cron' });
 		await menu.focus();
 		await page.keyboard.press('Enter');
-		await expect(page.getByRole('menuitem', { name: 'Stop' })).toBeFocused();
+		await expect(page.getByRole('button', { name: 'Restart', exact: true })).toBeVisible();
+		await page.keyboard.press('ArrowDown');
+		await expect(page.getByRole('button', { name: 'Stop', exact: true })).toBeFocused();
 		await page.keyboard.press('ArrowDown');
 		await page.keyboard.press('Enter');
 		const dlg = page.getByRole('dialog');
@@ -75,7 +77,7 @@ test.describe('The pages of the server', () => {
 		await expect(menu).toBeFocused();
 
 		await page.getByRole('button', { name: 'Actions for docker' }).click();
-		await page.getByRole('menuitem', { name: 'Restart' }).click();
+		await page.getByRole('button', { name: 'Restart', exact: true }).click();
 		await expect(dlg).toContainText('Every app and database on this server stops for a moment');
 		await dlg.getByRole('button', { name: 'Restart docker' }).click();
 		await expect.poll(() => bodies(h, 'host.service_control_important')).toEqual([{ unit: 'docker.service', op: 'restart' }]);
@@ -87,7 +89,7 @@ test.describe('The pages of the server', () => {
 		await page.goto(`${server.baseURL}/servers/local/services?show=all`);
 		const go = async () => {
 			await page.getByRole('button', { name: 'Actions for cron' }).click();
-			await page.getByRole('menuitem', { name: 'Restart' }).click();
+			await page.getByRole('button', { name: 'Restart', exact: true }).click();
 			await page.getByRole('dialog').getByRole('button', { name: 'Restart cron' }).click();
 		};
 		h.job = { ...DONE, state: 'failed', outcome: 'failed', error: 'cron.service did not start.' };
@@ -109,7 +111,7 @@ test.describe('The pages of the server', () => {
 		await expect(page.getByTestId('jobs-gate').getByRole('button', { name: 'Turn on server buttons' })).toBeVisible();
 		await expectNoAxeViolations(page, 'the server buttons are off');
 		expect(bodies(h, 'host.services')).toHaveLength(0);
-		state = { state: 'off', can_enable: false };
+		state = { state: 'off', can_enable: false, command: 'sudo serverdock host-jobs enable' };
 		await page.reload();
 		await expect(page.getByTestId('jobs-gate')).toContainText('sudo serverdock host-jobs enable');
 		await expect(page.getByRole('button', { name: 'Turn on server buttons' })).toHaveCount(0);

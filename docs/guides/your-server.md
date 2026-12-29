@@ -84,12 +84,12 @@ The terminal is off until you turn it on. See [Use the shell on the server](serv
 
 ## When the dashboard does not open
 
-The buttons need the dashboard. On the server these do the same:
+The buttons need the dashboard. On the server, these show the state, check it, and put ServerDock's own files back:
 
 ```sh
 sudo serverdock status
 sudo serverdock doctor
-sudo serverdock repair
+sudo serverdock upgrade --reinstall
 ```
 
 ## Troubleshooting

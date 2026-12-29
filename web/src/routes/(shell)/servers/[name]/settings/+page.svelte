@@ -272,7 +272,7 @@
 							{:else if key === 'account'}{r.account}
 							{:else if key === 'type'}<span class="nw">{r.key.type}</span>
 							{:else if key === 'print'}<code>{r.key.fingerprint}</code>
-							{:else if key === 'used'}<span class="nw">{r.key.last_used ? absolute(r.key.last_used) : 'Not known'}</span>
+							{:else if key === 'used'}<span>{r.key.last_used ? absolute(r.key.last_used) : 'Not known'}</span>
 							{:else if keys?.ssh.changeable && r.key.removable}<button type="button" onclick={() => removeKey(r)}>Remove<span class="sr"> {nameOf(r.key)} of {r.account}</span></button>
 							{:else}<span class="note">Only on the server</span>{/if}
 						{/snippet}

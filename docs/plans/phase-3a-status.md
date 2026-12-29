@@ -30,7 +30,7 @@ Plans 0050, 0051 and 0053 are approved by `systems` and `security`, 0052 by `sec
 - A database in a shared network is `db.<project>.internal`.
 - Everything new ships with its guide and a Guide link. One pull request for the whole part.
 
-Set by the author of the plans and told to the maintainer, who may change them: what an administrator stopped, only an administrator starts; automatic deploys never start a stopped app, an API token must say `start: true`; only a signed-in administrator connects a service to a shared variable; Compose networks are read from 3B on.
+Set by the author of the plans and told to the maintainer, who may change them: what an administrator stopped, only an administrator starts; automatic deploys never start a stopped app, an API token must say `start: true`; only a signed-in administrator connects a service to a shared variable; networks of Compose files and of adopted containers are read in a later release; until then a file that separates services is refused, as today.
 
 ## For the pages (S6)
 

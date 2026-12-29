@@ -1,0 +1,214 @@
+# Plan 0063 — Uptime checks and the status page (Phase 3D: D2, D3)
+
+**Status:** DRAFT, for review. Nothing built. **Author:** AI · **Date:** 2026-12-29
+**Parent:** [plan 0048](0048-phase-3.md), part 3D, D2 and D3. **Does not need** [plan 0062](0062-rollout-to-servers.md).
+
+"To be proven (Sn)" marks a fact nobody has checked yet, with the step that checks it. No test, build or measurement was run for this plan.
+
+## Goal
+
+1. ServerDock asks an address regularly (HTTP or TCP), if possible from another server than the one that runs the app. It alerts after 3 failures in a row.
+2. A status page shows visitors what works, 90 days of history, incidents and planned maintenance. It is private until it is published on a domain of its own.
+
+## Out of scope
+
+- Ping, DNS and UDP checks, checks with a login, a browser or a script.
+- Checks from places that are not your servers.
+- Subscribers by e-mail, an RSS feed, own CSS, a logo, several languages.
+- Watching the panel's own server from outside (D2 says why).
+
+## What exists
+
+| Part | Where | Used for |
+|---|---|---|
+| One ticker of 15 s, always on | `internal/metrics/metrics.go` `Collector.Run`; a rollup every 40 ticks (10 min) with the hook `Config.OnRollup` | The only clock of this plan |
+| Alerts | `internal/alerts/alerts.go` `Engine.Raise/Resolve`, limits per hour, channel per project | Down, back, certificate |
+| Rules for addresses | `internal/netpolicy` (`Policy.Check`, `Dialer`, `Control`) | No checks into private networks |
+| Work on connected servers | `internal/deploy/serverops.go` (`Resolver.ForRead`), `internal/agent/protocol.go` | One new op |
+| Certificates' end dates | Certificate status of domains (plan 0006) | Stays. A check sees what visitors see |
+| Domains and HTTPS | `internal/deploy/domainactions.go`, `internal/domainstore`, `internal/proxyspec` (`Domain.Site`, `SiteRef`) | The page's domain |
+| Files served by the proxy | Static sites (plan 0043), `DATA/sites/` | The published page |
+
+## Design
+
+### D1 — One clock, and the work spread over it
+
+There is no new timer. On each 15 s tick the collector tells the checker "now" over a channel of length 1 and goes on at once. A slow check can never delay the metrics. If the last round is still busy, the tick is dropped.
+
+- Intervals: 30 s, 1 min (default), 5 min, 10 min, 30 min. No free number.
+- Each check has a fixed place (its id modulo the interval's ticks), so 50 checks of one minute are about 13 per tick.
+- At most 100 checks. At most 5 at once per server. Time limit of one check: 10 s.
+- Without checks: no goroutine and no work.
+
+**The gate:** 50 checks a minute on a 1 GB server beside the apps. Limit: 1 % of one CPU on average and 3 MB more memory. To be proven (S2), before anything else is built on it. If it fails, the shortest interval becomes 1 minute and the round is spread wider.
+
+### D2 — Who asks, and what that can tell
+
+A check runs from one server. The form suggests a connected server that does **not** run the app. If there is none, it is the panel's own.
+
+One thing is simply not possible: **the panel sends the alerts, so nobody is told when the panel's own server is down.** A second server does not change that. The page and the guide say: "If this server is down, ServerDock cannot tell you. Use an outside service to watch the panel's address." The status page is served by the panel's server too and is gone with it.
+
+With one server the page also says: "This server checks itself. It does not see when its own network is down."
+
+### D3 — The op `probe_run`
+
+`EnrolledOK`, capability `probe/1`, also local. One call per server and tick, with the checks that are due (at most 25): kind, address, expected status, word, time limit, and whether a private address is allowed. The answer per check: ok, a reason code, milliseconds, status, days until the certificate ends. At most 16 KiB. The agent keeps nothing.
+
+**HTTP:** `GET`, no redirects followed, no cookies, a new connection each time, certificate checked with the system's list. Expected: one status, default "200 to 399". The word is looked for in the first 256 KiB. The answer's text is never stored or sent on. User agent: `ServerDock-Check`.
+**TCP:** connect and close.
+
+Reasons are fixed words: `dns`, `refused`, `timeout`, `tls`, `certificate_ended`, `status`, `word_missing`, `address_refused`.
+
+### D4 — Up, down, unknown
+
+- **Down** after 3 failures in a row (choice: 2 to 10). **Up** again after 2 good answers. The first failure starts the outage's time.
+- **Unknown** when the asking server is offline, its agent is too old, or ServerDock was stopped. Unknown is never shown as up or down, and it does not count in the percentage.
+- **All checks of one server fail at once** (at least 3): one alert: "All 8 checks from web1 fail. The addresses are down, or web1 has lost its network." No alert for each.
+- A paused check asks nothing. A server under a rollout (plan 0062, if built) or a planned maintenance (D9): the state is recorded, the alert is held until it ends.
+
+New alert kinds: `uptime_down`, `uptime_checker`, `uptime_certificate` (14 and 3 days before the end). An alert carries the check's name, the reason and the time, and the address without its query part.
+
+### D5 — What is kept
+
+The current state and the sums since the last write are in memory. They are written at a change of state and at the 10 minute rollup, in one transaction. A crash loses at most 10 minutes of answer times, and never a change of state.
+
+- 24 hours: half hours with average and slowest answer time.
+- 90 days: one row per day (UTC) with good, failed and unknown counts, and seconds down.
+- Outages: start, end, reason. Kept 90 days.
+
+100 checks need about 9,000 day rows and 4,800 half hour rows: under 2 MB. The nightly cleaning that exists removes older ones.
+
+### D6 — Checks and apps
+
+A check can belong to a project or to none. If its host is a domain of an app, it is linked and shown on that app's page. When that domain is removed, the check stays and is marked "This domain was removed".
+
+### D7 — The status page is a file
+
+ServerDock writes the page as **one HTML file** and the proxy serves it. A visitor never reaches the API or the database. Many visitors during an outage cost what a static file costs.
+
+- Written at a change of state, a change of its settings or an incident, and at the 10 minute rollup. At most once in 15 s. Written beside and renamed.
+- `html/template`, CSS inside with a hash, no JavaScript, no pictures from elsewhere, no cookies. Headers: a strict `Content-Security-Policy`, `nosniff`, `Referrer-Policy: no-referrer`, `Cache-Control: max-age=30`.
+- It shows "Last updated 14:20" in the page's time zone and refreshes itself each 60 s (`<meta http-equiv="refresh">`; its effect for screen readers is judged in the accessibility review, S8. If it fails there, the page has no refresh and says so).
+- If the file is older than 30 minutes, the page cannot know that. So the text says: "This page is written every 10 minutes. If the time above is older, the state is not known."
+- Path: `DATA/sites/status/p<id>/index.html`. `SiteRef` gets a kind for it.
+
+### D8 — Private, then published
+
+- **Private:** only signed-in people see it, as a preview in the panel (`status_pages.preview`, in a sandboxed frame).
+- **Publish** needs: a domain of its own whose DNS check is good, at least one check, and a dialog that lists what everybody will see: every visitor name, and each address that is set to be shown. Addresses are hidden by default.
+- **Unpublish** removes the route at once. The name answers 404. Search engines may keep a copy, and the dialog says so. The page has `noindex` until "May be found by search engines" is ticked.
+
+**The domain.** `domains` allows only the kinds `app` and `panel` (migration 0006, a CHECK). A third kind `status` needs the table to be built again. The runner supports that (`internal/store/migrate.go`, foreign keys off), and migrations 0007, 0015, 0022 and 0026 did it for other tables. But `domains` has triggers, five later columns and many tables that point to it. So this is a step of its own (S6) with a test over a full copy of the data. The page's domain gets a certificate as all others do; uploaded certificates, wildcards, tunnels and redirects are not offered for it at first.
+
+Considered and refused: a hidden project with a static site behind the page. It would appear in lists, limits, backups and moves, and each would need an exception.
+
+### D9 — Incidents and maintenance
+
+- **Incident:** title, the checks it touches, and messages with a stage: investigating, found the cause, watching the fix, resolved. Written by a person. Plain text, at most 2,000 characters.
+- **An outage is never published as an incident by itself.** The bars show it. The panel offers "Write an incident" at an outage.
+- **Maintenance:** title, start, end, checks. Shown 7 days before. Alerts of these checks are held. The time down is recorded, and the bar says "planned".
+
+## Data model
+
+Migration: next free number (two: S1, S6).
+
+- `uptime_checks`: id, project (may be empty), name, kind, address, expected, word, interval, fail_after, server (empty: the panel's own), allow_private, paused, state, state_since, last reason, certificate end, created.
+- `uptime_slots` (check, slot), `uptime_days` (check, day), `uptime_outages`.
+- `status_pages`: id, title, intro, zone, published, indexable. `status_page_checks`: page, group name, position, check, visitor name, show_address.
+- `status_incidents`, `status_incident_updates`, `status_maintenance`, and the table that joins them to checks.
+- `domains`: kind `status`, `status_page_id`.
+
+A check's address may hold a secret in its query. So the address is shown in full to administrators only; everybody else sees scheme, host and path.
+
+## Actions
+
+| Action | Who |
+|---|---|
+| `uptime.list`, `uptime.get` | Members, for their projects. Read tokens. MCP: names, states and times, no address |
+| `uptime.create`, `update`, `pause`, `resume`, `remove`, `test` | Administrator, session only |
+| `status_pages.list`, `get`, `preview` | Administrator, session or read token (`preview`: session only) |
+| `status_pages.save`, `remove`, `incident_*`, `maintenance_*` | Administrator, session only |
+| `status_pages.publish` | Administrator, session only, with the dialog of D8. No code, as on the mock |
+
+`uptime.test` asks once and saves nothing. At most 10 a minute.
+
+## The approved screen: what cannot be true
+
+Mock: `routes/preview-status`, and the uptime pages of `routes/(shell)/preview/fleet`.
+
+| The mock says | True is |
+|---|---|
+| "Add a second server … to be told" | Not for the panel's own server (D2). Only an outside service helps |
+| Every how many seconds: a free number | A list of five |
+| A new page without a domain is published at "its address" | It has no address. Publishing needs a domain |
+| Times "(Europe/Berlin)" | The page's own time zone |
+| 90 full bars on the first day | Days before the check began are empty: "No data" |
+| "All systems work" with an unknown check | "Some states are not known" |
+| Bars told apart by colour | Each bar also has a text; the list of outages says the same |
+
+## Threats
+
+| # | Threat | Answer | What stays |
+|---|---|---|---|
+| T1 | A check is used to look into private networks or cloud metadata | Loopback and link-local are always refused. Private ranges need an administrator's tick on that check. The address is judged after DNS, at the connection (`Dialer`, `Control`), on the asking server. No redirects | An administrator can learn if a private port answers |
+| T2 | A taken-over panel uses the agent as a scanner | 25 checks per call, one call at a time, the same address rules in the agent. The agent cannot verify the tick | Slow scanning of private ranges from that server |
+| T3 | Text of an incident or name runs as code | `html/template`, no script, strict CSP, plain text | — |
+| T4 | A published page tells too much | Addresses hidden, the dialog lists everything, reasons never shown to visitors | Names a person chose |
+| T5 | Many visitors | A file from the proxy, nothing dynamic | Bandwidth |
+| T6 | ServerDock is used to load another site | Limits of D1, `uptime.test` limited, session only | 100 requests each 30 s |
+
+## Failure modes
+
+| What happens | What the user sees |
+|---|---|
+| The asking server is offline | "Unknown since 14:20: web1 is not connected" |
+| ServerDock was stopped | A gap "Unknown", no false outage |
+| A tick was dropped | Nothing. If more than 10 % of an hour is dropped: "Checks are running late" |
+| The page's file cannot be written | An alert, and the old file stays with its old time |
+| The page's DNS changes | As for all domains: a certificate warning in the panel |
+| Alert limit of an hour is reached | As today; the check's page has everything |
+
+## Footprint
+
+- Idle without checks: 0.
+- With 50 checks a minute: the gate of D1. One connection at a time per check, nothing kept open.
+- Writes: one transaction in 10 minutes and one per change of state.
+- Program: the panel at most 0.4 MB more, no new dependency. The slim agent: `net/http` client code is probably in it already; to be proven (S2), at most 60 KB gzip more and under its ceiling of 4.45 MB.
+
+## Steps
+
+| Step | Content | Done when |
+|---|---|---|
+| **S1** (M) | `internal/uptime`: states, times, sums, tables | Table tests for D4, a stopped clock, a restart in an outage |
+| **S2** (M) | `probe_run`, address rules, the hook on the tick, **the measurement** | The gate holds on 1 GB, written into the PR. The metrics tick is never late |
+| **S3** (S) | Actions and alerts, one alert for a server without network | Pinned list updated |
+| **S4** (M) | Screens of the checks, the block on the app's page | Accessibility review |
+| **S5** (S) | Guide "Uptime checks", links | D2 can already be released here |
+| **S6** (M) | Migration of `domains`, kind `status`, route, `SiteRef` | A copy of a full database keeps every row, trigger and index. All domain tests pass |
+| **S7** (M) | Pages, groups, incidents, maintenance, writing the file | Golden HTML; harmful text stays text |
+| **S8** (M) | Editor, preview, publish, unpublish, the public page | Keyboard, screen reader, 200 % zoom, contrast; accessibility review |
+| **S9** (S) | Guide "Status page", links, footprint run | — |
+
+## Tests
+
+- **Unit:** states, spreading, percentage with unknown, days over clock changes, address without its query.
+- **Integration:** test servers that are slow, refuse, redirect to a private address, change DNS between two answers, end their certificate, send endless text. A connected agent that goes away.
+- **By hand on a 1 GB test server:** 50 checks for one hour, memory and CPU before and after.
+
+## Guide
+
+Two guides with pictures: "Uptime checks" and "Status page", in `docs/guides/` and `site/src/data/guides.ts`, each linked from its page. The first says clearly what ServerDock cannot see (D2).
+
+## Reviews required
+
+Security (S2, S6, S7), footprint (S2, S9), systems (S2, S6), accessibility (S4, S8: a public page).
+
+## Only a person can test
+
+- The public page with a real screen reader and on a telephone.
+- A real outage of one server, and whether the alert's text helps.
+- A real domain with its certificate.
+
+## Questions for the maintainer
+
+1. **Should the status page be served by another server than the panel's?** Recommended, and planned: not in 3D. It would survive an outage of the panel, but needs files and certificates on a connected server. The page says honestly where it lives.
