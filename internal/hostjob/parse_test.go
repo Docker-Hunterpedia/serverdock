@@ -41,6 +41,16 @@ func TestParseUnits(t *testing.T) {
 	}
 }
 
+// systemd-run's own description is the command line, which can hold a password.
+func TestParseShowHidesTransientCommand(t *testing.T) {
+	for _, mark := range []string{"FragmentPath=/run/systemd/transient/run-u1.service", "UnitFileState=transient"} {
+		units := ParseShow([]string{"Id=run-u1.service", "Description=/usr/bin/backup --password=hunter2", mark})
+		if len(units) != 1 || units[0].Description != "Started by hand with systemd-run" {
+			t.Errorf("%s: %+v", mark, units)
+		}
+	}
+}
+
 func TestParseOthers(t *testing.T) {
 	if got := ParseZones([]string{"Africa/Abidjan", "UTC", "bad zone", "../x"}); !slices.Equal(got, []string{"Africa/Abidjan", "UTC"}) {
 		t.Errorf("%v", got)

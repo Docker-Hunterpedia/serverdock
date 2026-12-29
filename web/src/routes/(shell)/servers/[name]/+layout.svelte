@@ -124,6 +124,7 @@
 		align-items: flex-start;
 	}
 	.server-head .actions {
+		flex-wrap: wrap;
 		align-items: center;
 	}
 	.facts {
@@ -142,21 +143,13 @@
 		content: '·' / '';
 		padding: 0 0.5rem;
 	}
-	/* A phone: the three buttons of the head share one row. */
+	/* A phone: the three buttons of the head share one row where the font allows it. */
 	@media (max-width: 56.24rem) {
-		.server-head .actions {
-			flex-wrap: nowrap;
-		}
 		.server-head .actions :global(.trigger),
 		.server-head .actions :global(.guide) {
 			gap: 0.375rem;
 			padding-inline: 0.5rem;
 			white-space: nowrap;
-		}
-	}
-	@media (max-width: 24rem) {
-		.server-head .actions {
-			flex-wrap: wrap;
 		}
 	}
 	.tabstrip {
