@@ -3,7 +3,7 @@
 This guide takes a fresh server to a running app on HTTPS. It covers what ServerDock can do today: deploying a container image. Git builds (M5) and Compose (M6) get their own sections when they ship.
 
 > [!note] Early release
-> ServerDock v0.2.0 is an early release. Use it for apps whose data is disposable or backed up elsewhere.
+> ServerDock v0.2.1 is an early release. Use it for apps whose data is disposable or backed up elsewhere.
 
 ## What you need
 
@@ -45,7 +45,7 @@ Safer still: reach the panel through an SSH tunnel (`ssh -L 8443:localhost:443 y
 
 3. When the state says **Secure**, open `https://panel.example.com`. The IP address now redirects there.
 4. Do the steps in the **Make your sign-in safe again** checklist in Settings › Security: your first sign-in happened over a self-signed connection.
-5. Add a **passkey** in Settings › Security › Passkeys. On the panel domain you can then sign in with your device's screen lock, and a phishing page on another name cannot use it.
+5. Add a **passkey** in Settings › Security › Passkeys. On the panel domain you can then sign in with your device's screen lock or a password manager such as Bitwarden, and a phishing page on another name cannot use it.
 
 ## 4. Deploy an app
 
