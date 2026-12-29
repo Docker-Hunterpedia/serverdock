@@ -481,6 +481,15 @@ func retryFullDisk(ctx context.Context, tune startTuning, notify *sdnotify.Notif
 	}
 }
 
+// keyFilesError: key files that do not match are a refusal; an I/O error, and an error of the
+// database while the key id is read, may pass.
+func keyFilesError(err error) error {
+	if errors.Is(err, errKeyIDRead) {
+		return err
+	}
+	return refuseUnlessIO(err)
+}
+
 func plural(n int, one, many string) string {
 	if n == 1 {
 		return one
@@ -568,6 +577,9 @@ func runServer(ctx context.Context, cfg serverConfig, log *slog.Logger, ready fu
 			}
 			return fmt.Errorf("%w (the start failed: %v)", errStillFull, cause)
 		})
+		if parent.Err() != nil {
+			retErr = nil // asked to stop while waiting: a stop, not a failure
+		}
 	}()
 	if upd.Stale {
 		log.Warn("update: update.json is addressed to another version and is ignored", "from", upd.State.From, "to", upd.State.To, "phase", upd.State.Phase)
@@ -631,7 +643,7 @@ func runServer(ctx context.Context, cfg serverConfig, log *slog.Logger, ready fu
 	// it) belongs to this point of the startup order.
 	// Plan 0033 D7: finish or undo an interrupted re-key before the key is read.
 	if rec, rerr := recoverKeyFiles(ctx, st, cfg.Data, true, log); rerr != nil {
-		return refuseUnlessIO(rerr) // key files that do not match are a refusal; an I/O error may pass
+		return keyFilesError(rerr)
 	} else if rec.Row == 5 {
 		return refuse(errors.New(rec.Note))
 	}

@@ -406,3 +406,41 @@ func TestHousekeepingRecordsAPassedUpdate(t *testing.T) {
 		t.Fatalf("still under way: %+v %v", s, err)
 	}
 }
+
+// A stop asked for while a failed start waits for space is a clean stop: the unit must not show
+// "failed".
+func TestStopDuringTheWaitForSpaceIsClean(t *testing.T) {
+	data := installedData(t)
+	f := newRelFixture(t, suNew, newBinary, nil)
+	cfg := suConfig(t, data, f, selfCheckOK(suNew))
+	cfg.hooks.Health = func(context.Context) error { return errors.New("disk I/O error") }
+	cfg.tune.HealthDeadline = 50 * time.Millisecond
+	cfg.tune.DiskPause = 10 * time.Millisecond
+	cfg.tune.DiskRetry = startWait
+	var asked atomic.Int32
+	cfg.update.FreeSpace = func(string) (uint64, error) { asked.Add(1); return 0, nil }
+	_, done, stop := runUntilExit(t, cfg)
+	for end := time.Now().Add(startWait); asked.Load() < 2; time.Sleep(10 * time.Millisecond) {
+		if time.Now().After(end) {
+			t.Fatal("it never waited")
+		}
+	}
+	stop()
+	if err := waitExit(t, done); err != nil {
+		t.Fatalf("a stop ended as %v (exit %d)", err, serverExitCode(err))
+	}
+}
+
+// A database that cannot say the key id is not a refusal (exit 78 neither waits nor restarts).
+func TestKeyIDReadErrorIsNotARefusal(t *testing.T) {
+	data := newData(t)
+	st, err := store.Open(context.Background(), data)
+	if err != nil {
+		t.Fatal(err)
+	}
+	st.Close()
+	_, err = recoverKeyFiles(context.Background(), st, data, true, quietLog())
+	if err == nil || serverExitCode(keyFilesError(err)) == exitConfig {
+		t.Fatalf("%v", err)
+	}
+}
