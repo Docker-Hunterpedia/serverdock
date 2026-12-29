@@ -85,6 +85,7 @@ test.describe('Restore ServerDock', () => {
 			]
 		});
 		await signIn(page, server, admin);
+		await page.goto(`${server.baseURL}/`);
 		const notice = page.getByTestId('restore-notice');
 		await expect(notice).toContainText('restored from a backup');
 		await notice.getByRole('link', { name: 'Check your apps' }).click();

@@ -22,14 +22,14 @@
 </script>
 
 {#if last}
-	<div class="restored" data-testid="restore-notice">
+	<aside class="restored" aria-label="Restore result" data-testid="restore-notice">
 		<p>
 			<StatusIcon name={last.phase === 'returned' ? 'warn' : 'info'} />
 			{last.phase === 'returned' ? 'A restore did not finish. ServerDock is as it was before.' : last.kind === 'back' ? 'ServerDock went back to how it was before the restore.' : 'ServerDock was restored from a backup.'}
 		</p>
 		<a class="button" href="/settings/backups/restore">Check your apps</a>
 		<button type="button" onclick={close}>Close</button>
-	</div>
+	</aside>
 {/if}
 
 <style>
