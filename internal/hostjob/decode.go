@@ -252,6 +252,52 @@ func DecodeSettings(b []byte) (Settings, error) {
 	return out, nil
 }
 
+// PingData is what a helper says of itself: its version, the level in force, the names it
+// allows at that level and this boot's id.
+type PingData struct {
+	Version string   `json:"version"`
+	Level   string   `json:"level"`
+	Names   []string `json:"names"`
+	BootID  string   `json:"boot_id"`
+}
+
+var versionShape = sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(`^[0-9A-Za-z.+-]{1,64}$`) })
+
+// maxPing bounds the answer of a ping.
+const maxPing = 8 << 10
+
+// DecodePing reads the answer of "ping". A name that a connected server does not have is
+// left out.
+func DecodePing(b []byte) (PingData, error) {
+	var in struct {
+		PingData
+		Names json.RawMessage `json:"names"`
+	}
+	if len(b) > maxPing || json.Unmarshal(b, &in) != nil {
+		return PingData{}, errAnswer
+	}
+	out := PingData{Names: []string{}}
+	if versionShape().MatchString(in.Version) {
+		out.Version = in.Version
+	}
+	if in.Level == LowestUpdates || in.Level == LowestCare {
+		out.Level = in.Level
+	}
+	if bootShape().MatchString(in.BootID) {
+		out.BootID = in.BootID
+	}
+	err := each(in.Names, func(n string) bool {
+		if IsConnected(n) && !slices.Contains(out.Names, n) {
+			out.Names = append(out.Names, n)
+		}
+		return true
+	})
+	if err != nil {
+		return PingData{}, err
+	}
+	return out, nil
+}
+
 // RecordAnswer is what is known of one request id (op host_record). Entry is nil when the
 // record does not hold it. BootID is this boot's, Newest and Alive are what Decide needs.
 type RecordAnswer struct {

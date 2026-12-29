@@ -86,8 +86,8 @@ func (g Gate) RemoveJournalUser(ctx context.Context) error {
 	return g.run(ctx, "userdel", hostbase.JournalUser)
 }
 
-// Uninstall takes the helper off this server. The level goes first, so that nothing is
-// allowed from then on; `off` stays, and so does everything of the agent.
+// Uninstall takes the helper off this server. The sockets and the level go first, so that
+// nothing is allowed from then on; `off` stays, and so does everything of the agent.
 func (g Gate) Uninstall(ctx context.Context) error {
 	dir := g.p(filepath.Dir(ProgramPath))
 	if _, err := os.Lstat(dir); err == nil {
@@ -97,13 +97,13 @@ func (g Gate) Uninstall(ctx context.Context) error {
 		}
 		defer unlock()
 	}
-	var errs []error
+	errs := []error{g.RemoveUnits(ctx)}
 	for _, f := range []string{LevelFile, FloorFile, updateStamp, ProgramPath, ProgramPath + ".old"} {
 		if err := os.Remove(g.p(f)); err != nil && !errors.Is(err, fs.ErrNotExist) {
 			errs = append(errs, err)
 		}
 	}
-	if len(errs) == 0 {
+	if errors.Join(errs...) == nil {
 		stages, _ := filepath.Glob(dir + "/.stage*")
 		for _, p := range stages {
 			_ = os.RemoveAll(p)

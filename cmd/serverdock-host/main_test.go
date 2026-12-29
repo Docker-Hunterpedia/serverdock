@@ -16,6 +16,8 @@ import (
 
 const fpA = "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
 
+const agentLine = "serverdock-agent:x:997:996::/var/lib/serverdock-agent:/usr/sbin/nologin\n"
+
 const ourLine = "serverdock-journal:x:998:190:ServerDock journal reader:/nonexistent:/usr/sbin/nologin\n"
 
 type server struct {
@@ -31,13 +33,14 @@ func newServer(t *testing.T) *server {
 		s.ran = append(s.ran, name)
 		switch name {
 		case "useradd":
-			s.put("/etc/passwd", ourLine)
+			s.put("/etc/passwd", agentLine+ourLine)
 		case "userdel":
-			s.put("/etc/passwd", "")
+			s.put("/etc/passwd", agentLine)
 		}
 		return nil
 	}}
-	s.put("/etc/passwd", "")
+	s.put("/etc/passwd", agentLine)
+	s.put("/etc/systemd/system/other.service", "x")
 	s.put(hostroot.EnvFile, "SERVERDOCK_AGENT_FLAGS=--ca-fingerprint "+fpA+"\n")
 	return s
 }
@@ -66,7 +69,7 @@ func TestOnOffStatus(t *testing.T) {
 		t.Errorf("before: %d %q", code, out)
 	}
 	code, out := s.run("on")
-	if code != 0 || !strings.Contains(out, "level updates") || !strings.Contains(out, "cannot serve requests yet") || !slices.Contains(s.ran, "useradd") {
+	if code != 0 || !strings.Contains(out, "level updates") || !strings.Contains(out, "cannot use the server buttons yet") || !slices.Contains(s.ran, "useradd") {
 		t.Fatalf("on: %d %q %v", code, out, s.ran)
 	}
 	if code, out := s.run("on --level care"); code != 0 || !strings.Contains(out, "logs") {
@@ -90,8 +93,11 @@ func TestOnRefuses(t *testing.T) {
 	for name, spoil := range map[string]func(s *server){
 		"a panel of its own": func(s *server) { s.put(hostroot.PanelUnit, "x") },
 		"no panel":           func(s *server) { s.put(hostroot.EnvFile, "") },
-		"a foreign account":  func(s *server) { s.put("/etc/passwd", "serverdock-journal:x:1000:1000:Bob:/home/bob:/bin/sh\n") },
-		"not root":           func(s *server) { s.h.euid++ },
+		"no agent":           func(s *server) { s.put("/etc/passwd", "") },
+		"a foreign account": func(s *server) {
+			s.put("/etc/passwd", agentLine+"serverdock-journal:x:1000:1000:Bob:/home/bob:/bin/sh\n")
+		},
+		"not root": func(s *server) { s.h.euid++ },
 	} {
 		s := newServer(t)
 		spoil(s)
@@ -115,7 +121,7 @@ func TestCommands(t *testing.T) {
 	if code, out := s.run("selfcheck"); code != 0 || out != "0.7.0 "+runtime.GOOS+" "+runtime.GOARCH+"\n" {
 		t.Errorf("selfcheck: %q", out)
 	}
-	for args, want := range map[string]int{"version": 0, "ping": 1, "": 2, "serve": 2, "on --level root": 2, "on care": 2, "off now": 2} {
+	for args, want := range map[string]int{"version": 0, "ping": 1, "": 2, "serve": 2, "job-helper": 2, "read-helper": 2, "on --level root": 2, "on care": 2, "off now": 2} {
 		if got := s.h.run(strings.Fields(args), io.Discard, io.Discard); got != want {
 			t.Errorf("%q: %d", args, got)
 		}

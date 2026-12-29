@@ -14,6 +14,7 @@ import (
 	"strconv"
 	"syscall"
 
+	"github.com/Docker-Hunterpedia/serverdock/internal/hostjob"
 	"golang.org/x/sys/unix"
 )
 
@@ -151,43 +152,10 @@ func dropRoot(a shellAccount) error {
 	return nil
 }
 
-// dropToUser gives up root for the user uid with gid as its only group, and checks that no
-// capability is left (plan 0049 D1).
-func dropToUser(uid, gid int) error {
-	if uid == 0 || gid == 0 {
-		return errors.New("that user is root")
-	}
-	if err := dropRoot(shellAccount{UID: uid, GID: gid, Groups: []int{gid}}); err != nil {
-		return err
-	}
-	hdr := unix.CapUserHeader{Version: unix.LINUX_CAPABILITY_VERSION_3}
-	var data [2]unix.CapUserData
-	if err := unix.Capget(&hdr, &data[0]); err != nil {
-		return fmt.Errorf("capget: %w", err)
-	}
-	for _, d := range data {
-		if d.Effective != 0 || d.Permitted != 0 {
-			return errors.New("a capability is left")
-		}
-	}
-	return nil
-}
+// dropToUser and peerUID are hostjob's: the helper of a connected server uses them too.
+func dropToUser(uid, gid int) error { return hostjob.DropToUser(uid, gid) }
 
-func peerUID(c *net.UnixConn) (int, error) {
-	raw, err := c.SyscallConn()
-	if err != nil {
-		return -1, err
-	}
-	var cred *unix.Ucred
-	var cerr error
-	if err := raw.Control(func(fd uintptr) { cred, cerr = unix.GetsockoptUcred(int(fd), unix.SOL_SOCKET, unix.SO_PEERCRED) }); err != nil {
-		return -1, err
-	}
-	if cerr != nil {
-		return -1, cerr
-	}
-	return int(cred.Uid), nil
-}
+func peerUID(c *net.UnixConn) (int, error) { return hostjob.PeerUID(c) }
 
 func hostShellSessionMain(stderr io.Writer) int {
 	log := func(format string, a ...any) { fmt.Fprintf(stderr, format+"\n", a...) }

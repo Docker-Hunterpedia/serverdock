@@ -1,6 +1,6 @@
 # 0062. A shorter root helper on connected servers, agreed by their root
 
-**Status:** accepted, being built (plan 0062). The program does not serve requests yet and is not released.
+**Status:** accepted, being built (plan 0062). The program answers `ping` and `helper.update` only and is not released.
 
 ## Context
 

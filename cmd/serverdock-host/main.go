@@ -1,7 +1,8 @@
 // Command serverdock-host is the root helper of a connected server (plan 0062 D2). Root on
-// that server turns it on and off here. This version does not serve its sockets yet: that
-// comes with the move of the root side out of the panel's program, and until then it is not
-// released.
+// that server turns it on and off here; systemd starts `read-helper` and `job-helper`, one
+// process for each connection. This version answers `ping` and runs `helper.update`; the
+// other jobs and reads come with the move of the root side out of the panel's program, and
+// until then it is not released.
 package main
 
 import (
@@ -10,6 +11,7 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"net"
 	"os"
 	"runtime"
 
@@ -20,10 +22,10 @@ import (
 
 var version = "dev"
 
-const usage = "usage: serverdock-host <on [--level updates|care]|off|status|uninstall|version|selfcheck|ping>"
+const usage = "usage: serverdock-host <on [--level updates|care]|off|status|uninstall|version|selfcheck|ping>\n(read-helper and job-helper are started by systemd)"
 
 // notYet keeps `on` and `status` honest.
-const notYet = "This version of serverdock-host cannot serve requests yet: the panel cannot use it."
+const notYet = "This version of serverdock-host only says that it is there and updates itself: the panel cannot use the server buttons yet."
 
 type host struct {
 	gate    hostroot.Gate
@@ -65,6 +67,9 @@ func (h host) run(args []string, stdout, stderr io.Writer) int {
 	}
 	ctx := context.Background()
 	var err error
+	if args[0] == "read-helper" || args[0] == "job-helper" {
+		return h.helper(ctx, args[0], stderr)
+	}
 	switch args[0] {
 	case "on":
 		err = h.on(ctx, level, stdout)
@@ -72,6 +77,9 @@ func (h host) run(args []string, stdout, stderr io.Writer) int {
 		// Off first: whatever else fails, nothing is allowed.
 		if err = h.gate.Off(); err == nil {
 			fmt.Fprintln(stdout, "Off. The panel can do nothing as root on this server, also after a new install. Turn it on again with: sudo serverdock-host on")
+		}
+		if uerr := h.gate.RemoveUnits(ctx); uerr != nil {
+			err = errors.Join(err, fmt.Errorf("the sockets could not be removed (each request is refused all the same): %w", uerr))
 		}
 		if uerr := h.gate.RemoveJournalUser(ctx); uerr != nil {
 			err = errors.Join(err, fmt.Errorf("the user %s could not be removed: %w", hostbase.JournalUser, uerr))
@@ -104,7 +112,8 @@ func (h host) run(args []string, stdout, stderr io.Writer) int {
 	return 0
 }
 
-// on makes the user first: a foreign account of that name leaves everything as it was.
+// on makes the user first: a foreign account of that name leaves everything as it was. The
+// sockets are started last, when there is a level for them to judge by.
 func (h host) on(ctx context.Context, level hostroot.Level, stdout io.Writer) error {
 	if h.gate.OwnPanel() {
 		return hostroot.ErrOwnPanel
@@ -112,14 +121,37 @@ func (h host) on(ctx context.Context, level hostroot.Level, stdout io.Writer) er
 	if _, err := h.gate.Panel(); err != nil {
 		return fmt.Errorf("this server is not connected to a panel: %w", err)
 	}
+	if _, _, err := h.gate.AgentIDs(); err != nil {
+		return err
+	}
 	if err := h.gate.EnsureJournalUser(ctx); err != nil {
+		return err
+	}
+	if err := h.gate.WriteUnits(); err != nil {
 		return err
 	}
 	if err := h.gate.On(level); err != nil {
 		return err
 	}
+	if err := h.gate.StartSockets(ctx); err != nil {
+		return fmt.Errorf("level %s is set, but the sockets could not be started, so the panel cannot reach this server's helper: %w", level, err)
+	}
 	fmt.Fprintf(stdout, "On, level %s. %s\n%s\n", level, hostroot.Words[level], notYet)
 	return nil
+}
+
+// helper serves the connection that systemd hands over as standard input.
+func (h host) helper(ctx context.Context, which string, stderr io.Writer) int {
+	conn, err := net.FileConn(os.Stdin)
+	if err != nil {
+		fmt.Fprintln(stderr, "serverdock-host: standard input is not the socket; only systemd runs this")
+		return 2
+	}
+	s := &hostroot.Helper{Gate: h.gate, Version: version, Euid: h.euid, Log: stderr}
+	if which == "read-helper" {
+		return s.ServeRead(conn)
+	}
+	return s.ServeJob(ctx, conn)
 }
 
 // status says what is in force, or why nothing is.

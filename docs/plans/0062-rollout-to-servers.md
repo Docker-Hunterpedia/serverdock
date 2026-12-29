@@ -358,23 +358,24 @@ Security (code of S2 to S7), systems (S7 to S9), footprint (S2, S5, S12), access
 ## Built so far (branch wip/rollout)
 
 - **S1:** done and merged.
-- **S2:** the list by level and the refusals; `cmd/serverdock-host` with `version`, `selfcheck` and `ping` only, its import test. **Waits for plan 0050 to be merged:** moving the root side out of `cmd/serverdock`, serving the sockets, the unit texts.
-- **Size now:** 2.33 MB gzip (amd64), without the download and without serving.
-- **S3:** manifest, `mkmanifest --host`, fetch and swap, own check, `ping` as the agent's user, with the changes of the code review. **Not done:** the release job. It waits until the program can serve: a release before that would publish, signed, a root program that does not work.
-- **S4:** level file, fingerprint; `serverdock-host on`, `off`, `status`; the journal user (made by `on`, removed by `off`, never on a machine with its own panel, never a foreign account); the agent installer removes a level given to another panel; ADR 0062. There is no uninstall of the agent to hook into, so removing the helper is `serverdock-host uninstall` (the level, floor, stamp, program and journal user go; `off` stays). **Not done:** `--host` of the agent installer (it must write the level, fetch the program and have it answer on its sockets; there are no units and no serving before the move, so the flag could only fail), the units, the units' extra protection (`Refused` has no caller), the panel installer's side of two homes (`cmd/serverdock/hostjobunits.go`).
-- **S5:** `host_job`, `host_read`, `host_record`, the capability `hostjob/1`, the result file, the same-id rule and the decoders (both security reviews of the code worked in). **Not done:** `ping` with version, level, names and boot id, and root's side of the result file and the same id: they come with serving.
+- **S2:** the list by level and the refusals; `internal/hostbase`; `cmd/serverdock-host` with its import test; the four unit files and the two helpers (`read-helper`, `job-helper`), which answer `ping` and run `helper.update`. **Waits for the firewall merge:** moving the other jobs and reads out of `cmd/serverdock`. Until then they are refused as `unsupported`.
+- **S3:** manifest, `mkmanifest --host`, fetch and swap, own check, `ping` as the agent's user. **Not done:** the release job, and the download by `curl` (after its security review).
+- **S4:** level file, fingerprint; `serverdock-host on`, `off`, `status`; the units written by `on` and removed by `off`, never a file this program did not write; the journal user; the agent installer removes a level given to another panel; ADR 0062. There is no uninstall of the agent to hook into, so removing the helper is `serverdock-host uninstall`. **Not done:** `--host` of the agent installer, the units' extra protection (`Refused` has no caller until the unit jobs are moved), the panel installer's side of two homes (`cmd/serverdock/hostjobunits.go`).
+- **S5:** `host_job`, `host_read`, `host_record`, the capability `hostjob/1`, `ping` with version, level, names and boot id, the record with the request's hash, the result file, the same-id rule, the typed decoders. A repeat of a job that has not ended is answered with a step line only: the caller reads the record, where `Decide` tells running from unknown.
+- **Tried by hand** in systemd containers of Debian 12 and 13 and Ubuntu 22.04, 24.04 and 26.04: `on`, the socket's owner and mode, `ping` as the agent and nobody else, the refusals, `helper.update` with a swap signed by a throwaway key, the record's owner and mode, `off`, `uninstall`. Not yet a test in the repository: the end-to-end release set has no `serverdock-host` before the release job.
+- **Size now:** 3.13 MB gzip (amd64) with serving and the download, 0.6 over the limit until the download goes to `curl`.
 - Differences: reasons `level`, `own_panel`, `too_soon`; the off marker is `/etc/serverdock-agent/host-off`, the floor `/etc/serverdock-agent/host-floor`; the floor is raised to the installed version, not the manifest's floor (code review); the lists hold only jobs and reads that exist.
 
 ## To tick off as the rest is built (security review of the second part)
 
-- [ ] One function in `hostroot` runs `Gate.Check` and then `CheckHostJob`; nothing else on root's side calls `CheckHostJob`.
-- [ ] `Repeat` is asked before the run lock and again under it, before `Begin`; `Begin` gets `Hash`.
-- [ ] A "running" answer of `Repeat` goes through `Decide`: a killed helper is not running.
+- [x] One function in `hostroot` runs `Gate.Check` and then `CheckHostJob`; nothing else on root's side calls `CheckHostJob`.
+- [x] `Repeat` is asked before the run lock and again under it, before `Begin`; `Begin` gets `Hash`.
+- [x] A "running" answer of `Repeat` goes through `Decide`: root never answers "running" from the record; `host_record` applies `Decide`.
 - [ ] A damaged record is an empty one. For `server.restart` and `updates.install`, D9.5 holds: no resend after 10 minutes.
-- [ ] `ping` on the job socket is answered without the run lock (`helper.update` holds it while it asks).
+- [x] `ping` on the job socket is answered without the run lock (`helper.update` holds it while it asks).
 - [ ] The installer writes the level before it calls `Updater.Install`; while off, the message says that it is off.
 - [x] Uninstall removes `host-level`, `host-floor`, `host-updated`, the program and its `.old`.
-- [ ] A `WriteResult` that fails does not keep `End` from being written.
+- [x] A `WriteResult` that fails does not keep `End` from being written.
 
 ## Size of serverdock-host, measured early (amd64, -trimpath -s -w, gzip -9; limit 2.5 MB)
 

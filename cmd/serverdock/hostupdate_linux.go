@@ -4,9 +4,9 @@ package main
 
 import (
 	"errors"
-	"os"
 	"time"
 
+	"github.com/Docker-Hunterpedia/serverdock/internal/hostjob"
 	"golang.org/x/sys/unix"
 )
 
@@ -101,28 +101,5 @@ func secureDir(parent, name string, uid, gid int) error {
 	return unix.Fchmod(fd, 0o700)
 }
 
-// holdAlive takes an OFD write lock on path for the whole run and returns the function that
-// drops it. The file is root:gid 0640 (set on the descriptor every time, even when it already
-// exists), so only root and the service's group can open it. The service only asks
-// F_OFD_GETLK and never takes a lock, so it cannot block a run. Without the lock the panel
-// could not tell a live run from a dead one, so a failure is an error and the run must not start.
-func holdAlive(path string, uid, gid int) (func(), error) {
-	f, err := os.OpenFile(path, os.O_RDWR|os.O_CREATE|unix.O_NOFOLLOW, 0o640)
-	if err != nil {
-		return nil, err
-	}
-	if err := f.Chown(uid, gid); err != nil {
-		f.Close()
-		return nil, err
-	}
-	if err := f.Chmod(0o640); err != nil {
-		f.Close()
-		return nil, err
-	}
-	lk := unix.Flock_t{Type: unix.F_WRLCK, Whence: 0}
-	if err := unix.FcntlFlock(f.Fd(), unix.F_OFD_SETLK, &lk); err != nil {
-		f.Close()
-		return nil, err
-	}
-	return func() { f.Close() }, nil
-}
+// holdAlive is hostjob.HoldAlive: the helper of a connected server holds the same lock.
+func holdAlive(path string, uid, gid int) (func(), error) { return hostjob.HoldAlive(path, uid, gid) }

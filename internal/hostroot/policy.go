@@ -78,21 +78,44 @@ func (g Gate) p(abs string) string { return filepath.Join(g.Root, abs) }
 
 func refusal(reason string) error { return &hostjob.Refusal{Reason: reason} }
 
-// Check says whether name may be asked for. It is asked right after a request was decoded,
-// before anything else looks at it.
-func (g Gate) Check(name string) error {
-	need, listed := lowest[name]
-	if !listed {
-		return refusal(hostjob.ReasonUnknownJob)
-	}
+// Allowance is what root's files allowed at one moment: the read helper takes it as root
+// and judges with it after it has given root up.
+type Allowance struct {
+	level Level
+	err   error
+}
+
+// Allowance reads what is in force.
+func (g Gate) Allowance() Allowance {
 	level, err := g.Level()
-	if err != nil {
-		return err
-	}
-	if !level.covers(need) {
+	return Allowance{level, err}
+}
+
+// Check says whether name may be asked for.
+func (a Allowance) Check(name string) error {
+	need, listed := lowest[name]
+	switch {
+	case !listed:
+		return refusal(hostjob.ReasonUnknownJob)
+	case a.err != nil:
+		return a.err
+	case !a.level.covers(need):
 		return refusal(hostjob.ReasonLevel)
 	}
 	return nil
+}
+
+// Check says whether name may be asked for. It is asked right after a request was decoded,
+// before anything else looks at it.
+func (g Gate) Check(name string) error { return g.Allowance().Check(name) }
+
+// Parse is the only way a job of a request is read on a connected server: the list and the
+// level first, then the job's values.
+func (g Gate) Parse(req hostjob.Request) (hostjob.Job, map[string]string, error) {
+	if err := g.Check(req.Job); err != nil {
+		return hostjob.Job{}, nil, err
+	}
+	return hostjob.CheckHostJob(req)
 }
 
 // Level is the level in force, or why nothing is allowed.
