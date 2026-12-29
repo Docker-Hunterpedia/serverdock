@@ -73,7 +73,7 @@ A connected server gets the root side as a program of its own, not as a part of 
 
 One function for the first install and for every update, always run by root:
 
-1. It takes the release address from root's `agent.env`. It downloads into a folder that only root can open, with a size limit.
+1. It takes the release address from root's `agent.env`. It downloads with `/usr/bin/curl` in a process without root (user and group 65534, no other group), https only, into a pipe that root reads with its own limit, hashing into a file in a folder that only root can open. Without a `curl` that is root's alone, nothing is downloaded and the helper in place goes on. A server that reaches the release address only through a proxy cannot update the helper, and neither can one whose root cannot become another user (a user namespace without id 65534).
 2. It checks the signature of **its own manifest**, `serverdock-host-release.txt` (own header, own list of names), with the keys in `/etc/serverdock-agent/keys`, without `keys/retired`.
 3. It checks hash, architecture and the floor.
 4. It runs the new file's own check. Then it keeps the old file beside it and renames.
@@ -315,7 +315,7 @@ S2 is the risky move and gets its own pull request. S8 and S10 need nothing of S
 
 ## Guide
 
-"Updating several servers" (`docs/guides/`, `site/src/data/guides.ts`, pictures, a Guide link on the page) with S11. "Connecting a server" gets the two levels with S6: what each lets the panel do, that they do not protect against a taken-over agent, and how to repair the helper by hand. Each in the same PR as its page.
+"Updating several servers" (`docs/guides/`, `site/src/data/guides.ts`, pictures, a Guide link on the page) with S11. "Connecting a server" gets the two levels with S6: what each lets the panel do, that they do not protect against a taken-over agent, and how to repair the helper by hand. It also says: removing a server in the panel does not take the level away, so run `sudo serverdock-host uninstall` (or `off`) there; updating the helper needs `curl`, and does not work through a proxy. Each in the same PR as its page.
 
 ## Reviews required
 
@@ -359,11 +359,13 @@ Security (code of S2 to S7), systems (S7 to S9), footprint (S2, S5, S12), access
 
 - **S1:** done and merged.
 - **S2:** the list by level and the refusals; `internal/hostbase`; `cmd/serverdock-host` with its import test; the four unit files and the two helpers (`read-helper`, `job-helper`), which answer `ping` and run `helper.update`. **Waits for the firewall merge:** moving the other jobs and reads out of `cmd/serverdock`. Until then they are refused as `unsupported`.
-- **S3:** manifest, `mkmanifest --host`, fetch and swap, own check, `ping` as the agent's user. **Not done:** the release job, and the download by `curl` (after its security review).
+- **S3:** manifest, `mkmanifest --host`, fetch and swap, own check, `ping` as the agent's user. The download is by `curl` without root (third security review, ten conditions, each with a test), and `status` and `on` say when there is none. **Not done:** the release job; the installer's own check of `curl` before it writes a level (there is no installer step yet).
 - **S4:** level file, fingerprint; `serverdock-host on`, `off`, `status`; the units written by `on` and removed by `off`, never a file this program did not write; the journal user; the agent installer removes a level given to another panel; ADR 0062. There is no uninstall of the agent to hook into, so removing the helper is `serverdock-host uninstall`. **Not done:** `--host` of the agent installer, the units' extra protection (`Refused` has no caller until the unit jobs are moved), the panel installer's side of two homes (`cmd/serverdock/hostjobunits.go`).
 - **S5:** `host_job`, `host_read`, `host_record`, the capability `hostjob/1`, `ping` with version, level, names and boot id, the record with the request's hash, the result file, the same-id rule, the typed decoders. A repeat of a job that has not ended is answered with a step line only: the caller reads the record, where `Decide` tells running from unknown.
 - **Tried by hand** in systemd containers of Debian 12 and 13 and Ubuntu 22.04, 24.04 and 26.04: `on`, the socket's owner and mode, `ping` as the agent and nobody else, the refusals, `helper.update` with a swap signed by a throwaway key, the record's owner and mode, `off`, `uninstall`. Not yet a test in the repository: the end-to-end release set has no `serverdock-host` before the release job.
-- **Size now:** 3.13 MB gzip (amd64) with serving and the download, 0.6 over the limit until the download goes to `curl`.
+- **Size now:** 2.23 MB gzip amd64, 2.01 MB arm64, with serving and the download. Limit 2.5 MB.
+- **Third security review:** an older `.old` below what the server takes is never put back; a program left by a cut first install is asked before it is replaced; `uninstall` removes the level before anything that can be held up; `on` prints the fingerprint; the journal user must have the group `systemd-journal` only; `HostJobResult` and `HostReadResult` have strict decoders (`DecodeSent`, `DecodeReadReply`).
+- **Tried again with `curl`** on the same five systems: the swap over https with a test authority trusted by the system, and `no_curl` with `curl` taken away.
 - Differences: reasons `level`, `own_panel`, `too_soon`; the off marker is `/etc/serverdock-agent/host-off`, the floor `/etc/serverdock-agent/host-floor`; the floor is raised to the installed version, not the manifest's floor (code review); the lists hold only jobs and reads that exist.
 
 ## To tick off as the rest is built (security review of the second part)
@@ -373,6 +375,9 @@ Security (code of S2 to S7), systems (S7 to S9), footprint (S2, S5, S12), access
 - [x] A "running" answer of `Repeat` goes through `Decide`: root never answers "running" from the record; `host_record` applies `Decide`.
 - [ ] A damaged record is an empty one. For `server.restart` and `updates.install`, D9.5 holds: no resend after 10 minutes.
 - [x] `ping` on the job socket is answered without the run lock (`helper.update` holds it while it asks).
+- [ ] The installer checks for `curl` before it writes a level.
+- [ ] The panel's installer, when it takes over a machine, removes the level and the units of `serverdock-host` (two homes).
+- [x] `uninstall` and `off` close and remove the sockets and unit files before the journal user is deleted.
 - [ ] The installer writes the level before it calls `Updater.Install`; while off, the message says that it is off.
 - [x] Uninstall removes `host-level`, `host-floor`, `host-updated`, the program and its `.old`.
 - [x] A `WriteResult` that fails does not keep `End` from being written.
@@ -397,7 +402,7 @@ ServerDock's own packages are about 130 KB of symbols. The weight is the standar
 
 - **Done:** `internal/hostbase` holds what `hostjob` needs of `internal/checks` (moved; `checks` has aliases). It saves about 50 KB (2.33 to 2.28 MB amd64, 2.06 arm64), not the 0.3 MB estimated: the standard library that came in with `checks` is used by the helper's own code too. `serverdock-host` no longer links the checks, the agent package or Docker's client, and a test keeps it so.
 - **With the download and the serving parts:** 3.10 MB.
-- **Next, after its security review:** root downloads with a fixed `curl` call instead of `net/http` (about 0.8 MB; about 2.3 MB is expected).
+- **With `curl` for the download (built):** 2.23 MB amd64, 2.01 MB arm64. The program links neither `net/http` nor `crypto/tls`, and a test keeps it so.
 - **At the firewall merge:** `hostjob` will import `internal/hostfw`, which imports `checks` in three files. They must take `hostbase`, or the test of `serverdock-host` fails.
 
 ## Questions for the maintainer
