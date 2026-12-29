@@ -8109,7 +8109,7 @@
                 "type": "boolean"
               },
               "can_turn_off": {
-                "description": "ServerDock has the module stored for this database, so it can turn it off",
+                "description": "ServerDock started the running version with the module, so it can turn it off",
                 "type": "boolean"
               },
               "can_turn_on": {
@@ -8373,7 +8373,7 @@
                 "type": "boolean"
               },
               "can_turn_off": {
-                "description": "ServerDock has the module stored for this database, so it can turn it off",
+                "description": "ServerDock started the running version with the module, so it can turn it off",
                 "type": "boolean"
               },
               "can_turn_on": {

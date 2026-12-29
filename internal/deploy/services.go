@@ -910,7 +910,6 @@ const serviceCols = `s.id, p.name, s.name, s.image_ref, s.container_port, s.publ
 	s.last_oom_deploy_id, od.number, od.snapshot_json, s.command_json, s.keep_versions, p.server_name,
 	s.maintenance, s.maintenance_message, s.before_deploy_json, s.after_deploy_json, (SELECT COUNT(*) FROM site_logins sl WHERE sl.service_id = s.id),
 	s.file_version_id, s.files_lost, COALESCE((SELECT engine FROM databases db WHERE db.service_id = s.id), ''),
-	COALESCE((SELECT slow_queries FROM databases db WHERE db.service_id = s.id), ''),
 	p.environment, COALESCE(p.environment_of, ''), s.replicas, s.processes_json, s.static_json, s.database_open, EXISTS(SELECT 1 FROM databases db WHERE db.service_id = s.id AND db.open_unchecked), s.run_json, ` + instancesColumn + `,
 	EXISTS(SELECT 1 FROM app_moves m WHERE m.from_service_id = s.id AND m.state IN ` + appWaits + `), s.restore_hold,
 	(SELECT COALESCE(m.to_server, '') FROM app_moves m WHERE m.to_service_id = s.id AND m.state = 'failed' AND m.reason_code IS NOT 'restored' LIMIT 1),
@@ -973,9 +972,8 @@ type svcRow struct {
 	filesLost    bool
 	database     bool
 	engine       string
-	preload      string // databases.slow_queries (plan 0064)
-	databaseOpen bool   // services.database_open (plan 0042)
-	unchecked    bool   // databases.open_unchecked (plan 0044)
+	databaseOpen bool // services.database_open (plan 0042)
+	unchecked    bool // databases.open_unchecked (plan 0044)
 	// Plan 0039: the project's environment.
 	environment, environmentOf string
 	// Plan 0046: the app was moved and is kept for the way back; a restore holds it.
@@ -1004,7 +1002,7 @@ func scanService(s rowScanner) (svcRow, error) {
 		&r.timeoutS, &r.passes, &r.strategy, &r.drainS, &r.graceS, &r.activeDeploy, &r.activeNumber, &r.activeIP, &r.attention, &r.created, &r.updated,
 		&r.last.number, &r.last.kind, &r.last.status, &r.last.reasonCode, &r.last.appSafe, &r.last.imageRef, &r.last.created, &r.last.finished,
 		&r.activeSnap, &lost, &r.memoryMB, &r.cpusMilli, &nnp, &r.envID, &r.envNumber, &r.lastOOM, &r.lastOK, &r.oomDeploy, &r.oomNumber, &r.oomSnap, &r.command, &r.keepVersions, &r.server,
-		&maint, &r.maintenanceMsg, &r.beforeDeploy, &r.afterDeploy, &r.logins, &r.fileID, &r.filesLost, &r.engine, &r.preload,
+		&maint, &r.maintenanceMsg, &r.beforeDeploy, &r.afterDeploy, &r.logins, &r.fileID, &r.filesLost, &r.engine,
 		&r.environment, &r.environmentOf, &r.replicas, &r.processes, &r.static, &r.databaseOpen, &r.unchecked, &r.run, &r.instances, &r.moved, &r.restoreHeld, &r.leftOn, &r.refusedAt, &r.refusedCommit, &r.refusedReason, &r.moveID)
 	r.envLost, r.nnp, r.maintenance = lost == 1, nnp == 1, maint == 1
 	r.database = r.engine != ""
@@ -1101,8 +1099,12 @@ func frozenOf(r svcRow, mounts []SnapMount) frozen {
 		_ = json.Unmarshal([]byte(r.static.String), &static)
 	}
 	run, _ := parseRunOptions(r.run)
+	preload := ""
+	if r.engine != "" {
+		preload = preloadOf(r.activeSnap.String)
+	}
 	return frozen{run: run, replicas: r.replicas, processes: processes, static: static, envID: r.envID.Int64, envNumber: int(r.envNumber.Int64), lost: r.envLost, mounts: mounts,
-		memoryMB: int(r.memoryMB.Int64), cpusMilli: int(r.cpusMilli.Int64), nnp: r.nnp, command: commandOf(r.command), preload: r.preload,
+		memoryMB: int(r.memoryMB.Int64), cpusMilli: int(r.cpusMilli.Int64), nnp: r.nnp, command: commandOf(r.command), preload: preload,
 		before: storedDeployCommand(r.beforeDeploy), after: storedDeployCommand(r.afterDeploy),
 		fileID: r.fileID.Int64, filesLost: r.filesLost}
 }

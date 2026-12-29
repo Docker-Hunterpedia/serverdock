@@ -1,9 +1,10 @@
 package deploy
 
-// The libraries a PostgreSQL database's start loads for its slow queries (plan 0064 A6).
-// databases.slow_queries holds only what a deploy of the database has started with. A list
-// that is being tried reaches its own deploy alone, through the context of the request that
-// queues it: no other deploy can carry it, and a restart of ServerDock loses it.
+// The libraries a PostgreSQL database's start loads for its slow queries (plan 0064 A6). They
+// are not stored: the command in the live deploy's snapshot says them, so what the next deploy
+// loads is what runs. A list that is being tried reaches its own deploy alone, through the
+// context of the request that queues it. A service with no live deploy (never deployed, a
+// copy, moved away) has none.
 
 import (
 	"context"
@@ -23,12 +24,12 @@ func WithPreload(ctx context.Context, service int64, list string) context.Contex
 	return context.WithValue(ctx, preloadKey{service}, list)
 }
 
-// PreloadFor is the list a deploy queued under ctx loads.
-func PreloadFor(ctx context.Context, service int64, stored string) string {
+// PreloadFor is the list a deploy queued under ctx loads; live is the live deploy's.
+func PreloadFor(ctx context.Context, service int64, live string) string {
 	if list, ok := ctx.Value(preloadKey{service}).(string); ok {
 		return list
 	}
-	return stored
+	return live
 }
 
 // LivePreload is the list the live version of the service was started with, read from its
@@ -36,35 +37,36 @@ func PreloadFor(ctx context.Context, service int64, stored string) string {
 func LivePreload(ctx context.Context, q queryer, service int64) (string, error) {
 	var raw sql.NullString
 	err := q.QueryRowContext(ctx, `SELECT d.snapshot_json FROM services s JOIN deploys d ON d.id = s.active_deploy_id WHERE s.id = ?`, service).Scan(&raw)
-	if errors.Is(err, sql.ErrNoRows) || err == nil && !raw.Valid {
+	if errors.Is(err, sql.ErrNoRows) {
 		return "", nil
 	}
 	if err != nil {
 		return "", err
 	}
+	return preloadOf(raw.String), nil
+}
+
+// preloadOf is the list in a snapshot's command: ServerDock's own pair of settings, as argv
+// writes them. A snapshot that cannot be read has none.
+func preloadOf(snapshot string) string {
 	var snap struct {
 		Command []string `json:"command"`
 	}
-	if err := json.Unmarshal([]byte(raw.String), &snap); err != nil {
-		return "", errors.New("the live deploy's snapshot cannot be read")
+	if json.Unmarshal([]byte(snapshot), &snap) != nil {
+		return ""
 	}
-	// ServerDock's own pair of settings, as argv writes them.
 	for i := 0; i+2 < len(snap.Command); i++ {
 		if list, ok := strings.CutPrefix(snap.Command[i], "shared_preload_libraries="); ok && snap.Command[i+2] == "pg_stat_statements.track_utility=off" {
-			return list, nil
+			return list
 		}
 	}
-	return "", nil
+	return ""
 }
 
-// Unapplied names what of the service is saved and not in its live version, leaving the
-// libraries of slow queries out: a redeploy would apply it.
+// Unapplied names what of the service is saved and not in its live version: a redeploy would
+// apply it.
 func Unapplied(ctx context.Context, st *store.Store, service int64) ([]string, error) {
-	live, err := LivePreload(ctx, st.R, service)
-	if err != nil {
-		return nil, err
-	}
-	f, err := loadFrozen(WithPreload(ctx, service, live), st.R, service)
+	f, err := loadFrozen(ctx, st.R, service)
 	if err != nil {
 		return nil, err
 	}

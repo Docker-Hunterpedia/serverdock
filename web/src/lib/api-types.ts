@@ -8976,7 +8976,7 @@ export interface components {
             service: string;
             slow: {
                 can_reset?: boolean;
-                /** @description ServerDock has the module stored for this database, so it can turn it off */
+                /** @description ServerDock started the running version with the module, so it can turn it off */
                 can_turn_off?: boolean;
                 /** @description databases.slow_queries_set can turn it on */
                 can_turn_on?: boolean;
@@ -9045,7 +9045,7 @@ export interface components {
             service: string;
             slow: {
                 can_reset?: boolean;
-                /** @description ServerDock has the module stored for this database, so it can turn it off */
+                /** @description ServerDock started the running version with the module, so it can turn it off */
                 can_turn_off?: boolean;
                 /** @description databases.slow_queries_set can turn it on */
                 can_turn_on?: boolean;

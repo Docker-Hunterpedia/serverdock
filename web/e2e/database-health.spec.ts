@@ -175,5 +175,5 @@ test('a database that does not answer can still have slow queries turned off', a
 	await expect(page.getByTestId('unread')).toContainText('did not answer');
 	await expect(page.locator('main')).not.toContainText('84 of 100');
 	await expect(page.getByRole('button', { name: 'Turn off slow queries…' })).toBeVisible();
-	await sound(page, 'an unread database with the module stored');
+	await sound(page, 'an unread database that runs with the module');
 });

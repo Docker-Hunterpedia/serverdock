@@ -17,7 +17,7 @@ Open the database, then choose **Health** under its name. It works for databases
 
 A number that the database did not give says "Not available". It is never shown as zero. The size is asked for last and by itself: on a very large database it can be missing while the rest is there.
 
-**What we found** lists at most five things that stand out, each with what to try: more than 80 % of the connections used, a query that has run for more than 5 minutes, a transaction that is open and idle for more than 15 minutes (a piece of work an app started and never finished), cache hits (reads answered from memory) under 90 %, keys that Redis removed for space, and a disk with less free room than the database is large. "Nothing stands out in this reading" means these rules found nothing. It does not mean that the database is healthy.
+**What we found** lists at most five things that stand out, each with what to try: more than 80 % of the connections used, a query that has run for more than 5 minutes, a transaction that is open and idle for more than 15 minutes (a piece of work an app started and never finished), cache hits (reads answered from memory) under 90 %, keys that Redis removed for space, and a disk with less free room than the database is large (the disk where Docker keeps its data; when ServerDock cannot see that folder, it says nothing about the disk). "Nothing stands out in this reading" means these rules found nothing. It does not mean that the database is healthy.
 
 ## Turn on slow queries (Postgres)
 
@@ -29,7 +29,7 @@ Postgres records query times only with the module `pg_stat_statements`, which is
 
 The module uses about 2 MB of the database's memory (measured on PostgreSQL 17). If your database loads it already, nothing restarts.
 
-Turning it on or off is refused while the service has saved changes that are not deployed (deploy them on its service page first), or while a backup, restore, upgrade or deploy of the database is queued or running. The setting is kept only when the database has started with it. **Turn off** is offered whenever ServerDock has it stored, also when the database does not answer.
+Turning it on or off is refused while the service has saved changes that are not deployed (deploy them on its service page first), or while a backup, restore, upgrade or deploy of the database is queued or running. It is on only when the database has started with it. **Turn off** is offered whenever the running database was started with it by ServerDock, also when the database does not answer.
 
 If the database's own start command sets `shared_preload_libraries`, ServerDock does not change it: add `pg_stat_statements` there.
 

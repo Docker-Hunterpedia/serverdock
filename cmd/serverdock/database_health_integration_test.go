@@ -73,9 +73,13 @@ func TestIntegrationDatabaseSlowQueries(t *testing.T) {
 		out = r.must("databases.health", "", map[string]any{"service": ref})
 		return out["slow"].(map[string]any)["state"].(string), out
 	}
-	stored := func() (s string) {
-		r.scan(`SELECT slow_queries FROM databases`, &s)
-		return s
+	// What the live version was started with: nothing else holds the setting.
+	stored := func() string {
+		var snap string
+		r.scan(`SELECT d.snapshot_json FROM services s JOIN databases x ON x.service_id = s.id JOIN deploys d ON d.id = s.active_deploy_id`, &snap)
+		_, list, _ := strings.Cut(snap, "shared_preload_libraries=")
+		list, _, _ = strings.Cut(list, `"`)
+		return list
 	}
 	if state, out := slow(); state != "off" || len(out["findings"].([]any)) != 0 {
 		t.Fatalf("a new database: %v", out)

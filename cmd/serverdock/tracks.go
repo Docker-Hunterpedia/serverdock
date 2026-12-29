@@ -58,8 +58,8 @@ type trackDeps struct {
 	Outbound func(context.Context) netpolicy.Policy
 	// PanelHosts are the --panel-host names (plan 0047: which addresses still get pushes).
 	PanelHosts []string
-	// DiskFree is the free room of this server's disk (plan 0064).
-	DiskFree func() (uint64, error)
+	// DockerRoot is where Docker keeps the volumes (plan 0064: the room left there).
+	DockerRoot func(context.Context) (string, error)
 	// LiveLogs knows the containers of the apps; it is made after the wiring.
 	LiveLogs func() *deploy.LiveLogs
 }

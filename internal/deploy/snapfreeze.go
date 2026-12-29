@@ -49,7 +49,7 @@ type frozen struct {
 	git          bool
 	configPath   *string
 	staticFolder bool   // a static site built from a folder of the repository
-	preload      string // databases.slow_queries: libraries the start loads (plan 0064)
+	preload      string // a database's: the libraries its live deploy was started with for slow queries (plan 0064)
 }
 
 type queryer interface {
@@ -62,15 +62,16 @@ func loadFrozen(ctx context.Context, q queryer, service int64) (frozen, error) {
 	var f frozen
 	var env, mem, cpus, number, file, fileNumber sql.NullInt64
 	var lost, nnp, filesLost int
+	var isDatabase bool
 	var cmd, before, after, processes, static, run, config sql.NullString
 	err := q.QueryRowContext(ctx, `SELECT s.env_version_id, v.version, s.env_lost, s.memory_mb, s.cpus_milli, s.no_new_privileges, s.command_json, s.before_deploy_json, s.after_deploy_json,
 		s.file_version_id, fv.version, s.files_lost, s.replicas, s.processes_json, s.static_json, s.run_json,
 		g.service_id IS NOT NULL, g.config_path, ifnull(g.static_folder, 0),
-		COALESCE((SELECT slow_queries FROM databases db WHERE db.service_id = s.id), '')
+		EXISTS (SELECT 1 FROM databases db WHERE db.service_id = s.id)
 		FROM services s LEFT JOIN service_env_versions v ON v.id = s.env_version_id AND v.service_id = s.id
 		LEFT JOIN service_file_versions fv ON fv.id = s.file_version_id AND fv.service_id = s.id
 		LEFT JOIN git_sources g ON g.service_id = s.id WHERE s.id = ?`, service).
-		Scan(&env, &number, &lost, &mem, &cpus, &nnp, &cmd, &before, &after, &file, &fileNumber, &filesLost, &f.replicas, &processes, &static, &run, &f.git, &config, &f.staticFolder, &f.preload)
+		Scan(&env, &number, &lost, &mem, &cpus, &nnp, &cmd, &before, &after, &file, &fileNumber, &filesLost, &f.replicas, &processes, &static, &run, &f.git, &config, &f.staticFolder, &isDatabase)
 	if errors.Is(err, sql.ErrNoRows) {
 		return f, actions.NotFound("the service no longer exists")
 	}
@@ -106,6 +107,11 @@ func loadFrozen(ctx context.Context, q queryer, service int64) (frozen, error) {
 	}
 	if f.run, err = parseRunOptions(run); err != nil {
 		return f, err
+	}
+	if isDatabase {
+		if f.preload, err = LivePreload(ctx, q, service); err != nil {
+			return f, err
+		}
 	}
 	f.preload = PreloadFor(ctx, service, f.preload)
 	f.mounts, err = loadMounts(ctx, q, service)

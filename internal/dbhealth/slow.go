@@ -21,8 +21,7 @@ import (
 // Turning slow queries on and off, PostgreSQL (plan 0064 A6). The module is loaded at the
 // start, so the database's live version is deployed again with the library appended to what
 // it already loads. The list being tried reaches that deploy alone (deploy.WithPreload).
-// databases.slow_queries is only ever what the live version was started with: it is settled
-// from the live deploy when a try has ended, and at the next start when one was cut.
+// Nothing is stored: what is on is what the live deploy was started with.
 
 const module = "pg_stat_statements"
 
@@ -77,36 +76,12 @@ func (h *Health) slowSet(ctx context.Context, c actions.Call, ref string, on boo
 	// A browser that goes away does not stop it half way.
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), h.limit)
 	defer cancel()
-	if d.trying {
-		settled, err := h.settleEnded(ctx, d.service)
-		if err != nil {
-			return out, err
-		}
-		if !settled {
-			return out, actions.Conflict("a change of this is still under way: see the database's deploys")
-		}
-		if d, err = h.find(ctx, ref); err != nil {
-			return out, err
-		}
-	}
-	live, err := deploy.LivePreload(ctx, h.c.DB.R, d.service)
-	if err != nil {
-		return out, err
-	}
 	if !on {
 		if d.slow == "" {
-			return out, actions.Conflict("ServerDock did not turn this on: the database's own configuration loads the module")
+			return out, actions.Conflict("ServerDock did not turn this on: the running version of this database was not started with it by ServerDock")
 		}
 		out.Note = setOffNote
-		if live == "" {
-			// The database does not run with it: there is nothing to restart, and nothing to ask it.
-			if err := h.idle(ctx, d.service); err != nil {
-				return out, err
-			}
-			out.Note += " Nothing was restarted."
-			return out, h.settle(ctx, d.service)
-		}
-		return out, h.restart(ctx, c, d, "", live, nil)
+		return out, h.restart(ctx, c, d, "", d.slow, nil)
 	}
 	state, a, err := h.ask(ctx, d, agentops.SlowState)
 	if err != nil {
@@ -136,7 +111,7 @@ func (h *Health) slowSet(ctx context.Context, c actions.Call, ref string, on boo
 	}
 	list := strings.Join(append(names, module), ",")
 	out.Note = setOnNote
-	return out, h.restart(ctx, c, d, list, live, func(ctx context.Context) error { return h.verify(ctx, d, names) })
+	return out, h.restart(ctx, c, d, list, d.slow, func(ctx context.Context) error { return h.verify(ctx, d, names) })
 }
 
 func setsLibraries(commandJSON string) bool {
@@ -249,9 +224,6 @@ func (h *Health) restart(ctx context.Context, c actions.Call, d database, list, 
 		}
 		return actions.Conflict("Still working: see deploy #%d.", first.number)
 	}
-	if err := h.settle(ctx, d.service); err != nil {
-		return err
-	}
 	if first.status != "succeeded" {
 		return failed(first, list != "")
 	}
@@ -266,6 +238,12 @@ func (h *Health) restart(ctx context.Context, c actions.Call, d database, list, 
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), h.limit)
 	defer cancel()
 	started := fmt.Sprintf("The database started with it, but: %s", why.Error())
+	// What was saved while the try ran goes with the next deploy: then it is not as before.
+	saved, err := deploy.Unapplied(ctx, h.c.DB, d.service)
+	if err != nil {
+		h.c.Log.Warn("database health: the saved changes could not be read", "service", d.ref, "err", err.Error())
+		saved = []string{"unknown"}
+	}
 	back, err := h.redeploy(ctx, c, d, first.number, before)
 	switch {
 	case err != nil:
@@ -277,18 +255,23 @@ func (h *Health) restart(ctx context.Context, c actions.Call, d database, list, 
 		} else {
 			h.c.Log.Warn("database health: taking the slow query setting back could not be queued", "service", d.ref, "err", err.Error())
 		}
-		return actions.Conflict("%s Taking it back could not be queued%s, so it still runs with it: turn it off here.", started, reason)
+		// Another deploy may have gone live meanwhile.
+		runs := ", so it still runs with it: turn it off here."
+		if live, lerr := deploy.LivePreload(context.WithoutCancel(ctx), h.c.DB.R, d.service); lerr != nil || live != list {
+			runs = ". The running version was not started with it: see the database's deploys."
+		}
+		return actions.Conflict("%s Taking it back could not be queued%s%s", started, reason, runs)
 	case !back.ended:
 		if h.stopWaiting(ctx, c, d, back) {
 			return actions.Conflict("%s Taking it back waited behind other work and was cancelled, so it still runs with it: turn it off here.", started)
 		}
 		return actions.Conflict("%s Still working on taking it back: see deploy #%d.", started, back.number)
 	}
-	if err := h.settle(ctx, d.service); err != nil {
-		return err
-	}
 	if back.status != "succeeded" {
 		return actions.Conflict("%s Deploying it again without it did not succeed (deploy #%d, %s). Look at the database.", started, back.number, back.status)
+	}
+	if len(saved) > 0 {
+		return actions.Conflict("%s The database was deployed again without it, with the changes that were saved meanwhile (%s). Deploy #%d has the log lines.", started, strings.Join(saved, ", "), first.number)
 	}
 	return actions.Conflict("%s The setting was taken back and the database was deployed again as before. Deploy #%d has the log lines.", started, first.number)
 }
@@ -322,14 +305,8 @@ func (h *Health) redeploy(ctx context.Context, c actions.Call, d database, live 
 	if err != nil {
 		return t, err
 	}
-	if err := h.mark(ctx, d.service); err != nil {
-		return t, err
-	}
 	res, err := h.c.Registry.Invoke(deploy.WithPreload(ctx, d.service, list), c.Actor, "services.redeploy", raw, actions.Options{RequestID: c.RequestID})
 	if err != nil {
-		if serr := h.settle(ctx, d.service); serr != nil {
-			return t, serr
-		}
 		return t, err
 	}
 	queued, err := json.Marshal(res.Out)
@@ -362,7 +339,7 @@ func (h *Health) status(ctx context.Context, service int64, t *try) error {
 		Scan(&t.status, &t.reason, &t.appSafe)
 }
 
-// stopWaiting cancels a deploy that has not started, and settles; false: it may still run.
+// stopWaiting cancels a deploy that has not started; false: it may still run.
 func (h *Health) stopWaiting(ctx context.Context, c actions.Call, d database, t try) bool {
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), writeLimit)
 	defer cancel()
@@ -381,66 +358,5 @@ func (h *Health) stopWaiting(ctx context.Context, c actions.Call, d database, t 
 	var got struct {
 		Status string `json:"status"`
 	}
-	if err != nil || json.Unmarshal(out, &got) != nil || got.Status != "cancelled" {
-		return false
-	}
-	if err := h.settle(ctx, d.service); err != nil {
-		h.c.Log.Warn("database health: the slow query setting could not be settled", "service", d.ref, "err", err.Error())
-	}
-	return true
-}
-
-// mark says that a list is being tried.
-func (h *Health) mark(ctx context.Context, service int64) error {
-	return h.c.DB.WriteTx(ctx, func(tx *sql.Tx) error {
-		_, err := tx.ExecContext(ctx, `UPDATE databases SET slow_queries_trying = 1 WHERE service_id = ?`, service)
-		return err
-	})
-}
-
-// settle makes the stored list what the live version was started with.
-func (h *Health) settle(ctx context.Context, service int64) error {
-	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), writeLimit)
-	defer cancel()
-	list, err := deploy.LivePreload(ctx, h.c.DB.R, service)
-	if err != nil {
-		return err
-	}
-	return h.c.DB.WriteTx(ctx, func(tx *sql.Tx) error {
-		_, err := tx.ExecContext(ctx, `UPDATE databases SET slow_queries = ?, slow_queries_trying = 0 WHERE service_id = ?`, list, service)
-		return err
-	})
-}
-
-// settleEnded settles unless a deploy of the service may still change what is live.
-func (h *Health) settleEnded(ctx context.Context, service int64) (bool, error) {
-	var waiting bool
-	if err := h.c.DB.R.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM deploys WHERE service_id = ? AND status IN ('queued', 'running'))`, service).Scan(&waiting); err != nil || waiting {
-		return false, err
-	}
-	return true, h.settle(ctx, service)
-}
-
-// Settle looks after the tries that a stop of ServerDock cut off. It is called once at
-// start, when the deploys that were running have been ended; one that is still queued is
-// looked at again when the database's health is read.
-func (h *Health) Settle(ctx context.Context) {
-	rows, err := h.c.DB.R.QueryContext(ctx, `SELECT service_id FROM databases WHERE slow_queries_trying = 1`)
-	if err != nil {
-		h.c.Log.Warn("database health: the slow query settings could not be read", "err", err.Error())
-		return
-	}
-	var services []int64
-	for rows.Next() {
-		var id int64
-		if rows.Scan(&id) == nil {
-			services = append(services, id)
-		}
-	}
-	rows.Close()
-	for _, id := range services {
-		if _, err := h.settleEnded(ctx, id); err != nil {
-			h.c.Log.Warn("database health: the slow query setting could not be settled", "service_id", id, "err", err.Error())
-		}
-	}
+	return err == nil && json.Unmarshal(out, &got) == nil && got.Status == "cancelled"
 }

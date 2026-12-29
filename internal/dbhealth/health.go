@@ -1,6 +1,5 @@
 // Package dbhealth is database health (plan 0064 A): on request, what makes a managed
-// database slow or full. Nothing is stored but the library list that turning on slow queries
-// needs, and nothing runs while nobody asks. Query texts are never stored, logged, recorded
+// database slow or full. Nothing is stored and nothing runs while nobody asks. Query texts are never stored, logged, recorded
 // or put into an error.
 package dbhealth
 
@@ -100,8 +99,8 @@ type database struct {
 	service                 int64
 	ref, engine, user, slow string
 	command                 string
-	// trying: a list is being tried, so slow is not settled.
-	trying bool
+	// deploying: a deploy of it is queued or running, so what is live may change.
+	deploying bool
 }
 
 func (h *Health) find(ctx context.Context, ref string) (database, error) {
@@ -111,9 +110,10 @@ func (h *Health) find(ctx context.Context, ref string) (database, error) {
 		return d, actions.InvalidInput("service: <project>/<service>")
 	}
 	var server sql.NullString
-	err := h.c.DB.R.QueryRowContext(ctx, `SELECT s.id, d.engine, d.db_user, d.slow_queries, d.slow_queries_trying, ifnull(s.command_json, ''), p.server_name
+	err := h.c.DB.R.QueryRowContext(ctx, `SELECT s.id, d.engine, d.db_user, EXISTS (SELECT 1 FROM deploys y WHERE y.service_id = s.id AND y.status IN ('queued', 'running')),
+		ifnull(s.command_json, ''), p.server_name
 		FROM services s JOIN projects p ON p.id = s.project_id JOIN databases d ON d.service_id = s.id
-		WHERE p.name = ? AND s.name = ?`, project, name).Scan(&d.service, &d.engine, &d.user, &d.slow, &d.trying, &d.command, &server)
+		WHERE p.name = ? AND s.name = ?`, project, name).Scan(&d.service, &d.engine, &d.user, &d.deploying, &d.command, &server)
 	switch {
 	case errors.Is(err, sql.ErrNoRows):
 		return d, actions.NotFound("no database %s", ref)
@@ -122,7 +122,8 @@ func (h *Health) find(ctx context.Context, ref string) (database, error) {
 	case server.Valid:
 		return d, actions.Conflict("Health works on this server only")
 	}
-	return d, nil
+	d.slow, err = deploy.LivePreload(ctx, h.c.DB.R, d.service)
+	return d, err
 }
 
 // access is who the agent signs in as.
@@ -190,7 +191,7 @@ const (
 	noSlowPostgres = "Slow queries are not available: this database has no pg_stat_statements that ServerDock reads."
 
 	beingChanged = "Slow queries are being turned on or off. Read again when it has ended."
-	underWay     = "A change of this is still under way: see the database's deploys."
+	underWay     = "A deploy of this database is under way: see its deploys."
 	notRecording = "The database is set to load the module, but no query times are recorded. Turn it on to finish, or turn it off."
 )
 
@@ -199,7 +200,7 @@ type Slow struct {
 	State      string `json:"state,omitempty" doc:"on, off or unavailable; empty: not known, or this engine has none here"`
 	Why        string `json:"why,omitempty"`
 	CanTurnOn  bool   `json:"can_turn_on,omitempty" doc:"databases.slow_queries_set can turn it on"`
-	CanTurnOff bool   `json:"can_turn_off,omitempty" doc:"ServerDock has the module stored for this database, so it can turn it off"`
+	CanTurnOff bool   `json:"can_turn_off,omitempty" doc:"ServerDock started the running version with the module, so it can turn it off"`
 	CanZero    bool   `json:"can_reset,omitempty"`
 }
 
@@ -221,7 +222,7 @@ func slowOf(d database, state string) Slow {
 	s := Slow{State: state}
 	switch d.engine {
 	case "postgres":
-		if d.trying {
+		if d.deploying {
 			s.Why = underWay
 			return s
 		}
@@ -266,20 +267,11 @@ func (h *Health) read(ctx context.Context, ref string, texts bool) (Out, error) 
 		out.Unread = beingChanged
 		return out, nil
 	}
-	if d.trying {
-		if settled, err := h.settleEnded(ctx, d.service); err != nil {
-			return out, err
-		} else if settled {
-			if d, err = h.find(ctx, ref); err != nil {
-				return out, err
-			}
-		}
-	}
 	res, err := h.reading(ctx, d, texts)
 	if err != nil {
 		// Turning it off needs no answer of the database: the card for that stays.
 		var said *actions.UserError
-		if d.engine != "postgres" || d.slow == "" && !d.trying || !errors.As(err, &said) {
+		if d.engine != "postgres" || d.slow == "" && !d.deploying || !errors.As(err, &said) {
 			return out, err
 		}
 		out.Unread, out.Slow = said.Msg, slowOf(d, "")

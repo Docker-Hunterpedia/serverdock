@@ -96,8 +96,8 @@ No finding: "Nothing stands out in this reading." Not "Healthy".
 
 - **Postgres:** `pg_stat_statements` must be loaded at the start, so the database restarts and its apps lose their connection for some seconds. Always a fresh code, and a dialog that says this.
   1. The current `shared_preload_libraries` is read from the database. ServerDock **appends** to it, never replaces. A service whose own command sets it is refused with a sentence, and so is a value of an unexpected shape.
-  2. The new list is stored (`databases.slow_queries`) and becomes `-c` flags of the start command; the live version is redeployed. A library that is already loaded needs no restart.
-  3. Success means: it answers within 60 s, `SHOW shared_preload_libraries` holds every old name and the new one, and the extension could be made. Otherwise the database is deployed again without it. A start that fails is taken back by the deploy itself. The setting is stored only when the live version was started with it (see "what building it settled").
+  2. The new list becomes `-c` flags of the start command of one redeploy of the live version. It is not stored: the live deploy's snapshot says what a database loads. A library that is already loaded needs no restart.
+  3. Success means: it answers within 60 s, `SHOW shared_preload_libraries` holds every old name and the new one, and the extension could be made. Otherwise the database is deployed again without it. A start that fails is taken back by the deploy itself.
 - **MySQL:** `performance_schema` costs memory. If it is on, it is used. If it is off, the page says that slow queries are not available. ServerDock does not turn it on.
 - **Redis:** the slow log is on by itself.
 - "Start again from zero" clears the numbers (Postgres, MySQL).
@@ -196,7 +196,7 @@ The mark is never taken away.
 
 Migration: next free number.
 
-- A: `databases.slow_queries`: the library list the start needs, empty when off.
+- A: no new column and no migration: the library list is read from the live deploy's snapshot.
 - B: `projects.data_from` (id and name of the source, time): the mark. `project_copies`: job, source, the copy's project id, state (B6), choices without values, what was left out. Its own migration, with S6.
 
 No secret and no query text is stored by this plan. New values go to where secrets are kept today.
@@ -248,7 +248,7 @@ Mock: `routes/(shell)/preview/fleet`.
 | The database is stopped or busy | "It could not be read", with the reason. No old numbers |
 | A reading takes more than 10 s | Stopped. "The database is too busy to answer. That is a finding by itself." |
 | Postgres does not start with slow queries on | Taken back, started as before. The deploy's page has the log lines, with the redaction deploy logs use |
-| ServerDock restarts while turning on | Nothing was stored yet: at the next start the column is set to what the live version was started with. No other deploy carried the list |
+| ServerDock restarts while turning on | Nothing is stored, so nothing is left to settle: what is on is what the live deploy was started with |
 | No backup target | The copy is not offered, with a link to set one |
 | The disk fills while copying | Stopped at 1 GB free, copy removed |
 | ServerDock restarts while copying | Copy removed, an alert. The live project was never touched |
@@ -290,13 +290,13 @@ S5 can be merged alone. S6 is useful alone too: from then on the mark protects. 
 - **A1:** the Health page is a page of its own, linked from the database. It reads once when it is opened and again on "Read again". Nothing else reads.
 - **A2:** Redis needs `INFO` and the slow log only (the limits are in `INFO`). The slow log is read through a constant script that returns the command's name, so no argument leaves Redis.
 - **A3:** the statements that the reading leaves out of the slow queries are the administrator's own in the database `postgres`, which are ServerDock's.
-- **A6 (changed after the code review):** `databases.slow_queries` is only what the live version was started with. A list being tried reaches its own deploy alone and is marked in `slow_queries_trying`; the column is settled from the live deploy when the try has ended, or at the next start of ServerDock when it was cut. Turning on or off is refused while the service has saved changes that are not deployed, or other work under way, so the redeploy changes nothing else. A wait that ends cancels a deploy that is still queued and leaves a running one alone. After a major version upgrade the extension is missing (dumps do not carry `postgres`); "Turn on slow queries" makes it again without a restart.
+- **A6 (changed after the code reviews):** nothing of the setting is stored. The list a database loads is read from the command in its live deploy's snapshot, and every deploy made from its configuration (plain, rollback, upgrade, undo, restore) takes it. A database with no live deploy is a new one (never deployed, first deploy failed, clone, environment copy): its list is empty. Stopping keeps the live deploy, pruning never removes it, and databases cannot be moved. A list being tried reaches its own deploy alone. Turning on or off is refused while the service has saved changes that are not deployed, or other work under way. If something is saved while the try runs, taking it back says that it went along. A wait that ends cancels a deploy that is still queued and leaves a running one alone. After a major version upgrade the extension is missing (dumps do not carry `postgres`); "Turn on slow queries" makes it again without a restart.
 - **Memory (S3):** `pg_stat_statements` takes about 2.1 MB of shared memory (PostgreSQL 17.6, default settings). A measurement on a 1 GB server is still to do by hand.
 
 - **Browser tests:** the commit that first added them says they had not all run green. They did later (12 of 12 on desktop, phone and dark).
 
 - **Weight (measured):** the program grows by 180 KB (without the embedded dashboard; the budget is 0.4 MB). The dashboard's normal-use JavaScript is 691.8 KB gzip of 800 KB.
-- **Not done from the code review:** the disk finding still measures the file system of ServerDock's data folder, which can be another one than Docker's.
+- **The disk finding (second review):** it measures the file system of Docker's data folder, asked from Docker when a reading runs. When Docker does not answer or the folder cannot be seen (ServerDock in a container), there is no disk finding.
 
 ## Part A: review changes and where they are solved
 

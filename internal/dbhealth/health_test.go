@@ -140,7 +140,7 @@ func newRig(t *testing.T) *rig {
 			if len(r.statuses) > 0 {
 				status, r.statuses = r.statuses[0], r.statuses[1:]
 			}
-			list := deploy.PreloadFor(ctx, 1, r.stored())
+			list := deploy.PreloadFor(ctx, 1, r.loaded())
 			r.redeploys = append(r.redeploys, list)
 			n := len(r.redeploys) + 1
 			status, safe, _ := strings.Cut(status, ":")
@@ -198,13 +198,6 @@ func (r *rig) live(number int) {
 	r.sql(`UPDATE services SET active_deploy_id = (SELECT id FROM deploys WHERE service_id = 1 AND number = ?) WHERE id = 1`, number)
 }
 
-func (r *rig) stored() (s string) {
-	if err := r.st.R.QueryRow(`SELECT slow_queries FROM databases WHERE service_id = 1`).Scan(&s); err != nil {
-		r.t.Fatal(err)
-	}
-	return s
-}
-
 func (r *rig) set(on bool) (SlowSetOut, error) {
 	return r.h.slowSet(ctx, actions.Call{Actor: actions.UserActor("1", actions.RoleAdmin, actions.ScopeAdmin, time.Now().Add(time.Hour)).WithCode(time.Now().Add(time.Minute))}, "shop/pg", on)
 }
@@ -234,11 +227,11 @@ func TestSlowQueriesAreAppendedToWhatIsLoadedAndTakenOffAgain(t *testing.T) {
 		t.Fatal(out, err)
 	}
 	const list = "timescaledb,auto_explain,pg_stat_statements"
-	if r.stored() != list || len(r.redeploys) != 1 || r.redeploys[0] != list {
-		t.Fatalf("stored %q, redeploys %q", r.stored(), r.redeploys)
+	if r.loaded() != list || len(r.redeploys) != 1 || r.redeploys[0] != list {
+		t.Fatalf("live %q, redeploys %q", r.loaded(), r.redeploys)
 	}
-	if _, err := r.set(false); err != nil || r.stored() != "" || len(r.redeploys) != 2 {
-		t.Fatalf("off: %v, stored %q", err, r.stored())
+	if _, err := r.set(false); err != nil || r.loaded() != "" || len(r.redeploys) != 2 {
+		t.Fatalf("off: %v, live %q", err, r.loaded())
 	}
 	_, err = r.set(false)
 	wantErr(t, err, "did not turn this on")
@@ -250,8 +243,8 @@ func TestADeployThatFailsTakesTheSettingBack(t *testing.T) {
 	_, err := r.set(true)
 	wantErr(t, err, "started as before")
 	// The deploy engine started the previous container itself: no second deploy.
-	if r.stored() != "" || len(r.redeploys) != 1 {
-		t.Fatalf("stored %q, redeploys %q", r.stored(), r.redeploys)
+	if r.loaded() != "" || len(r.redeploys) != 1 {
+		t.Fatalf("live %q, redeploys %q", r.loaded(), r.redeploys)
 	}
 }
 
@@ -260,8 +253,8 @@ func TestADatabaseThatDoesNotAnswerIsDeployedAsBefore(t *testing.T) {
 	r.agent.setupFails = 1 << 30
 	_, err := r.set(true)
 	wantErr(t, err, "taken back")
-	if r.stored() != "" || len(r.redeploys) != 2 || r.redeploys[1] != "" {
-		t.Fatalf("stored %q, redeploys %q", r.stored(), r.redeploys)
+	if r.loaded() != "" || len(r.redeploys) != 2 || r.redeploys[1] != "" {
+		t.Fatalf("live %q, redeploys %q", r.loaded(), r.redeploys)
 	}
 }
 
@@ -277,15 +270,15 @@ func TestADatabaseThatRunsWithoutAnOldLibraryIsDeployedAsBefore(t *testing.T) {
 	}
 	_, err := r.set(true)
 	wantErr(t, err, "taken back")
-	if r.stored() != "" || len(r.redeploys) != 2 {
-		t.Fatalf("stored %q, redeploys %q", r.stored(), r.redeploys)
+	if r.loaded() != "" || len(r.redeploys) != 2 {
+		t.Fatalf("live %q, redeploys %q", r.loaded(), r.redeploys)
 	}
 }
 
 func TestNoRestartWhenTheModuleIsLoadedAndRefusals(t *testing.T) {
 	r := newRig(t)
 	r.agent.libs = "pg_stat_statements"
-	if _, err := r.set(true); err != nil || len(r.redeploys) != 0 || r.stored() != "" {
+	if _, err := r.set(true); err != nil || len(r.redeploys) != 0 || r.loaded() != "" {
 		t.Fatal(err, r.redeploys)
 	}
 	r.agent.libs = "a b;rm"
@@ -303,8 +296,8 @@ func TestNoRestartWhenTheModuleIsLoadedAndRefusals(t *testing.T) {
 	r.deploy(50, "queued")
 	_, err = r.set(true)
 	wantErr(t, err, "under way")
-	if len(r.redeploys) != 0 || r.stored() != "" {
-		t.Error("something was changed", r.redeploys, r.stored())
+	if len(r.redeploys) != 0 || r.loaded() != "" {
+		t.Error("something was changed", r.redeploys, r.loaded())
 	}
 }
 
