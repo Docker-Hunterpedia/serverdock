@@ -29,17 +29,29 @@ For any other reason the page shows ServerDock's own words for it.
 
 - An image: the image that is saved for the app.
 - An uploaded folder: the newest upload.
-- A git repository: the commit that failed. For a member it is the newest commit of the branch, which may differ.
+- A git repository: the commit that failed. If a newer build is waiting or running, the dialog says so: going on cancels it, and the older commit goes live.
+- A failed redeploy: the version that is live.
 
-There is no button when a newer deploy exists, or for a failed rollback or automatic update. Go on from the app's page.
+There is a button only when ServerDock is sure it runs the version that failed. There is none:
+
+- when a newer deploy exists;
+- for a failed rollback or automatic update;
+- for a failed upgrade, restore, volume switch or move: start it again from where you started it;
+- for a failed promotion: promote the version again;
+- on a preview: use **Rebuild** on the Previews page;
+- when the saved image, or the newest upload, is not the one that failed;
+- on a git app when ServerDock does not know the commit, or the app now builds another branch: start a build on the **Builds** page;
+- for a member on a git app, because only an administrator can choose a commit: a member can still build the newest commit on the **Builds** page.
+
+The page says which of these it is, and where to go.
 
 ## Raise the limit
 
-The button saves twice the memory limit and deploys again. Your CPU limit and other settings stay as they are. For a git app it starts a build, and the deploy follows when the build succeeds.
+The button saves twice the memory limit and deploys again. Your CPU limit and other settings stay as they are. For a git app it starts a build, and the deploy follows when the build succeeds. If `serverdock.toml` asks for more memory than the panel allowed, the button goes no higher than the file's number.
 
-Only an administrator sees it. It is not offered when the limit comes from `serverdock.toml`, when the app runs more than one container or runs on another server, or when the server has too little memory. The page then says what to do.
+Only an administrator sees it. It is not offered when the limit comes from `serverdock.toml`, when the app runs more than one container or runs on another server, when the server has too little memory, or when there would be no **Deploy again**. The page then says what to do.
 
-If the limit was saved but the deploy could not start, the page says so.
+If the limit was saved but the server refused the deploy, ServerDock puts the old limit back and says so.
 
 ## Ask your AI
 
