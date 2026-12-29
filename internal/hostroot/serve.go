@@ -89,19 +89,9 @@ func (g Gate) journalIDs(agentUID int) (uid, gid int, err error) {
 	if err != nil {
 		return 0, 0, err
 	}
-	b, err := os.ReadFile(g.p(groupFile))
-	if err != nil {
-		return 0, 0, err
-	}
-	journal := ""
-	for line := range strings.Lines(string(b)) {
-		if gr := strings.Split(line, ":"); len(gr) >= 3 && gr[0] == hostbase.JournalGroup {
-			journal = gr[2]
-		}
-	}
 	uid, uerr := strconv.Atoi(f[2])
 	gid, gerr := strconv.Atoi(f[3])
-	if uerr != nil || gerr != nil || uid <= 0 || gid <= 0 || uid == agentUID || f[3] != journal {
+	if uerr != nil || gerr != nil || uid <= 0 || gid <= 0 || uid == agentUID {
 		return 0, 0, bad
 	}
 	return uid, gid, nil

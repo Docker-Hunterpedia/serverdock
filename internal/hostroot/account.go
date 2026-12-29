@@ -52,10 +52,25 @@ func (g Gate) journalUser() (there, ours bool, err error) {
 	for line := range strings.Lines(string(b)) {
 		f := strings.Split(strings.TrimSuffix(line, "\n"), ":")
 		if len(f) == 7 && f[0] == hostbase.JournalUser {
-			return true, f[2] != "0" && f[4] == journalComment && f[5] == journalHome && f[6] == journalShell, nil
+			gid, err := g.journalGroup()
+			return true, err == nil && f[2] != "0" && f[3] == gid && f[4] == journalComment && f[5] == journalHome && f[6] == journalShell, nil
 		}
 	}
 	return false, false, nil
+}
+
+// journalGroup is the number of the group systemd-journal.
+func (g Gate) journalGroup() (string, error) {
+	b, err := os.ReadFile(g.p(groupFile))
+	if err != nil {
+		return "", err
+	}
+	for line := range strings.Lines(string(b)) {
+		if gr := strings.Split(line, ":"); len(gr) >= 3 && gr[0] == hostbase.JournalGroup && gr[2] != "0" {
+			return gr[2], nil
+		}
+	}
+	return "", errors.New("the group " + hostbase.JournalGroup + " does not exist")
 }
 
 // EnsureJournalUser makes the user, with only the group systemd-journal. An account of that
@@ -89,16 +104,29 @@ func (g Gate) RemoveJournalUser(ctx context.Context) error {
 // Uninstall takes the helper off this server. The sockets and the level go first, so that
 // nothing is allowed from then on; `off` stays, and so does everything of the agent.
 func (g Gate) Uninstall(ctx context.Context) error {
+	// Before anything that can be held up: without a level everything is refused. A run that
+	// installs could keep the lock for long.
+	level := g.p(LevelFile)
+	if err := os.Remove(level); err == nil {
+		if err := syncDir(filepath.Dir(level)); err != nil {
+			return err
+		}
+	} else if !errors.Is(err, fs.ErrNotExist) {
+		return err
+	}
 	dir := g.p(filepath.Dir(ProgramPath))
 	if _, err := os.Lstat(dir); err == nil {
 		unlock, err := lock(dir)
+		if errors.Is(err, ErrBusy) {
+			return fmt.Errorf("Nothing is allowed from now on, but the program is still there: run uninstall again in a few minutes: %w", err)
+		}
 		if err != nil {
 			return err
 		}
 		defer unlock()
 	}
 	errs := []error{g.RemoveUnits(ctx)}
-	for _, f := range []string{LevelFile, FloorFile, updateStamp, ProgramPath, ProgramPath + ".old"} {
+	for _, f := range []string{FloorFile, updateStamp, ProgramPath, ProgramPath + ".old"} {
 		if err := os.Remove(g.p(f)); err != nil && !errors.Is(err, fs.ErrNotExist) {
 			errs = append(errs, err)
 		}
@@ -110,6 +138,11 @@ func (g Gate) Uninstall(ctx context.Context) error {
 		}
 		_ = os.Remove(dir + "/.lock")
 		if err := os.Remove(dir); err != nil && !errors.Is(err, fs.ErrNotExist) {
+			errs = append(errs, err)
+		}
+	}
+	for _, d := range []string{g.p(filepath.Dir(FloorFile)), filepath.Dir(dir)} {
+		if err := syncDir(d); err != nil && !errors.Is(err, fs.ErrNotExist) {
 			errs = append(errs, err)
 		}
 	}

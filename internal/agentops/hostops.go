@@ -21,9 +21,6 @@ const (
 	// maxHostData bounds the data of a read; maxHostAnswer what is read of the helper.
 	maxHostData   = 1400 << 10
 	maxHostAnswer = 2 << 20
-
-	// HostUnreached: the helper's socket could not be connected to, so nothing was asked.
-	HostUnreached = "unreached"
 )
 
 // HostPaths is where the helper and its record are. Zero fields are the real ones.
@@ -69,20 +66,12 @@ type HostRecordArgs struct {
 	ID string `json:"id"`
 }
 
-// HostJobResult: Accepted means root wrote its record and goes on; else State and Reason say
-// what came instead.
-type HostJobResult struct {
-	Accepted bool   `json:"accepted,omitempty"`
-	State    string `json:"state,omitempty"`
-	Reason   string `json:"reason,omitempty"`
-}
-
-// HostReadResult is the helper's answer to a read.
-type HostReadResult struct {
-	State  string          `json:"state"`
-	Reason string          `json:"reason,omitempty"`
-	Data   json.RawMessage `json:"data,omitempty"`
-}
+// HostJobResult and HostReadResult are what the ops answer; the panel reads them with
+// hostjob.DecodeSent and hostjob.DecodeReadReply.
+type (
+	HostJobResult  = hostjob.Sent
+	HostReadResult = hostjob.RawReply
+)
 
 var errHostName = errors.New("not a request that a connected server has")
 
@@ -115,7 +104,7 @@ func (h *handlers) hostJob(ctx context.Context, raw json.RawMessage, _ *agent.Ou
 	case accepted:
 		return HostJobResult{Accepted: true}, nil
 	case errors.Is(err, hostjob.ErrNotReached):
-		return HostJobResult{State: HostUnreached}, nil
+		return HostJobResult{State: hostjob.StateUnreached}, nil
 	case err != nil:
 		return HostJobResult{State: hostjob.StateUnknown}, nil
 	}
@@ -138,7 +127,7 @@ func (h *handlers) hostRead(ctx context.Context, raw json.RawMessage, _ *agent.O
 	res, err := hostjob.CallLimit(ctx, h.Host.filled().ReadSocket, req, nil, maxHostAnswer)
 	switch {
 	case errors.Is(err, hostjob.ErrNotReached):
-		return HostReadResult{State: HostUnreached}, nil
+		return HostReadResult{State: hostjob.StateUnreached}, nil
 	case err != nil:
 		return HostReadResult{State: hostjob.StateUnknown}, nil
 	case len(res.Data) > maxHostData:

@@ -14,6 +14,8 @@ import (
 
 const ourLine = "serverdock-journal:x:998:190:ServerDock journal reader:/nonexistent:/usr/sbin/nologin\n"
 
+const groupLine = "systemd-journal:x:190:\n"
+
 // commands records what would be run and does what useradd and userdel do to the file.
 func commands(g Gate, put func(string, string, os.FileMode), ran *[]string) func(context.Context, string, ...string) error {
 	return func(_ context.Context, name string, args ...string) error {
@@ -30,6 +32,7 @@ func commands(g Gate, put func(string, string, os.FileMode), ran *[]string) func
 
 func TestJournalUser(t *testing.T) {
 	g, put := machine(t)
+	put(groupFile, groupLine, 0o644)
 	var ran []string
 	g.Run = commands(g, put, &ran)
 	put(passwdFile, "root:x:0:0::/root:/bin/bash\n", 0o644)
@@ -55,8 +58,11 @@ func TestForeignJournalUser(t *testing.T) {
 		"serverdock-journal:x:0:0:ServerDock journal reader:/nonexistent:/usr/sbin/nologin\n",
 		"serverdock-journal:x:1001:1001:Bob:/home/bob:/bin/bash\n",
 		"serverdock-journal:x:998:190:ServerDock journal reader:/nonexistent:/bin/sh\n",
+		// Moved to another group since it was made (review 3).
+		"serverdock-journal:x:998:27:ServerDock journal reader:/nonexistent:/usr/sbin/nologin\n",
 	} {
 		g, put := machine(t)
+		put(groupFile, groupLine, 0o644)
 		var ran []string
 		g.Run = commands(g, put, &ran)
 		put(passwdFile, line, 0o644)
@@ -71,6 +77,7 @@ func TestForeignJournalUser(t *testing.T) {
 
 func TestUninstall(t *testing.T) {
 	g, put := machine(t)
+	put(groupFile, groupLine, 0o644)
 	var ran []string
 	g.Run = commands(g, put, &ran)
 	put(passwdFile, ourLine, 0o644)
@@ -103,13 +110,19 @@ func TestUninstall(t *testing.T) {
 // Uninstall does not pull the program away from a run that is installing it.
 func TestUninstallWhileInstalling(t *testing.T) {
 	g, put := machine(t)
+	put(groupFile, groupLine, 0o644)
 	put(ProgramPath, "x", 0o755)
 	unlock, err := lock(g.p(filepath.Dir(ProgramPath)))
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer unlock()
-	if err := g.Uninstall(context.Background()); !errors.Is(err, ErrBusy) || !g.there(ProgramPath) {
+	err = g.Uninstall(context.Background())
+	if !errors.Is(err, ErrBusy) || !g.there(ProgramPath) {
+		t.Errorf("%v", err)
+	}
+	// Whatever keeps the program, nothing is allowed from now on (review 3, finding 3).
+	if g.there(LevelFile) || !strings.Contains(err.Error(), "Nothing is allowed from now on") {
 		t.Errorf("%v", err)
 	}
 }
@@ -117,6 +130,7 @@ func TestUninstallWhileInstalling(t *testing.T) {
 // A panel's own server uses the same user for its own helper: it is left alone there.
 func TestJournalUserOfAPanelIsLeftAlone(t *testing.T) {
 	g, put := machine(t)
+	put(groupFile, groupLine, 0o644)
 	var ran []string
 	g.Run = commands(g, put, &ran)
 	put(passwdFile, ourLine, 0o644)

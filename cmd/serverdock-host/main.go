@@ -13,6 +13,7 @@ import (
 	"io"
 	"net"
 	"os"
+	"path/filepath"
 	"runtime"
 
 	"github.com/Docker-Hunterpedia/serverdock/internal/hostbase"
@@ -89,6 +90,12 @@ func (h host) run(args []string, stdout, stderr io.Writer) int {
 	case "uninstall":
 		if err = h.gate.Uninstall(ctx); err == nil {
 			fmt.Fprintln(stdout, "Removed. The agent stays as it was.")
+			// Beside a panel of its own the record is that panel's.
+			if jobs := filepath.Join(h.gate.Root, hostbase.HostJobsDir); !h.gate.OwnPanel() {
+				if _, serr := os.Lstat(jobs); serr == nil {
+					fmt.Fprintf(stdout, "The record of jobs, with programs' output, stays. Remove it with: sudo rm -rf -- %s\n", hostbase.HostJobsDir)
+				}
+			}
 		}
 	case "version":
 		fmt.Fprintln(stdout, version)
@@ -136,7 +143,8 @@ func (h host) on(ctx context.Context, level hostroot.Level, stdout io.Writer) er
 	if err := h.gate.StartSockets(ctx); err != nil {
 		return fmt.Errorf("level %s is set, but the sockets could not be started, so the panel cannot reach this server's helper: %w", level, err)
 	}
-	fmt.Fprintf(stdout, "On, level %s. %s\n%s\n", level, hostroot.Words[level], notYet)
+	panel, _ := h.gate.Panel()
+	fmt.Fprintf(stdout, "On, level %s, for the panel %s.\n%s\n%s\n", level, panel, hostroot.Words[level], notYet)
 	return nil
 }
 

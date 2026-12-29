@@ -195,4 +195,14 @@ func TestOnlyAnEnrolledAgentServesTheHelper(t *testing.T) {
 			t.Errorf("%s is not served", op)
 		}
 	}
+	// The panel's own agent is not an enrolled one.
+	x.deps.Remote = false
+	if ops, err = Handlers(x.deps); err != nil {
+		t.Fatal(err)
+	}
+	for _, op := range []string{agent.OpHostJob, agent.OpHostRead, agent.OpHostRecord} {
+		if ops[op] != nil {
+			t.Errorf("the panel's own agent serves %s", op)
+		}
+	}
 }

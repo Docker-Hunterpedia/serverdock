@@ -40,6 +40,7 @@ func newServer(t *testing.T) *server {
 		return nil
 	}}
 	s.put("/etc/passwd", agentLine)
+	s.put("/etc/group", "systemd-journal:x:190:\n")
 	s.put("/etc/systemd/system/other.service", "x")
 	s.put(hostroot.EnvFile, "SERVERDOCK_AGENT_FLAGS=--ca-fingerprint "+fpA+"\n")
 	return s
@@ -69,7 +70,7 @@ func TestOnOffStatus(t *testing.T) {
 		t.Errorf("before: %d %q", code, out)
 	}
 	code, out := s.run("on")
-	if code != 0 || !strings.Contains(out, "level updates") || !strings.Contains(out, "cannot use the server buttons yet") || !slices.Contains(s.ran, "useradd") {
+	if code != 0 || !strings.Contains(out, "level updates") || !strings.Contains(out, "cannot use the server buttons yet") || !strings.Contains(out, fpA) || !slices.Contains(s.ran, "useradd") {
 		t.Fatalf("on: %d %q %v", code, out, s.ran)
 	}
 	if code, out := s.run("on --level care"); code != 0 || !strings.Contains(out, "logs") {
@@ -84,8 +85,14 @@ func TestOnOffStatus(t *testing.T) {
 	if code, out := s.run("status"); code != 0 || !strings.Contains(out, "turned off here") {
 		t.Errorf("after off: %d %q", code, out)
 	}
-	if code, out := s.run("uninstall"); code != 0 {
+	s.put("/var/lib/serverdock-host/jobs/last.json", "{}")
+	if code, out := s.run("uninstall"); code != 0 || !strings.Contains(out, "sudo rm -rf -- /var/lib/serverdock-host/jobs") {
 		t.Errorf("uninstall: %d %q", code, out)
+	}
+	// The record of a machine with its own panel is that panel's.
+	s.put(hostroot.PanelUnit, "x")
+	if code, out := s.run("uninstall"); code != 0 || strings.Contains(out, "rm -rf") {
+		t.Errorf("uninstall beside a panel: %d %q", code, out)
 	}
 }
 

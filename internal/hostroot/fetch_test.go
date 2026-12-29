@@ -24,8 +24,8 @@ type published struct {
 	key   releasetest.Key
 	u     *Updater
 	pings int
-	// version is the last published one.
-	version string
+	// versions maps a published program to its version.
+	versions map[string]string
 }
 
 func newPublished(t *testing.T) *published {
@@ -53,8 +53,13 @@ func newPublished(t *testing.T) *published {
 	p.u = &Updater{Gate: g, GOOS: "linux", GOARCH: "amd64", MinVersion: "0.4.0",
 		Ping: func(context.Context) error { p.pings++; return nil }}
 	// The new program says what the manifest says, unless a test makes it lie.
-	p.u.SelfCheck = func(context.Context, string) (Stamp, error) {
-		return Stamp{p.version, "linux", "amd64"}, nil
+	p.u.SelfCheck = func(_ context.Context, path string) (Stamp, error) {
+		b, err := os.ReadFile(path)
+		v, ok := p.versions[string(b)]
+		if err != nil || !ok {
+			return Stamp{}, errors.New("not a program")
+		}
+		return Stamp{v, "linux", "amd64"}, nil
 	}
 	return p
 }
@@ -68,7 +73,10 @@ func (p *published) trust(k releasetest.Key) {
 }
 
 func (p *published) publish(version, floor, program string, k releasetest.Key) {
-	p.version = version
+	if p.versions == nil {
+		p.versions = map[string]string{}
+	}
+	p.versions[program] = version
 	m := &release.Manifest{Version: version, Floor: floor}
 	for _, arch := range []string{"amd64", "arm64"} {
 		m.Files = append(m.Files, release.File{Name: release.HostBinaryName("linux", arch), OS: "linux", Arch: arch,

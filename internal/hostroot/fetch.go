@@ -201,24 +201,26 @@ func (u *Updater) Install(ctx context.Context) error {
 	defer unlock()
 	u.removeLeftovers(dir)
 
-	// ".old" is left by a cut run. When the program in place answers, it is the good one and
-	// ".old" must not come back later; else ".old" is kept.
-	old := target + ".old"
-	answered := false
-	if _, err := os.Lstat(old); err == nil && u.Ping(ctx) == nil {
-		if err := os.Remove(old); err != nil {
-			return err
-		}
-		if err := syncDir(dir); err != nil {
-			return err
-		}
-		answered = true
-	}
-
 	floor := u.floor()
 	// A floor that is there and cannot be read stops the run: nothing older may slip in.
 	if _, err := os.Lstat(u.Gate.p(FloorFile)); !errors.Is(err, fs.ErrNotExist) && floor == "" {
 		return errors.New(FloorFile + " cannot be read, so nothing is installed")
+	}
+	// The higher of the floor and the caller's own version.
+	lowest := u.MinVersion
+	if floor != "" {
+		c, err := release.CompareVersions(floor, lowest)
+		if err != nil {
+			return errors.New(FloorFile + " does not hold a version, so nothing is installed")
+		}
+		if c > 0 {
+			lowest = floor
+		}
+	}
+	old := target + ".old"
+	answered, err := u.settle(ctx, dir, target, old, floor, lowest)
+	if err != nil {
+		return err
 	}
 	base, err := u.base()
 	if err != nil {
@@ -242,13 +244,8 @@ func (u *Updater) Install(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	for _, lowest := range []string{floor, u.MinVersion} {
-		if lowest == "" {
-			continue
-		}
-		if c, err := release.CompareVersions(m.Version, lowest); err != nil || c < 0 {
-			return fmt.Errorf("version %s is older than this server takes (%s)", m.Version, lowest)
-		}
+	if c, err := release.CompareVersions(m.Version, lowest); err != nil || c < 0 {
+		return fmt.Errorf("version %s is older than this server takes (%s)", m.Version, lowest)
 	}
 	name := release.HostBinaryName(u.GOOS, u.GOARCH)
 	file, ok := m.Find(name)
@@ -330,6 +327,45 @@ func (u *Updater) Install(ctx context.Context) error {
 		return syncDir(dir)
 	}
 	return nil
+}
+
+// settle decides about what a cut run left, before anything is fetched, and says whether the
+// program in place has answered. ".old" older than this server takes, or one that cannot say
+// its version, is never put back: a failed ping alone may only mean "busy". When the program
+// in place answers it is the good one, and ".old" goes too.
+func (u *Updater) settle(ctx context.Context, dir, target, old, floor, lowest string) (answered bool, err error) {
+	remove := func() error {
+		if err := os.Remove(old); err != nil {
+			return err
+		}
+		return syncDir(dir)
+	}
+	_, lerr := os.Lstat(old)
+	switch {
+	case errors.Is(lerr, fs.ErrNotExist):
+		// A first install cut after the rename: no floor, no ".old", and a program that may
+		// work. It is asked, so that it is not thrown away for one that does not answer.
+		if _, err := os.Lstat(target); err == nil && floor == "" {
+			answered = u.Ping(ctx) == nil
+		}
+		return answered, nil
+	case lerr != nil:
+		return false, lerr
+	}
+	stamp, serr := u.SelfCheck(ctx, old)
+	if serr == nil {
+		if c, err := release.CompareVersions(stamp.Version, lowest); err == nil && c >= 0 {
+			if u.Ping(ctx) != nil {
+				return false, nil
+			}
+			return true, remove()
+		}
+	}
+	// It does not say the program in place is good: that is judged as if ".old" never was.
+	if err := remove(); err != nil {
+		return false, err
+	}
+	return u.Ping(ctx) == nil, nil
 }
 
 // raiseFloor records the installed version, when it is higher than what is recorded. An
