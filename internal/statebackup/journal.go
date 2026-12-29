@@ -175,6 +175,12 @@ func NewJournal(data, kind string, now time.Time) (*Journal, error) {
 			return nil, err
 		}
 	}
+	// The folder of the restore before stays the one to go back to should this one return.
+	if before, err := ReadJournal(data); err == nil && before != nil {
+		if prev := before.BackTarget(); prev != "" {
+			j.PrevKept, j.PrevAt = prev, before.Ended
+		}
+	}
 	var err error
 	if j.Old, err = items(data, ItemKeys, ItemPKI, ItemDB, ItemWAL); err != nil {
 		return nil, err
@@ -234,4 +240,26 @@ func CheckKept(data, name string) (string, error) {
 		return "", fmt.Errorf("statebackup: the kept state %s is not a folder", name)
 	}
 	return p, nil
+}
+
+// BackTarget is the kept folder that "go back" offers after this journal: the one this restore
+// filled, or, when it returned by itself, the one of the restore before.
+func (j *Journal) BackTarget() string {
+	switch {
+	case j.Phase == PhaseReturned:
+		return j.PrevKept
+	case j.Phase == PhaseDone && j.Kind == KindRestore:
+		return j.Kept
+	}
+	return ""
+}
+
+// SetAsideJournal renames a journal that cannot be read, so that the console can go on. It is
+// kept for a person to look at.
+func SetAsideJournal(data string) error {
+	p := journalPath(data)
+	if err := os.Rename(p, p+".unreadable"); err != nil && !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
+	return nil
 }

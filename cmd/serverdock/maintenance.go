@@ -21,6 +21,7 @@ import (
 	"github.com/Docker-Hunterpedia/serverdock/internal/jobs"
 	"github.com/Docker-Hunterpedia/serverdock/internal/policy"
 	"github.com/Docker-Hunterpedia/serverdock/internal/release"
+	"github.com/Docker-Hunterpedia/serverdock/internal/restore"
 	"github.com/Docker-Hunterpedia/serverdock/internal/secretbox"
 	"github.com/Docker-Hunterpedia/serverdock/internal/sources/webhook"
 	"github.com/Docker-Hunterpedia/serverdock/internal/statebackup"
@@ -253,6 +254,11 @@ func (m *maintenance) checkUpdate(ctx context.Context) (availableUpdate, error) 
 }
 
 func (m *maintenance) taskStateBackup(ctx context.Context) (string, error) {
+	// Plan 0054: the states that a restore replaced go after 7 days, whether or not a new
+	// backup is made. No task and no timer of their own.
+	if err := restore.Expire(ctx, m.data, m.now()); err != nil {
+		m.log.Warn("an old state from before a restore could not be deleted", "err", err.Error())
+	}
 	k, ok, err := m.backupKey(ctx)
 	if err != nil {
 		return "", err

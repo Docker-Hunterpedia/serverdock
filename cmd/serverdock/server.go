@@ -62,6 +62,7 @@ import (
 	"github.com/Docker-Hunterpedia/serverdock/internal/registry"
 	"github.com/Docker-Hunterpedia/serverdock/internal/release"
 	"github.com/Docker-Hunterpedia/serverdock/internal/reqlog"
+	"github.com/Docker-Hunterpedia/serverdock/internal/restore"
 	"github.com/Docker-Hunterpedia/serverdock/internal/sdnotify"
 	"github.com/Docker-Hunterpedia/serverdock/internal/secretbox"
 	"github.com/Docker-Hunterpedia/serverdock/internal/servers"
@@ -155,9 +156,11 @@ type serverConfig struct {
 	// supervised is worked out once at start from NOTIFY_SOCKET and INVOCATION_ID (the values are never kept);
 	// system.checks reports it.
 	supervised bool
-	tune       startTuning
-	hooks      startHooks
-	storeOpts  store.Options
+	// restorePassed marks the start of a restore's trial as passed.
+	restorePassed func(bool)
+	tune          startTuning
+	hooks         startHooks
+	storeOpts     store.Options
 	// update replaces parts of the self-update's world in tests (HTTP client, keys,
 	// the root key directory, the self-check).
 	update updateHooks
@@ -509,6 +512,37 @@ func runServer(ctx context.Context, cfg serverConfig, log *slog.Logger, ready fu
 		log.Info("update: starting as the candidate (trial: no Docker actions until it passes)", "from", upd.State.From, "to", upd.State.To, "attempt", upd.State.Attempts)
 		_ = notify.Status("update trial")
 	}
+	// Plan 0054: a restore that was asked for is finished before the database is opened; the
+	// restored state is then on trial. Under the data-directory lock, which store.Open takes
+	// again below.
+	unlock, err := store.Lock(cfg.Data)
+	if err != nil {
+		return err
+	}
+	restored, err := restore.Boot(ctx, cfg.Data, time.Now(), log)
+	unlock()
+	if err != nil {
+		return refuse(err)
+	}
+	restoreTrial := restored.Mode == restore.Trial
+	if restoreTrial {
+		log.Info("restore: starting on the restored state (trial: no Docker actions until it passes)", "attempt", restored.Journal.Attempts)
+		_ = notify.Status("restore trial")
+		// A start that would be refused is not repeated by the service manager, so the old
+		// state would never return: give up now and ask to be started again (exit 75).
+		var passed atomic.Bool
+		cfg.restorePassed = passed.Store
+		defer func() {
+			if !passed.Load() && serverExitCode(retErr) == exitConfig {
+				if err := restore.GiveUp(cfg.Data, restored.Journal, agent.CleanText(retErr.Error(), 200)); err != nil {
+					log.Error("restore: the old state could not be asked for", "err", err.Error())
+					return
+				}
+				log.Error("restore: ServerDock does not start on the restored state; the old one is returned", "err", retErr.Error())
+				retErr = errRestartForRollback
+			}
+		}()
+	}
 	// The process stops itself after the update's swap (exit 0; systemd restarts it).
 	ctx, stopForUpdate := context.WithCancel(ctx)
 	defer stopForUpdate()
@@ -519,7 +553,7 @@ func runServer(ctx context.Context, cfg serverConfig, log *slog.Logger, ready fu
 	storeOpts := cfg.storeOpts
 	storeOpts.Status = func(s string) { _ = notify.Status(s) }
 	// The trial's rollback snapshot replaces the pre-migrate backup (plan 0002 M7b step 8).
-	storeOpts.SkipPreMigrateBackup = update.SkipPreMigrateBackup(upd.State, version)
+	storeOpts.SkipPreMigrateBackup = restoreTrial || update.SkipPreMigrateBackup(upd.State, version)
 	migCtx, migCancel := context.WithTimeout(ctx, tune.MigrationCap)
 	st, err := store.OpenWith(migCtx, cfg.Data, storeOpts)
 	migCancel()
@@ -728,7 +762,7 @@ func runServer(ctx context.Context, cfg serverConfig, log *slog.Logger, ready fu
 	// trialDone is closed when no update trial is pending (at once outside a trial): nothing acts
 	// on Docker or on an enrolled server until then. A sync waits for it before it takes a slot.
 	trialDone := make(chan struct{})
-	if !trial { // a trial closes it when it passes (below)
+	if !trial && !restoreTrial { // a trial closes it when it passes (below)
 		close(trialDone)
 	}
 	hubOpts = append(hubOpts, hub.WithHooks(hub.Hooks{
@@ -1256,7 +1290,7 @@ func runServer(ctx context.Context, cfg serverConfig, log *slog.Logger, ready fu
 	// A trial closes writes until it has passed (plan 0010 D7): the API stays readable,
 	// but no action, webhook or MCP call changes anything that a rollback would throw
 	// away. The start-up steps above (lifecycle rows, the update bookkeeping) ran first.
-	if trial {
+	if trial || restoreTrial {
 		gate.Close()
 	}
 	locks := &deploy.ServiceLocks{}
@@ -1752,6 +1786,15 @@ func runServer(ctx context.Context, cfg serverConfig, log *slog.Logger, ready fu
 			}
 			healthClose()
 			hb.Stop() // nothing runs in the background after READY
+			// A restore's trial is over only once the journal says so: if that cannot be
+			// written, nothing opens and this start counts as a failed try.
+			if restoreTrial {
+				if err := restore.Done(cfg.Data, restored.Journal, time.Now()); err != nil {
+					startFail <- fmt.Errorf("the end of the restore could not be written: %w", err)
+					return
+				}
+				cfg.restorePassed(true)
+			}
 			// From here on this database says which server certificates are current. Not
 			// sooner: after a start that failed, a second restore must still warn.
 			if _, err := st.W.ExecContext(agentCtx, `DELETE FROM meta WHERE key = ?`, statebackup.ServersUncheckedKey); err != nil {
@@ -1762,6 +1805,8 @@ func runServer(ctx context.Context, cfg serverConfig, log *slog.Logger, ready fu
 				// archived; only then the scheduler, the reconciler and the boot run start.
 				cfg.hooks.trial("trial-ready")
 				maint.finish(context.WithoutCancel(agentCtx), upd.State)
+			}
+			if trial || restoreTrial {
 				gate.Open()
 				close(trialDone)
 			}

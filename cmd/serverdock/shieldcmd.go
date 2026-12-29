@@ -66,6 +66,9 @@ func shieldCommand(args []string, euid int, stdout, stderr io.Writer) int {
 	if refuseRootOnForeignData("shield "+verb, *data, st, euid, stderr) {
 		return 1
 	}
+	if refuseUnfinishedRestore("shield "+verb, *data, stderr) {
+		return 1
+	}
 	ctx := context.Background()
 	log := slog.New(slog.NewTextHandler(stderr, &slog.HandlerOptions{Level: slog.LevelWarn}))
 	stor, err := store.Open(ctx, *data)

@@ -461,14 +461,19 @@ func Restore(ctx context.Context, cfg RestoreConfig) (Restored, error) {
 		_ = os.RemoveAll(NewDir(cfg.Data))
 		return out, err
 	}
+	return apply(ctx, cfg, out, KindRestore)
+}
+
+// apply places a staged state under a journal, at once, as the console does.
+func apply(_ context.Context, cfg RestoreConfig, out Restored, kind string) (Restored, error) {
 	if err := cfg.step(stepPrepared); err != nil {
 		return out, err
 	}
-	journal, err := NewJournal(cfg.Data, KindRestore, out.now)
+	journal, err := NewJournal(cfg.Data, kind, out.now)
 	if err != nil {
 		return out, err
 	}
-	journal.Source, journal.BackupTime, journal.BackupVersion = "console", out.Facts.Created, out.Facts.Version
+	journal.Source, journal.BackupTime, journal.BackupVersion = SourceConsole, out.Facts.Created, out.Facts.Version
 	journal.Phase = PhasePlacing
 	if err := syncTree(NewDir(cfg.Data)); err != nil {
 		return out, err

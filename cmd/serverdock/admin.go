@@ -84,6 +84,9 @@ func adminReset(args []string, stdin io.Reader, tty bool, euid int, stdout, stde
 		return 1
 	}
 
+	if refuseUnfinishedRestore("admin reset", *data, stderr) {
+		return 1
+	}
 	in := bufio.NewReader(stdin)
 	ctx := context.Background()
 	log := slog.New(slog.NewTextHandler(stderr, &slog.HandlerOptions{Level: slog.LevelWarn}))
