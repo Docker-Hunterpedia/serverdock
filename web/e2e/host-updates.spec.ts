@@ -306,9 +306,11 @@ test.describe('Server (Linux) updates', () => {
 		await expect(card.getByRole('log', { name: 'Update output' })).toBeVisible();
 		await noScroll(page);
 		if ((page.viewportSize()?.width ?? 1280) <= 480) {
-			const w = await card.getByRole('button', { name: 'Check for updates' }).evaluate((b) => b.getBoundingClientRect().width);
-			const cw = await card.getByRole('button', { name: 'Check for updates' }).locator('xpath=..').evaluate((b) => b.getBoundingClientRect().width);
-			expect(w).toBeGreaterThanOrEqual(cw - 1);
+			// One button takes the whole row; two share it.
+			const free = await card.getByRole('button', { name: 'Check for updates' }).locator('xpath=..').evaluate((row) => {
+				return row.getBoundingClientRect().right - Math.max(...[...row.children].map((b) => b.getBoundingClientRect().right));
+			});
+			expect(free).toBeLessThanOrEqual(1);
 		}
 		await card.getByRole('log', { name: 'Update output' }).focus();
 		await expectNoAxeViolations(page, 'Settings Updates, a failed run, log focused');
