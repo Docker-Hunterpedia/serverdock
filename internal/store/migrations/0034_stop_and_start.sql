@@ -1,4 +1,4 @@
--- 0033: Stop and Start a service (docs/plans/0052). Never edited once merged.
+-- 0034: Stop and Start a service (docs/plans/0052). Never edited once merged.
 
 -- stopped_at is the wanted state: set in the transaction of services.stop, cleared by
 -- services.start or by the commit of a deploy queued after the stop. NULL: it should run.
