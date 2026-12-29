@@ -124,7 +124,7 @@ ServerDock writes the page as **one HTML file** and the proxy serves it. A visit
 - **After publishing, nothing new goes public unseen.** `status_pages.save` on a published page is refused if it adds a check or a visitor name, or turns on "show address", unless the request carries the list of what becomes public and it matches (as `environments.delete` does). Changing the **host** of a check whose address is shown turns "show address" off, and the answer says so.
 - **Unpublish** removes the route at once. The name answers 404. Search engines may keep a copy, and the dialog says so. The page has `noindex` until "May be found by search engines" is ticked.
 
-**The domain.** `domains` allows only the kinds `app` and `panel` (migration 0006, a CHECK). A third kind `status` needs the table to be built again. This is a step of its own (S6). The page's domain gets a certificate as all others do; uploaded certificates, wildcards, tunnels, redirects and test certificates are not offered for it at first.
+**The domain.** `domains` allows only the kinds `app` and `panel` (migration 0006, a CHECK). A third kind `status` needs the table to be built again. This is a step of its own (S6). The checks are migration `0034_uptime.sql` (0033 is the passkey handles of `feat/phase-3a`); the domains rebuild takes the next free number. The page's domain gets a certificate as all others do; uploaded certificates, wildcards, tunnels, redirects and test certificates are not offered for it at first.
 
 The rebuild, inside the runner's transaction (foreign keys off):
 

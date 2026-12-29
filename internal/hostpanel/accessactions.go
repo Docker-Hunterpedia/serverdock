@@ -1,4 +1,4 @@
-package hostjob
+package hostpanel
 
 import (
 	"context"
@@ -9,6 +9,7 @@ import (
 
 	"github.com/Docker-Hunterpedia/serverdock/internal/actions"
 	"github.com/Docker-Hunterpedia/serverdock/internal/checks"
+	. "github.com/Docker-Hunterpedia/serverdock/internal/hostjob"
 )
 
 // The actions on who gets into the server and where backups may go (plan 0049 D8 to D10).
@@ -41,18 +42,6 @@ const (
 	TerminalOff        = "off"
 	TerminalOffConsole = "off_console"
 )
-
-// TerminalSetting is the shell on the server, as root's files say.
-type TerminalSetting struct {
-	State   string `json:"state" doc:"on, off or off_console (only the console turns it on)"`
-	Account string `json:"account,omitempty"`
-}
-
-// FolderInfo is one backup folder the dashboard allowed.
-type FolderInfo struct {
-	Path    string `json:"path"`
-	Problem string `json:"problem,omitempty" doc:"why ServerDock does not use it since its last start (a disk that is not mounted, the folder's modes)"`
-}
 
 // Coder checks a one-time code of a session and uses it up (auth.Store).
 type Coder interface {

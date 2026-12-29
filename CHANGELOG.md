@@ -7,6 +7,9 @@ All notable changes are listed here. Each release has an honest **Breaking chang
 ### Breaking changes
 - **Security: two-factor at sign-in now counts for the whole session** (up to 7 days, or 12 hours without use). Deploys, domains, DNS, secrets, app terminals, deletes, new API tokens and invitations no longer ask for a code again. Changing how you sign in (password, authenticator, passkeys, recovery codes), making a person an administrator or a member, changing the panel's domain, setting the backup passphrase and opening a shell on the server still do. Somebody with your open session can now do all the rest, so sign out on shared computers and check Settings › Security. API tokens, AI clients and webhooks can do no more than before, and deleting still asks for the name. A queued job now runs while the sign-in that queued it counts, not only for 5 minutes. A session ended by the 5th wrong code, by the 20-session limit or by a change of the panel's name now cancels its jobs. [Decision](docs/decisions/0052-two-factor-at-sign-in-counts-for-the-session.md).
 
+### Fixed
+- **The first passkey of an account can sign in.** It was always refused ("That passkey was not accepted"), as the only step and as the second factor, because ServerDock stored another user handle than the one it gave the password manager. Passkeys you already have start to work at their next use; you do not need to add them again. A refused passkey as the second factor is no longer called a wrong code, and the activity log says which check refused it. [Decision](docs/decisions/0057-user-handle-of-a-passkey.md).
+
 ### Uptime checks
 - **Infrastructure › Uptime:** ServerDock asks a web address or a port, from this server or a connected one, and alerts after 3 failures in a row. One alert when every check of a server fails, a quiet one when an address is back, and one 14 and 3 days before a certificate ends. A day of answer times, 90 days of history and the outages. A linked app shows its checks on its page. Without checks nothing runs.
 - A state is **Unknown**, never up or down, when the address could not be asked. ServerDock cannot tell you when its own server is down.
@@ -20,6 +23,7 @@ All notable changes are listed here. Each release has an honest **Breaking chang
 - Linux updates moved from Settings › Updates to the server's **Updates** tab. The server's name is not typed any more; a two-factor code is asked instead when the last one is too old.
 - The terminal on the server can be turned on and off in the dashboard, with a code. Turned off at the server, only the server turns it on again.
 - New guide: [Manage your server from the dashboard](docs/guides/your-server.md).
+- The panel stays up when only a helper process of it is stopped for lack of memory (`OOMPolicy=continue`). Installed servers get it with `sudo serverdock upgrade --reinstall`.
 
 ### Fixes
 - Adding a new subdomain offers **Create record** when its zone is stored.
