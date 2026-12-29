@@ -35,7 +35,6 @@
 	import { takeBuildQueued } from '../../../../../../../lib/flow.svelte';
 	import { closed } from '../../../../../../../lib/me.svelte';
 	import { docUrl } from '../../../../../../../lib/site';
-	import { sentence } from '../../../../../../../lib/services';
 	import { whyBuildFailed } from '../../../../../../../lib/whyfailed';
 	import GitSourceForm from '../../../../../../../lib/GitSourceForm.svelte';
 	import ResponsiveTable from '../../../../../../../lib/ResponsiveTable.svelte';
@@ -498,7 +497,7 @@
 									<h4>Why it failed</h4>
 									<GuideLink href={docUrl('guides/why-a-deploy-failed/')} about="why a build failed" />
 								</div>
-								{#key b.number}<WhyCard {why} reason={b.reason ? sentence(b.reason) : 'The build failed. The log below may say why.'} reasonTestid="build-reason" />{/key}
+								{#key b.number}<WhyCard {why} reason={b.reason || 'The build failed. The log below may say why.'} reasonTestid="build-reason" />{/key}
 							</div>
 						{:else}
 							<p class="warn" data-testid="build-reason"><StatusIcon name="error" /> {b.reason || `The build was ${s.word.toLowerCase()}.`}</p>

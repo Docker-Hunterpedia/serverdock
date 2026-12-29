@@ -41,8 +41,9 @@
 	<button type="button" data-testid="ask-ai" onclick={ask}>Ask your AI</button>
 	{#each why.links as l (l.href)}<a href={l.href}>{l.label}</a>{/each}
 </div>
-<p class="copied" role="status">{copied}</p>
 {#if asked}
+	<!-- The region is there before its text arrives, so that the text is read out. It is made on the first click only: the page has its own status. -->
+	<p class="copied" role="status">{copied}</p>
 	<figure>
 		<figcaption>The question, without any log text or secret</figcaption>
 		<blockquote data-testid="why-question">{why.question}</blockquote>

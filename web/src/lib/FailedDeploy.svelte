@@ -3,7 +3,6 @@
 	// again on each click, so that a button never acts on what has changed since.
 	import { goto } from '$app/navigation';
 	import { onDestroy, onMount, untrack } from 'svelte';
-	import Alerts from './Alerts.svelte';
 	import Card from './Card.svelte';
 	import ConfirmDialog from './ConfirmDialog.svelte';
 	import WhyCard from './WhyCard.svelte';
@@ -17,7 +16,9 @@
 	import { builtHere } from './versions';
 	import { againCall, whyFailed, type Again, type DeployInput } from './whyfailed';
 
-	let { data, project, name, stale }: { data: DeployGet; project: string; name: string; stale: boolean } = $props();
+	// `announce` and `say` are the page's own status and alert: the card adds no live region of its own for them.
+	type Props = { data: DeployGet; project: string; name: string; stale: boolean; announce: (text: string) => unknown; say: (error: string) => Promise<void> };
+	let { data, project, name, stale, announce, say }: Props = $props();
 	const d = $derived(data.deploy);
 	const ref = $derived(`${project}/${name}`);
 
@@ -25,10 +26,7 @@
 	let newest: boolean | undefined = $state();
 	let hostMB: number | undefined = $state();
 	let busy = $state(false);
-	let failure: string | null = $state(null);
-	let status = $state('');
 	let dialog: ConfirmDialog | undefined = $state();
-	let alerts: Alerts | undefined = $state();
 	let gone = false;
 	onDestroy(() => (gone = true));
 
@@ -67,12 +65,6 @@
 		void untrack(read).then((r) => !gone && show(r), () => {});
 	});
 
-	async function say(text: string) {
-		status = '';
-		failure = text;
-		await Promise.resolve();
-		alerts?.focus();
-	}
 	async function signedOut(e: unknown): Promise<boolean> {
 		if (!(e instanceof ApiError)) throw e;
 		if (e.status !== 401) return false;
@@ -121,8 +113,6 @@
 	async function run() {
 		if (busy || stale || !why.fix) return;
 		busy = true;
-		failure = null;
-		status = '';
 		try {
 			await act(why.fix);
 		} catch (e) {
@@ -153,7 +143,7 @@
 		);
 		if (!ok || gone) return;
 		if (fix === 'deploy') {
-			status = 'Request sent, waiting for the answer…';
+			void announce('Request sent, waiting for the answer…');
 			await todo.send();
 			return;
 		}
@@ -166,7 +156,7 @@
 			return;
 		}
 		const input: SetResourcesInput = { service: ref, memory_mb: offer.toMB, no_new_privileges: !!now.s.no_new_privileges, ...(now.s.cpus_milli ? { cpus_milli: now.s.cpus_milli } : {}) };
-		status = 'Saving the limit…';
+		void announce('Saving the limit…');
 		let notice: string | undefined;
 		try {
 			notice = (await runAction<{ notice?: string }>('services.set_resources', input)).notice;
@@ -179,7 +169,7 @@
 			await say(overriddenNotice(notice));
 			return;
 		}
-		status = 'The limit is saved. Request sent, waiting for the answer…';
+		void announce('The limit is saved. Request sent, waiting for the answer…');
 		try {
 			await todo.send();
 		} catch (e) {
@@ -195,7 +185,6 @@
 
 <div class="stack">
 	<Card id="why" title="Why it failed" landmark={false} testid="why-failed">
-		<Alerts error={failure} {status} bind:this={alerts} />
 		<WhyCard {why} reason={d.reason ? sentence(d.reason) : 'No reason was recorded.'} reasonTestid="deploy-reason" {busy} {stale} onfix={run} />
 	</Card>
 </div>

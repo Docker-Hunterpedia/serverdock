@@ -75,7 +75,12 @@ test('Two requests, two outcomes: a refused save changes nothing; a refused depl
 	allow5xx();
 	const app: App = { service: {}, deploy: failed('oom') };
 	const sent = await fake(page, app);
-	await mockActionError(page, 'services.set_resources', 503, 'unavailable', 'Docker did not answer', 1);
+	let refused = false;
+	await page.route('**/api/v1/actions/services.set_resources', (r) => {
+		if (refused) return r.fallback();
+		refused = true;
+		return r.fulfill({ status: 503, contentType: 'application/json', body: JSON.stringify({ error: { code: 'unavailable', message: 'Docker did not answer' } }) });
+	});
 	await mockActionError(page, 'services.deploy', 409, 'conflict', 'the app is being moved');
 	await open(page, server, admin);
 	const raise = async () => {
@@ -83,10 +88,10 @@ test('Two requests, two outcomes: a refused save changes nothing; a refused depl
 		await dialog(page).getByRole('button', { name: /Raise the limit/ }).click();
 	};
 	await raise();
-	await expect(card(page).getByRole('alert')).toContainText('Nothing was saved: ');
+	await expect(page.getByRole('alert')).toContainText('Nothing was saved: ');
 	await raise();
-	await expect(card(page).getByRole('alert')).toContainText('The limit is saved, but the deploy was not started: ');
-	await expect(card(page).getByRole('alert')).toContainText('the app is being moved');
+	await expect(page.getByRole('alert')).toContainText('The limit is saved, but the deploy was not started: ');
+	await expect(page.getByRole('alert')).toContainText('the app is being moved');
 	await expect(card(page)).not.toContainText('Fixed');
 	await expect(fix(page)).toHaveText('Deploy again');
 	expect(sent.map((s) => s.name)).toEqual(['services.set_resources']);
@@ -232,7 +237,7 @@ test('A failed build has the same card: links, no button, and the question', asy
 	const rows = page.getByTestId('card-builds').locator('[data-row]:visible');
 	await rows.getByRole('button', { name: /Build #1/ }).click();
 	await expect(page.getByTestId('why-sentence')).toHaveText("The build ran out of memory under the builds' limit.");
-	await expect(page.getByTestId('build-reason')).toContainText('Killed');
+	await expect(page.getByTestId('build-reason')).toContainText('killed');
 	await expect(card(page).getByRole('link', { name: 'Open the build settings' })).toHaveAttribute('href', '/settings/builds');
 	await expect(card(page).getByRole('link', { name: /Guide/ })).toHaveAttribute('href', /why-a-deploy-failed\/$/);
 	await page.getByTestId('ask-ai').click();
