@@ -34,7 +34,8 @@
 	const need = (e: Exclude<MenuEntry, 'separator'>, sub: string): MenuEntry => (on ? e : { label: e.label, icon: e.icon, hint: 'Off', href: `${base}${sub}` });
 	const serverItems = $derived<MenuEntry[]>([
 		need({ label: 'Restart ServerDock', icon: 'refresh', onpick: restartDock }, '/services'),
-		{ label: 'Restart server', icon: 'servers', danger: true, onpick: () => void goto(`${base}/updates?restart`) },
+		// keepFocus: on the Updates tab itself the dialog then gives focus back to this menu.
+		{ label: 'Restart server', icon: 'servers', danger: true, onpick: () => void goto(`${base}/updates?restart`, { keepFocus: true }) },
 		'separator',
 		{ label: 'Check everything', icon: 'shield', href: `${base}/check` },
 		need({ label: 'Repair ServerDock', icon: 'wrench', onpick: () => run?.ask(repairServerDock()) }, '/check'),
@@ -43,9 +44,9 @@
 		{ label: 'Open terminal', icon: 'monitor', href: `${base}/terminal` }
 	]);
 	const freeItems = $derived<MenuEntry[]>([
-		...free.items.map((i): MenuEntry => ({ label: i.label, hint: i.why && i.bytes !== 0 ? 'Not now' : freeSize(i), disabled: !canFree(i), onpick: () => space?.clean(i.id) })),
+		...free.items.map((i): MenuEntry => ({ label: i.label, hint: i.why && i.bytes !== 0 ? 'Not now' : freeSize(i), disabled: !canFree(i), why: i.bytes === undefined ? undefined : i.why || undefined, onpick: () => space?.clean(i.id) })),
 		'separator',
-		{ label: 'Clean all of these', hint: free.reading ? '…' : `up to ${sizeOf(freeTotal())}`, disabled: free.reading || freeable().length === 0, onpick: () => space?.clean() }
+		{ label: 'Clean all of these', hint: free.reading ? '…' : `up to ${sizeOf(freeTotal())}`, disabled: free.reading || freeable().length === 0, why: !free.reading && !freeable().length ? 'Nothing can be freed now.' : undefined, onpick: () => space?.clean() }
 	]);
 </script>
 

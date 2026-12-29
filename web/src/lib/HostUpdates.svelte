@@ -2,7 +2,7 @@
 	// The Updates tab of the server (plans 0030 D10 and 0049 S6). Root does the work in its own unit; this card asks, then
 	// follows the job the server queued (its fixed texts are the outcome) and reads the status file for the details. It never
 	// says "done" before a run has ended, and after a restart it never says "done" until the server answers with a new boot.
-	import { replaceState } from '$app/navigation';
+	import { afterNavigate, replaceState } from '$app/navigation';
 	import { onDestroy, onMount, tick } from 'svelte';
 	import Alerts from './Alerts.svelte';
 	import Card from './Card.svelte';
@@ -166,6 +166,22 @@
 		primed = true;
 		if (next.state === 'on' && next.pending > 0 && next.list_sha256 && pk === undefined) void loadPackages();
 	}
+	let looked: () => void;
+	const firstLook = new Promise<void>((r) => (looked = r));
+	// "Restart server" in the menu of the server asks here, where the page finds its way back after it. The address says
+	// so, also when this tab is open already.
+	afterNavigate(async (nav) => {
+		if (!nav.to?.url.searchParams.has('restart')) return;
+		await firstLook;
+		if (gone) return;
+		replaceState(location.pathname, {});
+		const not = 'The restart was not asked for.';
+		if (!s) status = `${not} The state of the server updates could not be read.`;
+		else if (s.state !== 'on') status = `${not} ${HOST_OFF[s.state as keyof typeof HOST_OFF] ?? HOST_OFF.unavailable}`;
+		else if (!s.hostname) status = `${not} The server name is unknown.`;
+		else if (busy) status = `${not} ${why1 || 'A run is in progress.'}`;
+		else void restart();
+	});
 	const visible = () => (document.hidden ? clearTimeout(timer) : void poll());
 	onMount(() => {
 		document.addEventListener('visibilitychange', visible);
@@ -178,12 +194,7 @@
 		} catch {
 			/* no sessionStorage */
 		}
-		void poll().then(() => {
-			// "Restart server" in the menu of the server asks here, where the page finds its way back after it.
-			if (!new URLSearchParams(location.search).has('restart')) return;
-			replaceState(location.pathname, {});
-			if (s?.state === 'on' && s.hostname) void restart();
-		});
+		void poll().then(looked);
 		arriveAt('server-updates');
 	});
 	onDestroy(() => {
