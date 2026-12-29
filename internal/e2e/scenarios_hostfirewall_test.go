@@ -61,6 +61,37 @@ while True:
         break
 `
 
+// fwSSH keeps one SSH session from outside open, and sends a line over it each time the file
+// "say-ssh" is there.
+const fwSSH = `import os, subprocess, time
+p = subprocess.Popen(["ssh", "-i", "/root/.ssh/fwtest", "-o", "StrictHostKeyChecking=no", "-o", "UserKnownHostsFile=/dev/null",
+    "-o", "BatchMode=yes", "root@10.99.0.1", "cat"], stdin=subprocess.PIPE, stdout=subprocess.PIPE)
+def echo(word):
+    p.stdin.write(word + b"\\n")
+    p.stdin.flush()
+    return p.stdout.readline()
+if echo(b"up") == b"up\\n":
+    open("/tmp/fw-ssh-up", "w").close()
+while p.poll() is None:
+    if os.path.exists("/tmp/fw-say-ssh"):
+        os.remove("/tmp/fw-say-ssh")
+        open("/tmp/fw-heard-ssh", "wb").write(echo(b"still"))
+    time.sleep(0.2)
+`
+
+// fwFull lays a small file system over a folder, with its contents, and fills it.
+const fwFull = `set -e
+d=$1
+rm -rf /tmp/fw-keep-copy
+cp -a "$d" /tmp/fw-keep-copy
+mount -t tmpfs -o size=256k tmpfs "$d"
+cp -a /tmp/fw-keep-copy/. "$d/"
+chown --reference=/tmp/fw-keep-copy "$d"
+chmod --reference=/tmp/fw-keep-copy "$d"
+dd if=/dev/zero of="$d/fill" bs=4096 2>/dev/null || true
+! dd if=/dev/zero of="$d/more" bs=4096 count=1 2>/dev/null
+`
+
 func TestE2EHostFirewall(t *testing.T) {
 	h := newHost(t)
 	h.fresh(relset.New)
@@ -145,13 +176,33 @@ ip -n out addr add 10.99.0.2/24 dev in0
 ip -n out link set in0 up
 ip -n out link set lo up
 mkdir -p /etc/ssh/sshd_config.d
-printf 'Port 22\nPort 2222\n' > /etc/ssh/sshd_config.d/05-e2e-ports.conf
+printf 'Port 22\nPort 2222\nPermitRootLogin prohibit-password\n' > /etc/ssh/sshd_config.d/05-e2e-ports.conf
+install -d -m 0700 /root/.ssh
+[ -e /root/.ssh/fwtest ] || ssh-keygen -q -t ed25519 -N '' -f /root/.ssh/fwtest
+cat /root/.ssh/fwtest.pub >> /root/.ssh/authorized_keys
+chmod 0600 /root/.ssh/authorized_keys
 ssh-keygen -A
 systemctl daemon-reload
 if systemctl is-enabled ssh.socket >/dev/null 2>&1; then systemctl restart ssh.socket; else systemctl restart ssh; fi
 printf %s `+shq(fwEcho)+` > /usr/local/lib/fw-echo.py
 printf %s `+shq(fwHold)+` > /usr/local/lib/fw-hold.py
 printf %s `+shq(fwPing)+` > /usr/local/lib/fw-ping.py
+printf %s `+shq(fwSSH)+` > /usr/local/lib/fw-ssh.py
+printf %s `+shq(fwFull)+` > /usr/local/lib/fw-full.sh
+# A bridge of Docker's naming and one that is not, each with a neighbour of its own.
+for b in "br-e2e0 box 10.98.0" "lanbr0 lan 10.97.0"; do
+  set -- $b
+  ip link add $1 type bridge
+  ip addr add $3.1/24 dev $1
+  ip link set $1 up
+  ip netns add $2
+  ip link add v$2 type veth peer name in1
+  ip link set in1 netns $2
+  ip link set v$2 master $1
+  ip link set v$2 up
+  ip -n $2 addr add $3.2/24 dev in1
+  ip -n $2 link set in1 up
+done
 systemd-run --unit fw-echo python3 /usr/local/lib/fw-echo.py
 `), "the outside")
 		h.waitFor("the listeners", time.Minute, time.Second, func() bool { return open("10.99.0.1", 22) && open("10.99.0.1", 6379) })
@@ -161,6 +212,8 @@ systemd-run --unit fw-echo python3 /usr/local/lib/fw-echo.py
 	h.sub("another-table-and-an-open-session", func() {
 		h.must(h.sudo("systemd-run", "--unit", "fw-hold", "ip", "netns", "exec", "out", "python3", "/usr/local/lib/fw-hold.py"), "the open connection")
 		h.waitFor("the open connection", 30*time.Second, time.Second, func() bool { return h.exists("/tmp/fw-hold-up") })
+		h.must(h.sudo("systemd-run", "--unit", "fw-ssh", "ip", "netns", "exec", "out", "python3", "/usr/local/lib/fw-ssh.py"), "the SSH session")
+		h.waitFor("the SSH session", 30*time.Second, time.Second, func() bool { return h.exists("/tmp/fw-ssh-up") })
 	})
 
 	var other string
@@ -213,7 +266,18 @@ systemd-run --unit fw-echo python3 /usr/local/lib/fw-echo.py
 		}
 	})
 
+	h.sub("a-bridge-of-containers-gets-in-and-another-does-not", func() {
+		from := func(netns, address string) int {
+			return h.rootSh("ip netns exec " + netns + " timeout 3 bash -c " + shq("exec 3<>/dev/tcp/"+address+"/6379")).Code
+		}
+		h.expectCode(h.rootSh("ip netns exec box timeout 3 bash -c "+shq("exec 3<>/dev/tcp/10.98.0.1/6379")), 0, "from a br- bridge")
+		if from("lan", "10.97.0.1") == 0 {
+			h.t.Error("another bridge reaches a closed port")
+		}
+	})
+
 	h.sub("boot-brings-the-kept-rules", func() {
+		h.expectText(h.rootSh("systemctl show -p After serverdock-firewall.service"), "the order at boot", "nftables.service")
 		h.expectText(h.rootSh("systemctl is-enabled serverdock-firewall.service"), "the unit", "enabled")
 		h.must(h.rootSh("nft delete table inet serverdock && systemctl restart serverdock-firewall.service"), "as after a boot")
 		reach("after the restore", guarded)
@@ -227,6 +291,9 @@ systemd-run --unit fw-echo python3 /usr/local/lib/fw-echo.py
 			h.t.Fatalf("%+v", a)
 		}
 		reach("SSH for somebody else only", map[int]bool{22: false, 2222: false, 443: true})
+		h.must(h.rootSh("touch /tmp/fw-say-ssh"), "speak over SSH")
+		h.waitFor("the open SSH session to answer", 20*time.Second, time.Second, func() bool { return h.exists("/tmp/fw-heard-ssh") })
+		h.expectText(h.rootSh("cat /tmp/fw-heard-ssh"), "the open SSH session", "still")
 		h.must(h.rootSh("systemctl restart serverdock-firewall.service"), "restart")
 		if waits() {
 			h.t.Error("it still waits")
@@ -273,6 +340,64 @@ systemd-run --unit fw-echo python3 /usr/local/lib/fw-echo.py
 			h.t.Fatalf("keep: %+v", a)
 		}
 		h.expectText(h.sd("firewall", "status"), "status", "on")
+	})
+
+	h.sub("off-on-a-full-disk", func() {
+		turnOn := func() {
+			h.t.Helper()
+			if a := set("on", "everybody", ""); a.State != "succeeded" {
+				h.t.Fatalf("%+v", a)
+			}
+			if a := ask(jobSocket, "firewall.keep", map[string]string{"id": changeID(), "session": "s1"}); a.State != "succeeded" {
+				h.t.Fatalf("keep: %+v", a)
+			}
+		}
+		full := func(dir string) {
+			h.t.Helper()
+			h.must(h.rootSh("sh /usr/local/lib/fw-full.sh "+dir), "filling "+dir)
+		}
+		gone := func(what string) {
+			h.t.Helper()
+			if table().Code == 0 {
+				h.t.Error(what + ": the rules are still loaded")
+			}
+			if got := h.rootSh("systemctl is-enabled serverdock-firewall.service").Out; !strings.Contains(got, "disabled") {
+				h.t.Errorf("%s: the unit is %q", what, got)
+			}
+		}
+		free := func(dir string) {
+			h.t.Helper()
+			h.must(h.rootSh("umount "+dir), "unmounting "+dir)
+		}
+
+		turnOn()
+		full("/var/lib/serverdock-host")
+		h.expectCode(h.sd("firewall", "off"), 0, "firewall off with the state's disk full")
+		gone("state full")
+		free("/var/lib/serverdock-host")
+
+		h.expectCode(h.sd("firewall", "enable"), 0, "firewall enable")
+		turnOn()
+		full("/etc/serverdock")
+		r := h.sd("firewall", "off")
+		h.expectText(r, "with /etc full", "marker could not be written")
+		gone("/etc full")
+		free("/etc/serverdock")
+
+		// The wrapper copies the manifests before it runs the program: on a disk with nothing
+		// left at all it may not start. What the guide then says must work.
+		turnOn()
+		full("/var/lib/serverdock-cli")
+		r = h.sd("firewall", "off")
+		h.summary("firewall off with no room for the wrapper: exit %d: %s", r.Code, tail(r.All(), 300))
+		if r.Code != 0 {
+			h.must(h.rootSh("nft delete table inet serverdock && systemctl disable serverdock-firewall.service"), "the way without ServerDock")
+		}
+		gone("wrapper's disk full")
+		free("/var/lib/serverdock-cli")
+		h.expectCode(h.sd("firewall", "off"), 0, "firewall off again")
+		h.expectCode(h.sd("firewall", "enable"), 0, "firewall enable again")
+		reach("after the full disk", all)
 	})
 
 	h.sub("ufw-stays-on-until-keep", func() {
