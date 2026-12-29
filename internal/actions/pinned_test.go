@@ -25,7 +25,7 @@ func TestPinnedReadScopes(t *testing.T) {
 	session := []string{"terminal.list", "explorer.tables", "host.jobs_status", "host.services", "host.logs_follow", "host.server_settings", "host.ssh_keys", "host.check"}
 	read := []string{"volumes.list", "volumes.backups"}
 	// Plan 0047: rows and keys are sensitive, so only a person with a fresh second factor.
-	secret := []string{"explorer.rows", "explorer.keys", "explorer.key", "host.logs"}
+	secret := []string{"explorer.rows", "explorer.keys", "explorer.key", "host.logs", "projects.variables_reveal"}
 	for _, n := range secret {
 		if !may(UserActor("u", RoleAdmin, ScopeAdmin, e.fresh()), n) {
 			t.Errorf("an admin with a fresh code, %s: refused", n)

@@ -11665,6 +11665,8 @@ export interface components {
             warnings?: string[];
         };
         EnvironmentsCreateInput: {
+            /** @description project variables that hold a database password of the copied project and may be used by the new environment all the same */
+            accept_shared?: string[];
             /** @description the name of the environment to copy (default production) */
             from?: string;
             /** @description the new environment's name, such as staging: 1 to 20 characters */

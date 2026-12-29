@@ -16556,6 +16556,13 @@
       "EnvironmentsCreateInput": {
         "additionalProperties": false,
         "properties": {
+          "accept_shared": {
+            "description": "project variables that hold a database password of the copied project and may be used by the new environment all the same",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
           "from": {
             "description": "the name of the environment to copy (default production)",
             "type": "string"
