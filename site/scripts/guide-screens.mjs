@@ -28,6 +28,8 @@ const markCards = () => {
 };
 const dialog = (p) => [p.locator('dialog[open]')];
 const main = (p) => [p.locator('main')];
+// The pages before the sign-in: their one card.
+const authCard = (p) => [p.locator('main h1').locator('xpath=ancestor::main[1]')];
 const press = (name, role = 'button') => (p) => p.getByRole(role, { name }).first().click();
 
 /** name (the file), path, what to click first, and what to crop to. A list of targets is cropped as one box. */
@@ -57,8 +59,8 @@ const SHOTS = [
 	['migrations-commands', '/services/shop/web/jobs', null, panel('Before and after a deploy')],
 	['moving-apps-form', '/services/shop/web/move', null, panel('Where to')],
 	['moving-apps-moves', '/moves', null, panel('Newest first')],
-	['lost-login-signin', '/login', press(/Can.t sign in/), null],
-	['lost-login-code', '/reset', null, null],
+	['lost-login-signin', '/login', (p) => p.getByText('Can\'t sign in?').click(), authCard],
+	['lost-login-code', '/reset', null, authCard],
 	['people-list', '/settings/people', null, panel('People', 'Open invitations')],
 	['people-invite', '/settings/people', press(/Invite someone/), dialog],
 	['phone-app-devices', '/settings/devices', null, panel('Your devices')],
@@ -113,6 +115,8 @@ async function take(context, encoder, [name, path, act, targets, maxHeight]) {
 	const page = await context.newPage();
 	try {
 		await page.clock.setFixedTime(new Date('2026-12-26T11:00:00Z'));
+		// The sign-in page is only shown to somebody who is signed out.
+		if (path === '/login') await page.route('**/api/v1/auth/session', (r) => r.fulfill({ status: 401, contentType: 'application/json', body: '{"error":{"code":"unauthorized","message":"Sign in first."}}' }));
 		const res = await page.goto(BASE + path, { waitUntil: 'networkidle' });
 		if (!res?.ok()) throw new Error(`${BASE + path} answered ${res?.status()}`);
 		await page.locator('h1').first().waitFor();
