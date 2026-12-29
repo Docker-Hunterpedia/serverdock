@@ -8,6 +8,7 @@ import (
 
 	"github.com/Docker-Hunterpedia/serverdock/internal/agent/proxy"
 	"github.com/Docker-Hunterpedia/serverdock/internal/appcli"
+	"github.com/Docker-Hunterpedia/serverdock/internal/lockfile"
 	"github.com/Docker-Hunterpedia/serverdock/internal/release"
 	"github.com/Docker-Hunterpedia/serverdock/internal/vuln"
 )
@@ -79,6 +80,8 @@ func run(args []string, stdout, stderr io.Writer) int {
 		return hostJobsMain(args[1:], stdout, stderr)
 	case "host-job", "host-read":
 		return hostHelperMain(args[0], args[1:], stderr)
+	case lockfile.ChildArg:
+		return lockfile.ChildMain(os.Stdin, stdout)
 	case vuln.ChildArg:
 		return vuln.ChildMain(os.Stdin, stdout)
 	case hostKeysChildArg:
