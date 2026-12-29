@@ -352,6 +352,18 @@ Order: U1, U2 at any time. S3 → S1 → S2 → S4 → S5 → S6 → S7 → S8. 
 | Full disk | A 1 MiB reserve in `DATA/restore/`, given up when the journal cannot be written |
 | 7 days | A file `made-by-dashboard` in the kept folder holds the date; a folder without it is never deleted. Deleted by the daily housekeeping run, whatever tasks are on. The audit rows go to `DATA/backups/audit-<folder>.jsonl` | No new task |
 
+### Built differently in S4 to S7
+
+| Point | As built | Why |
+|---|---|---|
+| `sudo serverdock state back` | `sudo -u serverdock serverdock state back`, everywhere it is printed | The console commands refuse root on the service's data |
+| Fetched and uploaded files | Deleted by a one-time timer after an hour, and at every start | No periodic task |
+| Audit before the change | The job writes `state.restore_started` (source, backup time, who) into the database that is replaced | The input of `state.restore` does not carry them |
+| `state.restore` target | The typed name, which is also the confirmation header | The registry's confirm compares with the target |
+| "Sign in to see the result" | The signed-out page says it, because the shell leaves the restore page at the first 401 | |
+| Guide | `docs/guides/restore-from-s3.md` keeps its address | Links to it stay |
+| Notice after sign-in | Closed per browser, by the journal's id | |
+
 ## Test plan
 
 - **Unit:** journal cut, foreign, of a newer format; placing with and without `keys`, `pki`, `-wal`; no hard links; comparison (added, deleted, deployed, restricted, people, servers, other installation); key setting above the cap; wrong passphrase count; try of another session or another file refused; roles, tokens and MCP refused; restore against update, host job, adoption, firewall change; news file too long, wrong version, wrong signature, HTML in it; the passphrase is nowhere on disk or in the logs.
