@@ -96,6 +96,14 @@ test.describe('Networks', () => {
 				body: JSON.stringify({ audit: 'recorded', data: { networks: [{ docker_name: 'serverdock-1234abcd-off', kind: 'web_off', members: [m('db')] }], services: [] } })
 			})
 		);
+		// A test server has no Docker, and the Docker page shows nothing without its inventory.
+		const none = { total: 0 };
+		await page.route(/\/api\/v1\/actions\/docker\.inventory/, (route) =>
+			route.fulfill({
+				contentType: 'application/json',
+				body: JSON.stringify({ audit: 'recorded', data: { sampled_at: new Date().toISOString(), containers: [], images: [], volumes: [], networks: [], containers_info: none, images_info: none, volumes_info: none, networks_info: none, cleanup: {} } })
+			})
+		);
 		await signIn(page, server, admin);
 		await page.goto(`${server.baseURL}/docker/networks`);
 		await expect(page.getByText('Website access, without internet')).toBeVisible();
