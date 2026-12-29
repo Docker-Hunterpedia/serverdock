@@ -136,7 +136,9 @@ func TestDeps(t *testing.T) {
 	const mod = "github.com/Docker-Hunterpedia/serverdock/"
 	for _, dep := range strings.Fields(string(out)) {
 		for _, p := range []string{"modernc.org/sqlite", "golang.org/x/crypto/ssh", "github.com/caddyserver/", mod + "internal/store",
-			mod + "internal/jobs", mod + "internal/actions", mod + "internal/hostpanel", mod + "internal/hostssh", mod + "cmd/serverdock/"} {
+			mod + "internal/jobs", mod + "internal/actions", mod + "internal/hostpanel", mod + "internal/hostssh", mod + "cmd/serverdock/",
+			// The checks bring Docker, the build and the agent with them (size, 2.5 MB).
+			mod + "internal/checks", mod + "internal/agent", mod + "internal/agent/", mod + "internal/bundle", mod + "internal/netpolicy"} {
 			if dep == p || strings.HasPrefix(dep, strings.TrimSuffix(p, "/")+"/") {
 				t.Errorf("serverdock-host links %s", dep)
 			}

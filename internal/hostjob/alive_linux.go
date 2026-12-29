@@ -7,7 +7,7 @@ import (
 	"golang.org/x/sys/unix"
 )
 
-// Alive says whether a helper holds the lock at path (checks.HostJobAlivePath). It only asks
+// Alive says whether a helper holds the lock at path (hostbase.HostJobAlivePath). It only asks
 // and never takes a lock. No file: no helper has run since the start of the server. What
 // cannot be told counts as alive, so that a live job is never called dead.
 func Alive(path string) bool {

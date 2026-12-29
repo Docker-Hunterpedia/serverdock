@@ -10,7 +10,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/Docker-Hunterpedia/serverdock/internal/checks"
+	"github.com/Docker-Hunterpedia/serverdock/internal/hostbase"
 )
 
 const (
@@ -26,7 +26,7 @@ func writer(t *testing.T) Writer {
 }
 
 func load(w Writer) (*Record, error) {
-	return ReadRecord(checks.OSFS{}, w.Dir, uint32(w.UID), uint32(w.GID))
+	return ReadRecord(hostbase.OSFS{}, w.Dir, uint32(w.UID), uint32(w.GID))
 }
 
 func entry(n int) Entry {
@@ -49,7 +49,7 @@ func TestRecordOwnerAndModeWhateverTheUmask(t *testing.T) {
 	if err := w.WriteSetup(Setup{At: time.Now(), State: SetupOn}); err != nil {
 		t.Fatal(err)
 	}
-	if s, err := ReadSetup(checks.OSFS{}, w.Dir, uint32(w.UID), uint32(w.GID)); err != nil || s.State != SetupOn {
+	if s, err := ReadSetup(hostbase.OSFS{}, w.Dir, uint32(w.UID), uint32(w.GID)); err != nil || s.State != SetupOn {
 		t.Errorf("%v %v", s, err)
 	}
 	// A run killed between making it and setting it, or another group id: put right.
@@ -202,7 +202,7 @@ func TestReadRecordRefuses(t *testing.T) {
 		}
 	}
 	_ = os.WriteFile(path, good, 0o640)
-	if _, err := ReadRecord(checks.OSFS{}, w.Dir, uint32(w.UID)+1, uint32(w.GID)); err == nil {
+	if _, err := ReadRecord(hostbase.OSFS{}, w.Dir, uint32(w.UID)+1, uint32(w.GID)); err == nil {
 		t.Error("another owner accepted")
 	}
 	if err := os.Chmod(path, 0o666); err != nil {

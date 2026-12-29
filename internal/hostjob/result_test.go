@@ -7,11 +7,11 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/Docker-Hunterpedia/serverdock/internal/checks"
+	"github.com/Docker-Hunterpedia/serverdock/internal/hostbase"
 )
 
 func result(w Writer, i int) (JobResult, error) {
-	return ReadResult(checks.OSFS{}, w.Dir, id(i), uint32(w.UID), uint32(w.GID))
+	return ReadResult(hostbase.OSFS{}, w.Dir, id(i), uint32(w.UID), uint32(w.GID))
 }
 
 // The data and the output are beside the record, bounded, and go with their entry.

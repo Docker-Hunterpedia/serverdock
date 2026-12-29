@@ -11,7 +11,7 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/Docker-Hunterpedia/serverdock/internal/checks"
+	"github.com/Docker-Hunterpedia/serverdock/internal/hostbase"
 )
 
 // The result of a job (plan 0062 D5): data and output in a file of their own beside the
@@ -64,7 +64,7 @@ func (w Writer) WriteResult(id string, data json.RawMessage, output []string) er
 }
 
 // ReadResult reads the result of a job; a job without one is an error.
-func ReadResult(fsys checks.FS, dir, id string, uid, gid uint32) (JobResult, error) {
+func ReadResult(fsys hostbase.FS, dir, id string, uid, gid uint32) (JobResult, error) {
 	var r JobResult
 	if !ValidID(id) {
 		return r, errors.New("not a request id")

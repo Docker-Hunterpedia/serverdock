@@ -10,6 +10,8 @@ import (
 	"path/filepath"
 	"syscall"
 	"time"
+
+	"github.com/Docker-Hunterpedia/serverdock/internal/hostbase"
 )
 
 // The host status file (plan 0015 D10, C2): root writes it, the service reads it. It is
@@ -19,7 +21,7 @@ import (
 // cleaned and redacted but treated as sensitive, so it is 0750 and its files 0640, readable
 // by the service's group only. See hostupdates.go.)
 const (
-	HostStateDir     = "/var/lib/serverdock-host"
+	HostStateDir     = hostbase.HostStateDir
 	HostStatusPath   = HostStateDir + "/status.json"
 	MaxHostStatus    = 8 << 10
 	HostStatusFormat = 1

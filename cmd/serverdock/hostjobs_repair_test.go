@@ -17,6 +17,7 @@ import (
 	"github.com/Docker-Hunterpedia/serverdock/internal/build"
 	"github.com/Docker-Hunterpedia/serverdock/internal/checks"
 	"github.com/Docker-Hunterpedia/serverdock/internal/hostjob"
+	"github.com/Docker-Hunterpedia/serverdock/internal/hostpanel"
 )
 
 const activeCmd = "systemctl is-active -- serverdock.service"
@@ -479,7 +480,7 @@ func TestRootCheck(t *testing.T) {
 	}
 	_ = os.Remove(r.p(instFloor))
 	before := r.snapshot()
-	var c hostjob.RootCheck
+	var c hostpanel.RootCheck
 	code, res, err := r.run(`{"id":"` + jobID + `","job":"check.run"}`)
 	if code != 0 || err != nil || json.Unmarshal(res.Data, &c) != nil {
 		t.Fatalf("%d %+v %v", code, res, err)

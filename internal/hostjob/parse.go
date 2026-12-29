@@ -9,7 +9,7 @@ import (
 	"time"
 	"unicode"
 
-	"github.com/Docker-Hunterpedia/serverdock/internal/checks"
+	"github.com/Docker-Hunterpedia/serverdock/internal/hostbase"
 )
 
 // The parsers of other programs' output, each with a fuzz target. What they read is hostile:
@@ -32,7 +32,7 @@ func Clean(s string, n int) string {
 		}
 		return r
 	}, s)
-	return cut(checks.CleanLine(s), n)
+	return cut(hostbase.CleanLine(s), n)
 }
 
 // ParseUnitList reads `systemctl list-units --plain --no-legend`: the names of the services

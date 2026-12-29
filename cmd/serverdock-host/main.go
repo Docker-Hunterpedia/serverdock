@@ -13,7 +13,7 @@ import (
 	"os"
 	"runtime"
 
-	"github.com/Docker-Hunterpedia/serverdock/internal/checks"
+	"github.com/Docker-Hunterpedia/serverdock/internal/hostbase"
 	"github.com/Docker-Hunterpedia/serverdock/internal/hostroot"
 	"github.com/Docker-Hunterpedia/serverdock/internal/release"
 )
@@ -32,7 +32,7 @@ type host struct {
 }
 
 func main() {
-	h := host{euid: os.Geteuid(), sockets: []string{checks.HostReadSocket, checks.HostJobSocket}}
+	h := host{euid: os.Geteuid(), sockets: []string{hostbase.HostReadSocket, hostbase.HostJobSocket}}
 	os.Exit(h.run(os.Args[1:], os.Stdout, os.Stderr))
 }
 
@@ -74,7 +74,7 @@ func (h host) run(args []string, stdout, stderr io.Writer) int {
 			fmt.Fprintln(stdout, "Off. The panel can do nothing as root on this server, also after a new install. Turn it on again with: sudo serverdock-host on")
 		}
 		if uerr := h.gate.RemoveJournalUser(ctx); uerr != nil {
-			err = errors.Join(err, fmt.Errorf("the user %s could not be removed: %w", checks.JournalUser, uerr))
+			err = errors.Join(err, fmt.Errorf("the user %s could not be removed: %w", hostbase.JournalUser, uerr))
 		}
 	case "status":
 		h.status(stdout)

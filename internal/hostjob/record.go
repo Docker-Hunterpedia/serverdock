@@ -14,13 +14,13 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/Docker-Hunterpedia/serverdock/internal/checks"
+	"github.com/Docker-Hunterpedia/serverdock/internal/hostbase"
 )
 
 // The record (D3): root writes "running" before a job changes anything, and the end state
 // after it. The service only reads it, and never says "done" from anything else.
 
-// The record's two files, in checks.HostJobsDir.
+// The record's two files, in hostbase.HostJobsDir.
 const (
 	RecordFile = "last.json"
 	SetupFile  = "setup.json"
@@ -212,7 +212,7 @@ func (w Writer) write(name string, v any) error {
 
 // load reads root's own record; a missing or damaged one starts again.
 func (w Writer) load() *Record {
-	r, err := ReadRecord(checks.OSFS{}, w.Dir, uint32(w.UID), uint32(w.GID))
+	r, err := ReadRecord(hostbase.OSFS{}, w.Dir, uint32(w.UID), uint32(w.GID))
 	if err != nil {
 		return &Record{Format: recordFormat}
 	}
@@ -288,12 +288,12 @@ func (w Writer) WriteSetup(s Setup) error {
 // read reads one of root's files: the directory and the file are real entries of uid and
 // gid with modes 0750 and 0640, and the content is one JSON value. A field that a
 // later version adds is passed over: after going back to this version the rest still counts.
-func read(fsys checks.FS, dir, name string, uid, gid uint32, v any) error {
+func read(fsys hostbase.FS, dir, name string, uid, gid uint32, v any) error {
 	return readLimited(fsys, dir, name, uid, gid, maxFile, v)
 }
 
 // readLimited is read with another largest size.
-func readLimited(fsys checks.FS, dir, name string, uid, gid uint32, limit int, v any) error {
+func readLimited(fsys hostbase.FS, dir, name string, uid, gid uint32, limit int, v any) error {
 	for path, mode := range map[string]os.FileMode{dir: 0o750, dir + "/" + name: 0o640} {
 		st, err := fsys.Lstat(path)
 		if err != nil {
@@ -318,7 +318,7 @@ func readLimited(fsys checks.FS, dir, name string, uid, gid uint32, limit int, v
 }
 
 // ReadRecord reads last.json.
-func ReadRecord(fsys checks.FS, dir string, uid, gid uint32) (*Record, error) {
+func ReadRecord(fsys hostbase.FS, dir string, uid, gid uint32) (*Record, error) {
 	var r Record
 	if err := read(fsys, dir, RecordFile, uid, gid, &r); err != nil {
 		return nil, err
@@ -327,7 +327,7 @@ func ReadRecord(fsys checks.FS, dir string, uid, gid uint32) (*Record, error) {
 }
 
 // ReadSetup reads setup.json.
-func ReadSetup(fsys checks.FS, dir string, uid, gid uint32) (*Setup, error) {
+func ReadSetup(fsys hostbase.FS, dir string, uid, gid uint32) (*Setup, error) {
 	var s Setup
 	if err := read(fsys, dir, SetupFile, uid, gid, &s); err != nil {
 		return nil, err

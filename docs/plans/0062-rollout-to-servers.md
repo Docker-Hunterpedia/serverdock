@@ -392,13 +392,12 @@ Security (code of S2 to S7), systems (S7 to S9), footprint (S2, S5, S12), access
 
 ServerDock's own packages are about 130 KB of symbols. The weight is the standard library: `crypto/*` 640 KB, `net/http` 300 KB, `crypto/tls` 260 KB, `encoding/json` 270 KB, `x/text` tables for domain names 150 KB, `crypto/x509` 110 KB.
 
-What can go, in the order of what it saves:
+**Decided:** the limit stays 2.5 MB and no `GOEXPERIMENT`.
 
-1. **`net/http` and TLS, about 0.8 MB.** Root runs `curl` with a fixed argument list (`--proto '=https'`, a size limit), as `install.sh` does; signature and hash are checked here as before. Costs a program the server must have.
-2. **The import of `internal/checks`, about 0.3 MB (estimate).** `hostjob` needs only `CleanLine`, `ValidFolder`, the file-system type and some path names; they would move to a small package.
-3. **`nojsonv2`, 0.2 MB.** A build setting for this one program; an experiment flag may go away.
-
-With 1 and 2 the program is near 2.1 MB. Without 1 the limit has to rise to about 3.2 MB. To be decided before the move.
+- **Done:** `internal/hostbase` holds what `hostjob` needs of `internal/checks` (moved; `checks` has aliases). It saves about 50 KB (2.33 to 2.28 MB amd64, 2.06 arm64), not the 0.3 MB estimated: the standard library that came in with `checks` is used by the helper's own code too. `serverdock-host` no longer links the checks, the agent package or Docker's client, and a test keeps it so.
+- **With the download and the serving parts:** 3.10 MB.
+- **Next, after its security review:** root downloads with a fixed `curl` call instead of `net/http` (about 0.8 MB; about 2.3 MB is expected).
+- **At the firewall merge:** `hostjob` will import `internal/hostfw`, which imports `checks` in three files. They must take `hostbase`, or the test of `serverdock-host` fails.
 
 ## Questions for the maintainer
 

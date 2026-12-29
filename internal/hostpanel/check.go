@@ -134,6 +134,19 @@ func restartFix(unit, op, does string) *CheckFix {
 	return &CheckFix{Action: a, Input: map[string]string{"unit": unit, "op": op}, Does: does, Code: Important(unit)}
 }
 
+// RootCheck is the answer of the read "check.run": `doctor` as root without the parts that
+// read ServerDock's data, and what a repair would act on.
+type RootCheck struct {
+	Results []checks.Result `json:"results"`
+	// Compared: the installed files could be held against the signed release.
+	Compared bool     `json:"compared"`
+	Differs  []string `json:"differs"`
+	Foreign  []string `json:"foreign"`
+	Packages string   `json:"packages"`
+	// DockerStopped: docker.service is there and not running.
+	DockerStopped bool `json:"docker_stopped"`
+}
+
 func repairInfo(c RootCheck) RepairInfo {
 	info := RepairInfo{Known: c.Compared, Differs: namedParts(c.Differs), Foreign: namedParts(c.Foreign)}
 	info.Blocked = slices.ContainsFunc(c.Foreign, Blocking)

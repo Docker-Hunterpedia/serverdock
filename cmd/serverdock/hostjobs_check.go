@@ -11,6 +11,7 @@ import (
 
 	"github.com/Docker-Hunterpedia/serverdock/internal/checks"
 	"github.com/Docker-Hunterpedia/serverdock/internal/hostjob"
+	"github.com/Docker-Hunterpedia/serverdock/internal/hostpanel"
 )
 
 // check.run (plan 0049 D4, D12): `doctor` as root, without the parts that open the database
@@ -37,7 +38,7 @@ func ownChecks(data string) func(context.Context) []checks.Result {
 
 func rootCheck(ctx context.Context, h *hostJobEnv) (any, string) {
 	// What the repairs would act on is read first: the checks below may use up the time.
-	out := hostjob.RootCheck{Packages: h.packagesState(ctx)}
+	out := hostpanel.RootCheck{Packages: h.packagesState(ctx)}
 	differs, foreign, ok := h.installDiff(ctx)
 	out.Compared, out.Differs, out.Foreign = ok, differs, foreign
 	if u, err := h.showUnit(ctx, "docker.service"); err == nil && u.ID != "" {

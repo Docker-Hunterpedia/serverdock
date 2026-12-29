@@ -1,4 +1,4 @@
-package checks
+package hostbase
 
 import "syscall"
 

@@ -2,6 +2,8 @@ package checks
 
 import (
 	"strings"
+
+	"github.com/Docker-Hunterpedia/serverdock/internal/hostbase"
 )
 
 // The root helper behind the server buttons (plan 0049, ADR 0054): two sockets that systemd
@@ -24,16 +26,16 @@ const (
 	HostFoldersPath   = "/etc/serverdock/backup-folders"
 	HostFoldersDropIn = "/etc/systemd/system/serverdock.service.d/60-serverdock-folders.conf"
 	// JournalUser is the account the read helper gives up root to; JournalGroup is its only group.
-	JournalUser  = "serverdock-journal"
-	JournalGroup = "systemd-journal"
+	JournalUser  = hostbase.JournalUser
+	JournalGroup = hostbase.JournalGroup
 
 	// HostJobsDir holds the record of the jobs, written by root and read by the service.
-	HostJobsDir = HostStateDir + "/jobs"
+	HostJobsDir = hostbase.HostJobsDir
 	// HostJobAlivePath is locked by a running helper, as RunAlivePath is by an update run.
-	HostJobAlivePath = "/run/serverdock-host-job.alive"
+	HostJobAlivePath = hostbase.HostJobAlivePath
 
-	HostReadSocket     = "/run/serverdock-host-read.sock"
-	HostJobSocket      = "/run/serverdock-host-job.sock"
+	HostReadSocket     = hostbase.HostReadSocket
+	HostJobSocket      = hostbase.HostJobSocket
 	HostReadSocketName = "serverdock-host-read.socket"
 	HostJobSocketName  = "serverdock-host-job.socket"
 )

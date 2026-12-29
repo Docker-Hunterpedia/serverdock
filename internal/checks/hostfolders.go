@@ -3,11 +3,10 @@ package checks
 import (
 	"errors"
 	"io/fs"
-	"path"
-	"regexp"
 	"slices"
 	"strings"
-	"sync"
+
+	"github.com/Docker-Hunterpedia/serverdock/internal/hostbase"
 )
 
 // The backup folders the dashboard allowed (plan 0049 D10). Root keeps their list and writes
@@ -15,28 +14,15 @@ import (
 
 // MaxFolderPath bounds the path of a backup folder, and MaxFolders their number.
 const (
-	MaxFolderPath = 200
+	MaxFolderPath = hostbase.MaxFolderPath
 	MaxFolders    = 16
 )
 
-// FolderBases are the only places below which a backup folder may be.
-var FolderBases = []string{"/mnt", "/media", "/srv", "/backup", "/data"}
+// FolderBases and ValidFolder are hostbase's.
+var FolderBases = hostbase.FolderBases
 
-var folderPart = sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$`) })
-
-// ValidFolder says p is a path a backup folder may have: below one of FolderBases, and every
-// part in the narrow alphabet. It is a rule of security: the path goes into a unit file, and
-// nothing that means something there (a line break, a space, %, a quote) is in it.
-func ValidFolder(p string) bool {
-	if len(p) > MaxFolderPath || !path.IsAbs(p) || path.Clean(p) != p {
-		return false
-	}
-	parts := strings.Split(p[1:], "/")
-	if len(parts) < 2 || !slices.Contains(FolderBases, "/"+parts[0]) {
-		return false
-	}
-	return !slices.ContainsFunc(parts, func(s string) bool { return !folderPart().MatchString(s) })
-}
+// ValidFolder says p is a path a backup folder may have (hostbase.ValidFolder).
+func ValidFolder(p string) bool { return hostbase.ValidFolder(p) }
 
 var errFolderList = errors.New(HostFoldersPath + " is not the list root writes")
 

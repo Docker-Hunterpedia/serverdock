@@ -11,7 +11,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/Docker-Hunterpedia/serverdock/internal/checks"
+	"github.com/Docker-Hunterpedia/serverdock/internal/hostbase"
 )
 
 // The user the read helper becomes, and taking the helper off a server (plan 0062 D4).
@@ -51,7 +51,7 @@ func (g Gate) journalUser() (there, ours bool, err error) {
 	}
 	for line := range strings.Lines(string(b)) {
 		f := strings.Split(strings.TrimSuffix(line, "\n"), ":")
-		if len(f) == 7 && f[0] == checks.JournalUser {
+		if len(f) == 7 && f[0] == hostbase.JournalUser {
 			return true, f[2] != "0" && f[4] == journalComment && f[5] == journalHome && f[6] == journalShell, nil
 		}
 	}
@@ -68,10 +68,10 @@ func (g Gate) EnsureJournalUser(ctx context.Context) error {
 	case there && ours:
 		return nil
 	case there:
-		return fmt.Errorf("the user %s exists and ServerDock did not make it", checks.JournalUser)
+		return fmt.Errorf("the user %s exists and ServerDock did not make it", hostbase.JournalUser)
 	}
-	return g.run(ctx, "useradd", "--system", "--gid", checks.JournalGroup, "--no-create-home",
-		"--home-dir", journalHome, "--shell", journalShell, "--comment", journalComment, checks.JournalUser)
+	return g.run(ctx, "useradd", "--system", "--gid", hostbase.JournalGroup, "--no-create-home",
+		"--home-dir", journalHome, "--shell", journalShell, "--comment", journalComment, hostbase.JournalUser)
 }
 
 // RemoveJournalUser removes the user, when ServerDock made it. On a machine with a panel of
@@ -83,7 +83,7 @@ func (g Gate) RemoveJournalUser(ctx context.Context) error {
 	}
 	// userdel refuses a user that has a process. No unit of that name is not a failure.
 	_ = g.run(ctx, "systemctl", "stop", readUnits)
-	return g.run(ctx, "userdel", checks.JournalUser)
+	return g.run(ctx, "userdel", hostbase.JournalUser)
 }
 
 // Uninstall takes the helper off this server. The level goes first, so that nothing is

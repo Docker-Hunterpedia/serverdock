@@ -13,6 +13,8 @@ import (
 	"testing"
 	"time"
 	"unicode/utf8"
+
+	"github.com/Docker-Hunterpedia/serverdock/internal/hostbase"
 )
 
 const testGID = 990
@@ -308,7 +310,7 @@ func FuzzSanitizeAptLine(f *testing.F) {
 			t.Fatalf("bad output %q", out)
 		}
 		for _, r := range out {
-			if r < 0x20 && r != '\t' || r == 0x7f || r >= 0x80 && r <= 0x9f || isBidiOrZeroWidth(r) {
+			if r < 0x20 && r != '\t' || r == 0x7f || r >= 0x80 && r <= 0x9f || hostbase.IsBidiOrZeroWidth(r) {
 				t.Fatalf("control %U in %q", r, out)
 			}
 		}

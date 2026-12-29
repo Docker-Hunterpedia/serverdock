@@ -6,7 +6,7 @@ import (
 	"strings"
 	"sync"
 
-	"github.com/Docker-Hunterpedia/serverdock/internal/checks"
+	"github.com/Docker-Hunterpedia/serverdock/internal/hostbase"
 )
 
 // SSH keys, the terminal and the backup folders (plan 0049 D8 to D10): the shapes of the
@@ -41,8 +41,8 @@ var fingerprint = sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompi
 // ValidFingerprint says s is a key's SHA-256 fingerprint as ssh writes it.
 func ValidFingerprint(s string) bool { return fingerprint().MatchString(s) }
 
-// ValidFolder says p is a path a backup folder may have (checks.ValidFolder).
-func ValidFolder(p string) bool { return checks.ValidFolder(p) }
+// ValidFolder says p is a path a backup folder may have (hostbase.ValidFolder).
+func ValidFolder(p string) bool { return hostbase.ValidFolder(p) }
 
 // SSHDConfig is what `sshd -T` says is in force.
 type SSHDConfig struct {

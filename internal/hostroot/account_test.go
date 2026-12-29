@@ -9,7 +9,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/Docker-Hunterpedia/serverdock/internal/checks"
+	"github.com/Docker-Hunterpedia/serverdock/internal/hostbase"
 )
 
 const ourLine = "serverdock-journal:x:998:190:ServerDock journal reader:/nonexistent:/usr/sbin/nologin\n"
@@ -39,12 +39,12 @@ func TestJournalUser(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	want := "useradd --system --gid " + checks.JournalGroup + " --no-create-home --home-dir /nonexistent --shell /usr/sbin/nologin --comment ServerDock journal reader " + checks.JournalUser
+	want := "useradd --system --gid " + hostbase.JournalGroup + " --no-create-home --home-dir /nonexistent --shell /usr/sbin/nologin --comment ServerDock journal reader " + hostbase.JournalUser
 	if !slices.Equal(ran, []string{want}) {
 		t.Errorf("%q", ran)
 	}
 	ran = nil
-	if err := g.RemoveJournalUser(ctx); err != nil || len(ran) != 2 || ran[1] != "userdel "+checks.JournalUser {
+	if err := g.RemoveJournalUser(ctx); err != nil || len(ran) != 2 || ran[1] != "userdel "+hostbase.JournalUser {
 		t.Errorf("%v %q", err, ran)
 	}
 }
@@ -91,7 +91,7 @@ func TestUninstall(t *testing.T) {
 	if !g.there(OffMarker) || !g.there(EnvFile) || g.there(filepath.Dir(ProgramPath)) {
 		t.Error("off, agent.env or the program's folder")
 	}
-	if !slices.Contains(ran, "userdel "+checks.JournalUser) {
+	if !slices.Contains(ran, "userdel "+hostbase.JournalUser) {
 		t.Errorf("%q", ran)
 	}
 	// Again, with nothing there.

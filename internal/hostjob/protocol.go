@@ -16,7 +16,7 @@ import (
 	"time"
 	"unicode/utf8"
 
-	"github.com/Docker-Hunterpedia/serverdock/internal/checks"
+	"github.com/Docker-Hunterpedia/serverdock/internal/hostbase"
 )
 
 // The limits of one request and one answer (D2).
@@ -270,7 +270,7 @@ func (o *Output) Add(raw string) {
 	if o.n >= MaxOutput {
 		return
 	}
-	s := cut(checks.CleanLine(raw), min(MaxLine, MaxOutput-o.n))
+	s := cut(hostbase.CleanLine(raw), min(MaxLine, MaxOutput-o.n))
 	if s == "" {
 		return
 	}

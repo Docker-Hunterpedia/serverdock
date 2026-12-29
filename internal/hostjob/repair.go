@@ -1,7 +1,5 @@
 package hostjob
 
-import "github.com/Docker-Hunterpedia/serverdock/internal/checks"
-
 // Check and repair (plan 0049 D12): what root compares with the signed release, and what it
 // answers the check with. Root decides; the panel only shows.
 
@@ -95,16 +93,3 @@ const (
 	PackagesBusy    = "busy"
 	PackagesUnknown = "unknown"
 )
-
-// RootCheck is the answer of the read "check.run": `doctor` as root without the parts that
-// read ServerDock's data, and what a repair would act on.
-type RootCheck struct {
-	Results []checks.Result `json:"results"`
-	// Compared: the installed files could be held against the signed release.
-	Compared bool     `json:"compared"`
-	Differs  []string `json:"differs"`
-	Foreign  []string `json:"foreign"`
-	Packages string   `json:"packages"`
-	// DockerStopped: docker.service is there and not running.
-	DockerStopped bool `json:"docker_stopped"`
-}
