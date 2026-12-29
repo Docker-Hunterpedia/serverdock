@@ -1,6 +1,7 @@
 package vuln
 
 import (
+	"encoding/json"
 	"os"
 	"slices"
 	"strings"
@@ -49,6 +50,9 @@ func Run(t Task) (Answer, error) {
 	if err != nil {
 		return a, err
 	}
+	if t.CISA != "" {
+		markUsed(t.CISA, out)
+	}
 	Sort(out)
 	if len(out) > MaxFindings {
 		a.More = len(out) - MaxFindings
@@ -58,6 +62,24 @@ func Run(t Task) (Answer, error) {
 		a.Findings = out
 	}
 	return a, nil
+}
+
+// markUsed marks what CISA lists as used in attacks, before the list is cut. A file that
+// cannot be read marks nothing; the panel then says "unknown".
+func markUsed(path string, out []Finding) {
+	b, err := os.ReadFile(path)
+	if err != nil || len(b) > MaxCISABytes {
+		return
+	}
+	var k Known
+	if json.Unmarshal(b, &k) != nil {
+		return
+	}
+	for i := range out {
+		if name, ok := k.Known[out[i].ID]; ok {
+			out[i].Used, out[i].Name = true, summary(name)
+		}
+	}
 }
 
 // summary cleans text from outside: one line, no controls, at most 200 characters.

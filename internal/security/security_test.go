@@ -1,0 +1,305 @@
+package security
+
+import (
+	"context"
+	"database/sql"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/Docker-Hunterpedia/serverdock/internal/checks"
+	"github.com/Docker-Hunterpedia/serverdock/internal/fetch"
+	"github.com/Docker-Hunterpedia/serverdock/internal/jobs"
+	"github.com/Docker-Hunterpedia/serverdock/internal/shield"
+	"github.com/Docker-Hunterpedia/serverdock/internal/store/storetest"
+	"github.com/Docker-Hunterpedia/serverdock/internal/vuln"
+)
+
+type rig struct {
+	d        *Deps
+	mu       sync.Mutex
+	hits     []string
+	files    map[string][]byte
+	modified string
+	clock    time.Time
+	queued   []jobs.SecurityPayload
+	pending  []checks.PendingPackage
+	alerts   []shield.Transition
+}
+
+func (r *rig) EnqueueSecurity(_ context.Context, p jobs.SecurityPayload) error {
+	r.queued = append(r.queued, p)
+	return nil
+}
+
+func (r *rig) Active(context.Context, string) (bool, error) { return false, nil }
+
+func newRig(t *testing.T) *rig {
+	t.Helper()
+	dir := t.TempDir()
+	write := func(name, body string) string {
+		p := filepath.Join(dir, name)
+		if err := os.WriteFile(p, []byte(body), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		return p
+	}
+	list, err := os.ReadFile("../vuln/testdata/noble.xml.bz2")
+	if err != nil {
+		t.Fatal(err)
+	}
+	r := &rig{clock: time.Date(2026, 12, 29, 10, 0, 0, 0, time.UTC), modified: "Mon, 28 Dec 2026 06:09:07 GMT", files: map[string][]byte{
+		"/noble": list,
+		"/cisa":  []byte(`{"dateReleased":"2026-12-28T18:50:00.000Z","vulnerabilities":[{"cveID":"CVE-2020-12351","vulnerabilityName":"Linux Bluetooth"}]}`),
+		"/eol":   []byte(`{"generated_at":"2026-12-29T00:00:00Z","result":[{"name":"ubuntu","releases":[{"name":"24.04","eolFrom":"2029-05-31"}]},{"name":"debian","releases":[]},{"name":"docker-engine","releases":[{"name":"29","eolFrom":null}]}]}`),
+	}}
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, q *http.Request) {
+		r.mu.Lock()
+		defer r.mu.Unlock()
+		r.hits = append(r.hits, q.URL.Path)
+		body, ok := r.files[q.URL.Path]
+		if !ok {
+			w.WriteHeader(http.StatusInternalServerError)
+			return
+		}
+		if q.Header.Get("If-Modified-Since") == r.modified {
+			w.WriteHeader(http.StatusNotModified)
+			return
+		}
+		w.Header().Set("Last-Modified", r.modified)
+		_, _ = w.Write(body)
+	}))
+	t.Cleanup(srv.Close)
+	st := storetest.Open(t)
+	r.d = &Deps{DB: st, Data: t.TempDir(), Queue: r, Jobs: r,
+		Client: func(context.Context, time.Duration) *http.Client {
+			c := *srv.Client()
+			c.CheckRedirect = fetch.NoRedirect
+			return &c
+		},
+		URLs: URLs{Ubuntu: srv.URL + "/%s", Debian: srv.URL + "/%s", CISA: srv.URL + "/cisa", EOL: srv.URL + "/eol"},
+		Read: func(_ context.Context, task vuln.Task) (vuln.Answer, error) { return vuln.Run(task) },
+		Paths: Paths{
+			Status:    write("status", "Package: libssl3t64\nStatus: install ok installed\nVersion: 3.0.13-0ubuntu3.4\nSource: openssl\n"),
+			AptDir:    t.TempDir(),
+			Unit:      write("unit", "[Service]\nOOMScoreAdjust=-500\nOOMPolicy=continue\n"),
+			Cgroup:    write("cgroup", "0::/system.slice/serverdock.service\n"),
+			OSRelease: write("os-release", "ID=ubuntu\nVERSION_ID=\"24.04\"\nVERSION_CODENAME=noble\n"),
+		},
+		Kernel: func() string { return "6.8.0-31-generic" },
+		Now:    func() time.Time { return r.clock },
+		Docker: func(context.Context) (string, bool) { return "29.10.1", true },
+		Updates: func() (*checks.HostUpdates, error) {
+			return &checks.HostUpdates{LastCheck: &checks.CheckResult{At: r.clock.Add(-time.Hour), Packages: r.pending}}, nil
+		},
+	}
+	r.d.Episodes = shield.NewEpisodes(context.Background(), shield.EpisodesDeps{Now: r.d.Now, Notify: func(_ context.Context, tr shield.Transition) { r.alerts = append(r.alerts, tr) }})
+	return r
+}
+
+func (r *rig) run(t *testing.T, download bool) Vuln {
+	t.Helper()
+	payload := []byte(`{"download":false}`)
+	if download {
+		payload = []byte(`{"download":true}`)
+	}
+	if err := r.d.Run(context.Background(), jobs.Job{Payload: payload}); err != nil {
+		t.Fatal(err)
+	}
+	return r.status(t).Vulns
+}
+
+func (r *rig) status(t *testing.T) Status {
+	t.Helper()
+	s, err := r.d.Status(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	return s
+}
+
+func (r *rig) on(t *testing.T) {
+	t.Helper()
+	if _, err := r.d.set(context.Background(), true); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// A database without the key, as after an update from an older version, makes no request.
+func TestOffMakesNoRequest(t *testing.T) {
+	r := newRig(t)
+	if _, err := r.d.Task(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	r.d.AfterUpdates(context.Background())
+	v := r.run(t, true)
+	if v.State != StateOff || v.Counts != nil || len(r.hits) != 0 || len(r.queued) != 0 {
+		t.Fatalf("%+v hits %v queued %v", v, r.hits, r.queued)
+	}
+	// The dates in the program work all the same.
+	if s := r.status(t); len(s.Support) < 2 || s.Support[0].State != "supported" || s.Support[0].Date == "" {
+		t.Fatalf("%+v", s.Support)
+	}
+}
+
+func TestCheckFindsAndSaysWhatToDo(t *testing.T) {
+	r := newRig(t)
+	r.on(t)
+	v := r.run(t, true)
+	if v.State != StateOK || v.Counts == nil || v.Counts.Total == 0 || !v.UsedKnown || v.Counts.Used == nil || *v.Counts.Used != 1 {
+		t.Fatalf("%+v %+v", v, v.Counts)
+	}
+	l, err := r.d.List(context.Background(), 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// The one used in attacks comes first; its kernel update is not among the waiting ones.
+	if l.Items[0].ID != "CVE-2020-12351" || !l.Items[0].Used || l.Items[0].Action != ActNotYet {
+		t.Fatalf("%+v", l.Items[0])
+	}
+	find := func() Item {
+		l, err := r.d.List(context.Background(), 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, i := range l.Items {
+			if i.Source == "openssl" {
+				return i
+			}
+		}
+		t.Fatal("no openssl finding")
+		return Item{}
+	}
+	if i := find(); i.Action != ActNotYet {
+		t.Fatalf("%+v", i)
+	}
+	r.pending = []checks.PendingPackage{{Name: "libssl3t64", To: "3.0.13-0ubuntu3.11"}, {Name: "linux-image-generic", To: "6.8.0-45.45"}}
+	if i := find(); i.Action != ActUpdate {
+		t.Fatalf("%+v", i)
+	}
+	// One episode, one alert, also after a second check.
+	r.alerts = nil
+	r.run(t, true)
+	r.run(t, true)
+	if n := len(r.alerts); n > 1 {
+		t.Fatalf("%d alerts: %+v", n, r.alerts)
+	}
+	if len(r.d.Episodes.Open()) == 0 {
+		t.Fatal("no episode")
+	}
+}
+
+func TestNeverNoneWithoutAGoodList(t *testing.T) {
+	for name, spoil := range map[string]func(*testing.T, *rig){
+		"download fails for four days": func(t *testing.T, r *rig) {
+			delete(r.files, "/noble")
+			r.clock = r.clock.Add(96 * time.Hour)
+		},
+		"304 for eight days": func(t *testing.T, r *rig) { r.clock = r.clock.Add(8 * 24 * time.Hour) },
+		"packages changed": func(t *testing.T, r *rig) {
+			if err := os.WriteFile(r.d.Paths.Status, []byte("Package: x\nStatus: install ok installed\nVersion: 1\n"), 0o600); err != nil {
+				t.Fatal(err)
+			}
+		},
+		"old service file": func(t *testing.T, r *rig) {
+			if err := os.WriteFile(r.d.Paths.Unit, []byte("[Service]\n# OOMPolicy=continue\n"), 0o600); err != nil {
+				t.Fatal(err)
+			}
+		},
+		"release without a list": func(t *testing.T, r *rig) {
+			if err := os.WriteFile(r.d.Paths.OSRelease, []byte("ID=ubuntu\nVERSION_ID=\"27.04\"\nVERSION_CODENAME=next\n"), 0o600); err != nil {
+				t.Fatal(err)
+			}
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			r := newRig(t)
+			r.on(t)
+			if v := r.run(t, true); v.State != StateOK {
+				t.Fatalf("%+v", v)
+			}
+			open := len(r.d.Episodes.Open())
+			spoil(t, r)
+			v := r.status(t).Vulns
+			if name == "304 for eight days" || name == "download fails for four days" {
+				v = r.run(t, true)
+			}
+			if v.State == StateOK || v.Reason == "" || (v.Counts != nil && !v.Old) {
+				t.Fatalf("%+v", v)
+			}
+			if len(r.d.Episodes.Open()) != open {
+				t.Fatal("unknown opened or closed an episode")
+			}
+		})
+	}
+}
+
+func TestOlderAndShorterListsAreRefused(t *testing.T) {
+	r := newRig(t)
+	r.on(t)
+	r.run(t, true)
+	ctx := context.Background()
+	exec := func(q string, args ...any) {
+		if err := r.d.DB.WriteTx(ctx, func(tx *sql.Tx) error { _, err := tx.ExecContext(ctx, q, args...); return err }); err != nil {
+			t.Fatal(err)
+		}
+	}
+	row := func() source {
+		s, err := r.d.source(ctx, sourceList)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return s
+	}
+	// A step backwards.
+	exec(`UPDATE security_sources SET content_date = '2027-01-01T00:00:00Z', last_modified = '' WHERE source = 'list'`)
+	r.run(t, true)
+	if s := row(); s.err != whyOlder {
+		t.Fatalf("%+v", s)
+	}
+	// Much shorter: refused twice, taken at the third daily try.
+	exec(`UPDATE security_sources SET content_date = '', entries = 1000, small_tries = 0 WHERE source = 'list'`)
+	for day := range 3 {
+		r.clock = r.clock.Add(24 * time.Hour)
+		r.run(t, true)
+		if s := row(); (day < 2) != (s.err == whyShorter) {
+			t.Fatalf("day %d: %+v", day, s)
+		}
+	}
+}
+
+// A child killed for memory is not tried again before the next daily run.
+func TestNoSecondTryAfterAKill(t *testing.T) {
+	r := newRig(t)
+	r.on(t)
+	r.run(t, true)
+	reads := 0
+	r.d.Read = func(context.Context, vuln.Task) (vuln.Answer, error) { reads++; return vuln.Answer{}, errMemory }
+	v := r.run(t, false)
+	r.run(t, false)
+	if reads != 1 || v.State == StateOK || !strings.Contains(v.Reason, "memory") {
+		t.Fatal(reads, v.Reason)
+	}
+	r.d.MemAvailable = func() (uint64, bool) { return 100 << 20, true }
+	if err := r.d.MayRead(); err != ErrLowMemory {
+		t.Fatal(err)
+	}
+}
+
+func TestOffRemovesTheFiles(t *testing.T) {
+	r := newRig(t)
+	r.on(t)
+	r.run(t, true)
+	if _, err := r.d.set(context.Background(), false); err != nil {
+		t.Fatal(err)
+	}
+	left, err := os.ReadDir(r.d.dir())
+	if err != nil || len(left) != 0 {
+		t.Fatal(left, err)
+	}
+}

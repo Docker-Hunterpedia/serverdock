@@ -82,6 +82,16 @@ func TestUbuntu(t *testing.T) {
 		t.Errorf("%+v", a)
 	}
 
+	// With the running image installed, its source says which flavour runs.
+	if kernelSource([]Package{{Name: "linux-image-6.8.0-31-generic", Source: "linux-signed-hwe-6.8"}}, "6.8.0-31-generic") != "linux-hwe-6.8" {
+		t.Error("kernel source")
+	}
+	for _, f := range a.Findings {
+		if f.Source == "linux-riscv" {
+			t.Errorf("another flavour of the same release pattern: %+v", f)
+		}
+	}
+
 	// After the update, and on a new enough kernel, both are gone.
 	task.Status = status(t, "libssl3t64 3.0.13-0ubuntu3.11 openssl")
 	task.Kernel = "6.8.0-45-generic"

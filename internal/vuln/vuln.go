@@ -44,6 +44,13 @@ type Task struct {
 	Status  string `json:"status"`  // dpkg's status file
 	AptDir  string `json:"apt_dir"` // apt's lists, to know other repositories
 	Kernel  string `json:"kernel"`  // the running kernel release
+	CISA    string `json:"cisa"`    // the reduced list of problems used in attacks; "" none
+}
+
+// Known is the reduced CISA list: its date, and the short name of each problem.
+type Known struct {
+	Date  string            `json:"date"`
+	Known map[string]string `json:"known"`
 }
 
 // Finding is one known problem in one installed source package.
@@ -68,8 +75,10 @@ type Finding struct {
 
 // Answer is what the child says.
 type Answer struct {
-	Error    string    `json:"error,omitempty"`
-	Packages int       `json:"packages"`
+	Error    string `json:"error,omitempty"`
+	Packages int    `json:"packages"`
+	// Entries is the size of the list: definitions (Ubuntu) or rows (Debian).
+	Entries  int       `json:"entries"`
 	Findings []Finding `json:"findings"`
 	More     int       `json:"more,omitempty"` // findings left out of the list
 	// NotChecked are packages from other repositories: at most 50 names, and the count.

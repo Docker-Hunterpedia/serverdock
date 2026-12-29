@@ -7,6 +7,7 @@ import (
 	"io"
 	"os"
 	"regexp"
+	"slices"
 	"strings"
 	"time"
 
@@ -29,6 +30,7 @@ const (
 type ovalTest struct {
 	object, state string
 	uname, kver   bool
+	flavour       string // of a running-kernel test: the source it is about
 }
 
 type ovalRef struct {
@@ -156,7 +158,11 @@ func ovalTables(t Task, pkgs []Package, a *Answer) (map[string]ovalRef, error) {
 				if len(tests) >= maxTests {
 					return nil, ErrTooBig
 				}
-				tests[id] = ovalTest{uname: name == "uname_test", kver: name == "variable_test"}
+				x := ovalTest{uname: name == "uname_test", kver: name == "variable_test"}
+				if x.uname {
+					x.flavour = quoted(attr(e, "comment"))
+				}
+				tests[id] = x
 			case "object":
 				if v, ok := tests[id]; ok {
 					v.object = attr(e, "object_ref")
@@ -200,11 +206,14 @@ func ovalTables(t Task, pkgs []Package, a *Answer) (map[string]ovalRef, error) {
 		}
 	}
 	running := kernelVersion(t.Kernel)
+	// Several flavours share one release pattern (linux and linux-riscv both end in
+	// -generic): the source of the running image settles it.
+	mine := kernelSource(pkgs, t.Kernel)
 	refs := map[string]ovalRef{}
 	for id, ts := range tests {
 		switch {
 		case ts.uname:
-			if unames[ts.state] {
+			if unames[ts.state] && (mine == "" || ts.flavour == mine) {
 				refs[id] = ovalRef{kind: 'u'}
 			}
 		case ts.kver:
@@ -228,6 +237,17 @@ func ovalTables(t Task, pkgs []Package, a *Answer) (map[string]ovalRef, error) {
 		}
 	}
 	return refs, nil
+}
+
+// kernelSource is the source the running kernel image was built from, "" when its package
+// is not installed. Signed images name "linux-signed-x" for the source "linux-x".
+func kernelSource(pkgs []Package, release string) string {
+	for _, p := range pkgs {
+		if p.Name == "linux-image-"+release || p.Name == "linux-image-unsigned-"+release {
+			return strings.Replace(p.Source, "linux-signed", "linux", 1)
+		}
+	}
+	return ""
 }
 
 // kernelVersion is "0:6.8.0-35" of "6.8.0-35-generic".
@@ -330,6 +350,7 @@ func ubuntu(t Task, pkgs []Package, a *Answer) ([]Finding, error) {
 	defer f.Close()
 	var out []Finding
 	err = blocks(r, func(block []byte) error {
+		a.Entries++
 		if !named(block, refs) {
 			return nil
 		}
@@ -384,8 +405,16 @@ func ubuntu(t Task, pkgs []Package, a *Answer) ([]Finding, error) {
 				*have = x
 			}
 		}
+		kernel := false
+		slices.Sort(order) // "linux" comes before its other flavours
 		for _, s := range order {
 			x := bySource[s]
+			if x.Kernel {
+				if kernel {
+					continue
+				}
+				kernel = true
+			}
 			x.Summary = summary(d.Description)
 			out = append(out, *x)
 		}

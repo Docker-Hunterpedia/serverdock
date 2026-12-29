@@ -72,6 +72,7 @@ func debian(t Task, pkgs []Package, a *Answer) ([]Finding, error) {
 	var hits []debEntry
 	wanted := map[int]bool{}
 	for s.Scan() && s.Text() != "" {
+		a.Entries++
 		f := strings.SplitN(s.Text(), ",", 5)
 		if len(f) != 5 || len(f[2]) != 4 {
 			return nil, ErrFormat
