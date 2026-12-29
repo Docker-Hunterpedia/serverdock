@@ -45,14 +45,17 @@
 	let loader: LoadDialog | undefined = $state();
 	const may = isAdmin();
 	const loadable = $derived(may && !preview && !server && !v.database);
+	// an unread load keeps what was shown
+	const readLoad = (signal?: AbortSignal) =>
+		lastLoad(service, v.name, signal).then(
+			(l) => (loaded = l),
+			() => {}
+		);
 	$effect(() => {
 		void v;
 		if (!loadable) return;
 		const c = new AbortController();
-		void lastLoad(service, v.name, c.signal).then(
-			(l) => (loaded = l),
-			() => {}
-		);
+		void readLoad(c.signal);
 		return () => c.abort();
 	});
 
@@ -342,7 +345,7 @@
 
 <ConfirmDialog bind:this={confirm} />
 <FormDialog bind:this={typed} />
-{#if loadable}<LoadDialog bind:this={loader} {service} volume={v.name} onqueued={say} />{/if}
+{#if loadable}<LoadDialog bind:this={loader} {service} volume={v.name} onqueued={(m) => (say(m), void readLoad())} />{/if}
 
 <style>
 	/* volume names, paths and server texts may have nowhere to break */

@@ -33,6 +33,8 @@ const DOMAINS = [
 	domain('monitoring/grafana', 'grafana.example.com')
 ];
 const own = (s) => DOMAINS.filter((d) => d.service === s);
+/** The load begun in this run of the demo. */
+let demoLoad;
 const SERVICES = [
 	service('shop', 'web', '2.4.1', { before_deploy: { command: ['/bin/sh', '-c', 'npm run migrate'], timeout_s: 600 }, domains: own('shop/web'), active_deploy: 18, last_deploy: { number: 18, created_at: ago(42), finished_at: ago(41) } }),
 	service('shop', 'api', '1.9.0', { domains: own('shop/api'), last_deploy: { number: 7, status: 'running', created_at: ago(1), finished_at: undefined } }),
@@ -143,6 +145,13 @@ const READS = {
 	'domains.list': (b) => ({ domains: DOMAINS.filter((d) => !b.service || d.service === b.service) }),
 	'panel.status': () => ({ applied: true, trusted: true, trusted_for_redirects: true, keep_ip: false, keep_ip_source: 'none', dropped_events: 0, domain: 'panel.example.com', state: 'secure', not_after: ahead(64) }),
 	'projects.list': () => ({ projects: ['shop', 'blog', 'monitoring', 'internal'].map((name) => ({ name, created_at: ago(60 * DAY), services: SERVICES.filter((s) => s.project === name).length })) }),
+	// "Load a dump" (plan 0057): nothing is loaded until one is begun; then the file counts as sent and checked.
+	'loads.get': () => (demoLoad ? { load: demoLoad } : {}),
+	'loads.begin': (b) => {
+		demoLoad = { upload: 'demo', state: 'ready', name: b.name, bytes: b.bytes, format: 'pg_custom', mine: true, created_at: ago(0), findings: { version: '17.2', unpacked: 48_000_000, tables: ['customers', 'orders', 'order_items', 'products'] } };
+		return { upload: 'demo' };
+	},
+	'loads.cancel': () => ((demoLoad = undefined), {}),
 	'databases.list': () => ({ databases: [{ service: 'shop/db', engine: 'postgres', image: 'postgres:17', host: 'db', port: 5432, db_name: 'shop', user: 'shop', url: 'postgres://shop:***@db:5432/shop', password_variable: 'POSTGRES_PASSWORD', keep: 7, schedule: '0 3 * * *', timezone: 'UTC', last_backup_at: ago(400), created_at: ago(40 * DAY) }, { service: 'blog/cache', engine: 'redis', image: 'redis:7', host: 'cache', port: 6379, url: 'redis://cache:6379', password_variable: 'REDIS_PASSWORD', keep: 7, timezone: 'UTC', created_at: ago(20 * DAY) }] }),
 	'backups.list': (b) => ({ service: b.service, engine: b.service === 'blog/cache' ? 'redis' : 'postgres', keep: 7, schedule: '0 3 * * *', next_run: ahead(0.6), timezone: 'UTC', target: true, backups: [backup(12, 400), backup(11, 400 + DAY), backup(10, 400 + 2 * DAY)], restores: [] }),
 	'backups.target_get': () => ({ configured: true, endpoint: 'https://s3.example.com', bucket: 'serverdock-backups', region: 'eu-central-1', prefix: 'demo', access_key: 'DEMO', has_secret: true, allow_http: false, allow_private: false, path_style: false, updated_at: ago(30 * DAY) }),

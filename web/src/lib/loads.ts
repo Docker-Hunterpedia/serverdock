@@ -33,7 +33,7 @@ export type Outside = { port: number };
 export type Stopped = { service: number; ref: string };
 
 export const lastLoad = (service: string, volume: string | undefined, signal?: AbortSignal) =>
-	runAction<components['schemas']['LoadsGetOutput']>('loads.get', volume ? { service, volume } : { service }, signal).then((o) => o.load);
+	runAction<components['schemas']['LoadsGetOutput']>('loads.get', volume ? { service, volume } : { service }, signal).then((o) => o.load ?? undefined);
 
 /** How to make the file, by engine. */
 export const DUMP_HELP: Record<string, string> = {
