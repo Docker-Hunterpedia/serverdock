@@ -2,6 +2,7 @@ package api
 
 import (
 	"context"
+	"encoding/base64"
 	"strings"
 	"testing"
 
@@ -21,6 +22,10 @@ func passkeyFlow(t *testing.T) (*flow, *webauthntest.Key) {
 	opts, err := f.as.PasskeyBeginRegister(ctx, f.userID, pkHost)
 	if err != nil {
 		t.Fatal(err)
+	}
+	// As a real authenticator does: it returns the handle it was sent.
+	if k.UserHandle, err = base64.RawURLEncoding.DecodeString(opts.UserHandle); err != nil || len(k.UserHandle) == 0 {
+		t.Fatalf("user handle %q: %v", opts.UserHandle, err)
 	}
 	r := k.Register(opts.Challenge, webauthntest.Opts{Origin: "https://" + pkHost, RPID: pkHost})
 	if _, err := f.as.RegisterPasskey(ctx, f.userID, pkHost, "https://"+pkHost, "laptop", auth.PasskeyRegistration{CredentialID: r.CredentialID,

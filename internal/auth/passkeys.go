@@ -1,7 +1,6 @@
 package auth
 
 import (
-	"bytes"
 	"context"
 	"crypto/rand"
 	"database/sql"
@@ -72,8 +71,10 @@ func ValidatePasskeyName(name string) error {
 
 func enc(b []byte) string { return base64.RawURLEncoding.EncodeToString(b) }
 
-// userHandle returns the user's WebAuthn user.id: the one its passkeys share, or a
-// new random one when it has none.
+// userHandle returns the WebAuthn user.id for a new registration: the one of the
+// user's oldest passkey, or a new random one when it has none. It is called once
+// for a registration: the authenticator keeps the handle it was sent, so exactly
+// that one is stored (it travels with the challenge).
 func (s *Store) userHandle(ctx context.Context, userID int64) ([]byte, error) {
 	var h []byte
 	err := s.st.R.QueryRowContext(ctx, `SELECT user_handle FROM passkeys WHERE user_id = ? ORDER BY id LIMIT 1`, userID).Scan(&h)
@@ -123,7 +124,7 @@ func (s *Store) PasskeyBeginRegister(ctx context.Context, userID int64, rpID str
 	if err != nil {
 		return out, err
 	}
-	chal, err := s.passkeyChallenges.issue(s.now(), PurposeRegister, userID, rpID, "")
+	chal, err := s.passkeyChallenges.issue(s.now(), PurposeRegister, userID, rpID, "", h)
 	if err != nil {
 		return out, err
 	}
@@ -140,13 +141,16 @@ func (s *Store) RegisterPasskey(ctx context.Context, userID int64, rpID, origin,
 		return info, err
 	}
 	now := s.now()
-	v, err := verifyRegistration(in, rpID, origin, func(c string) bool { return s.passkeyChallenges.take(now, c, PurposeRegister, userID, rpID) })
+	var h []byte
+	v, err := verifyRegistration(in, rpID, origin, func(c string) (ok bool) {
+		h, ok = s.passkeyChallenges.take(now, c, PurposeRegister, userID, rpID)
+		return ok
+	})
 	if err != nil {
 		return info, err
 	}
-	h, err := s.userHandle(ctx, userID)
-	if err != nil {
-		return info, err
+	if len(h) == 0 {
+		return info, errors.New("auth: the registration challenge holds no user handle")
 	}
 	name = strings.TrimSpace(name)
 	err = s.write(ctx, func(tx *sql.Tx) error {
@@ -253,7 +257,7 @@ func (s *Store) PasskeyBeginLogin(rpID, client string) (PasskeyRequest, error) {
 	if rpID == "" {
 		return PasskeyRequest{}, ErrPasskeyUnavailable
 	}
-	chal, err := s.passkeyChallenges.issue(s.now(), PurposeLogin, 0, rpID, client)
+	chal, err := s.passkeyChallenges.issue(s.now(), PurposeLogin, 0, rpID, client, nil)
 	return PasskeyRequest{Challenge: chal, RPID: rpID, Allow: []string{}, TimeoutMS: int(PasskeyChallengeTTL / time.Millisecond)}, err
 }
 
@@ -271,7 +275,7 @@ func (s *Store) PasskeyBeginSecondFactor(ctx context.Context, userID int64, rpID
 	if len(ids) == 0 {
 		return PasskeyRequest{}, ErrNoSuchPasskey
 	}
-	chal, err := s.passkeyChallenges.issue(s.now(), PurposeSecondFactor, userID, rpID, "")
+	chal, err := s.passkeyChallenges.issue(s.now(), PurposeSecondFactor, userID, rpID, "", nil)
 	return PasskeyRequest{Challenge: chal, RPID: rpID, Allow: ids, TimeoutMS: int(PasskeyChallengeTTL / time.Millisecond)}, err
 }
 
@@ -308,7 +312,7 @@ func (s *Store) checkPasskey(ctx context.Context, in PasskeyAssertion, p Passkey
 	if err != nil {
 		return u, err
 	}
-	if !s.passkeyChallenges.take(now, d.challenge, p, wantUser, rpID) {
+	if _, ok := s.passkeyChallenges.take(now, d.challenge, p, wantUser, rpID); !ok {
 		return u, ErrPasskeyChallenge
 	}
 	var spki, handle []byte
@@ -327,9 +331,6 @@ func (s *Store) checkPasskey(ctx context.Context, in PasskeyAssertion, p Passkey
 	}
 	if err := checkAssertion(d, rpID, p == PurposeLogin, spki, alg, handle); err != nil {
 		return passkeyUse{}, err
-	}
-	if p == PurposeLogin && len(d.userHandle) > 0 && !bytes.Equal(d.userHandle, handle) {
-		return passkeyUse{}, ErrPasskeyInvalid
 	}
 	if !counterOK(u.oldCount, d.ad.counter) {
 		return u, ErrPasskeyCounter
