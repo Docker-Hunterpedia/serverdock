@@ -76,6 +76,8 @@ type flow struct {
 	codes  []string
 	// panel is the panel domain the passkey handlers see ("" = none).
 	panel string
+	// reset is what the test adds to the two reset steps.
+	reset LoginResetDeps
 }
 
 type lockedBuffer struct {
@@ -107,7 +109,21 @@ func newFlow(t *testing.T) *flow {
 	f.lim = NewLimits(f.clk.Now)
 	f.srv = New(Config{
 		SPA: fstest.MapFS{"index.html": {Data: []byte("<html></html>")}}, Sessions: f.as, PanelHosts: []string{"panel.example.com"}, Log: log,
-		Auth: NewAuthHandlers(AuthDeps{Auth: f.as, Hasher: f.hasher, Audit: f.aud, Limits: f.lim, Log: log, PanelDomain: func() string { return f.panel }}),
+		Auth: NewAuthHandlers(AuthDeps{Auth: f.as, Hasher: f.hasher, Audit: f.aud, Limits: f.lim, Log: log, PanelDomain: func() string { return f.panel }, Reset: LoginResetDeps{
+			Retry: func(ctx context.Context, code string) bool {
+				return f.reset.Retry != nil && f.reset.Retry(ctx, code)
+			},
+			Apply: func(ctx context.Context) {
+				if f.reset.Apply != nil {
+					f.reset.Apply(ctx)
+				}
+			},
+			Done: func(id int64, name string) {
+				if f.reset.Done != nil {
+					f.reset.Done(id, name)
+				}
+			},
+		}}),
 	})
 	f.h = f.srv.Handler()
 	if _, err := f.as.PrepareSetup(context.Background()); err != nil {
@@ -921,7 +937,7 @@ func TestInvalidCredentialsIdenticalAndWithoutBackticks(t *testing.T) {
 		if strings.Contains(r.Raw, "`") {
 			t.Errorf("%s: the message has a backtick: %s", name, r.Raw)
 		}
-		if !strings.Contains(r.Raw, "Ask an administrator. If none can help, ask the server's operator to run serverdock admin reset.") {
+		if !strings.Contains(r.Raw, `open \"Can't sign in?\" below.`) {
 			t.Errorf("%s: the message does not name the command: %s", name, r.Raw)
 		}
 	}
