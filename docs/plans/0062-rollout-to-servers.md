@@ -355,6 +355,15 @@ Security (code of S2 to S7), systems (S7 to S9), footprint (S2, S5, S12), access
 2. *Systems 2* wants `unknown` to fail the server. For `restarting` it counts only at the deadline: between the end of the helper and the end of the system, `unknown` is the normal answer.
 3. *Systems, should 5* names `serverdock-agent host on`. The command belongs to `serverdock-host` (security R4).
 
+## Built so far (branch wip/rollout)
+
+- **S1:** done. `hostjob` (protocol, lists, record, client), `hostpanel` (the panel's side), `hostssh` (keys). `internal/checks` stayed as it is.
+- **S2:** only the list by level and the refusals (`internal/hostroot/policy.go`). **Not done:** moving the root side out of `cmd/serverdock`, `cmd/serverdock-host`, the size. The move rewrites files that plan 0050 also changes, so do it after that is merged.
+- **S3:** the manifest and the function that fetches and swaps. **Not done:** the program's own check, `ping` as the agent's user, the release job.
+- **S4:** the level file, the fingerprint, `on`, `off`, the installer's level. **Not done:** the commands themselves, `--host`, the journal user, units, uninstall, `status`, the panel installer's side of two homes. `unit.stop` has its rule (`Refused`) but no caller yet.
+- **S5:** not started.
+- Differences: the refusals have the reasons `level` and `own_panel`; the off marker is `/etc/serverdock-agent/host-off` and the floor `/etc/serverdock-agent/host-floor`. The lists hold only the jobs and reads that exist; S5 and S7 add theirs.
+
 ## Questions for the maintainer
 
 1. **Which level does a newly added server get?** Recommended, and planned: `updates`, with the choice "No root jobs" in the dialog. `care` only by a command that root types itself. Both reviews: safe to build on.
