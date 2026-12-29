@@ -95,7 +95,7 @@ test.describe('Shared variables and settings of a project', () => {
 
 		await expect(page.getByRole('button', { name: 'Delete project' })).toHaveAttribute('aria-disabled', 'true');
 		await page.getByRole('button', { name: 'Actions for staging' }).click();
-		await page.getByRole('menuitem', { name: 'Delete' }).click();
+		await page.getByRole('list', { name: 'Actions for staging' }).getByRole('button', { name: 'Delete' }).click();
 		await page.getByRole('dialog').getByRole('button', { name: 'Delete shop-staging' }).click();
 		await expect.poll(() => of(sent, 'environments.delete')).toEqual([{ project: 'shop-staging', services: [] }]);
 	});

@@ -81,7 +81,7 @@ func Composed(ctx context.Context, q queryer, box *secretbox.Box, service int64)
 			}
 			versions[v.id] = true
 			set, err := sharedByID(ctx, q, box, v.id, v.scope)
-			if errors.Is(err, errSharedGone) {
+			if errors.As(err, new(sharedGone)) {
 				continue // pruned: nothing left to hide
 			}
 			if err != nil {

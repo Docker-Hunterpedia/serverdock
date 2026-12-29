@@ -363,8 +363,9 @@ from a list with room for a second layer.
 - Database: a few rows per project; a shared version is at most 24 KiB sealed.
 - Panel JavaScript (lazy; first load unchanged, under 50 KB): canvas and grid ≤ 14 KB; shell,
   dialogs, previews and settings ≤ 11 KB; variables ≤ 9 KB; service page ≤ 5 KB net. Total ≤ 39 KB,
-  a new track in `size-limits.mjs` with the reason "approved Phase 3 project page". Today 651.1 KB
-  of 800.
+  counted in the `newDashboard` track of `size-limits.mjs`, which already runs up to the 800 KB the
+  maintainer set, so there is no new track. Measured with S1, S2 and S10 to S12 built: 703.4 KB
+  of 800 (651.1 KB before).
 - Program: ≤ 120 KB gzip in the release, UI included. The server release had about 0.55 MB free on
   2026-12-26 (27.45 of 28 MB), so every step reports the size; past the budget, stop and report.
 

@@ -69,7 +69,7 @@ const goto = async (page: Page, server: TestServer) => {
 };
 
 /** A link of the page's own top that leaves it inside the app: the crumb on a phone, the name of the product on a wide screen. */
-const toHome = (page: Page) => (isPhone(page) ? page.getByRole('navigation', { name: 'Breadcrumb' }).getByRole('link', { name: 'Projects' }) : page.getByRole('banner').getByRole('link', { name: 'ServerDock' }));
+const toHome = (page: Page) => (isPhone(page) ? page.getByRole('navigation', { name: 'Where you are' }).getByRole('link', { name: 'Projects' }) : page.getByRole('banner').getByRole('link', { name: 'ServerDock' }));
 
 test('empty state, set up through the real server, the webhook secret once, switch off', async ({ page, server, admin }) => {
 	await open(page, server, admin);

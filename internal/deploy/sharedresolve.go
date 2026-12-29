@@ -58,7 +58,9 @@ func currentSharedIDs(ctx context.Context, q rowQuerier, service int64) (sharedI
 }
 
 // errSharedGone is a version that was removed, apart from one that is there and does not open.
-var errSharedGone = actions.Conflict("the shared variables this deploy names no longer exist; deploy again")
+type sharedGone struct{ error }
+
+func (g sharedGone) Unwrap() error { return g.error }
 
 // sharedByID opens one version by its id, wherever its row is now.
 func sharedByID(ctx context.Context, q rowQuerier, box *secretbox.Box, id int64, scope string) (map[string]string, error) {
@@ -69,7 +71,7 @@ func sharedByID(ctx context.Context, q rowQuerier, box *secretbox.Box, id int64,
 	var ct []byte
 	err := q.QueryRowContext(ctx, `SELECT ciphertext FROM shared_env_versions WHERE id = ? AND scope = ?`, id, scope).Scan(&ct)
 	if errors.Is(err, sql.ErrNoRows) {
-		return nil, errSharedGone
+		return nil, sharedGone{actions.Conflict("the shared variables this deploy names no longer exist; deploy again")}
 	}
 	if err != nil {
 		return nil, err

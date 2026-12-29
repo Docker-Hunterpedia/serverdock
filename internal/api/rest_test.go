@@ -463,6 +463,8 @@ func validInput(name string) string {
 		return `{"service":"p/x"}`
 	case "projects.links", "projects.variables":
 		return `{"project":"p"}`
+	case "projects.about_set", "projects.delete":
+		return `{"project":"p"}`
 	case "projects.layout_set":
 		return `{"project":"p","arrange":true}`
 	case "projects.variables_set":

@@ -76,7 +76,7 @@ func TestProjectLinks(t *testing.T) {
 		}
 		return out, string(b)
 	}
-	if _, js := links("p"); js != `{"project":"p","links":[],"unread":[],"positions":[]}` {
+	if _, js := links("p"); js != `{"project":"p","links":[],"unread":[],"positions":[],"title":"","description":""}` {
 		t.Fatalf("no variables: %s", js)
 	}
 	save("p/web",
