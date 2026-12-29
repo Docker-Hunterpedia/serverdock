@@ -251,6 +251,9 @@ type Report struct {
 	MigratedTo   int    `json:"migrated_to,omitempty"`
 	MigrateError string `json:"migrate_error,omitempty"`
 	PrepareError string `json:"prepare_error,omitempty"` // what a restore does to the database first
+	// The servers a restore would revoke, or could not check, as Restored has them.
+	ServersChecked     bool            `json:"servers_checked"`
+	Revoked, Unchecked []RevokedServer `json:"-"`
 }
 
 // OK reports whether the rehearsal found nothing wrong.
@@ -265,6 +268,9 @@ type RehearseConfig struct {
 	Passphrase  string
 	KnownSchema int
 	FreeSpace   func(string) (uint64, error)
+	// Inspect, when set, gets the extracted copy and the prepared and migrated scratch copy
+	// of its database, both removed afterwards.
+	Inspect func(ctx context.Context, copyDir, scratchDir string) error
 }
 
 // Rehearse extracts an archive into DATA/tmp (after a space check), opens the copy
@@ -296,6 +302,40 @@ func Rehearse(ctx context.Context, cfg RehearseConfig) (Report, error) {
 	if err != nil {
 		return Report{}, err
 	}
+	return examine(ctx, cfg, work, facts)
+}
+
+// RehearseKept does the same for a state that a restore replaced; it needs no passphrase.
+func RehearseKept(ctx context.Context, cfg RehearseConfig, name string) (Report, error) {
+	kept, err := CheckKept(cfg.Data, name)
+	if err != nil {
+		return Report{}, err
+	}
+	work, err := tmpDir(cfg.Data, "rehearse-")
+	if err != nil {
+		return Report{}, err
+	}
+	defer func() { _ = os.RemoveAll(work) }()
+	copyDir := filepath.Join(work, "copy")
+	if err := os.Mkdir(copyDir, 0o700); err != nil {
+		return Report{}, err
+	}
+	for _, item := range []string{ItemKeys, ItemPKI, ItemDB, ItemWAL} {
+		if err := copyTree(filepath.Join(kept, item), filepath.Join(copyDir, item)); err != nil {
+			return Report{}, fmt.Errorf("statebackup: copying the kept %s: %w", item, err)
+		}
+	}
+	if err := MergeWAL(ctx, copyDir); err != nil {
+		return Report{}, err
+	}
+	at, _ := time.Parse(nameTime, strings.TrimPrefix(name, keptPrefix))
+	return examine(ctx, cfg, work, Facts{Created: at})
+}
+
+// examine checks, prepares and migrates what is in work/copy.
+func examine(ctx context.Context, cfg RehearseConfig, work string, facts Facts) (Report, error) {
+	copyDir := filepath.Join(work, "copy")
+	kept := facts.Schema == 0 // a kept state has no facts of its own to compare with
 	rep := Report{Facts: facts, Restorable: facts.Schema <= cfg.KnownSchema}
 	if !rep.Restorable {
 		return rep, nil
@@ -315,7 +355,7 @@ func Rehearse(ctx context.Context, cfg RehearseConfig) (Report, error) {
 	}
 	rep.AuditOK, rep.AuditBroken, rep.AuditRows = vr.OK, vr.BrokenID, vr.Rows
 	head := audit.Head{Hash: vr.Head, Count: vr.Rows}
-	rep.HeadMatches = head.HashHex() == facts.AuditHead && vr.Rows == facts.AuditRows
+	rep.HeadMatches = kept || head.HashHex() == facts.AuditHead && vr.Rows == facts.AuditRows
 	// Prepare and migrate a scratch copy, as a restore followed by a start would.
 	scratch := filepath.Join(work, "scratch")
 	if err := os.Mkdir(scratch, 0o700); err != nil {
@@ -324,7 +364,21 @@ func Rehearse(ctx context.Context, cfg RehearseConfig) (Report, error) {
 	if err := copyFile(filepath.Join(copyDir, dbName), filepath.Join(scratch, dbName)); err != nil {
 		return rep, err
 	}
-	if _, _, err := prepareRestored(ctx, filepath.Join(scratch, dbName), time.Now(), facts.Created, func(*sql.Tx) error { return nil }, nil); err != nil {
+	current, checked, rerr := currentCerts(ctx, cfg.Data, copyDir)
+	if rerr != nil {
+		return rep, fmt.Errorf("which server certificates are current could not be read: %w", rerr)
+	}
+	rep.ServersChecked = checked
+	now := time.Now()
+	if _, _, err := prepareRestored(ctx, filepath.Join(scratch, dbName), now, facts.Created, func(tx *sql.Tx) error {
+		named, err := checkServers(ctx, tx, current, checked, now)
+		if checked {
+			rep.Revoked = named
+		} else {
+			rep.Unchecked = named
+		}
+		return err
+	}, nil); err != nil {
 		rep.PrepareError = err.Error()
 		return rep, nil
 	}
@@ -335,6 +389,11 @@ func Rehearse(ctx context.Context, cfg RehearseConfig) (Report, error) {
 	}
 	rep.MigratedTo = store.KnownSchema()
 	_ = s.Close()
+	if cfg.Inspect != nil {
+		if err := cfg.Inspect(ctx, copyDir, scratch); err != nil {
+			return rep, err
+		}
+	}
 	return rep, nil
 }
 
@@ -712,6 +771,9 @@ func recordRestore(ctx context.Context, st *store.Store, cfg RestoreConfig, r Re
 	_, err = log.Append(ctx, e)
 	return id, err
 }
+
+// SyncPrepared syncs the folders of the prepared state, before the journal says it is there.
+func SyncPrepared(data string) error { return syncTree(NewDir(data)) }
 
 // syncTree syncs every folder under dir, and dir. It syncs no file: whatever writes a file into
 // a prepared state (writeEntry, copyFile, SQLite) must have synced it itself.
