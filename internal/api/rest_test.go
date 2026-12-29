@@ -51,6 +51,7 @@ import (
 	"github.com/Docker-Hunterpedia/serverdock/internal/store"
 	"github.com/Docker-Hunterpedia/serverdock/internal/templates"
 	"github.com/Docker-Hunterpedia/serverdock/internal/terminal"
+	"github.com/Docker-Hunterpedia/serverdock/internal/uptime"
 	"github.com/Docker-Hunterpedia/serverdock/internal/volumes"
 	catalogfiles "github.com/Docker-Hunterpedia/serverdock/templates"
 )
@@ -269,6 +270,7 @@ func registerM8Actions(reg *actions.Registry, st *store.Store) {
 	deploy.RegisterGuardActions(reg, &deploy.GuardDeps{DB: st})
 	deploy.RegisterRequestActions(reg, &deploy.GuardDeps{DB: st})
 	cfanalytics.Register(reg, cfanalytics.Deps{DB: st})
+	uptime.Register(reg, uptime.Deps{Checker: uptime.New(uptime.Config{DB: st, Box: box})})
 }
 
 // ---- helpers --------------------------------------------------------------------------------
@@ -390,6 +392,12 @@ func validInput(name string) string {
 		return `{"service":"p/x","schema":"public","table":"t"}`
 	case "explorer.key":
 		return `{"service":"p/x","key":"YQ=="}`
+	case "uptime.get", "uptime.pause", "uptime.resume", "uptime.remove":
+		return `{"name":"site"}`
+	case "uptime.create", "uptime.test":
+		return `{"name":"site","kind":"http","address":"https://site.example.com","interval_s":60}`
+	case "uptime.update":
+		return `{"check":"site","name":"site","kind":"http","address":"https://site.example.com","interval_s":60}`
 	case "terminal.open":
 		return `{"service":"p/x"}`
 	case "terminal.open_host":
