@@ -805,6 +805,8 @@ func (g sshGuard) apply(ctx context.Context, id, session, seen string, next host
 	// SSH is never stopped: a reload keeps open sessions, and does nothing to a unit that is
 	// not running.
 	err = g.load(ctx)
+	// A reload returns before sshd has read its files again: the old listener would answer.
+	g.h.pause(ctx, time.Second)
 	if err != nil || !g.healthy(ctx, active, listening) {
 		g.say("SSH did not come back from the reload: going back")
 		unlock() // the restore unit takes the lock

@@ -150,6 +150,7 @@ func (r *sshRig) answers() bool {
 // open: SSH answers, the key works and the password works both ways.
 func (r *sshRig) open(what string) {
 	r.h.t.Helper()
+	r.settled()
 	if !r.answers() || !r.keyWorks() || !r.types("password") || !r.types("keyboard-interactive") {
 		r.h.t.Errorf("%s: SSH is not as before: answers %v, key %v, password %v, interactive %v\n%s", what, r.answers(), r.keyWorks(),
 			r.types("password"), r.types("keyboard-interactive"), r.h.rootSh("cat "+sshOurFile+" 2>&1; ls /etc/ssh/sshd_config.d; systemctl is-active ssh.service ssh.socket").All())
@@ -159,6 +160,7 @@ func (r *sshRig) open(what string) {
 // closed: SSH answers, the key works and no password does.
 func (r *sshRig) closed(what string) {
 	r.h.t.Helper()
+	r.settled()
 	answers, key, pw, kbd := r.answers(), r.keyWorks(), r.types("password"), r.types("keyboard-interactive")
 	if !answers || !key || pw || kbd {
 		r.h.t.Errorf("%s: answers %v, key %v, password %v, interactive %v", what, answers, key, pw, kbd)
@@ -170,7 +172,17 @@ func (r *sshRig) pending() bool { return r.h.exists(sshPending) || r.h.exists(ss
 // expire runs what the timer runs, as the timer would at the end of the wait.
 func (r *sshRig) expire() {
 	r.h.t.Helper()
-	r.h.rootSh("systemctl start " + sshTimer + ".service")
+	// The timer's service returns at once: wait until the way back and its load are done.
+	r.h.rootSh("systemctl start " + sshTimer + ".service && sleep 1 && for i in $(seq 300); do " +
+		"systemctl list-jobs --no-legend | grep -q serverdock-ssh || break; sleep 0.1; done; sleep 1")
+}
+
+// settled gives SSH the moment a reload takes: sshd closes its port and opens it again.
+func (r *sshRig) settled() {
+	for i := 0; i < 20 && !r.answers(); i++ {
+		time.Sleep(250 * time.Millisecond)
+	}
+	time.Sleep(500 * time.Millisecond)
 }
 
 // startAs starts SSH as a service or by its socket.
