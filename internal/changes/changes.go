@@ -479,6 +479,9 @@ func (s *Service) look(ctx context.Context, actor actions.Actor, r request) (Pla
 	switch {
 	case errors.Is(err, actions.ErrNotFound):
 		return Plan{Title: title(r.action, r.target)}, "what it is about no longer exists", nil
+	case errors.Is(err, actions.ErrConflict):
+		// The plan itself says why it can't be done any more.
+		return Plan{Title: title(r.action, r.target)}, err.Error(), nil
 	case err != nil:
 		return Plan{}, "", err
 	case service != r.service:

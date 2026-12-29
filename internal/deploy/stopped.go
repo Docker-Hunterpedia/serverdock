@@ -43,6 +43,9 @@ const (
 // person writes it again.
 const restoredStop = `(s.restore_hold = 1 AND s.stopped_by_kind IS NULL)`
 
+// StoppedNeedsStart refuses a deploy of a stopped service by somebody who has to say start: true.
+const StoppedNeedsStart = stoppedNeedsStart
+
 // stopState is the wanted state of one service.
 type stopState struct {
 	stopped bool
