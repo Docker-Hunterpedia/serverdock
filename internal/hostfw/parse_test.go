@@ -146,3 +146,12 @@ func TestOnlyThePackagedPrograms(t *testing.T) {
 		}
 	}
 }
+
+// Two halves of the internet through a VPN are its default route too.
+func TestSplitDefaultRoute(t *testing.T) {
+	for _, dst := range []string{"0.0.0.0/1", "128.0.0.0/1", "::/1", "8000::/1", "2000::/3"} {
+		if dev, err := DefaultRouteTrusted([]byte(`[{"dst":"` + dst + `","dev":"wg0"}]`)); dev != "wg0" || err != nil {
+			t.Errorf("%s: %q %v", dst, dev, err)
+		}
+	}
+}

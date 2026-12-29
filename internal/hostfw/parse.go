@@ -155,7 +155,10 @@ func DefaultRouteTrusted(b []byte) (string, error) {
 		return "", err
 	}
 	for _, r := range routes {
-		if r.Dst != "default" && r.Dst != "0.0.0.0/0" && r.Dst != "::/0" {
+		// The halves are the usual way to send everything through a VPN.
+		switch r.Dst {
+		case "default", "0.0.0.0/0", "::/0", "0.0.0.0/1", "128.0.0.0/1", "::/1", "8000::/1", "2000::/3":
+		default:
 			continue
 		}
 		switch r.Type {
