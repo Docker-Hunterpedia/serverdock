@@ -12,7 +12,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/Docker-Hunterpedia/serverdock/internal/actions"
 	"github.com/Docker-Hunterpedia/serverdock/internal/agent"
 	"github.com/Docker-Hunterpedia/serverdock/internal/agentops"
 	"github.com/Docker-Hunterpedia/serverdock/internal/jobs"
@@ -289,7 +288,8 @@ func (rn *run) restoreOld(f *failure) *failure {
 
 	reason, unverified, deleting := "", false, false
 	// Plan 0052: a stopped service was not serving before this deploy, and stays stopped.
-	stopped := errors.Is(refuseStopped(ctx, rn.r.cfg.DB.R, rn.svc.id), actions.ErrConflict)
+	// A look that fails leaves it to startOldOne, which looks again for each container.
+	stopped, _ := keptDown(ctx, rn.r.cfg.DB.R, rn.svc.id)
 	switch {
 	case stopped:
 	case rn.stopSent && rn.deleteRequested():
@@ -475,8 +475,10 @@ func (rn *run) partlyServing(ctx context.Context, all, started *oldVersion) stri
 // Docker said, for the caller to record.
 func (rn *run) startOldOne(ctx context.Context, id string) (why string, err error) {
 	ops := rn.r.cfg.Ops
-	if serr := refuseStopped(ctx, rn.r.cfg.DB.R, rn.svc.id); serr != nil {
-		return refusal(serr), nil // plan 0052: it stays down
+	if down, serr := keptDown(ctx, rn.r.cfg.DB.R, rn.svc.id); serr != nil {
+		return "the service could not be read", serr
+	} else if down {
+		return stoppedMessage, nil // plan 0052: it stays down
 	}
 	st, err := ops.ContainerInspect(ctx, id)
 	switch {

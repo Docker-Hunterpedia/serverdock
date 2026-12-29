@@ -81,6 +81,11 @@ func ResolveInterrupted(ctx context.Context, st *store.Store, bootID string, now
 				continue
 			}
 			jobState, jobErr := jobs.StateFailed, "interrupted by restart"
+			if j.kind == jobs.KindServiceStop || j.kind == jobs.KindServiceStart {
+				// Plan 0052: the wanted state is written and the resync does the rest, so the
+				// job did not fail: what is shown follows what is seen.
+				jobState = jobs.StateCancelled
+			}
 			if j.kind == jobs.KindDeploy || j.kind == jobs.KindDataDeploy {
 				var dep int64
 				err := tx.QueryRowContext(ctx, `SELECT id FROM deploys WHERE job_id = ?`, j.id).Scan(&dep)

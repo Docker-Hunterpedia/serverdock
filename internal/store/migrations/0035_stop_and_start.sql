@@ -13,6 +13,6 @@ ALTER TABLE services ADD COLUMN stopped_by_admin INTEGER NOT NULL DEFAULT 0 CHEC
 -- CHECK for held and moved only).
 ALTER TABLE services ADD COLUMN refused_push_stopped INTEGER NOT NULL DEFAULT 0 CHECK (refused_push_stopped IN (0, 1));
 
--- Every read of a service asks for its newest Stop or Start job; without this the whole jobs
--- table is walked for each row.
-CREATE INDEX jobs_power ON jobs(lock_key, id) WHERE kind IN ('service_stop', 'service_start');
+-- Every read of a service asks for its newest Stop or Start job, and for a deploy or restart
+-- after it; without this the jobs table is walked for each row.
+CREATE INDEX jobs_lock ON jobs(lock_key, id);

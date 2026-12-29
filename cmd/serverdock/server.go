@@ -1370,7 +1370,7 @@ func runServer(ctx context.Context, cfg serverConfig, log *slog.Logger, ready fu
 		AutoUpdate: autoHub, AfterAutoUpdate: func(ctx context.Context) { afterAutoUpdate(ctx) }, Servers: ss, OnTask: taskEnded, OnStop: func(service int64, ok bool, by string) {
 			kind, id, _ := strings.Cut(by, ":")
 			alertEngine.StopEnded(service, ok, kind, id)
-		}, HoldTasks: cronJobs.Hold, HoldNewTasks: cronJobs.HoldNew, Hooks: tr.Hooks,
+		}, OnStarted: alertEngine.Stopped, HoldTasks: cronJobs.Hold, HoldNewTasks: cronJobs.HoldNew, Hooks: tr.Hooks,
 		Preview: previewHooks})
 	cronJobs.SetRunner(runner)
 	deploy.WireMoveRunner(tr.Hooks, runner)

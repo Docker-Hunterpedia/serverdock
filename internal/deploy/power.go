@@ -84,7 +84,8 @@ func (d *svcDeps) powerState(ctx context.Context, o *ServiceOut, r svcRow) {
 		switch {
 		case waits:
 			o.State = ServiceStarting
-		case state == jobs.StateFailed && !overtaken:
+		// A static site is what the proxy says: once it has the routes, the failure is past.
+		case state == jobs.StateFailed && !overtaken && (!r.static.Valid || d.Routes == nil || d.Routes.Stale()):
 			o.State, o.Stop = ServiceStartFailed, &StopOut{Reason: reason}
 		}
 		return
@@ -117,7 +118,7 @@ func (d *svcDeps) powerState(ctx context.Context, o *ServiceOut, r svcRow) {
 			if state == jobs.StateQueued {
 				o.Stop.WaitingFor = r.runningJob.String
 			}
-		case kind == jobs.KindServiceStop && state == jobs.StateFailed:
+		case kind == jobs.KindServiceStop && state == jobs.StateFailed && routes.Stale():
 			o.State, o.Stop.Reason = ServiceStopFailed, reason
 		default:
 			o.State = ServiceStopped
@@ -396,6 +397,11 @@ func (r *Runner) isStatic(ctx context.Context, service int64) bool {
 	return isStatic(ctx, r.cfg.DB.R, service)
 }
 
+// awayError is that the service's server cannot be used now: nothing was done there.
+type awayError string
+
+func (e awayError) Error() string { return string(e) }
+
 // onServer runs do with the runner of the service's server.
 func (r *Runner) onServer(ctx context.Context, service int64, do func(context.Context, *Runner) (RunPowerOut, error)) (RunPowerOut, error) {
 	if !r.bundled && r.cfg.Servers != nil {
@@ -409,7 +415,7 @@ func (r *Runner) onServer(ctx context.Context, service int64, do func(context.Co
 			// A runner for a server that cannot be used still holds this server's Ops: nothing
 			// may be asked of them, and nothing was done there.
 			if rr.pickErr != nil {
-				return RunPowerOut{}, errors.New(agent.CleanText(rr.pickErr.Error(), 240))
+				return RunPowerOut{}, awayError(agent.CleanText(rr.pickErr.Error(), 240))
 			}
 			out, err := do(rr.leaseCtx(ctx), rr)
 			rr.afterJob(ctx, service)
@@ -417,7 +423,7 @@ func (r *Runner) onServer(ctx context.Context, service int64, do func(context.Co
 		}
 	}
 	if r.pickErr != nil {
-		return RunPowerOut{}, errors.New(agent.CleanText(r.pickErr.Error(), 240))
+		return RunPowerOut{}, awayError(agent.CleanText(r.pickErr.Error(), 240))
 	}
 	return do(ctx, r)
 }
@@ -537,7 +543,7 @@ func (r *Runner) runStart(ctx context.Context, jobID int64) (RunPowerOut, error)
 	if err != nil {
 		return RunPowerOut{}, err
 	}
-	return r.onServer(ctx, service, func(ctx context.Context, r *Runner) (RunPowerOut, error) {
+	out, err := r.onServer(ctx, service, func(ctx context.Context, r *Runner) (RunPowerOut, error) {
 		unlock, err := r.cfg.Locks.Lock(ctx, service)
 		if err != nil {
 			return RunPowerOut{}, context.Cause(ctx)
@@ -545,6 +551,16 @@ func (r *Runner) runStart(ctx context.Context, jobID int64) (RunPowerOut, error)
 		defer unlock()
 		return r.startLive(ctx, j, service)
 	})
+	// The stop is cleared already, and the server's resync starts the app when it is back:
+	// the Start waits for that, it did not fail.
+	var away awayError
+	if errors.As(err, &away) {
+		return out, jobs.Deferred(away.Error())
+	}
+	if err == nil && r.cfg.OnStarted != nil {
+		r.cfg.OnStarted(service)
+	}
+	return out, err
 }
 
 func (r *Runner) startLive(ctx context.Context, j jobs.Job, service int64) (RunPowerOut, error) {

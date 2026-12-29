@@ -118,6 +118,17 @@ func mayStart(ctx context.Context, q rowQuerier, service int64, by actions.Actor
 	return nil
 }
 
+// keptDown is true of a service that must stay down: wanted stopped, and not only by the
+// word of a restored state.
+func keptDown(ctx context.Context, q rowQuerier, service int64) (bool, error) {
+	var down bool
+	err := q.QueryRowContext(ctx, `SELECT s.stopped_at IS NOT NULL AND NOT `+restoredStop+` FROM services s WHERE s.id = ?`, service).Scan(&down)
+	if errors.Is(err, sql.ErrNoRows) {
+		return false, nil
+	}
+	return down, err
+}
+
 // refuseStopped refuses work that needs the service's containers running.
 func refuseStopped(ctx context.Context, q rowQuerier, service int64) error {
 	return stoppedCheck(ctx, q, service, 0, startsNow)

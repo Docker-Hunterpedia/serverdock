@@ -53,6 +53,14 @@ func TestAStopOnAServerThatIsAwayFails(t *testing.T) {
 	if done.Load() != 0 {
 		t.Error("the app was reported stopped")
 	}
+	// A Start of it waits for the server's resync instead: it did not fail.
+	st, err := g.sched.EnqueueStart(context.Background(), jobs.PowerJob{ServiceID: g.svc, Actor: jobs.ActorOf(stopAdmin), TimeoutS: 60})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if s := g.wait(st.JobID); s != jobs.StateDeferred {
+		t.Errorf("the Start %s", s)
+	}
 }
 
 // R3: a restored state may say "stopped" about an app that was started since. The restore
@@ -167,8 +175,16 @@ func TestTheNewestStopOrStartIsFoundByIndex(t *testing.T) {
 		}
 		plan = append(plan, detail)
 	}
-	if !strings.Contains(strings.Join(plan, "\n"), "jobs_power") {
-		t.Errorf("the plan:\n%s", strings.Join(plan, "\n"))
+	// Both lookups, the newest Stop or Start and a deploy or restart after it, go by the
+	// service's lock key: never through every job of a state, never a scan.
+	all := strings.Join(plan, "\n")
+	for _, line := range plan {
+		if strings.Contains(line, "jobs_due") || strings.HasPrefix(line, "SCAN j") || strings.HasPrefix(line, "SCAN k") {
+			t.Errorf("the plan:\n%s", all)
+		}
+	}
+	if strings.Count(all, "jobs_lock") < 2 {
+		t.Errorf("the plan:\n%s", all)
 	}
 }
 
