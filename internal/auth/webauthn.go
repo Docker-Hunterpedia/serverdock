@@ -90,6 +90,7 @@ type challengeEntry struct {
 	userID  int64 // 0 for a passkey-only sign-in (the user is not known yet)
 	rpID    string
 	client  string // the client address of a sign-in challenge ("" for the others)
+	handle  []byte // the user handle sent with a registration challenge (nil for the others)
 	expires time.Time
 }
 
@@ -100,7 +101,7 @@ type challenges struct {
 	m  map[string]challengeEntry
 }
 
-func (c *challenges) issue(now time.Time, p PasskeyPurpose, userID int64, rpID, client string) (string, error) {
+func (c *challenges) issue(now time.Time, p PasskeyPurpose, userID int64, rpID, client string, handle []byte) (string, error) {
 	var b [32]byte
 	if _, err := rand.Read(b[:]); err != nil {
 		return "", err
@@ -128,21 +129,25 @@ func (c *challenges) issue(now time.Time, p PasskeyPurpose, userID int64, rpID, 
 	if same >= maxLiveChallenges || (p == PurposeLogin && fromClient >= maxLoginPerClient) {
 		return "", ErrPasskeyBusy
 	}
-	c.m[key] = challengeEntry{purpose: p, userID: userID, rpID: rpID, client: client, expires: now.Add(PasskeyChallengeTTL)}
+	c.m[key] = challengeEntry{purpose: p, userID: userID, rpID: rpID, client: client, handle: handle, expires: now.Add(PasskeyChallengeTTL)}
 	return key, nil
 }
 
 // take removes the challenge (single use, whatever the outcome) and reports
-// whether it was live and bound to exactly this purpose, user and RP ID.
-func (c *challenges) take(now time.Time, key string, p PasskeyPurpose, userID int64, rpID string) bool {
+// whether it was live and bound to exactly this purpose, user and RP ID. For a
+// registration it gives back the user handle that was sent with it.
+func (c *challenges) take(now time.Time, key string, p PasskeyPurpose, userID int64, rpID string) (handle []byte, ok bool) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	e, ok := c.m[key]
 	if !ok {
-		return false
+		return nil, false
 	}
 	delete(c.m, key)
-	return now.Before(e.expires) && e.purpose == p && e.userID == userID && e.rpID == rpID
+	if !now.Before(e.expires) || e.purpose != p || e.userID != userID || e.rpID != rpID {
+		return nil, false
+	}
+	return e.handle, true
 }
 
 // PasskeyOrigin works out the RP ID and the expected origin for a request, or
