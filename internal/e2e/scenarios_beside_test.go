@@ -33,7 +33,7 @@ sleep 5`), "starting the stand-in for Dokploy")
 		return h.must(h.rootSh(`docker ps -a --no-trunc --filter name=dokploy --format '{{.ID}} {{.Names}} {{.State}} {{.Ports}}' | sort
 docker service ls --format '{{.ID}} {{.Name}} {{.Replicas}} {{.Image}}'
 docker service inspect dokploy --format '{{.Version.Index}} {{json .Spec}}'
-docker network ls --no-trunc --format '{{.ID}} {{.Name}} {{.Driver}}' | grep -v ' sd-' | sort
+docker network ls --no-trunc --format '{{.ID}} {{.Name}} {{.Driver}}' | grep -v -e ' sd-' -e ' serverdock-' | sort
 docker volume ls --format '{{.Name}}' | grep -v '^sd-' | sort
 docker info --format '{{.Swarm.LocalNodeState}} {{.Swarm.NodeID}}'
 find /etc/dokploy -printf '%p %m %u %s %T@\n' | sort
