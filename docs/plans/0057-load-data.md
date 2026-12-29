@@ -1,10 +1,11 @@
 # Plan 0057 — Load data: a dump into a database, files into a volume (Phase 3B: B3)
 
-**Status:** DRAFT, for review. Nothing built. **Author:** AI · **Date:** 2026-12-29
+**Status:** revision 2. Approved with changes by `systems` and `security`; all required changes are in (see [Review changes](#review-changes)). Nothing built. **Author:** AI · **Date:** 2026-12-29
 **Parent:** [plan 0048](0048-phase-3.md), B3. **Used by:** [plan 0056](0056-guest-install-and-check-step.md), D11. **Does not need B0.** It is useful without a move.
+**Needs:** Stop and Start ([plan 0052](0052-stop-and-start.md), S1 and S2) for steps L3 and L3b only.
 **Decisions:** [ADR 0055](../decisions/0055-moving-in-beside-the-old-panel.md) point 7. **Screens:** none in the approved preview; see [Screens](#screens).
 
-"To be proven (L…)" marks what was not tried yet, and the step that tries it.
+"To be proven (L…)" marks what was not tried yet, and the step that tries it. "Tried" means the security review ran it in containers of postgres 17.6, mysql 8.4.6 and mongo 8.0.40.
 
 ## Goal
 
@@ -22,17 +23,21 @@ Roadmap: Phase 3B, item B3.
 - `zip` and `rar`. Every current system has `tar`.
 - Going on with an upload that broke off. Files over 20 GB. Apps on another server.
 - Loading by API token, by the command line tool or by an AI client.
+- Any change to how ServerDock restores its own backups.
 
 ## What exists
 
 | Part | Where | What it gives |
 |---|---|---|
-| Restore into a live database | `internal/backup/restore.go` `runRestore` | the order: lock, version, backup first, `HoldDatabase`, `Replacing`, load, `needs_attention` |
-| Load into another database | `CopyInto`, `agentops.PostgresEmptyLoadCmd` | without owners and rights of the source |
+| Restore into a live database | `internal/backup/restore.go` `runRestore` | the frame: lock, version, backup first, `HoldDatabase`, `Replacing`, `needs_attention` |
 | The programs for each engine | `internal/backup/dump.go` `dumpSpec` | Postgres, MySQL, Redis, MongoDB, ClickHouse |
-| Sending data into the container's program | `internal/agentops/backupops.go` `restoreInto`, `checkedReader`, `pacedReader` | stdin of a program, limits, stall |
+| Sending data into a program | `internal/agentops/backupops.go` `restoreInto`, `checkedReader` | runs as the image's default user (root), and quotes the program's error text |
+| Stopping when the disk gets full | `internal/agentops/restoretest.go` `watchDisk` | used by restore tests, not by `restoreInto` |
+| Turning outside access off | the row in `port_forwards` with `mode <> 'plain'` is deleted | lasts over a restart. `HoldDatabase` is only a counter in memory |
+| Which apps use a database | `projects.links` (`internal/deploy/links.go`) | from the variables; some can be "unread" |
 | New volume from an archive, checked entry by entry | `internal/agentops/volumein.go` `volumeIn`, `putTar`, `NewVolumeTar`; `internal/volumes/restore.go` | needs the size and number of entries before |
 | Using the new volume, and going back | `volumes.switch`, `spare_volumes`, `volumes.remove_kept` | the old volume is kept |
+| Being told that a session was revoked | `auth.Store.OnRevoked` | one function, set in `server.go` |
 | Receiving a large body | `internal/uploads/uploads.go`, `internal/api/uploads.go` (`paced`) | the pattern. Its limits (100 MB) and its use (builds) do not fit |
 
 What is missing: a way in for a large file, reading foreign formats, and the two buttons.
@@ -44,14 +49,18 @@ What is missing: a way in for a large file, reading foreign formats, and the two
 `loads.begin` gives an id for one app and one person. `PUT /api/v1/loads/{id}` takes the body.
 
 - The file goes to `DATA/loads/<id>`, 0600, in a 0700 folder. It is written as it arrives, 256 KiB in memory. It is a secret path: never in a state backup or a support bundle.
-- **Why the disk first?** The file is read once completely before anything is changed: format, size when unpacked, version, other databases. A broken upload then costs nothing. Streaming into the database would empty it before knowing whether the file is good.
+- **Why the disk first?** The file is read once completely before anything is changed: format, version, other databases, the end of the file. A broken upload then costs nothing.
 - Limits: 20 GB; 60 s without a byte; 6 hours; **one upload or load in the whole install**. Each write keeps 1 GiB free on the disk.
 - The id belongs to the session and ends when the session ends. It is checked before the body is read, and again when it is complete.
-- The file is deleted when its load ended, well or not. An upload that is not used is deleted after 1 hour by the next call, or at the start. There is no timer.
+- **When the file is deleted:**
+  - when its load ended, well or not;
+  - at once when the first reading refuses it, at `loads.cancel`, and when its session is revoked (`OnRevoked`);
+  - after 1 hour without use. One `time.AfterFunc` does this. It is armed only while an unused file exists, so the idle cost stays 0;
+  - at every start of ServerDock the whole folder is emptied, files without a row too. Only a file whose load is tried again stays (D6).
 - The browser sends the file with progress and "Cancel". Closing the page ends the upload, and the page says so before.
 - After the upload, SHA-256 and size are shown, so that a person can compare.
 
-Unpacked data goes only through a stream, never onto the disk a second time. The unpacked size is counted in the first reading, with a limit of 100 GB, and a ratio of over 200 to 1 is refused.
+Unpacked data goes only through a stream, never onto the disk a second time. The first reading counts what comes out of gzip, with a limit of 100 GB, and refuses a ratio of over 200 to 1.
 
 ### D2. Which dumps are taken
 
@@ -59,60 +68,134 @@ The first bytes decide, not the name. gzip around it is taken for all.
 
 | Engine | Taken | How it is loaded | Refused, with what to do instead |
 |---|---|---|---|
-| Postgres | custom format (`pg_dump -Fc`), and SQL text | `pg_restore --no-owner --no-privileges --exit-on-error --single-transaction`; `psql -X -v ON_ERROR_STOP=1 --single-transaction` | `pg_dumpall`; tar and folder format; a newer major version than the database |
-| MySQL | SQL text of **one** database | `mysql -uroot <db>` | dumps of several databases |
-| Redis | an RDB file | as a restore: stop, put the file, start | AOF, a newer RDB version |
-| MongoDB | `mongodump --archive` | `mongorestore --archive`, the source database renamed to this one with `--nsFrom`, `--nsTo` | a folder of BSON files |
+| Postgres | custom format (`pg_dump -Fc`), and SQL text | `pg_restore --no-owner --no-privileges --exit-on-error --single-transaction`; `psql -X -v ON_ERROR_STOP=1 --single-transaction`. Both as the image's user `postgres`, not root | `pg_dumpall`; tar and folder format; a newer major version than the database |
+| MySQL | SQL text of **one** database | `mysql -uroot --binary-mode <db>` | dumps of several databases |
+| Redis | an RDB file | stop, put the file, start | AOF, a newer RDB version, a wrong checksum at its end |
+| MongoDB | `mongodump --archive` | `mongorestore --archive --nsInclude=<source>.* --nsFrom=<source>.* --nsTo=<db>.*` | a folder of BSON files |
 
-- **`\restrict` in Postgres text:** newer `pg_dump` versions write this line, and older `psql` versions do not know it. The page says "make the dump with `-Fc`" when the database's `psql` is older. To be proven which patch versions (L2).
-- **MySQL text that names a database** (`mysqldump --databases`): the first reading finds lines that are exactly `CREATE DATABASE …;` or ``USE `x`;``. With one name these lines are left out while loading, so the data goes into this database and never beside it. Two names: refused. mysqldump writes line breaks inside values as `\n`, so a value cannot look like such a line (to be proven, L3).
-- **MySQL text from MariaDB:** most of it loads. If not, the answer is "This dump was made by MariaDB" and the way through a volume.
-- **MongoDB source name:** read from the head of the archive. If it holds several, the person chooses one.
-- `DEFINER` users and roles that do not exist here are named in a warning after the first reading.
+**No program runs as root because of a dump.** Text for `psql` can run commands (`\!`). Tried: as the user `postgres` it gets no more than `COPY … FROM PROGRAM` gives anyway. `mysql --binary-mode` refuses `\!` and `system`. Tried too. The exec gets a `User` field for this; the program sets it, no input does.
+
+**The first reading of Postgres text** follows `COPY … FROM stdin` blocks up to `\.`, and looks at the start of each other line:
+
+- `CREATE DATABASE`, `DROP DATABASE`, `ALTER DATABASE`, `\connect` or `\c `: refused, "make the dump without `-C`".
+- Any other line that starts with `\`, except `\.`, `\restrict` and `\unrestrict`: refused, "make the dump with `-Fc`". A text value can look like this in a dump made with `--inserts`. It is then refused too, which is the safe side.
+- `\restrict`: newer `pg_dump` versions write it, and older `psql` versions do not know it. If the database's `psql` is older: "make the dump with `-Fc`". Which patch versions is to be proven (L2b).
+
+**The first reading of MySQL text:**
+
+- The two lines that `mysqldump --databases` writes, `CREATE DATABASE … ;` and ``USE `x`;``, are left out while loading if there is one name only. Two names: refused.
+- Any **other** line that starts with `USE`, `CREATE DATABASE`, `DROP DATABASE` or `ALTER DATABASE`, in any case, with or without a semicolon, or inside `/*! … */`: refused, with the line number.
+- **MariaDB:** the header `-- MariaDB dump` gives a warning before the button. The first line of current versions, `/*!999999\- enable the sandbox mode */`, is left out while loading: the `mysql` program stops at it. If the dump does not load, the answer names MariaDB and the way through a volume.
+- This filter helps honest dumps. It is **no** promise that nothing is written beside: a name like `` `other`.t `` needs no `USE`. What was written beside is looked for after the load (D4).
+
+**MongoDB source name.** It is read from the head of the archive and comes from a stranger's file. Only `[A-Za-z0-9_-]{1,63}` is accepted, because `*`, `$` and `\` mean something in these options. `admin`, `config` and `local` are never offered. If the archive holds several, the person chooses one. `--nsInclude` is always there. Tried: without it other databases are written and the archive's users are created; with it neither happened.
+
+**Is the file whole?** `pg_dump` text ends with `-- PostgreSQL database dump complete`, `mysqldump` text with `-- Dump completed`. A text with that tool's header and without its end is refused: "The end of this dump is missing". A text without such a header gets the warning "ServerDock cannot tell whether this file is complete". RDB files have a checksum at the end. Custom format and MongoDB archives are checked by their own programs while loading.
+
+`DEFINER` users and roles that do not exist here are named in a warning after the first reading.
 
 ### D3. The order for a database
 
-The job `database_load`, under the app's lock. It is `runRestore` with another source; the shared part becomes one function, so there is one order and not two.
+The job `database_load`, under the app's lock, with a time of its own: 13 hours (`BackupJobTimeoutS`). That is meant for the backup and the load together.
+
+**What is shared with a restore is the frame only:** lock, backup first, hold, `Replacing`, `needs_attention`, release. How the database is emptied and which command runs belong to the source. `runRestore` keeps its commands byte for byte, and a test pins them. Today a cut Postgres restore rolls back and the old data stays; that must not get worse. The load has its own op, `database_load_in`; `restoreInto` is not changed.
 
 1. Read the file once more and compare its SHA-256.
-2. Look into the database: is there anything of the user's in it? Counted, with a time limit.
+2. **Is the database empty?** Nothing outside the system schemas, in **any** schema: Postgres no table, view, sequence, function, type or large object; MySQL no table, view, routine or event; MongoDB no collection; Redis 0 keys in every numbered database. A question that fails or takes too long means **not empty**.
 3. **Not empty:** a backup first, as before a restore. No backup target, or the backup fails: refused, nothing changed. **Empty:** no backup is needed. So a first load works before S3 is set up.
-4. Room: the unpacked size three times, as `copyRoom` does today, plus 1 GiB.
-5. Hold access from outside (`HoldDatabase`). Apps in the project stay connected and fail for the time of the load. The dialog offers to stop the apps that use it, and names them.
-6. Empty it completely: Postgres `DROP DATABASE … WITH (FORCE)` and `CREATE DATABASE`; MySQL the same; MongoDB `dropDatabase`; Redis replaces its file. `--clean` alone would leave tables that the dump does not have.
-7. Load, with progress by bytes read. Errors stop it.
-8. Look again: number of tables or keys, and **that the old password still opens it and a wrong one does not** (`databases.Deps.Open`). A dump can change users.
-9. Release, delete the file, write the activity entry.
+4. **Room.** Known unpacked size (text, RDB): three times that. Custom format and MongoDB archives are often compressed inside, so the page says "size not known" and five times the file must be free. Plus 1 GiB. Then **every** load runs under `watchDisk`, which stops it when less than 1 GiB or too few inodes are free.
+5. Write down the accounts and databases of the server (D4).
+6. **Last look.** The person who pressed is still an administrator. The database is still as empty as at the press: the action stores "was empty, no code asked", and a job that now finds something in it stops, "nothing was changed, please press again".
+7. **Outside access goes off, and stays off.** The row in `port_forwards` is deleted and the closed port confirmed. No job turns it on again (D4).
+8. Load, by engine:
+   - **Postgres, beside the old data.** Connected to `template1` (a registered database can be called `postgres`):
+     - `CREATE DATABASE <db>_sdload TEMPLATE template0` with the owner, encoding and locale of the old one. A database of that name that is not from a load of ours: refused.
+     - Load into it, with progress by bytes read. Check it (step 9). The apps go on with the old data meanwhile. The dialog says: "What your apps write while this runs is not in the new data."
+     - Then the exchange: the old one takes no new connections, the open ones are ended, and **both renames are one transaction** (`<db>` to `<db>_sdold`, `<db>_sdload` to `<db>`). If the lock is not there within 10 s: open the old one again, three tries. That a rename works inside a transaction is to be proven (L2). If not, D6 also settles a stop between the two.
+     - Drop `<db>_sdold` last.
+     - Refused before all this: a replication slot, a subscription or a prepared transaction in the old database, because they stop the rename. Settings made with `ALTER DATABASE … SET` are named before the button; they are not carried over.
+   - **MySQL and MongoDB, in place.** First the job stops the apps that use the database (below). Then `DROP DATABASE` and `CREATE DATABASE` with the same character set; MongoDB `dropDatabase`. Then load.
+   - **Redis.** The apps are stopped too. Then as a restore does: stop, put the file, start.
+9. **Look again.** Tables, collections or keys are counted. The app's own password still opens it and a wrong one does not (`databases.Deps.Open`). Accounts and databases are compared (D4).
+10. Start the stopped apps, delete the file, write the activity entry.
 
-**When it fails after step 6:** the state is known, and it is not hidden. With a backup, the page offers "Put back the backup from 14:02" as the first button, and the database has the known mark "restore interrupted". If it was empty before, it is made empty again, and the page says "Nothing was loaded. The database is empty, as before".
+**The apps that are stopped** (MySQL, MongoDB, Redis). An app that runs its migrations at start would make its tables between emptying and loading. So this is not an offer:
 
-Error texts of the database can quote rows. The page gets a fixed sentence, the table's name where the program gives it in a fixed form, and the line number of SQL text. The words themselves go nowhere.
+- Before "Load" is active, the dialog lists the apps of the project, and those of other projects on a shared network with this database. The ones from `projects.links`, and a pooler, are ticked. The person adds what is missing, or confirms "No other app uses it". Apps whose variables cannot be read are marked "not known".
+- The job stops them with plan 0052's Stop, with the reason "a load of data", and writes each into the load's row **before** it stops it.
+- Afterwards it starts exactly those again, also after a restart of ServerDock. An app that a person stopped in between stays stopped.
+- **Exception:** when the load failed and the database is incomplete, they stay stopped. Started, they would write into half a database. The page has "Put back the backup from 14:02", which starts them afterwards, and "Start them anyway".
 
-### D4. The order for a volume
+**A failed stream is never "whole".** `psql --single-transaction` commits when its input just ends. `mysql` has no transaction. So:
+
+- With a dump program as the source, the reader gives `io.EOF` only after that program ended with exit code 0. Else it gives an error, as `checkedReader` does.
+- After any error of the reader, the target counts as incomplete, whatever the exit code of the loading program was. Postgres then drops `<db>_sdload`.
+- After an error or a cancel the job waits up to 60 s until the program in the container has ended. Postgres: its connections are ended (they carry the name `serverdock-load-<id>`). MySQL and MongoDB: the container is started anew.
+
+**What the page says after a failure:**
+
+| | |
+|---|---|
+| Postgres, before the exchange | "Nothing was changed. The data in shop/db is as it was." |
+| It was empty before | it is made empty again: "Nothing was loaded. The database is empty, as before" |
+| MySQL, MongoDB, Redis, not empty before | "The database is incomplete", first button "Put back the backup from 14:02", and the known mark "restore interrupted" |
+
+The first two sentences are used only if accounts and databases are the same as before. Else: "… but these were left behind: account `evil`". Tried: a `commit;` in the text ends the transaction, and what follows it stays.
+
+**Error texts.** What the database says can quote rows. The new op never gives it on (`restoreInto` does so today for a live database; the load must not inherit it). The page gets a fixed sentence and the line number of SQL text. A table's name is shown only if it has a strict form **and** is one of the names of the first reading.
+
+### D4. Accounts, and access from outside
+
+A dump can bring its own account. Tried: `create role … superuser login password …` loads like everything else, and all of today's checks pass afterwards.
+
+- Before and after the load ServerDock lists the accounts that can sign in, with their rights, and the databases: Postgres `pg_roles`, `pg_database`; MySQL `mysql.user`, the schemas; MongoDB `admin.system.users`, the databases; Redis `ACL LIST`. Password hashes are compared inside the container as a digest; they never leave it.
+- New, changed and missing ones are named in the result, and so are databases beside this one that are new.
+- If the dump changed the password of the app's own account, ServerDock sets the saved one again, over stdin, and names it. The load counts as failed.
+- **Only an administrator opens access from outside again**, with today's button and its checks. The page beside it lists the accounts, says which came with the load, and fills in the earlier port and addresses.
+- The page says this honestly: a dump that ran as the database's superuser can hide from this list. That is why the port stays closed until a person opens it.
+
+### D5. The order for a volume
 
 1. First reading of the archive: `tar` or `tar.gz`, through `NewVolumeTar`. It counts entries and bytes and refuses what a volume copy refuses today: devices, names that leave the folder, hard links out of it. Limits as for volume copies: 100 GB, 5 million entries.
 2. The page then shows what was found: the first 20 names, size, number, and two choices.
    - **"All files are inside `uploads/`. Leave that folder out."** Offered only when there is exactly one top folder. On by default.
    - **Owner of the files.** "Like the volume now (1000:1000)", or "As in the archive". The first is the default when the volume has one owner for everything it holds: an archive made on a laptop has that laptop's user numbers, and the app could not write.
+   - Both are applied **before** the stream reaches `volume_in`. So the agent's own check judges the final names. Targets of hard links lose the folder as well.
 3. A row in `spare_volumes` with the reason `load`, a new volume beside the one in use, filled by `volume_in`, read back and compared. The app keeps running.
 4. **"Switch to it"** is today's button and job. The old volume is kept, and the way back is the known one.
 
 So a load of files can never damage what the app has now.
 
-For a database that is an ordinary app (MariaDB) this is the way in: an archive of the stopped data folder, the same version, owner "as in the archive". The page says so when the volume belongs to such an image.
+- **One waiting load or restore for each volume**, not one of each. The unique index `spare_volumes_one_restore`, `settleDeadRestores` and the count in `restorable` name `restore` only; all three take both reasons. The switch's own check (`volumes/switch.go`) as well. `reason` has no check constraint, so the table is not rebuilt, only the index.
+- **The volume of a managed database is refused:** "Load a dump instead".
+- For a database that is an ordinary app (MariaDB) this is the way in: an archive of the stopped data folder, the same version, owner "as in the archive". The page says so when the volume belongs to such an image.
 
-### D5. A source inside ServerDock
+### D6. A stop in the middle
 
-`backup.LoadInto(ctx, service, source, format, opts)` takes a reader. The upload is one source; a dump program in the old container is the other (plan 0056). With that source steps 1 and 2 are left out: ServerDock made the database a moment ago, and it is empty.
+At the start, before any deploy job, each row in `running` is settled. **First what is left of the load is ended:** Postgres the connections of the load; MySQL and MongoDB restart the container; Redis is stopped or not, as found. Then:
+
+| What the row says | What is done | What the page says |
+|---|---|---|
+| Nothing was emptied yet | nothing | "Nothing was changed" |
+| Postgres, `<db>` and `<db>_sdload` exist | open the old one again if it was closed, drop `<db>_sdload` | "Nothing was changed" |
+| Postgres, `<db>` and `<db>_sdold` exist | the exchange was done: check, then drop `<db>_sdold` | the result of the check |
+| Postgres, `<db>_sdold` exists, `<db>` does not | rename it back | "Nothing was changed" |
+| Others, was empty before | a job empties it, and is tried again until it works | "Nothing was loaded. The database is empty, as before" |
+| Others, was not empty | mark "restore interrupted", apps stay stopped | "The database is incomplete", and the backup's button |
+
+The sentences follow the rule on accounts of D3. The stopped apps follow the rule above.
+
+### D7. A source inside ServerDock
+
+`backup.LoadInto(ctx, service, source, format, opts)` takes a reader. The upload is one source; a dump program in the old container is the other (plan 0056). With that source there is no file and no first reading, so step 1 is left out, and the load is good only when the dump program's exit code was 0, read before the result is written. All other steps stay, the look whether it is empty too. What such a program gives out is as untrusted as an upload.
 
 ## Data model
 
 Migration, next free number:
 
-- `loads(id, service_id, kind ('database','volume'), volume, name, bytes, sha256, format, findings_json, state ('waiting','arriving','ready','running','done','failed'), error, job_id, pre_backup_id, created_by, created_at, finished_at)`. `findings_json` holds names and numbers, no content. The newest 20 of an app are kept.
-- `spare_volumes.reason` also takes `load`. Whether its check constraint allows this without rebuilding the table is looked at in L4.
-
-An interrupted `running` row is settled at the start: failed, with the honest state of D3.
+- `loads(id, service_id, kind ('database','volume'), volume, name, bytes, sha256, format, findings_json, was_empty, code_asked, stage, stopped_json, outside_json, state ('waiting','arriving','ready','running','done','incomplete','failed'), error, job_id, pre_backup_id, created_by, session_id, created_at, finished_at)`. `stage` is written durably before each step from 7 on. `stopped_json` holds the apps the job stopped, `outside_json` the earlier port and addresses. `findings_json` holds names and numbers, no content. The newest 20 of an app are kept.
+- The index `spare_volumes_one_restore` is made anew for `restore` and `load`.
+- **Two fixed lists of jobs that write data** get `database_load` (and the first also `volume_load`): the busy check in `internal/jobs/datadeploy.go`, and `dataOnItsWay` in `internal/templates/password.go`. Without this a data deploy could run beside a load.
 
 ## Actions
 
@@ -120,7 +203,7 @@ An interrupted `running` row is settled at the start: failed, with the honest st
 |---|---|---|
 | `loads.begin`, `loads.cancel` | sensitive | administrator, session |
 | `loads.get` | read | administrator, session |
-| `databases.load` | destructive, `Confirm` = `<project>/<service>` | administrator, session, **fresh code** when the database is not empty |
+| `databases.load` | destructive, `Confirm` = `<project>/<service>` | administrator, session, **fresh code** unless the database is empty by D3 step 2 |
 | `volumes.load` | mutate | administrator, session; nothing of the app changes |
 | `volumes.switch` | as today | as today |
 | `jobs.run_database_load`, `jobs.run_volume_load` | job only | as the person who queued it |
@@ -131,84 +214,121 @@ No API token, no member, no AI client. The route `PUT /api/v1/loads/{id}` takes 
 
 There is no approved mock for this. It is small and uses known parts, so the plan proposes two dialogs and no new page:
 
-- **Database page, card Backups:** "Load a dump", beside "Restore". Steps in the dialog: choose the file; upload with progress; what was found ("Postgres, custom format, made by version 15, 312 tables, 1.4 GB"); what happens ("Everything in shop/db is replaced. A backup is made first"); type the name.
+- **Database page, card Backups:** "Load a dump", beside "Restore". Steps in the dialog: choose the file; upload with progress; what was found ("Postgres, custom format, made by version 15, 312 tables, size not known") with the warnings of D2; which apps are stopped (not for Postgres); what happens ("Everything in shop/db is replaced. A backup is made first. Access from outside is turned off and stays off until you open it"); type the name.
 - **Volume card:** "Load files". Choose; upload; what was found with the two choices; "Fill a new volume". Then the known row "New volume, ready" with "Switch to it".
-- Progress and results stay on the page after the dialog is closed. Failures use the texts of D3.
+- Progress and results stay on the page after the dialog is closed. Failures use the texts of D3. The result lists accounts and databases that are new.
 - The file field has a label and works by keyboard; progress is announced at 25% steps, not at each change.
 
 ## Security notes
 
-**A dump is a program.** SQL text for `psql` can run commands in the database's container (`\!`, `COPY … FROM PROGRAM`), and functions in it run later. MySQL text runs as root of that database. The dialog says: "Load only a dump you trust. It can run commands inside this database's container." What limits it is that container: no host folder, no Docker socket, no-new-privileges, its own project's networks. `NET_RAW` is dropped since plan 0043.
+**A dump is a program.** SQL text can run commands in the database's container (`COPY … FROM PROGRAM`), and functions in it run later. The dialog says: "Load only a dump you trust. It can run commands inside this database's container." What limits it is that container. The dialog reads its real settings: databases that ServerDock made have no host folder and no-new-privileges; one taken over with `databases.register` may have neither, and then the dialog says that.
 
 | # | Threat | Answer | What stays |
 |---|---|---|---|
-| 1 | A harmful dump | the words above; the container's limits | it can read and change this database, and reach what the container reaches |
-| 2 | It changes passwords or opens the database | the check of D3 step 8; access from outside is held until then | functions that act later |
-| 3 | A stolen session replaces a database | typed name, fresh code, backup first, alert | |
-| 4 | The disk or memory is filled | limits before and while writing; unpacked size known before the change; streaming; one at a time | 20 GB of disk for up to an hour |
-| 5 | A hostile archive | the checked `tar` rewriting of `putTar`, never the bytes that came, never a running container | the app that reads the files later |
+| 1 | A harmful dump | the words above; not root (D2); the container's limits | it can read and change this database, and reach what the container reaches |
+| 2 | It brings an account or opens the database | outside access off in the database before the load and never on by itself; accounts and databases compared and named (D4) | **a superuser's dump can hide from the list.** Apps on the project's networks can still reach it |
+| 3 | A stolen session replaces a database | typed name, fresh code, backup first, alert; "empty" is strict and looked at again right before (D3) | |
+| 4 | The disk or memory is filled | limits before and while writing; `watchDisk` for every load; streaming; one at a time | 20 GB of disk for up to an hour |
+| 5 | A hostile archive | the checked `tar` rewriting of `putTar` on the **final** names, never the bytes that came, never a running container | the app that reads the files later |
 | 6 | Rows leak through an error, log or activity entry | fixed sentences; the entry has name, size and SHA-256 | the file's name, cleaned |
 | 7 | Another person's upload is used | the id is bound to the session and to one app | |
 | 8 | Slow uploads hold the panel | one at a time, stall and total limits, paced deadlines | |
-
-The file itself lies unencrypted on the server's disk for minutes, as the database's own files do.
+| 9 | A customer's database lies on the disk in plain text | deleted by the rules of D1, an hour at most without use | during the upload and the load itself |
+| 10 | The person lost the role while it waited | looked at again right before the change | |
 
 ## Failure modes
 
 | What happens | What the person sees |
 |---|---|
 | Connection breaks during the upload | "The upload stopped at 40%. Nothing was changed." Start again |
-| Wrong format | what it is, if known, and the command that makes a right one |
+| Wrong format, or the end is missing | what it is, if known, and the command that makes a right one |
 | A newer version | "This dump is from Postgres 18, the database is 16. Upgrade first" with the link |
 | No backup target, database not empty | "Set up a backup place first, or make a new database and load into that" |
+| The disk gets full | "Stopped: only 1 GB is free on the server", and the sentence of D3 for this engine |
 | ServerDock restarts during the upload | the upload is gone, nothing was changed |
-| ServerDock restarts during the load | "The load was cut. The database is incomplete", and the button for the backup |
+| ServerDock restarts during the load | the table of D6 |
 | The database runs out of memory | "The database was stopped by its memory limit (512 MB)", with the link to the limit |
+| An app cannot be started again | its own card says "Failed to start" (plan 0052); the load is still "done" |
 | Switch fails after a volume load | today's behaviour: back to the old volume by itself |
 
 ## Footprint budget
 
-- Idle RAM and CPU: **0**. No timer, no goroutine, nothing in memory between requests.
-- While loading: under 8 MB in ServerDock. The database's own use is limited by its container.
-- Program: ≤ 45 KB gzip, no new module. The local op is not in the agent program for other servers.
-- Panel JavaScript: ≤ 8 KB, loaded with the dialog.
-- Disk: the file, for as long as its load takes.
+- Idle RAM and CPU: **0**. No goroutine, nothing in memory between requests. One single-shot timer, only while an unused file waits.
+- While loading: under 8 MB in ServerDock. The database's own use is limited by its container. The page cache of a large upload counts in the unit's limit (`MemoryHigh=256M`, `MemoryMax=384M`), so L1 measures inside it.
+- Program: ≤ 55 KB gzip, no new module (45 KB before the review; the account lists and the settling are new). The local op is not in the agent program for other servers.
+- Panel JavaScript: ≤ 9 KB, loaded with the dialog.
+- Disk: the file, for as long as its load takes. Postgres: old and new data side by side during a load.
 
 ## Steps
 
 | Step | Content | Proof |
 |---|---|---|
-| L1 (M) | `loads` table, `internal/loads` (begin, receive, limits, sweep), the route | stall, too large, full disk, other session, restart; memory stays flat with a 5 GB file |
-| L2 (M) | Formats and first reading; Postgres load; the order of D3 shared with `runRestore` | real containers, 14 to 18: custom, text, gzip, `pg_dumpall` refused, newer refused, cut file, full disk; `\restrict` settled; all restore tests unchanged |
-| L3 (M) | MySQL, MongoDB, Redis | real containers; `--databases`; two databases; a MariaDB dump; a value that looks like `USE`; another MongoDB source name |
-| L4 (M) | `volumes.load`: first reading, top folder, owner, new volume | odd owners, links, devices refused, 1 top folder and 2; switch and back |
-| L5 (S) | Actions, roles, code, settle after a restart, activity entries | roles and tokens pinned; kill at each step gives the text of the table above |
+| L1 (M) | `loads` table, `internal/loads` (begin, receive, limits, all deletes of D1), the route | stall, too large, full disk, other session, revoked session, refused file, restart with a file without a row. The 1-hour delete without any further call. 5 GB file **under the unit's limits**: memory flat, the panel answers |
+| L2 (M) | The shared frame; op `database_load_in` with `User` and `watchDisk`; "empty"; accounts (D4); outside access off; Postgres custom format beside the old data; the Postgres rows of D6 | real containers 14 to 18: over a full database with a client that reconnects in a loop; a database called `postgres`; data only in another schema, only large objects; full disk: stopped, `<db>_sdload` gone, other apps answer; kill at each point of the exchange; `runRestore`'s commands pinned; all restore tests unchanged |
+| L2b (S) | Postgres text: first reading, `\restrict`, end of the file | `-C` dump, `pg_dumpall`, cut between two statements; hostile: `\!`, `commit;` with `create database`, a new superuser. Nothing runs as root, everything left behind is named, the port stays closed |
+| L3 (M) | MySQL; stopping and starting apps (needs plan 0052 S1, S2) | an app that makes its tables at start; `--databases`; two databases; a **current** and an old MariaDB dump; all forms of `USE`; `` `other`.t ``; `\!`, `system`, `source`; a new account; the dump program killed at half; kill of ServerDock |
+| L3b (M) | Redis and MongoDB | an archive with several databases and users; a source name with `*`; wrong RDB checksum; the dump program killed at half; kill of ServerDock |
+| L4 (M) | `volumes.load`: first reading, top folder, owner, new volume, the index | odd owners, devices refused, 1 top folder and 2; `uploads//etc/x`, `uploads/../x`, a hard link to `uploads/a`; a load while a restore waits, and the other way round; a managed database refused; switch and back |
+| L5 (S) | Actions, roles, code, the two job lists, activity entries | roles and tokens pinned; database filled between press and job; role lost while waiting; **a kill test for each row of D6** |
 | L6 (M) | The two dialogs | browser tests with real files; axe; keyboard |
 | L7 (S) | Guide, pictures, `features.md` (corrects "MySQL/MariaDB"), `security.md`, API docs | the site builds |
 
-L1 to L3 are what plan 0056 needs. L4 stands alone after L1.
+L1, L2, L2b and L4 can start now. L3 and L3b wait for plan 0052 S1 and S2. Plan 0056 needs L1 to L3; Redis there needs L3b.
 
 ## Test plan
 
-- **Unit and fuzz:** format detection, gzip limits, the line filter for MySQL, archive reading, top folder, owner choice, state settling.
+- **Unit and fuzz:** format detection, gzip limits, both line readers, source names, archive reading on final names, top folder, owner choice, each row of D6.
 - **Real Docker:** as in the steps. For each engine: dump with the official image, load, compare rows and count; load over a full database; fail in the middle and put the backup back.
+- **Cut streams, each engine:** the source program is killed at half; the target never counts as loaded.
+- **Hostile dumps stay as tests:** new account, `commit;`, `\!`, `system`, `source`, writing beside, an archive with users.
 - **Sentinel:** a planted row appears in no log, answer, activity entry or database byte of ServerDock after a load that fails on that row.
 - **Browser:** upload, cancel, wrong file, both flows to the end, 320 px, screen reader words for progress.
 - **Manual, 1 GB server:** a 2 GB dump into Postgres while two apps run. Free memory, time, and the apps answer. Then a 1 GB archive into a volume.
 
 ## Guide
 
-`docs/guides/loading-data.md`: the commands that make a good dump for each engine, from a server, from Docker and from a hosted database; loading it; files into a volume; MariaDB through its volume; what is replaced and how to go back; only trusted dumps. With pictures, in `site/src/data/guides.ts`, and a Guide link in both dialogs.
+`docs/guides/loading-data.md`: the commands that make a good dump for each engine, from a server, from Docker and from a hosted database; loading it; which apps are stopped; opening access from outside again and what the list of accounts means; files into a volume; MariaDB through its volume; what is replaced and how to go back; only trusted dumps. With pictures, in `site/src/data/guides.ts`, and a Guide link in both dialogs.
 
 ## Reviews required
 
-`reviewer` (plan, each step); `security` (L1, L2, L3, L4: new way in, code in dumps); `systems` (L2: shared order with restore, states after a crash); `accessibility` (L6); `footprint` (L1, L2).
+`reviewer` (each step); `security` (L1, L2, L2b, L3, L3b, L4); `systems` (L2, L3, L5: the frame, the exchange, D6); `accessibility` (L6); `footprint` (L1, L2).
 
 ## Only a person can test
 
 - A real dump of their own, of many GB, over a home connection.
 - Dumps of hosted databases, with extensions and roles of that provider.
 
+## Review changes
+
+| Review change | Where solved |
+|---|---|
+| systems 1: apps stay connected to an emptied database | D3 step 8 (Postgres beside, exchange), "The apps that are stopped"; L2, L3 |
+| systems 2: a restore must not get weaker | D3, "What is shared"; own op; pinned in L2 |
+| systems 3: a cut stream counts as whole | D3, "A failed stream is never whole"; D7; cut tests for each engine |
+| systems 4: Postgres text that names a database | D2, first reading of Postgres text; L2b |
+| systems 5: current MariaDB dumps | D2, MariaDB; L3 |
+| systems 6: unpacked size not known, disk full | D3 step 4, `watchDisk`; L2 |
+| systems 7: settling for each case | D6; kill tests in L2, L3, L3b, L5 |
+| systems should 1: index and two functions name `restore` only | D5 |
+| systems should 2: volume of a managed database | D5 |
+| systems should 3: memory under the unit's limits | Footprint; L1 |
+| systems should 4: 13 hours | D3, first sentence |
+| systems should 5: Postgres and MySQL first | L2 and L3, then L3b |
+| security R1: a dump brings an account, the port opens again | D3 steps 5, 7, 9; D4; threat 2; L2b |
+| security R2: commands as root | D2, "No program runs as root"; the dialog reads the real settings; L2b, L3 |
+| security R3: MongoDB without `--nsInclude` | D2, MongoDB source name; L3b |
+| security R4: MySQL writes beside | D2, first reading of MySQL text, no promise; D4 names it; L3 |
+| security R5: "empty" is not defined | D3 steps 2 and 6; L2, L5 |
+| security R6: the file stays for months | D1, "When the file is deleted"; L1 |
+| security should 1 to 4 | D5 step 2; D7; D3 "Error texts"; D3 step 6 |
+| Found while revising: two fixed lists of data jobs | Data model; L5 |
+
+**Where two changes met,** the simpler safe form was taken:
+
+- Systems wants "nothing was changed" after a failed Postgres load. Security showed that accounts and databases can stay behind. The sentence is used only when the lists are equal.
+- Systems wants the stopped apps started again in every case. After an incomplete load they stay stopped, because they would write into half a database.
+- "No timer" and "delete after one hour": one single-shot timer, armed only while a file waits.
+
 ## Questions for the maintainer
 
-1. **The two dialogs have no approved mock.** Recommendation: build them as described, and show pictures before L6 is merged.
+1. **The two dialogs have no approved mock.** Recommendation: build them as described, and show pictures before L6 is merged. Both reviews call this safe; no step before L6 waits for it.
