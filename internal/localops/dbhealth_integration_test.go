@@ -254,9 +254,14 @@ func TestIntegrationDBHealthForeignStatsSchema(t *testing.T) {
 	r, sql := pg(t, explorerImage(t, "postgres:17.6-alpine"), "-c", "shared_preload_libraries=pg_stat_statements")
 	sql("postgres", "postgres", `ALTER DATABASE postgres OWNER TO app`)
 	sql("postgres", "app", `CREATE SCHEMA serverdock_stats; CREATE VIEW serverdock_stats.pg_stat_statements AS SELECT 1 AS x`)
-	_, err := r.slow("postgres", "postgres", "", agentops.SlowSetup)
-	wantOp(t, err, agent.CodeConflict, "not set up")
-	_, err = r.slow("postgres", "postgres", "", agentops.SlowReset)
+	blocked := func() {
+		t.Helper()
+		if res, err := r.slow("postgres", "postgres", "", agentops.SlowSetup); err != nil || !res.Blocked {
+			t.Errorf("setup: %+v %v", res, err)
+		}
+	}
+	blocked()
+	_, err := r.slow("postgres", "postgres", "", agentops.SlowReset)
 	wantOp(t, err, agent.CodeConflict, "not set up")
 	if n := sql("postgres", "postgres", `SELECT count(*) FROM pg_extension WHERE extname = 'pg_stat_statements'`); n != "0" {
 		t.Error("the extension went into the app's schema")
@@ -268,6 +273,17 @@ func TestIntegrationDBHealthForeignStatsSchema(t *testing.T) {
 	}
 	// Nobody else may make objects in ServerDock's own schema.
 	sql("postgres", "postgres", `DROP EXTENSION pg_stat_statements; CREATE SCHEMA serverdock_stats; GRANT CREATE ON SCHEMA serverdock_stats TO app`)
-	_, err = r.slow("postgres", "postgres", "", agentops.SlowSetup)
-	wantOp(t, err, agent.CodeConflict, "not set up")
+	blocked()
+}
+
+// Clearing that does not run is not said to have run, and a size that is there is read.
+func TestIntegrationDBHealthResetWithoutTheModule(t *testing.T) {
+	r, sql := pg(t, explorerImage(t, "postgres:17.6-alpine"))
+	sql("postgres", "postgres", `CREATE SCHEMA serverdock_stats; CREATE EXTENSION pg_stat_statements SCHEMA serverdock_stats`)
+	_, err := r.slow("postgres", "postgres", "", agentops.SlowReset)
+	wantOp(t, err, agent.CodeConflict, "could not be cleared")
+	res, err := r.health("postgres", "postgres", "", false)
+	if err != nil || res.SizeBytes == nil || res.Connections == nil || res.SlowState != agentops.SlowOff {
+		t.Errorf("%+v %v", res, err)
+	}
 }

@@ -54,7 +54,7 @@ func Findings(r agentops.DBHealthResult, diskFree *int64) []Finding {
 			"%d of %d connections are used.", *used, *limit)
 	}
 	if r.LongestS != nil && *r.LongestS > longQueryS {
-		add("If it is not expected, restart the app that sent it.", "A query has run for %s.", lasted(*r.LongestS))
+		add("It can be a backup. If it is not expected, restart the app that sent it.", "A query has run for %s.", lasted(*r.LongestS))
 	}
 	if r.IdleTxnS != nil && *r.IdleTxnS > idleTxnS {
 		add("Find the app that does not end its transactions. It can block other work.",

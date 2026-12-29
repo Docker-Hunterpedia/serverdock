@@ -118,6 +118,8 @@ type DBHealthResult struct {
 	// without them.
 	SlowState string   `json:"slow_state,omitempty"`
 	Slow      []DBSlow `json:"slow"`
+	// SlowFailed: they are recorded and could not be read this time.
+	SlowFailed bool `json:"slow_unread,omitempty"`
 }
 
 // DBSlowArgs turns the record of slow queries on, clears it or asks how it is set up.
@@ -156,6 +158,9 @@ type DBSlowResult struct {
 	Libraries string `json:"libraries"`
 	// Has is whether the image has pg_stat_statements.
 	Has bool `json:"has"`
+	// Blocked: the extension cannot be made where ServerDock reads it (it is installed somewhere
+	// else, or a schema of that name is not a superuser's alone). Trying again does not help.
+	Blocked bool `json:"blocked,omitempty"`
 }
 
 // DBHealth runs db_health.

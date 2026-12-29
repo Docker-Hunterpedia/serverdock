@@ -14,16 +14,20 @@ import (
 	"github.com/Docker-Hunterpedia/serverdock/internal/agentops"
 )
 
-const myBounds = "SET SESSION max_execution_time = 5000, lock_wait_timeout = 2, innodb_lock_wait_timeout = 2, information_schema_stats_expiry = 0;\n"
+const myBounds = "SET SESSION max_execution_time = 5000, lock_wait_timeout = 2, innodb_lock_wait_timeout = 2;\n"
 
 const myKind = `UPPER(TRIM(BOTH ' ' FROM REGEXP_SUBSTR(p.info, '^[[:space:]]*[A-Za-z]+')))`
 
 const myClients = ` FROM information_schema.processlist p WHERE p.command = 'Query' AND p.id <> CONNECTION_ID()`
 
+// The size is asked for by itself. It is MySQL's own figure, as old as its setting allows.
+const mySize = `START TRANSACTION READ ONLY;
+SELECT JSON_OBJECT('q', 'size', 'bytes', CAST(IFNULL(SUM(t.data_length + t.index_length), 0) AS SIGNED)) FROM information_schema.tables t;
+`
+
 const myNumbers = `START TRANSACTION READ ONLY;
 SHOW GLOBAL STATUS WHERE variable_name IN ('Threads_connected', 'Innodb_buffer_pool_read_requests', 'Innodb_buffer_pool_reads');
 SELECT JSON_OBJECT('q', 'conn', 'used', NULL, 'max', @@global.max_connections);
-SELECT JSON_OBJECT('q', 'size', 'bytes', CAST(IFNULL(SUM(t.data_length + t.index_length), 0) AS SIGNED)) FROM information_schema.tables t;
 SELECT JSON_OBJECT('q', 'act',
 	'longest', (SELECT IFNULL(MAX(p.time), 0)` + myClients + `),
 	'idle', (SELECT IFNULL(MAX(p.time), 0) FROM information_schema.innodb_trx x JOIN information_schema.processlist p ON p.id = x.trx_mysql_thread_id WHERE p.command = 'Sleep'),
@@ -37,7 +41,8 @@ func mySlowRead(texts bool) string {
 	if texts {
 		text = `, 'text', LEFT(s.digest_text, 8000)`
 	}
-	return `SELECT JSON_OBJECT('q', 'slow', 'id', s.digest, 'calls', s.count_star, 'mean', s.avg_timer_wait / 1000000000, 'max', s.max_timer_wait / 1000000000` + text + `)
+	return `START TRANSACTION READ ONLY;
+SELECT JSON_OBJECT('q', 'slow', 'id', s.digest, 'calls', s.count_star, 'mean', s.avg_timer_wait / 1000000000, 'max', s.max_timer_wait / 1000000000` + text + `)
 FROM performance_schema.events_statements_summary_by_digest s
 WHERE s.digest IS NOT NULL AND s.schema_name IS NOT NULL AND s.schema_name NOT IN ('mysql', 'information_schema', 'performance_schema', 'sys')
 ORDER BY s.avg_timer_wait DESC LIMIT 20;
@@ -61,7 +66,7 @@ func (h *handlers) myAdmin(ctx context.Context, container, password, script stri
 }
 
 func (h *handlers) myHealth(ctx context.Context, a agentops.DBHealthArgs, res *agentops.DBHealthResult) error {
-	run, err := h.myAdmin(ctx, a.Container, a.Password.Get(), myNumbers+mySlowRead(a.Texts))
+	run, err := h.myAdmin(ctx, a.Container, a.Password.Get(), myNumbers)
 	if err != nil {
 		return err
 	}
@@ -95,6 +100,22 @@ func (h *handlers) myHealth(ctx context.Context, a agentops.DBHealthArgs, res *a
 		r.add(res, true, a.Texts)
 	}
 	healthRow{Q: "cache", Hit: status["Innodb_buffer_pool_read_requests"], Miss: status["Innodb_buffer_pool_reads"]}.add(res, true, false)
+	// Each by itself: one that fails or takes too long leaves only its own card out.
+	more := func(script string) bool {
+		run, err := h.myAdmin(ctx, a.Container, a.Password.Get(), script)
+		if err != nil {
+			return false
+		}
+		rows, err := healthRows(run)
+		for _, r := range rows {
+			r.add(res, true, a.Texts)
+		}
+		return err == nil
+	}
+	if res.SlowState == agentops.SlowOn {
+		res.SlowFailed = !more(mySlowRead(a.Texts))
+	}
+	more(mySize)
 	return nil
 }
 
@@ -160,7 +181,8 @@ func (h *handlers) redisHealth(ctx context.Context, a agentops.DBHealthArgs, res
 		return opErr(agent.CodeConflict, healthUnread)
 	}
 	if out, err = h.redisAdmin(ctx, a.Container, a.Password.Get(), "--csv", "EVAL", redisSlowScript, "0"); err != nil {
-		return err
+		res.SlowState, res.SlowFailed = agentops.SlowOn, true
+		return nil
 	}
 	res.SlowState = agentops.SlowUnavailable
 	line := strings.TrimSpace(out)

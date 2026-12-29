@@ -22,7 +22,7 @@ import (
 const (
 	healthWait = 10 * time.Second
 
-	healthBusy     = "The database is too busy to answer. That is a finding by itself."
+	healthBusy     = "The database did not answer within 10 seconds."
 	healthUnread   = "It could not be read: the database did not answer."
 	healthRefused  = "It could not be read: the database refused its administrator's password."
 	healthNotSetUp = "pg_stat_statements is not set up in a way that ServerDock reads"
@@ -47,17 +47,28 @@ JOIN pg_catalog.pg_depend d ON d.classid = 'pg_catalog.pg_class'::pg_catalog.reg
 WHERE e.extname = 'pg_stat_statements'
 AND NOT EXISTS (SELECT 1 FROM pg_catalog.aclexplode(n.nspacl) a WHERE a.privilege_type = 'CREATE' AND a.grantee <> n.nspowner))`
 
-// resetOK: every function of that name in the schema is the extension's and a superuser's.
-const resetOK = statsOK + ` AND NOT EXISTS (SELECT 1 FROM pg_catalog.pg_proc p JOIN pg_catalog.pg_namespace n ON n.oid = p.pronamespace AND n.nspname = 'serverdock_stats'
+// Every function of the name that is called is the extension's and a superuser's too.
+const (
+	resetOK = statsOK + ownFunctions + `'pg_stat_statements_reset'` + extensions
+	readOK  = statsOK + ownFunctions + `'pg_stat_statements'` + extensions
+)
+
+const ownFunctions = ` AND NOT EXISTS (SELECT 1 FROM pg_catalog.pg_proc p JOIN pg_catalog.pg_namespace n ON n.oid = p.pronamespace AND n.nspname = 'serverdock_stats'
 JOIN pg_catalog.pg_roles o ON o.oid = p.proowner
-WHERE p.proname = 'pg_stat_statements_reset' AND NOT (o.rolsuper AND EXISTS (SELECT 1 FROM pg_catalog.pg_depend d JOIN pg_catalog.pg_extension e ON e.oid = d.refobjid AND e.extname = 'pg_stat_statements'
+WHERE p.proname = `
+
+const extensions = ` AND NOT (o.rolsuper AND EXISTS (SELECT 1 FROM pg_catalog.pg_depend d JOIN pg_catalog.pg_extension e ON e.oid = d.refobjid AND e.extname = 'pg_stat_statements'
 WHERE d.classid = 'pg_catalog.pg_proc'::pg_catalog.regclass AND d.objid = p.oid AND d.refclassid = 'pg_catalog.pg_extension'::pg_catalog.regclass AND d.deptype = 'e')))`
 
 const pgLibs = `SELECT pg_catalog.json_build_object('q', 'libs', 'libs', pg_catalog.current_setting('shared_preload_libraries'),
 	'has', EXISTS (SELECT 1 FROM pg_catalog.pg_available_extensions x WHERE x.name = 'pg_stat_statements'),
 	'there', EXISTS (SELECT 1 FROM pg_catalog.pg_extension x WHERE x.extname = 'pg_stat_statements'),
-	'ok', ` + statsOK + `);
+	'ok', ` + statsOK + `, 'free', ` + schemaFree + `);
 `
+
+// schemaFree: there is no schema of that name, or it is a superuser's alone.
+const schemaFree = `NOT EXISTS (SELECT 1 FROM pg_catalog.pg_namespace n JOIN pg_catalog.pg_roles o ON o.oid = n.nspowner WHERE n.nspname = 'serverdock_stats'
+AND (NOT o.rolsuper OR EXISTS (SELECT 1 FROM pg_catalog.aclexplode(n.nspacl) a WHERE a.privilege_type = 'CREATE' AND a.grantee <> n.nspowner)))`
 
 const (
 	pgClients = ` FROM pg_catalog.pg_stat_activity a WHERE a.backend_type = 'client backend' AND a.pid <> pg_catalog.pg_backend_pid()`
@@ -65,8 +76,11 @@ const (
 	pgSince   = `pg_catalog.extract('epoch', pg_catalog.clock_timestamp() - `
 )
 
+// The size is asked for by itself: it reads every file, and may take long.
+const pgSize = `SELECT pg_catalog.json_build_object('q', 'size', 'bytes', pg_catalog.sum(pg_catalog.pg_database_size(d.oid))::pg_catalog.int8) FROM pg_catalog.pg_database d WHERE NOT d.datistemplate;
+`
+
 const pgNumbers = `SELECT pg_catalog.json_build_object('q', 'conn', 'used', (SELECT pg_catalog.count(*)` + pgClients + `), 'max', pg_catalog.current_setting('max_connections')::pg_catalog.int8);
-SELECT pg_catalog.json_build_object('q', 'size', 'bytes', pg_catalog.sum(pg_catalog.pg_database_size(d.oid))::pg_catalog.int8) FROM pg_catalog.pg_database d WHERE NOT d.datistemplate;
 SELECT pg_catalog.json_build_object('q', 'cache', 'hit', pg_catalog.sum(s.blks_hit)::pg_catalog.int8, 'miss', pg_catalog.sum(s.blks_read)::pg_catalog.int8) FROM pg_catalog.pg_stat_database s;
 SELECT pg_catalog.json_build_object('q', 'act',
 	'longest', COALESCE(pg_catalog.max(` + pgSince + `a.query_start)) FILTER (WHERE a.state = 'active'), 0)::pg_catalog.int8,
@@ -77,17 +91,20 @@ SELECT pg_catalog.json_build_object('q', 'run', 'kind', CASE WHEN ` + pgKind + `
 `
 
 // The slow queries are read only where statsOK holds (\gexec runs what the row gives). The
-// administrator's own statements in the database postgres are ServerDock's, and left out.
+// administrator's own statements in the database postgres are ServerDock's, and left out. The
+// last row says that the statement ran: without it, no row is not "no slow query". Without
+// texts the function is asked, which then does not load the file of texts; the view does.
 func pgSlowRead(texts bool) string {
-	text := ""
+	text, from, ok := "", "serverdock_stats.pg_stat_statements(false)", readOK
 	if texts {
-		text = `, 'text', pg_catalog.left(s.query, 8000)`
+		text, from, ok = `, 'text', pg_catalog.left(s.query, 8000)`, "serverdock_stats.pg_stat_statements", statsOK
 	}
-	return `SELECT $sd$SELECT pg_catalog.json_build_object('q', 'slow', 'id', s.queryid::pg_catalog.text, 'calls', s.calls, 'mean', s.mean_exec_time, 'max', s.max_exec_time` + text + `)
-FROM serverdock_stats.pg_stat_statements s
+	return `SELECT $sd$(SELECT pg_catalog.json_build_object('q', 'slow', 'id', s.queryid::pg_catalog.text, 'calls', s.calls, 'mean', s.mean_exec_time, 'max', s.max_exec_time` + text + `)
+FROM ` + from + ` s
 WHERE s.queryid IS NOT NULL AND NOT (s.dbid = (SELECT d.oid FROM pg_catalog.pg_database d WHERE d.datname = pg_catalog.current_database()) AND s.userid = (SELECT r.oid FROM pg_catalog.pg_roles r WHERE r.rolname = current_user))
-ORDER BY s.mean_exec_time DESC LIMIT 20$sd$
-WHERE pg_catalog.current_setting('shared_preload_libraries') ~ '(^|[ ,"])pg_stat_statements($|[ ,"])' AND ` + statsOK + `
+ORDER BY s.mean_exec_time DESC LIMIT 20)
+UNION ALL SELECT pg_catalog.json_build_object('q', 'slowok')$sd$
+WHERE pg_catalog.current_setting('shared_preload_libraries') ~ '(^|[ ,"])pg_stat_statements($|[ ,"])' AND ` + ok + `
 \gexec
 `
 }
@@ -101,9 +118,10 @@ SELECT 'CREATE EXTENSION pg_stat_statements SCHEMA serverdock_stats' WHERE NOT E
 \gexec
 `
 
-const pgReset = `SELECT 'SELECT serverdock_stats.pg_stat_statements_reset()' WHERE ` + resetOK + `
+// The line of success comes from the statement that clears: a statement that fails gives none.
+const pgReset = `SELECT 'SELECT pg_catalog.json_build_object(''q'', ''reset'', ''ok'', true) FROM (SELECT serverdock_stats.pg_stat_statements_reset()) x' WHERE ` + resetOK + `
 \gexec
-SELECT pg_catalog.json_build_object('q', 'reset', 'ok', ` + resetOK + `);
+SELECT pg_catalog.json_build_object('q', 'check', 'ok', ` + resetOK + `);
 `
 
 // healthRow is one line of an answer, of PostgreSQL and MySQL.
@@ -130,6 +148,7 @@ type healthRow struct {
 	There flag   `json:"there"`
 	OK    flag   `json:"ok"`
 	On    flag   `json:"on"`
+	Free  flag   `json:"free"`
 }
 
 // healthRows reads the lines that are objects; others are left to the caller.
@@ -204,19 +223,24 @@ func healthError(err error) error {
 }
 
 // psqlAdmin runs a script as the administrator in the database postgres. A statement that
-// fails gives no line and the others run on: what a version does not know is not available.
+// fails or takes too long gives no line and the others run on.
 func (h *handlers) psqlAdmin(ctx context.Context, container, admin, options, script string) (clientRun, error) {
 	run, err := h.psql(ctx, container, admin, "postgres", script, []string{"PGOPTIONS=" + options}, "ON_ERROR_STOP=0")
 	if err != nil {
 		return run, healthError(err)
 	}
-	switch {
-	case strings.Contains(run.errText, "statement timeout") || strings.Contains(run.errText, "lock timeout"):
-		return run, opErr(agent.CodeTimeout, healthBusy)
-	case run.code != 0:
+	if run.code != 0 {
 		return run, opErr(agent.CodeConflict, healthUnread)
 	}
 	return run, nil
+}
+
+// noAnswer is what a script that gave no line it must give ran into.
+func noAnswer(run clientRun) error {
+	if strings.Contains(run.errText, "statement timeout") || strings.Contains(run.errText, "lock timeout") {
+		return opErr(agent.CodeTimeout, healthBusy)
+	}
+	return opErr(agent.CodeConflict, healthUnread)
 }
 
 func (h *handlers) pgHealth(ctx context.Context, a agentops.DBHealthArgs, res *agentops.DBHealthResult) error {
@@ -228,11 +252,10 @@ func (h *handlers) pgHealth(ctx context.Context, a agentops.DBHealthArgs, res *a
 	if err != nil {
 		return err
 	}
-	if len(rows) == 0 {
-		return opErr(agent.CodeConflict, healthUnread)
-	}
+	slowRead := false
 	for _, r := range rows {
-		if r.Q == "libs" {
+		switch r.Q {
+		case "libs":
 			switch {
 			case !preloads(r.Libs, "pg_stat_statements"):
 				res.SlowState = agentops.SlowOff
@@ -246,8 +269,22 @@ func (h *handlers) pgHealth(ctx context.Context, a agentops.DBHealthArgs, res *a
 			default:
 				res.SlowState = agentops.SlowOff
 			}
+		case "slowok":
+			slowRead = true
 		}
 		r.add(res, false, a.Texts)
+	}
+	if res.Connections == nil {
+		return noAnswer(run)
+	}
+	res.SlowFailed = res.SlowState == agentops.SlowOn && !slowRead
+	// Last and by itself: when it takes too long, only the size is missing.
+	if run, err = h.psqlAdmin(ctx, a.Container, a.Admin, pgReadOnly, pgSize); err == nil {
+		if rows, err = healthRows(run); err == nil {
+			for _, r := range rows {
+				r.add(res, false, false)
+			}
+		}
 	}
 	return nil
 }
@@ -319,22 +356,31 @@ func (h *handlers) dbSlowQueries(ctx context.Context, raw json.RawMessage, _ *ag
 	if err != nil {
 		return nil, err
 	}
+	cleared := false
 	for _, r := range rows {
 		switch r.Q {
 		case "libs":
-			if a.What == agentops.SlowSetup && !bool(r.OK) {
+			// Blocked: trying again does not help. Anything else that keeps a setup from being
+			// right may pass.
+			res.Libraries, res.Has = agent.CleanText(r.Libs, 1000), bool(r.Has)
+			res.Blocked = !bool(r.OK) && (bool(r.There) || !bool(r.Free))
+			if a.What == agentops.SlowSetup && !bool(r.OK) && !res.Blocked {
 				return nil, opErr(agent.CodeConflict, healthNotSetUp)
 			}
-			res.Libraries, res.Has = agent.CleanText(r.Libs, 1000), bool(r.Has)
 			return res, nil
 		case "reset":
-			if !bool(r.OK) {
+			cleared = bool(r.OK)
+		case "check":
+			switch {
+			case !bool(r.OK):
 				return nil, opErr(agent.CodeConflict, healthNotSetUp)
+			case !cleared:
+				return nil, opErr(agent.CodeConflict, healthNotReset)
 			}
 			return res, nil
 		}
 	}
-	return nil, opErr(agent.CodeConflict, healthUnread)
+	return nil, noAnswer(run)
 }
 
 // atoi is a number of a database's answer; false: there is none.
