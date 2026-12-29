@@ -364,6 +364,29 @@ Security (code of S2 to S7), systems (S7 to S9), footprint (S2, S5, S12), access
 - **S5:** decoders (the panel uses them for its own server too), result file and request hash in the record, `helper.update`'s function and name. **Not done:** the three agent ops and capability, and, with the move: writing the result, answering a repeated id, running `helper.update`. The check's list has its decoder with S7.
 - Differences: reasons `level`, `own_panel`, `too_soon`; the off marker is `/etc/serverdock-agent/host-off`, the floor `/etc/serverdock-agent/host-floor`; the floor is raised to the installed version, not the manifest's floor (code review); the lists hold only jobs and reads that exist.
 
+## Size of serverdock-host, measured early (amd64, -trimpath -s -w, gzip -9; limit 2.5 MB)
+
+| Build (probe programs through `go build -overlay`, Go 1.27.5) | MB gzip |
+|---|---|
+| An empty Go program | 0.59 |
+| Today (`ping` only) | 2.21 |
+| With the download (`Updater.Install`) | 3.09 |
+| With the download and the parts that serving needs | **3.13** |
+| The same with `GOEXPERIMENT=nojsonv2` | 2.94 |
+| Signature check and `curl` for the download, no `net/http` | 2.31 |
+| Only `checks.CleanLine` (what importing `internal/checks` costs) | 1.91 |
+| Only the signature check (`internal/release`) | 1.81 |
+
+ServerDock's own packages are about 130 KB of symbols. The weight is the standard library: `crypto/*` 640 KB, `net/http` 300 KB, `crypto/tls` 260 KB, `encoding/json` 270 KB, `x/text` tables for domain names 150 KB, `crypto/x509` 110 KB.
+
+What can go, in the order of what it saves:
+
+1. **`net/http` and TLS, about 0.8 MB.** Root runs `curl` with a fixed argument list (`--proto '=https'`, a size limit), as `install.sh` does; signature and hash are checked here as before. Costs a program the server must have.
+2. **The import of `internal/checks`, about 0.3 MB (estimate).** `hostjob` needs only `CleanLine`, `ValidFolder`, the file-system type and some path names; they would move to a small package.
+3. **`nojsonv2`, 0.2 MB.** A build setting for this one program; an experiment flag may go away.
+
+With 1 and 2 the program is near 2.1 MB. Without 1 the limit has to rise to about 3.2 MB. To be decided before the move.
+
 ## Questions for the maintainer
 
 1. **Which level does a newly added server get?** Recommended, and planned: `updates`, with the choice "No root jobs" in the dialog. `care` only by a command that root types itself. Both reviews: safe to build on.
