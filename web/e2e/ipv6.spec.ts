@@ -3,7 +3,8 @@ import { expect, expectNoAxeViolations, signIn, test } from './fixtures';
 // Plan 0043, E: IPv6 for apps is shown on the server's page, with the reason when it was refused. It has no switch.
 test.use({ storageState: { cookies: [], origins: [] } });
 
-test('the server page says whether apps have IPv6, and why not', async ({ page, server, admin }) => {
+test('the server page says whether apps have IPv6, and why not', async ({ page, server, admin, allow5xx }) => {
+	allow5xx(); // what can be freed is asked of Docker, which this server does not have
 	let ipv6: object | undefined;
 	await page.route('**/api/v1/actions/servers.get', async (route) => {
 		const res = await route.fetch();

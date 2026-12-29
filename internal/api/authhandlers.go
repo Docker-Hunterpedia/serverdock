@@ -88,6 +88,8 @@ type AuthDeps struct {
 	SignInFailed func(ctx context.Context)
 	// Joined, when set, hears that an invited person became a member (an alert). It must not block.
 	Joined func(userID int64, username string)
+	// Reset serves the /reset page (plan 0055).
+	Reset LoginResetDeps
 	// PanelDomain is the committed panel domain ("" when none): the passkey RP ID
 	// (plan 0013). Nil means passkeys are never offered.
 	PanelDomain func() string
@@ -118,6 +120,7 @@ func NewAuthHandlers(d AuthDeps) *AuthHandlers {
 		Login: http.HandlerFunc(a.login), TwoFA: http.HandlerFunc(a.twoFA), SessionInfo: http.HandlerFunc(a.sessionInfo),
 		Reauth: http.HandlerFunc(a.reauth), Logout: http.HandlerFunc(a.logout),
 		JoinBegin: http.HandlerFunc(a.joinBegin), JoinComplete: http.HandlerFunc(a.joinComplete),
+		ResetBegin: http.HandlerFunc(a.resetBegin), ResetComplete: http.HandlerFunc(a.resetComplete),
 		PasskeyBegin: http.HandlerFunc(a.passkeyBegin), PasskeyLogin: http.HandlerFunc(a.passkeyLogin), TwoFAPasskeyBegin: http.HandlerFunc(a.twoFAPasskeyBegin),
 	}
 }
@@ -248,14 +251,19 @@ func userActor(id int64) (kind, actorID string) { return "user", "user:" + strco
 
 // denied records a failed attempt. The actor is anonymous, one id per action, so
 // the denied-row limiter bounds rows per action rather than per IP; the IP is in
-// the arguments. username is recorded only when that user exists.
-func (a *authAPI) denied(ctx context.Context, action, username string, r *http.Request, method string) {
+// the arguments. username is recorded only when that user exists. reason says which check
+// refused a passkey; the browser is never told.
+func (a *authAPI) denied(ctx context.Context, action, username string, r *http.Request, method string, reason ...string) {
 	if username == "" {
 		username = "<unknown>"
 	}
+	args := map[string]any{"username": username, "ip_key": limits.ClientIP(r), "method": method}
+	if len(reason) > 0 && reason[0] != "" {
+		args["reason"] = reason[0]
+	}
 	_, err := a.Audit.Denied(ctx, audit.Entry{
 		ActorKind: "anonymous", ActorID: "anonymous:" + action, Action: action, Target: username, Risk: "mutate",
-		ArgsJSON: argsJSON(map[string]any{"username": username, "ip_key": limits.ClientIP(r), "method": method}), RequestID: newRequestID(),
+		ArgsJSON: argsJSON(args), RequestID: newRequestID(),
 		Error: "denied",
 	})
 	if err != nil {
@@ -332,8 +340,11 @@ func (a *authAPI) setupError(w http.ResponseWriter, r *http.Request, err error, 
 		busy(w)
 	default:
 		what := "setup"
-		if action == "auth.join" {
+		switch action {
+		case "auth.join":
 			what = "joining"
+		case "auth.login_reset_complete":
+			what = "the new login"
 		}
 		a.Log.Error(what+" failed", "action", action, "err", err.Error())
 		WriteError(w, http.StatusInternalServerError, "internal", what+" failed; nothing was changed")
@@ -520,7 +531,7 @@ func (a *authAPI) login(w http.ResponseWriter, r *http.Request) {
 			name = u.Username
 		}
 		a.denied(ctx, "auth.login_password", name, r, "password")
-		WriteError(w, http.StatusUnauthorized, "invalid_credentials", "Wrong username or password. Check both and try again. Forgot it? Ask an administrator. If none can help, ask the server's operator to run serverdock admin reset.")
+		WriteError(w, http.StatusUnauthorized, "invalid_credentials", "Wrong username or password. Check both and try again. If you cannot get in, open \"Can't sign in?\" below.")
 		return
 	}
 	// Correct password: a pending-2FA token, never a session.
@@ -618,14 +629,18 @@ func (a *authAPI) twoFA(w http.ResponseWriter, r *http.Request) {
 		case errors.Is(err, auth.ErrBadCode):
 			a.failIP(r, known)
 			a.Limits.Account2FA.Fail(acct, false)
-			a.denied(ctx, "auth.login", username, r, method)
-			WriteErrorFields(w, http.StatusUnauthorized, "invalid_code", "That code is wrong. Check your device's clock and try the next code.", map[string]any{"tries_left": tries})
+			a.denied(ctx, "auth.login", username, r, method, auth.PasskeyRefusalReason(err))
+			msg := "That code is wrong. Check your device's clock and try the next code."
+			if in.Passkey != nil {
+				msg = "That passkey was not accepted. Try another one, or use a code from your authenticator app."
+			}
+			WriteErrorFields(w, http.StatusUnauthorized, "invalid_code", msg, map[string]any{"tries_left": tries})
 		case errors.Is(err, auth.ErrCodeReused):
 			WriteError(w, http.StatusUnauthorized, "code_reused", "That code was already used. Wait for the next one.")
 		case errors.Is(err, auth.ErrPasskeyCounter):
 			a.failIP(r, known)
 			a.Limits.Account2FA.Fail(acct, false)
-			a.denied(ctx, "auth.login", username, r, "passkey_counter")
+			a.denied(ctx, "auth.login", username, r, "passkey_counter", "counter")
 			WriteErrorFields(w, http.StatusUnauthorized, "passkey_counter", "This passkey's signature counter went backwards, so it may have been copied. Use a code from your authenticator app, then check your passkeys in Settings › Security.", map[string]any{"tries_left": tries})
 		case errors.Is(err, auth.ErrPendingInvalid):
 			ClearCookie(w, PendingCookie)

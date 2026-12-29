@@ -80,6 +80,7 @@ Legend: **P1** MVP · **P2** multi-server & builds · **P3** switching, ShieldDo
 | Local server managed in-process (single binary) | P1 | Beszel/PocketBase model |
 | Remote servers via **outbound agent** (works behind NAT/CGNAT, no inbound ports, no stored SSH keys) | P2 | Portainer Edge, Komodo. **Built (M10a/M10b, plans 0028 and 0031, ADR 0027, ADR 0030):** per-server enrollment and certificate, no shared token; image services deployed to an enrolled server with the same health gate, blue-green or stop-first switch and rollback; each remote server serves its own domains with `serverdock agent --proxy`; honest per-server state (never healthy unseen, "not available" for metrics); the Servers page. Since then also there: builds from Git and from a folder you send (plan 0045), volume backups (plan 0042), the Docker page and moving apps (plan 0046). Not yet for remote servers: Compose services, databases, public ports, static sites, bind mounts, templates, adoption, uploaded certificates, metrics and crash alerts |
 | One-time SSH-assisted agent install (key used once, then discarded) | P2 | ours (**built**, M10c, plan 0032, shipped in v0.1.1) |
+| The server's own pages: overview, services, logs, updates, disk, terminal, settings, check everything with fixes, repair (**built, plan 0049**, [guide](guides/your-server.md); on the server ServerDock runs on, connected servers come with 3D) | P1 | [ADR 0054](decisions/0054-root-helper-for-buttons.md) |
 | Server overview: Docker info, disk, cgroup, OS updates available (Docker of connected servers **built, plan 0046**; system updates of connected servers open) | P2 | |
 | Private networking between servers (WireGuard mesh) | P5 | Uncloud |
 | Cloud provisioning (Hetzner first) | P5 | Coolify |
@@ -163,7 +164,7 @@ These are features competitors have that the first draft missed. They were found
 | Custom proxy config snippets (advanced escape hatch) | P4 | Coolify |
 | Project export/import between ServerDock instances | P3 | Dokploy, Coolify |
 | Server hardening checks: pending security updates, SSH password login, open ports, firewall status | **P1** | 1Panel, Coolify (OS patching). Moved to P1 by QSEC-1 and built as ShieldDock's host checks ([plan 0015](plans/0015-abuse-and-host-protection.md) P1-1); installing and restarting are run from the panel (next row) |
-| Server (Linux) updates from the panel: check, install (`apt-get upgrade`) and restart from Settings › Updates, with a live log; root runs three fixed operations behind dormant path units | **P1** | Plan 0030, [ADR 0028](decisions/0028-host-updates-from-the-panel.md); opt out with `--no-host-updates` |
+| Server (Linux) updates from the panel: check, install (`apt-get upgrade`) and restart from the server's Updates tab, with a live log; root runs three fixed operations behind dormant path units | **P1** | Plan 0030, [ADR 0028](decisions/0028-host-updates-from-the-panel.md); opt out with `--no-host-updates` |
 | Scriptable procedures / multi-step actions (built on the action registry) | P5 | Komodo |
 | Same app on several servers with load balancing | P5 | Coolify, Dokploy (Swarm) |
 | "Deploy to ServerDock" shareable links / buttons | P5 | Openship |

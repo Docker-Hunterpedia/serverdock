@@ -56,7 +56,10 @@ Nobody can change their own role or remove themselves, and the last administrato
 ## Lost access
 
 - A lost authenticator: the person signs in with a recovery code and adds a new one under Settings, Security. Without codes, an administrator removes them and invites them again.
-- No administrator can sign in: `serverdock admin reset` on the server removes **every** account, members included, and setup starts again.
+- A lost password, or no administrator can help: `serverdock admin reset-login <name>` on the server gives one person a new login and touches nobody else.
+- The last way, `serverdock admin reset`, removes **every** account, members included, and setup starts again.
+
+See [Lost login](lost-login.md).
 
 ## Backups
 

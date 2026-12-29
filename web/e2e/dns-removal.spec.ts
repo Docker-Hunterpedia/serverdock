@@ -126,7 +126,7 @@ for (const reload of ['slow', 'failing'] as const) {
 		});
 		await page.getByRole('dialog', { name: 'Revoke web-2?' }).getByRole('button', { name: 'Revoke web-2' }).click();
 		await expect.poll(() => gets).toBe(1);
-		await page.getByRole('button', { name: 'Refresh' }).click();
+		await page.getByRole('button', { name: reload === 'slow' ? 'Refresh' : 'Try again' }).click();
 		await page.getByRole('button', { name: 'Delete its DNS records of web-2' }).click();
 		const dialog = page.getByRole('dialog', { name: 'Delete the DNS records of web-2?' });
 		await expect(dialog).toContainText('Records made by hand stay');

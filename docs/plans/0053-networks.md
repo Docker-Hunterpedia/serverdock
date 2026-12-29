@@ -12,7 +12,7 @@ A project shows which of its services can reach each other. An administrator can
 - Networks across servers (Phase 5). Host, macvlan, overlay and custom drivers, Swarm, chosen subnets, IPs or aliases, driver options, MTU and IPv6 on these networks.
 - Joining ServerDock services to a network that ServerDock did not make. Removing foreign networks from this page (the Docker page's prune with preview stays).
 - Rules inside a network (ports, one direction). Cutting a service off from the server itself. Limits on builds.
-- **Compose files and adoption with separating networks: 3B.** Today's refusal stays, so ADR 0056 point 5 holds only in its second half (nothing is merged silently) until 3B keeps such networks. No approved control of A11 needs it.
+- **Compose files and adoption with separating networks: later** (in the roadmap, after 3B). Today's refusal stays, so ADR 0056 point 5 holds only in its second half (nothing is merged silently) until a later release keeps such networks. No approved control of A11 needs it.
 - MCP tools and API-token writes.
 
 ## What exists
@@ -230,7 +230,7 @@ Docker 25.0.5, 26.0.0, 26.0.1, 28.5.2 and 29.10.2 (iptables) and 29.10.2 (nftabl
 | S7 (S) | `net-probe`, helper policy, `networks.test` | works from a distroless image; all result kinds |
 | S8 (M) | Networks tab, dialogs, canvas frames, card menu, service page | screens with the changes above |
 | S9 (S) | Docker > Networks with range, members and create/remove of shared | foreign ones read only |
-| S10 (S) | Guide, pictures, website data, Guide links, ADR (amends 0056 point 3 to `service.project.internal`; records D1 and D4, and point 5 in 3B), `architecture.md`, `security.md`, API docs and types | site builds; links work |
+| S10 (S) | Guide, pictures, website data, Guide links, ADR (amends 0056 point 3 to `service.project.internal`; records D1 and D4, and point 5 for Compose files and adoption later), `architecture.md`, `security.md`, API docs and types | site builds; links work |
 
 Review together: S1 to S4 (reviewer, systems, security); S5 to S7 (reviewer, security, systems); S8 to S10 (reviewer, accessibility, footprint).
 

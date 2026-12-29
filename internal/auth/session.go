@@ -394,6 +394,7 @@ type LoginError struct {
 	Err       error
 	UserID    int64
 	TriesLeft int
+	passkey   string // which check refused the passkey: PasskeyRefusalReason
 }
 
 func (e *LoginError) Error() string { return e.Err.Error() }
@@ -431,6 +432,13 @@ func (s *Store) CompleteLogin(ctx context.Context, in LoginInput) (LoginResult, 
 		return out, err
 	}
 	fail := func(err error) (LoginResult, error) {
+		reason := ""
+		if in.Passkey != nil {
+			reason = PasskeyRefusalReason(err)
+			if !errors.Is(err, ErrPasskeyCounter) {
+				err = ErrBadCode
+			}
+		}
 		if errors.Is(err, ErrBadCode) {
 			if ferr := s.RecordSecondFactorFailure(ctx, info.UserID, in.IPKey); ferr != nil {
 				s.warnOncePerMinute("could not record a failed second factor", "err", ferr.Error())
@@ -439,7 +447,7 @@ func (s *Store) CompleteLogin(ctx context.Context, in LoginInput) (LoginResult, 
 		if ferr := s.PendingFailed(ctx, in.PendingSecret); ferr != nil {
 			s.warnOncePerMinute("could not clear a used-up pending sign-in", "err", ferr.Error())
 		}
-		return LoginResult{}, &LoginError{Err: err, UserID: info.UserID, TriesLeft: info.TriesLeft}
+		return LoginResult{}, &LoginError{Err: err, UserID: info.UserID, TriesLeft: info.TriesLeft, passkey: reason}
 	}
 	var counter int64
 	var norm string
@@ -447,10 +455,7 @@ func (s *Store) CompleteLogin(ctx context.Context, in LoginInput) (LoginResult, 
 	if in.Passkey != nil {
 		u, err := s.checkPasskey(ctx, *in.Passkey, PurposeSecondFactor, info.UserID, in.PasskeyRPID, in.PasskeyOrigin)
 		if err != nil {
-			if errors.Is(err, ErrPasskeyCounter) {
-				return fail(err)
-			}
-			return fail(ErrBadCode)
+			return fail(err)
 		}
 		pk = &u
 	} else if in.Code != "" {
@@ -506,7 +511,7 @@ func (s *Store) CompleteLogin(ctx context.Context, in LoginInput) (LoginResult, 
 		return err
 	})
 	if err != nil {
-		if errors.Is(err, ErrBadCode) {
+		if errors.Is(err, ErrBadCode) || errors.Is(err, ErrPasskeyInvalid) {
 			return fail(err)
 		}
 		return LoginResult{}, &LoginError{Err: err, UserID: info.UserID, TriesLeft: info.TriesLeft}

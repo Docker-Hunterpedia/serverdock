@@ -47,7 +47,7 @@ import (
 	"github.com/Docker-Hunterpedia/serverdock/internal/dockerview"
 	"github.com/Docker-Hunterpedia/serverdock/internal/domainstore"
 	"github.com/Docker-Hunterpedia/serverdock/internal/guardops"
-	"github.com/Docker-Hunterpedia/serverdock/internal/hostjob"
+	"github.com/Docker-Hunterpedia/serverdock/internal/hostpanel"
 	"github.com/Docker-Hunterpedia/serverdock/internal/hostupdate"
 	"github.com/Docker-Hunterpedia/serverdock/internal/housekeeping"
 	"github.com/Docker-Hunterpedia/serverdock/internal/hub"
@@ -789,7 +789,7 @@ func runServer(ctx context.Context, cfg serverConfig, log *slog.Logger, ready fu
 	var maint *maintenance                // set below, before the scheduler runs
 	var restartWatch *deploy.RestartWatch // set below, before the scheduler runs (plan 0023)
 	var hostUpd *hostupdate.Deps          // set below, before the scheduler runs (plan 0030)
-	var hostJobs *hostjob.Deps            // set below, before the scheduler runs (plan 0049)
+	var hostJobs *hostpanel.Deps          // set below, before the scheduler runs (plan 0049)
 	gate := &writeGate{}
 	// Builds (plan 0007): the builder, the GitHub App and the webhook verifier.
 	builds := newBuildWiring(st, box, docker, installID, log)
@@ -1242,14 +1242,14 @@ func runServer(ctx context.Context, cfg serverConfig, log *slog.Logger, ready fu
 	}
 	// The server buttons (plan 0049): the actions and the job's dependencies. A restart of
 	// ServerDock ends here: its job is queued again and follows what root records.
-	hostJobs = &hostjob.Deps{FS: checks.OSFS{}, GID: uint32(os.Getegid()), Queue: sched, Hold: sched, Jobs: jobStore, Paused: sched.Paused,
+	hostJobs = &hostpanel.Deps{FS: checks.OSFS{}, GID: uint32(os.Getegid()), Queue: sched, Hold: sched, Jobs: jobStore, Paused: sched.Paused,
 		SelfUpdating: maint.selfUpdating, BootID: sched.BootID, Alive: hostupdate.RunnerAlive(checks.HostJobAlivePath),
 		EnableUpdates: hostUpd.EnableServerButtons, Act: inv, Log: log, Hide: journalHider(st.R, secrets, cfg.Data),
 		DiskFree: func() (uint64, error) { _, free, err := statfs(cfg.Data); return free, err },
 		Codes:    authStore, Alert: alertEngine.ServerAccess, FolderInUse: folderInUse(st), FolderProblem: folderProblem(dirs), Own: ownChecks(cfg.Data)}
 	wireHostAccess(hostJobs)
 	hostUpd.EnableOutcome = hostJobs.EnableOutcome
-	hostjob.Register(reg, hostJobs)
+	hostpanel.Register(reg, hostJobs)
 	if n := hostJobs.SettleInterrupted(ctx, jobStore, sched.BootID()); n > 0 {
 		log.Warn("server jobs interrupted by the last stop were looked after", "jobs", n)
 	}
@@ -1498,12 +1498,19 @@ func runServer(ctx context.Context, cfg serverConfig, log *slog.Logger, ready fu
 	guardSync.Store(guardDeps)
 	dailyHK.Guard = guardDeps
 	deploy.RegisterGuardActions(reg, guardDeps)
+	// Plan 0055: `admin reset-login` beside a running server. Console only, run by the one
+	// applier: at a reset attempt, in the 10-minute look and at start. No timer of its own.
+	auth.RegisterLoginReset(reg, authStore, auth.LoginResetHooks{Jobs: sched, Record: recordLoginReset(time.Now),
+		After: func(r auth.LoginResetResult, asked int64) {
+			alertEngine.Raise(alerts.LoginReset(r.UserID, r.Username, asked))
+		}})
+	resets := newLoginApplier(cfg.Data, authStore, inv, gate.Closed, log)
 	deploy.RegisterRequestActions(reg, guardDeps)
 	deploy.RegisterNetdataActions(reg, guardDeps)
 	cfanalytics.Register(reg, cfanalytics.Deps{DB: st, Box: box, Log: log,
 		HidePath: func(p string) string { return reqlog.HidePath(p, nil, false) }})
 	collector = metrics.New(metrics.Config{Targets: routes.RunningTargets, DB: st.R, Exec: st.WriteTx, Log: log,
-		OnRollup: withGuardRead(rollupHook(alertEngine, engine, cfg.Data), guardDeps)})
+		OnRollup: withLoginResets(withGuardRead(rollupHook(alertEngine, engine, cfg.Data), guardDeps), resets)})
 	deploy.RegisterMetricsActions(reg, deploy.MetricsDeps{DB: st, Collector: collector})
 	deploy.RegisterRuntimeActions(reg, deploy.RuntimeDeps{DB: st, Routes: routes, Collector: collector, Inspect: opsClient.ContainerInspect, Servers: ss})
 	// The base config of the proxy (plan 0006 D4): uploaded certificates first, the
@@ -1559,9 +1566,14 @@ func runServer(ctx context.Context, cfg serverConfig, log *slog.Logger, ready fu
 	changes.Register(reg, asked)
 	mcpConfig := mcp.Config{Actions: reg, Audit: auditLog, Version: version, Log: log, Changes: asked, LogCalls: auditLog.Recent}
 	tr.MCP(&mcpConfig)
+	// Reset requests left while no server ran, then every reset alert that a stop left unsent.
+	resets.Apply(ctx)
+	if err := alertEngine.SendRecorded(ctx, alerts.KindLoginReset); err != nil {
+		log.Warn("alerts: a recorded alert could not be sent", "err", err.Error())
+	}
 	srv := api.New(api.Config{
 		SPA: web.FS(), Sessions: authStore, Actions: reg, Tokens: api.NewTokenVerifier(authStore), PanelHosts: cfg.PanelHosts, Panel: routes,
-		Auth:       api.NewAuthHandlers(api.AuthDeps{Auth: authStore, Hasher: hasher, Audit: auditLog, Limits: lim, Log: log, SignInFailed: shieldDeps.SignInFailed, PanelDomain: routes.PanelDomain, Joined: joinedAlert(alertEngine)}),
+		Auth:       api.NewAuthHandlers(api.AuthDeps{Auth: authStore, Hasher: hasher, Audit: auditLog, Limits: lim, Log: log, SignInFailed: shieldDeps.SignInFailed, PanelDomain: routes.PanelDomain, Joined: joinedAlert(alertEngine), Reset: loginResetDeps(resets, alertEngine)}),
 		Access:     shieldDeps.Access,
 		DebugExtra: []func(*http.ServeMux){h.DebugRoutes}, Log: log, WritesClosed: gate.Closed, Hooks: builds.hooks,
 		RefusedPush: func(ctx context.Context, service, commit string) error {

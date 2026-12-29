@@ -45,6 +45,7 @@ const list: [title: string, guides: [slug: string, label: string, text: string][
 	]],
 	['Security and people', [
 		['people', 'Invite other people', 'Add members and see what a member can and cannot do.'],
+		['lost-login', 'Get back in after losing your login', 'Reset one login on the server, without removing anyone or stopping an app.'],
 		['app-protection', 'Protect your apps from unwanted traffic', 'Limit requests, block addresses or countries, and stop scanners.'],
 		['server-shell', 'Use the shell on the server', 'Turn on an admin shell for the server and open it from the panel.'],
 	]],
