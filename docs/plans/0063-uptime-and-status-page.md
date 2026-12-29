@@ -45,6 +45,8 @@ There is no new timer. On each 15 s tick the collector tells the checker "now" t
 
 **The gate:** 50 checks a minute on a 1 GB server beside the apps. Limit: 1 % of one CPU on average and 3 MB more memory. To be proven (S2), before anything else is built on it. If it fails, the shortest interval becomes 1 minute and the round is spread wider.
 
+**Measured: the gate is MISSED on memory. The build stopped here (S6-S9 are not built).** `internal/uptime/measure_test.go` in a container held to 1 GB and 1 CPU, 50 HTTPS checks of 60 s (half with a word) against a second process on a private address, one hour against three minutes without checks: 50 of 50 up; processor +0.218 % of one CPU (limit 1, met); resident memory +4.04 MB (limit 3, missed). Shorter runs gave +5.25 MB (7 min) and +4.58 MB (4 min); in the 4 min run, anonymous +3.64 MB (heap in use +2.5, stacks +0.34), pages of the program's own file +0.76 MB. The measure is a test binary, not the whole panel, whose TLS code and system certificates may be resident already. The fallback above (1 minute as the shortest interval) does not help: the run was already at 1 minute. S4 and S5 were written while the measure ran; they do not count as accepted. Open for the maintainer: accept a higher limit with a written reason, measure inside the running panel, or cut the cost first.
+
 ### D2 — Who asks, and what that can tell
 
 A check runs from one server. The form suggests a connected server that does **not** run the app. If there is none, it is the panel's own.
