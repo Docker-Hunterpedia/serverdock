@@ -25,6 +25,8 @@ func TestSlimAgentDeps(t *testing.T) {
 		mod + "internal/agent/proxy", mod + "internal/store", mod + "internal/deploy", mod + "internal/actions",
 		mod + "internal/api", mod + "internal/servers", mod + "internal/jobs", mod + "internal/auth",
 		mod + "web",
+		// Plan 0062 D1: the panel's side of the server buttons is not linked.
+		mod + "internal/hostpanel", mod + "internal/hostssh",
 		// Plan 0040: the guard is for the edge proxy.
 		mod + "internal/guardops", mod + "internal/guard", mod + "internal/reqlog", mod + "internal/netdata",
 		mod + "internal/cfanalytics",
