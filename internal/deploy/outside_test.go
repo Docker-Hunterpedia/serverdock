@@ -2,14 +2,17 @@ package deploy
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
 
 	"github.com/Docker-Hunterpedia/serverdock/internal/agent/dockerapi"
+	"github.com/Docker-Hunterpedia/serverdock/internal/agentops"
 	"github.com/Docker-Hunterpedia/serverdock/internal/policy"
 	"github.com/Docker-Hunterpedia/serverdock/internal/statebackup"
 	"github.com/Docker-Hunterpedia/serverdock/internal/store"
@@ -110,5 +113,48 @@ func TestStoppedOutsideStaysWhileTheAppIsBeingDeleted(t *testing.T) {
 	mustExec(t, g.st, `UPDATE services SET needs_attention = ? WHERE id = ?`, AttentionDeleteInterrupted, svc)
 	if _, err := g.rec.startOutside(context.Background(), StartOutsideIn{Service: svc}); err == nil || !strings.Contains(err.Error(), "deleted") {
 		t.Fatal(err)
+	}
+}
+
+// A connected server that cannot be reached is named, never passed over: the list says it was
+// not checked, a removal says the app may still run there, and an app that is found nowhere
+// is not reported as gone.
+func TestOutsideNamesTheServersThatCannotBeAsked(t *testing.T) {
+	ctx := context.Background()
+	g := newRecRig(t, nil)
+	setMarks(t, g.st, 1000, 1000, 1000)
+	mustExec(t, g.st, `INSERT INTO servers(name, state, cert_serial, cert_sha256, cert_not_after, enrolled_at, created_at, updated_at) VALUES ('away', 'enrolled', '01', '01', 'x', 'x', 'x', 'x')`)
+	away := newFakeJobServers()
+	away.err = errors.New("the server is offline")
+	g.runner.cfg.Servers = away
+	added := g.put(900, 901, 1, "10.250.0.9", true)
+	// The real agent sends the Docker name with an inspect; the fake does not.
+	g.ops.inspectFn = func(_ context.Context, id string) (agentops.ContainerState, error, bool) {
+		g.ops.mu.Lock()
+		defer g.ops.mu.Unlock()
+		c := g.ops.cs[id]
+		if c == nil {
+			return agentops.ContainerState{}, nil, false
+		}
+		return agentops.ContainerState{ID: id, Name: c.name, Running: c.running, State: "running", Owned: true}, nil, true
+	}
+
+	apps, unchecked, err := g.runner.OutsideApps(ctx)
+	if err != nil || len(apps) != 1 || apps[0].Service != 900 || !slices.Equal(unchecked, []string{"away"}) {
+		t.Fatalf("list: %+v %v %v", apps, unchecked, err)
+	}
+	// Not found here: it may be on the server that does not answer, and the refusal says so.
+	if _, unchecked, err := g.runner.removeOutside(ctx, 902, "p-w"); !errors.Is(err, errOutsideName) || !strings.Contains(err.Error(), "away") || len(unchecked) != 1 {
+		t.Fatalf("unknown app: %v %v", unchecked, err)
+	}
+	n, unchecked, err := g.runner.removeOutside(ctx, 900, apps[0].Name)
+	if err != nil || n != 1 || !slices.Equal(unchecked, []string{"away"}) {
+		t.Fatalf("remove: %d %v %v", n, unchecked, err)
+	}
+	if g.runningC(added) {
+		t.Error("the container here was not removed")
+	}
+	if len(away.asked) == 0 || away.freed != 0 {
+		t.Errorf("asked %v, leases ended %d", away.asked, away.freed)
 	}
 }
