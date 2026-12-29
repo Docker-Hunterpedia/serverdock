@@ -66,6 +66,8 @@ type maintenance struct {
 	now          func() time.Time
 	// boot is what update.Boot decided at this start (stale files are shown).
 	boot update.Decision
+	// markDone replaces update.MarkDone (tests).
+	markDone func(string, *update.State) error
 	// daily is M8's housekeeping (plan 0011): its daily tasks join this job's list.
 	daily *deploy.Housekeeping
 	// shieldDigest is ShieldDock's daily task (plan 0018 N-2): sweep an expired trial and
@@ -319,22 +321,34 @@ func (m *maintenance) afterOpen(ctx context.Context, inv *actions.SystemInvoker)
 	case update.RecordRollback:
 		m.recordRollback(ctx, inv, m.boot.State)
 	case update.Finish:
-		m.finish(ctx, m.boot.State)
+		if err := m.finish(ctx, m.boot.State); err != nil {
+			m.log.Error("update: could not finish; the next start tries again", "err", err.Error())
+		}
 	}
 	m.settleOrphanUpdates(ctx)
 }
 
 // finish is the end of a good update: done (idempotent), the job succeeded, the old
-// manifest pair removed, the deferral cleared, the file archived.
-func (m *maintenance) finish(ctx context.Context, s *update.State) {
-	if err := update.MarkDone(m.data, s); err != nil {
-		m.log.Error("update: could not mark the update done", "err", err.Error())
-		return
+// manifest pair removed, the deferral cleared, the file archived. It returns an error
+// only when "done" is not on disk: a trial must then not open (plan 0054, systems review).
+func (m *maintenance) finish(ctx context.Context, s *update.State) error {
+	mark := update.MarkDone
+	if m.markDone != nil {
+		mark = m.markDone
+	}
+	was, ended := s.Phase, s.EndedAt
+	if err := mark(m.data, s); err != nil {
+		if on, rerr := update.Read(m.data); rerr != nil || on == nil || on.Phase != update.PhaseDone {
+			s.Phase, s.EndedAt = was, ended
+			return fmt.Errorf("the update could not be recorded as done: %w", err)
+		}
+		// Recorded; only the rollback snapshot could not be deleted.
+		m.log.Warn("update: could not delete the rollback snapshot", "err", err.Error())
 	}
 	if s.JobID > 0 {
 		if _, err := m.jobs.SettleRunning(ctx, s.JobID, jobs.StateSucceeded, ""); err != nil {
 			m.log.Error("update: could not settle the update job; update.json is kept until it is", "err", err.Error())
-			return
+			return nil
 		}
 	}
 	_ = m.delMeta(ctx, metaUpdateDeferred)
@@ -345,6 +359,7 @@ func (m *maintenance) finish(ctx context.Context, s *update.State) {
 		m.log.Warn("update: could not archive update.json", "err", err.Error())
 	}
 	m.log.Info("update: finished", "from", s.From, "to", s.To)
+	return nil
 }
 
 // recordRollback is plan 0002 M7b step 7: one system audit row for the discarded

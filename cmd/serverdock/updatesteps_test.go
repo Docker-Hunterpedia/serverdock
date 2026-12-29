@@ -15,6 +15,7 @@ import (
 	"github.com/Docker-Hunterpedia/serverdock/internal/release"
 	"github.com/Docker-Hunterpedia/serverdock/internal/release/releasetest"
 	"github.com/Docker-Hunterpedia/serverdock/internal/store"
+	"github.com/Docker-Hunterpedia/serverdock/internal/update"
 )
 
 // The news file of a release (plan 0054 D10): shown only when it is signed by a release key, is for
@@ -94,5 +95,41 @@ func TestUpdateSteps(t *testing.T) {
 	}
 	if !slices.Equal(seen, []string{stepDownload}) || u.stepOf(7) != stepDownload || u.stepOf(8) != "" {
 		t.Fatalf("seen %v, kept %q", seen, u.stepOf(7))
+	}
+}
+
+// A trial whose "done" cannot be written opens nothing and ends as a failed try: else a later,
+// ordinary restart would count against it and put back the state from before the update.
+func TestTrialThatCannotRecordDoneDoesNotOpen(t *testing.T) {
+	f := newRelFixture(t, suNew, newBinary, nil)
+	data := installedData(t)
+	withVersion(t, suOld)
+	ready, done, _ := runUntilExit(t, suConfig(t, data, f, selfCheckOK(suNew)))
+	a := waitReady(t, ready, done)
+	queueUpdate(t, a)
+	if err := waitExit(t, done); err != nil {
+		t.Fatal(err)
+	}
+	withVersion(t, suNew)
+	cfg := suConfig(t, data, f, selfCheckOK(suNew))
+	cfg.hooks.MarkDone = func(string, *update.State) error { return errors.New("no space left on device") }
+	cfg.hooks.Trial = func(e string) {
+		if e == "scheduler-start" || e == "reconciler-start" {
+			t.Errorf("%s happened in a trial that was not recorded as done", e)
+		}
+	}
+	ready, done, _ = runUntilExit(t, cfg)
+	select {
+	case <-ready:
+		t.Fatal("the server said it was ready for use")
+	case err := <-done:
+		if err == nil || serverExitCode(err) == exitConfig {
+			t.Fatalf("%v (exit %d)", err, serverExitCode(err))
+		}
+	case <-time.After(startWait):
+		t.Fatal("the server did not exit")
+	}
+	if s, err := update.Read(data); err != nil || s == nil || s.Phase != update.PhaseTrial || s.Attempts != 1 {
+		t.Fatalf("%+v %v", s, err)
 	}
 }

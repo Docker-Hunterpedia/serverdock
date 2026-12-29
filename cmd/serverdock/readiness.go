@@ -15,6 +15,7 @@ import (
 	"github.com/Docker-Hunterpedia/serverdock/internal/actions"
 	"github.com/Docker-Hunterpedia/serverdock/internal/pki"
 	"github.com/Docker-Hunterpedia/serverdock/internal/sdnotify"
+	"github.com/Docker-Hunterpedia/serverdock/internal/update"
 )
 
 // Start-up timing (plan 0009 D7, D8). The unit sets TimeoutStartSec=120s.
@@ -67,6 +68,8 @@ type startHooks struct {
 	// Trial is told the M7b trial's steps: "trial-ready", "scheduler-start",
 	// "buildkit-sweep", "reconciler-start" (the last three also outside a trial).
 	Trial func(string)
+	// MarkDone replaces update.MarkDone (a write of update.json that fails).
+	MarkDone func(string, *update.State) error
 	// Registry is handed the action registry once it is built (tests).
 	Registry func(*actions.Registry)
 }
