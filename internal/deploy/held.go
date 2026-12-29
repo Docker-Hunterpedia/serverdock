@@ -36,6 +36,7 @@ var heldRules = map[string]heldRef{
 	"environments.set":    heldProject,
 	"projects.clone":      heldFrom,
 	"projects.layout_set": heldNone, // layout only
+	"projects.about_set":  heldNone, // labels only
 	// Plan 0051: it changes what a next deploy gets, and a held app is not deployed by it.
 	"projects.variables_set": heldNone,
 

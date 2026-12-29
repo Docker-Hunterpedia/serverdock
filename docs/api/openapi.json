@@ -16563,6 +16563,10 @@
             },
             "type": "array"
           },
+          "empty": {
+            "description": "an environment with no services, on production's server: then secrets, from and accept_shared are not given",
+            "type": "boolean"
+          },
           "from": {
             "description": "the name of the environment to copy (default production)",
             "type": "string"
@@ -16586,8 +16590,7 @@
         },
         "required": [
           "project",
-          "name",
-          "secrets"
+          "name"
         ],
         "type": "object"
       },
@@ -26323,6 +26326,45 @@
         ],
         "type": "object"
       },
+      "ProjectsAboutSetInput": {
+        "additionalProperties": false,
+        "properties": {
+          "description": {
+            "description": "at most 500 characters; empty: none",
+            "format": "password",
+            "type": "string",
+            "writeOnly": true
+          },
+          "project": {
+            "description": "the production project",
+            "type": "string"
+          },
+          "title": {
+            "description": "a label of at most 60 characters; empty: the name alone",
+            "type": "string"
+          }
+        },
+        "required": [
+          "project"
+        ],
+        "type": "object"
+      },
+      "ProjectsAboutSetOutput": {
+        "additionalProperties": false,
+        "properties": {
+          "project": {
+            "type": "string"
+          },
+          "title": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "project",
+          "title"
+        ],
+        "type": "object"
+      },
       "ProjectsCloneInput": {
         "additionalProperties": false,
         "properties": {
@@ -26464,6 +26506,9 @@
       "ProjectsLinksOutput": {
         "additionalProperties": false,
         "properties": {
+          "description": {
+            "type": "string"
+          },
           "links": {
             "items": {
               "additionalProperties": false,
@@ -26518,6 +26563,9 @@
           "project": {
             "type": "string"
           },
+          "title": {
+            "type": "string"
+          },
           "unread": {
             "description": "the services whose saved variables cannot be read (lost with the master key, or damaged): their links are unknown",
             "items": {
@@ -26530,7 +26578,9 @@
           "project",
           "links",
           "unread",
-          "positions"
+          "positions",
+          "title",
+          "description"
         ],
         "type": "object"
       },
@@ -26562,6 +26612,10 @@
                 },
                 "services": {
                   "type": "integer"
+                },
+                "title": {
+                  "description": "the production project's title; empty when it has none",
+                  "type": "string"
                 }
               },
               "required": [
@@ -26569,6 +26623,7 @@
                 "environment",
                 "environment_of",
                 "services",
+                "title",
                 "created_at"
               ],
               "type": "object"
@@ -99042,6 +99097,188 @@
         "x-sd-scope": "admin",
         "x-sd-sensitive": true,
         "x-sd-session-only": true
+      }
+    },
+    "/api/v1/actions/projects.about_set": {
+      "post": {
+        "operationId": "projects.about_set",
+        "parameters": [
+          {
+            "description": "1: report what the action would do, run nothing (only for actions with a dry run)",
+            "in": "header",
+            "name": "SD-Dry-Run",
+            "required": false,
+            "schema": {
+              "enum": [
+                "1"
+              ],
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ProjectsAboutSetInput"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "audit": {
+                      "enum": [
+                        "recorded",
+                        "unrecorded",
+                        "not_audited"
+                      ],
+                      "type": "string"
+                    },
+                    "data": {
+                      "$ref": "#/components/schemas/ProjectsAboutSetOutput"
+                    },
+                    "plan": {
+                      "properties": {
+                        "steps": {
+                          "items": {
+                            "type": "string"
+                          },
+                          "type": "array"
+                        },
+                        "summary": {
+                          "type": "string"
+                        }
+                      },
+                      "type": "object"
+                    },
+                    "request_id": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "request_id",
+                    "audit"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "The action ran (or, with SD-Dry-Run, its plan)."
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (invalid_input)."
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (unauthenticated, token_expired, idle_expired, absolute_expired or revoked)."
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (denied, mfa_required, confirm, csrf or origin)."
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (unknown_action or not_found)."
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (conflict or needs_ack)."
+          },
+          "421": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (misdirected)."
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (rate_limited)."
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (action_failed)."
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (audit_unavailable, busy or unavailable)."
+          }
+        },
+        "security": [
+          {
+            "cookieAuth": []
+          },
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "Set the title and the description of a project. Both are labels: the name in addresses does not change.",
+        "tags": [
+          "projects"
+        ],
+        "x-sd-removes-access": false,
+        "x-sd-risk": "mutate",
+        "x-sd-scope": "admin",
+        "x-sd-sensitive": false,
+        "x-sd-session-only": false
       }
     },
     "/api/v1/actions/projects.clone": {

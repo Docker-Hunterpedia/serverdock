@@ -38,6 +38,7 @@ var sharedRules = map[string]sharedRule{
 	"templates.claimed":             sharedNone,
 	"projects.clone":                sharedPerson,
 	"services.promote":              sharedNone,
+	"projects.about_set":            sharedNone,
 	"projects.layout_set":           sharedNone,
 	"projects.variables_set":        sharedPerson,
 	"moves.move":                    sharedPerson,

@@ -93,6 +93,14 @@ func (d *svcDeps) environmentsGet(ctx context.Context, in EnvironmentRefIn) (Env
 		last := &out.Environments[len(out.Environments)-1]
 		last.Services = append(last.Services, e)
 	}
+	empty, err := emptyEnvironments(ctx, d.DB.R, out.Project)
+	if err != nil {
+		return out, err
+	}
+	for _, e := range empty {
+		out.ProductionMissing = out.ProductionMissing && !strings.EqualFold(e.Project, out.Project)
+		out.Environments = append(out.Environments, e)
+	}
 	rank := func(e EnvironmentInfo) string {
 		if e.Environment == policy.EnvProduction {
 			return ""
@@ -244,8 +252,9 @@ func (in EnvironmentDeleteIn) Validate() error {
 	if len(in.Volumes) > maxSeenNames {
 		return fmt.Errorf("volumes: at most %d names", maxSeenNames)
 	}
-	if len(in.Services) == 0 || len(in.Services) > policy.MaxServices {
-		return fmt.Errorf("services: give the project's services, 1 to %d names", policy.MaxServices)
+	// An empty list says that none was seen; a missing one says nothing.
+	if in.Services == nil || len(in.Services) > policy.MaxServices {
+		return fmt.Errorf("services: give the project's services, at most %d names", policy.MaxServices)
 	}
 	for _, s := range in.Services {
 		if err := policy.ValidateName(s); err != nil {
@@ -298,6 +307,22 @@ func (d *svcDeps) environmentDelete(ctx context.Context, c actions.Call, in Envi
 	rows.Close()
 	if len(unseen) > 0 {
 		return out, actions.Conflict("%s also has %s, which you did not see: nothing was deleted. Look again, then delete", in.Project, strings.Join(unseen, ", "))
+	}
+	// Nothing to queue: the row goes, when it is still an environment with no service.
+	if len(names) == 0 {
+		return out, d.DB.WriteTx(ctx, func(tx *sql.Tx) error {
+			var id int64
+			err := tx.QueryRowContext(ctx, `SELECT id FROM projects WHERE name = ? AND environment <> ?
+				AND NOT EXISTS (SELECT 1 FROM services WHERE project_id = projects.id)`, in.Project, policy.EnvProduction).Scan(&id)
+			if errors.Is(err, sql.ErrNoRows) {
+				return actions.Conflict("%s changed meanwhile: nothing was deleted. Look again, then delete", in.Project)
+			}
+			if err != nil {
+				return err
+			}
+			_, err = dropEmpty(ctx, tx, id)
+			return err
+		})
 	}
 	// Before the first delete is queued: a mismatch at the second service would leave half an
 	// environment deleted. Each enqueue compares again in its own transaction.
@@ -405,4 +430,21 @@ func stoppedAfter(err error, queued []DeleteOut, again bool) error {
 		return &cp
 	}
 	return fmt.Errorf("%s%w", said, err)
+}
+
+// emptyEnvironments are the rows of a project that have no service yet: a list built from the
+// services would leave them out.
+func emptyEnvironments(ctx context.Context, q queryer, project string) ([]EnvironmentInfo, error) {
+	var out []EnvironmentInfo
+	err := queryEach(ctx, q, `SELECT name, environment, COALESCE(server_name, '') FROM projects p
+		WHERE (environment_of = ?1 OR name = ?1) AND NOT EXISTS (SELECT 1 FROM services WHERE project_id = p.id) ORDER BY name`,
+		[]any{project}, func(rows *sql.Rows) error {
+			e := EnvironmentInfo{Services: []EnvironmentService{}}
+			if err := rows.Scan(&e.Project, &e.Environment, &e.Server); err != nil {
+				return err
+			}
+			out = append(out, e)
+			return nil
+		})
+	return out, err
 }

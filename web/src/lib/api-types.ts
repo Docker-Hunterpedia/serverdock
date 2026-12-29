@@ -4067,6 +4067,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/actions/projects.about_set": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Set the title and the description of a project. Both are labels: the name in addresses does not change. */
+        post: operations["projects.about_set"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/actions/projects.clone": {
         parameters: {
             query?: never;
@@ -11667,6 +11684,8 @@ export interface components {
         EnvironmentsCreateInput: {
             /** @description project variables that hold a database password of the copied project and may be used by the new environment all the same */
             accept_shared?: string[];
+            /** @description an environment with no services, on production's server: then secrets, from and accept_shared are not given */
+            empty?: boolean;
             /** @description the name of the environment to copy (default production) */
             from?: string;
             /** @description the new environment's name, such as staging: 1 to 20 characters */
@@ -11676,7 +11695,7 @@ export interface components {
             /** @description the name of the new project (default <project>-<name>) */
             project_name?: string;
             /** @description copy: the secret variables and files too; names: leave them out and list them */
-            secrets: string;
+            secrets?: string;
         };
         EnvironmentsCreateOutput: {
             environment: string;
@@ -14727,6 +14746,21 @@ export interface components {
             }[];
             waiting_full: boolean;
         };
+        ProjectsAboutSetInput: {
+            /**
+             * Format: password
+             * @description at most 500 characters; empty: none
+             */
+            description?: string;
+            /** @description the production project */
+            project: string;
+            /** @description a label of at most 60 characters; empty: the name alone */
+            title?: string;
+        };
+        ProjectsAboutSetOutput: {
+            project: string;
+            title: string;
+        };
         ProjectsCloneInput: {
             /** @description the project to copy */
             from: string;
@@ -14770,6 +14804,7 @@ export interface components {
             project: string;
         };
         ProjectsLinksOutput: {
+            description: string;
             links: {
                 from: string;
                 /** @description the variables of from that point at to */
@@ -14783,6 +14818,7 @@ export interface components {
                 y: number;
             }[];
             project: string;
+            title: string;
             /** @description the services whose saved variables cannot be read (lost with the master key, or damaged): their links are unknown */
             unread: string[];
         };
@@ -14796,6 +14832,8 @@ export interface components {
                 environment_of: string;
                 name: string;
                 services: number;
+                /** @description the production project's title; empty when it has none */
+                title: string;
             }[];
         };
         ProjectsVariablesInput: {
@@ -52519,6 +52557,123 @@ export interface operations {
                         /** @enum {string} */
                         audit: "recorded" | "unrecorded" | "not_audited";
                         data?: components["schemas"]["PreviewsSettingsSetOutput"];
+                        plan?: {
+                            steps?: string[];
+                            summary?: string;
+                        };
+                        request_id: string;
+                    };
+                };
+            };
+            /** @description Error (invalid_input). */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (unauthenticated, token_expired, idle_expired, absolute_expired or revoked). */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (denied, mfa_required, confirm, csrf or origin). */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (unknown_action or not_found). */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (conflict or needs_ack). */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (misdirected). */
+            421: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (rate_limited). */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (action_failed). */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (audit_unavailable, busy or unavailable). */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    "projects.about_set": {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description 1: report what the action would do, run nothing (only for actions with a dry run) */
+                "SD-Dry-Run"?: "1";
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ProjectsAboutSetInput"];
+            };
+        };
+        responses: {
+            /** @description The action ran (or, with SD-Dry-Run, its plan). */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @enum {string} */
+                        audit: "recorded" | "unrecorded" | "not_audited";
+                        data?: components["schemas"]["ProjectsAboutSetOutput"];
                         plan?: {
                             steps?: string[];
                             summary?: string;

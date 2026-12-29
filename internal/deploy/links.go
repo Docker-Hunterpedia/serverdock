@@ -40,12 +40,16 @@ type ProjectLinksOut struct {
 	Unread  []string      `json:"unread" doc:"the services whose saved variables cannot be read (lost with the master key, or damaged): their links are unknown"`
 	// Positions are the saved places of the cards on the project's canvas (plan 0051 D1).
 	Positions []CardPosition `json:"positions"`
+	// Title and Description are those of the production row (plan 0051 D13).
+	Title       string `json:"title"`
+	Description string `json:"description"`
 }
 
 func (e *envActions) links(ctx context.Context, in ProjectLinksIn) (ProjectLinksOut, error) {
 	out := ProjectLinksOut{Project: in.Project, Links: []ServiceLink{}, Unread: []string{}}
 	var project int64
-	err := e.DB.R.QueryRowContext(ctx, `SELECT id FROM projects WHERE name = ?`, in.Project).Scan(&project)
+	err := e.DB.R.QueryRowContext(ctx, `SELECT p.id, COALESCE(b.title, p.title), COALESCE(b.description, p.description) FROM projects p
+		LEFT JOIN projects b ON b.name = p.environment_of WHERE p.name = ?`, in.Project).Scan(&project, &out.Title, &out.Description)
 	if errors.Is(err, sql.ErrNoRows) {
 		return ProjectLinksOut{}, actions.NotFound("no project %s", in.Project)
 	}

@@ -226,6 +226,7 @@ func RegisterEnvActions(r *actions.Registry, deps EnvDeps) {
 		},
 	})
 	registerSharedActions(r, e)
+	registerAboutActions(r, e)
 	actions.Register(r, actions.Def[EnvSetIn, EnvSetOut]{
 		Name: "services.env_set", Summary: "Replace a service's environment variables (the complete list). The change applies at the next deploy.",
 		Risk: actions.RiskMutate, Scope: actions.ScopeAdmin,
