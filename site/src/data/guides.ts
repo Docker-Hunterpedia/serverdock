@@ -49,6 +49,7 @@ const list: [title: string, guides: [slug: string, label: string, text: string][
 	]],
 	['Servers', [
 		['your-server', 'Manage your server from the dashboard', 'Restart services, read logs, free space, change settings and repair ServerDock with buttons.'],
+		['firewall', 'Turn on the server\'s firewall', 'Close every port you do not need, limit who may use SSH, and get the old rules back if a change locks you out.'],
 		['add-a-server', 'Add a server', 'Manage another server from the panel without opening a port on it.'],
 		['moving-apps', 'Move an app to another server', 'Move an app, its volumes and its domains, and keep the old copy to go back.'],
 		['safe-server-updates', 'Update the server safely', 'Install Linux updates from the panel or over SSH, without surprises.'],

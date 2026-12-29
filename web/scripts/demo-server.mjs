@@ -59,11 +59,27 @@ function jobNow() {
 	const state = t < 1000 ? 'queued' : t < 3000 ? 'running' : 'succeeded';
 	return { id: job.id, job: job.job, unit: job.unit, state, outcome: state === 'succeeded' ? 'succeeded' : 'running' };
 }
-const JOBS = ['host.service_control', 'host.service_control_important', 'host.disk_clean_logs', 'host.disk_clean_packages', 'host.timezone_set', 'host.swap_make', 'host.swap_remove', 'host.autoupdates_set', 'host.updates_set', 'host.folder_allow', 'host.folder_remove', 'host.ssh_key_add', 'host.ssh_key_remove', 'host.terminal_on', 'host.terminal_off', 'host.repair_serverdock', 'host.repair_packages'];
+const port = (proto, num, owner, name, reach, more = {}) => ({ proto, port: num, owner, name, reach, ...more });
+const FIREWALL = () => ({
+	state: 'on', on: true, ssh: 'everybody', addresses: [], keep: ['tcp/25'], ssh_ports: [22], address: '198.51.100.7', warnings: [],
+	ports: [
+		port('tcp', 22, 'ssh', 'SSH', 'open'),
+		port('tcp', 25, 'other', 'master', 'open', { kept: true }),
+		port('tcp', 80, 'serverdock', 'ServerDock', 'open'),
+		port('tcp', 443, 'serverdock', 'ServerDock', 'open'),
+		port('tcp', 6379, 'other', 'redis-server', 'closed'),
+		port('tcp', 9000, 'serverdock', 'ServerDock', 'open', { app: { service: 'shop/api' } })
+	],
+	docker: [{ container: 'analytics', proto: 'tcp', port: 8123 }]
+});
+const JOBS = ['host.firewall_set', 'host.service_control', 'host.service_control_important', 'host.disk_clean_logs', 'host.disk_clean_packages', 'host.timezone_set', 'host.swap_make', 'host.swap_remove', 'host.autoupdates_set', 'host.updates_set', 'host.folder_allow', 'host.folder_remove', 'host.ssh_key_add', 'host.ssh_key_remove', 'host.terminal_on', 'host.terminal_off', 'host.repair_serverdock', 'host.repair_packages'];
 
 export const SERVER_READS = {
 	'host.jobs_status': () => ({ state: 'on', can_enable: false, job: jobNow() }),
 	'host.services': () => ({ more: false, services: SERVICES }),
+	'host.firewall': FIREWALL,
+	'host.firewall_keep': () => ({ done: true }),
+	'host.firewall_back': () => ({ done: true }),
 	'host.logs': logs,
 	'host.logs_follow': () => ({ lines: Math.random() < 0.5 ? [line([0, 'serverdock', 6, 'Health check of shop/web passed'])] : [], token: 'demo', truncated: false, persistent: true }),
 	'host.server_settings': () => ({

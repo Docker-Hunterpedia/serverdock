@@ -375,6 +375,16 @@ Tried by hand as the account on PostgreSQL 17 and 18, outside a read-only transa
 - Turning off never raises rights: nothing the reader owns is given to another role. If it owns something it is shut (no login, no password, no memberships in either direction, no role attributes) and keeps it.
 - Redis has no transactions, limits or connection limit for one user: the account's command list holds no write command.
 
+## Server firewall (plan 0050)
+
+The dashboard changes the firewall through the root helper ([ADR 0057](decisions/0057-server-firewall-from-the-dashboard.md)). Only typed values reach root; it finds the SSH ports and ServerDock's own ports itself. The actions are for a signed-in administrator, not for API tokens or AI clients; changing the rules asks for a recent code. Accepted risks:
+
+- Somebody who takes over ServerDock can open any port ServerDock itself listens on, and turn the firewall off.
+- A port you keep open stays open for whatever listens there later.
+- Containers and members of your VPN reach every port of the server.
+- Connections that are already open stay open, also an SSH session you did not want.
+- If the old rules cannot be loaded, the server is left open, not locked.
+
 ## Rules (non-negotiable)
 
 1. **No shell strings.** Use the Docker API and compose-go only. Exec takes argv arrays. ServerDock never builds a command line from text; in the web terminal (plan 0047) every argv is a constant, and what a person types is bytes that ServerDock neither parses, repeats, stores nor logs. Use strict validators for names, image refs, domains, ports, git refs and paths, and fuzz them. *(Built so far: container id, agent id, tail and op-line validation (M1); **M3a adds, in `internal/policy`, `internal/agent` and `internal/agent/dockerapi`, each with a fuzz target whose seeds run in CI:** project and service names (`FuzzName`), image references and registry hosts (`FuzzImageRef`), the same-repository comparison (`FuzzSameRepository`), the health path (`FuzzHealthPath`), public ports, the numeric ranges and the app subnet, the create body down to every leaf (`FuzzCheckCreate`, run in both processes), the agent's request line and the hub's response, progress and event lines (`FuzzParseV1Request`, `FuzzParseAgentLine`, and `FuzzCheckKeys` for exact key matching), Docker's pull and events JSON lines (`FuzzPullLines`, `FuzzEventLines`), the 64-hex container id on every ownership op, and the deploy-log path (an absolute root, a positive id, exactly one level). Not yet fuzzed: the `deploys.log` gzip reader (bounded by a 1 MiB `LimitReader` and tested with a bomb instead).)*
