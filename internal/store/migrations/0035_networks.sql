@@ -9,6 +9,7 @@ CREATE TABLE networks (
 	project_id  INTEGER REFERENCES projects(id) ON DELETE CASCADE,               -- NULL: shared
 	name        TEXT NOT NULL CHECK (length(name) BETWEEN 1 AND 30),
 	subnet      TEXT,                                                            -- its /25, NULL until chosen
+	made        INTEGER NOT NULL DEFAULT 0 CHECK (made IN (0, 1)),               -- Docker has had it
 	created_at  TEXT NOT NULL
 ) STRICT;
 CREATE UNIQUE INDEX networks_name ON networks(ifnull(server_name, '') COLLATE NOCASE, ifnull(project_id, 0), name);

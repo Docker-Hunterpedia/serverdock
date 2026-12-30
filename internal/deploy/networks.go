@@ -85,8 +85,11 @@ type Nets struct {
 	mu  sync.Mutex
 	// locks: reading what is wanted and applying it to containers is one step per server.
 	locks map[string]chan struct{}
-	// alloc makes choosing a range and recording it one step.
-	alloc sync.Mutex
+	// again holds the servers a repair runs for; true: asked again meanwhile.
+	again map[string]bool
+	wg    sync.WaitGroup
+	base  context.Context
+	stop  context.CancelFunc
 }
 
 // NewNets returns a Nets.
@@ -97,7 +100,59 @@ func NewNets(cfg NetsConfig) *Nets {
 	if cfg.Log == nil {
 		cfg.Log = slog.New(slog.DiscardHandler)
 	}
-	return &Nets{cfg: cfg, locks: map[string]chan struct{}{}}
+	base, stop := context.WithCancel(context.Background())
+	return &Nets{cfg: cfg, locks: map[string]chan struct{}{}, again: map[string]bool{}, base: base, stop: stop}
+}
+
+// repairBound bounds one repair that runs by itself.
+const repairBound = 3 * time.Minute
+
+// RepairSoon runs Repair outside the caller, which may not block: one at a time per server,
+// and once more when asked while one runs.
+func (n *Nets) RepairSoon(server string) {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	k := strings.ToLower(server)
+	if _, running := n.again[k]; running {
+		n.again[k] = true
+		return
+	}
+	if n.base.Err() != nil {
+		return
+	}
+	n.again[k] = false
+	n.wg.Add(1)
+	go func() {
+		defer n.wg.Done()
+		for {
+			ctx, cancel := context.WithTimeout(n.base, repairBound)
+			n.Repair(ctx, server)
+			cancel()
+			n.mu.Lock()
+			if !n.again[k] || n.base.Err() != nil {
+				delete(n.again, k)
+				n.mu.Unlock()
+				return
+			}
+			n.again[k] = false
+			n.mu.Unlock()
+		}
+	}()
+}
+
+// Wait waits for the repairs that run by themselves.
+func (n *Nets) Wait() { n.wg.Wait() }
+
+// Close ends them and waits.
+func (n *Nets) Close() {
+	n.stop()
+	n.wg.Wait()
+}
+
+// ranges is held while a server's networks are chosen, made or removed: a sweep that read
+// the rows before a new one must not remove it.
+func (n *Nets) ranges(ctx context.Context, server string) (func(), error) {
+	return n.lock(ctx, "ranges/"+server)
 }
 
 func (n *Nets) lock(ctx context.Context, server string) (func(), error) {
@@ -146,7 +201,7 @@ type netService struct {
 // needs: the service has settings of its own, or had some; anything else is left as every
 // version before made it.
 func (s *netService) needs() bool {
-	return s.Rev > 0 || s.NoInternet || len(s.Own)+len(s.Shared) > 0
+	return s.Rev > 0 || s.NoInternet || len(s.Own)+len(s.Shared) > 0 || s.pending()
 }
 
 // pending: a change has not reached the containers yet.
@@ -276,9 +331,8 @@ func loadNetModel(ctx context.Context, q rowsQuerier, server string) (*netModel,
 	for _, s := range m.services {
 		if d := m.services[s.Database]; d != nil {
 			s.Own, s.Shared = d.Own, d.Shared
-			if d.Rev > 0 && s.Rev == 0 {
-				s.Rev = d.Rev
-			}
+			// What a pooler should be on changes with its database, so its revision is that one.
+			s.Rev = d.Rev
 		}
 	}
 	return m, nil
@@ -333,20 +387,24 @@ func (n *Nets) ensure(ctx context.Context, h NetHost, server string, s *netServi
 }
 
 func (n *Nets) ensureOwn(ctx context.Context, h NetHost, server string, id int64) error {
-	n.alloc.Lock()
-	defer n.alloc.Unlock()
+	unlock, err := n.ranges(ctx, server)
+	if err != nil {
+		return err
+	}
+	defer unlock()
 	ctx, cancel := bounded(ctx)
 	defer cancel()
 	var subnet string
 	var project int64
-	err := n.cfg.DB.R.QueryRowContext(ctx, `SELECT ifnull(subnet, ''), ifnull(project_id, 0) FROM networks WHERE id = ?`, id).Scan(&subnet, &project)
+	var made bool
+	err = n.cfg.DB.R.QueryRowContext(ctx, `SELECT ifnull(subnet, ''), ifnull(project_id, 0), made FROM networks WHERE id = ?`, id).Scan(&subnet, &project, &made)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil // removed meanwhile: the desired set read under the lock no longer has it
 	}
 	if err != nil {
 		return err
 	}
-	a := agentops.OwnNetworkArgs{Name: policy.OwnNetworkName(h.Instance, id), Subnet: subnet, Project: project, New: subnet == ""}
+	a := agentops.OwnNetworkArgs{Name: policy.OwnNetworkName(h.Instance, id), Subnet: subnet, Project: project, New: !made}
 	switch {
 	case h.Remote:
 		a.Reserve = netReserve
@@ -362,9 +420,9 @@ func (n *Nets) ensureOwn(ctx context.Context, h NetHost, server string, id int64
 	if err != nil {
 		return err
 	}
-	if res.Subnet != subnet {
+	if res.Subnet != subnet || !made {
 		return n.cfg.DB.WriteTx(ctx, func(tx *sql.Tx) error {
-			_, err := tx.ExecContext(ctx, `UPDATE networks SET subnet = ? WHERE id = ?`, res.Subnet, id)
+			_, err := tx.ExecContext(ctx, `UPDATE networks SET subnet = ?, made = 1 WHERE id = ?`, res.Subnet, id)
 			return err
 		})
 	}
@@ -388,6 +446,40 @@ func recordedRanges(ctx context.Context, db *store.Store, server string) ([]stri
 		out = append(out, s)
 	}
 	return out, rows.Err()
+}
+
+// ownReserve is how many free /25 own and shared networks leave for new projects: netReserve,
+// and in a small pool (--project-pool) a quarter of it.
+func ownReserve(pool netip.Prefix) int {
+	if pool.Bits() > projectBits {
+		return 0
+	}
+	return min(netReserve, (1<<(projectBits-pool.Bits()))/4)
+}
+
+// ownRoom is how many more own or shared networks the pool of this server has room for.
+func (p *ProjectNets) ownRoom(ctx context.Context) (int, error) {
+	nets, err := p.cfg.Docker.NetworkSubnets(ctx)
+	if err != nil {
+		return 0, dockerNetErr(err)
+	}
+	host, err := p.cfg.Host("")
+	if err != nil {
+		return 0, &Error{Code: CodeProjectNet, Msg: "the host's networks could not be read: " + err.Error()}
+	}
+	room := 0
+	err = p.cfg.DB.WriteTx(ctx, func(tx *sql.Tx) error {
+		avoid, err := p.avoidInTx(ctx, tx, nets, host)
+		if err != nil {
+			return err
+		}
+		netpolicy.FreeBlocks(p.cfg.Pool, projectBits, avoid, func(netip.Prefix) bool {
+			room++
+			return true
+		})
+		return nil
+	})
+	return max(0, room-ownReserve(p.cfg.Pool)), err
 }
 
 // ownRange is the /25 of an own or shared network on this server: the recorded one while
@@ -419,14 +511,15 @@ func (p *ProjectNets) ownRange(ctx context.Context, id int64, name, recorded str
 		} else {
 			var first netip.Prefix
 			free := 0
+			reserve := ownReserve(p.cfg.Pool)
 			netpolicy.FreeBlocks(p.cfg.Pool, projectBits, avoid, func(b netip.Prefix) bool {
 				if free == 0 {
 					first = b
 				}
 				free++
-				return free <= netReserve
+				return free <= reserve
 			})
-			if free <= netReserve {
+			if free <= reserve {
 				return &Error{Code: CodeProjectNet, Msg: fmt.Sprintf("no free range is left in %s for another network: the rest is kept for new projects", p.cfg.Pool)}
 			}
 			chosen = first.String()
@@ -573,29 +666,49 @@ func (n *Nets) applyOn(ctx context.Context, server string, h NetHost, ids []int6
 	if err != nil {
 		return all(err)
 	}
-	// Projects that share a network change together; the others do not wait for them.
-	group := groups(m)
-	broken := map[int64]error{}
-	for id, err := range failed {
-		if svc := m.services[id]; svc != nil {
-			broken[group(svc.Project)] = err
+	// What could not be joined keeps what it has, and so does everything it is to reach: no
+	// other service waits for it.
+	isOwn := func(id int64) bool {
+		row, ok := m.network(id)
+		return ok && row.Project != 0
+	}
+	ids0 := func(s *netService) []int64 {
+		var out []int64
+		for _, row := range slices.Concat(s.Own, s.Shared) {
+			out = append(out, row.ID)
 		}
+		return out
 	}
 	for _, c := range cs {
 		if _, err := apply(ctx, h.Ops, c.args(agentops.PhaseConnect, h.Instance)); err != nil {
-			if agentops.IsCode(err, agent.CodeNotFound) {
-				c.gone = true // removed since it was listed: nothing of it reaches anything
-				continue
+			if agentops.IsCode(err, agent.CodeNotFound) && !c.task {
+				if _, gerr := h.Ops.ContainerInspect(ctx, c.id); agentops.IsCode(gerr, agent.CodeNotFound) {
+					c.gone = true // removed since it was listed: nothing of it reaches anything
+					continue
+				}
 			}
-			err = c.named(err)
-			failed[c.service.ID], broken[group(c.service.Project)] = err, err
+			if errors.Is(err, context.DeadlineExceeded) {
+				return all(err) // a server that does not answer is not asked again and again
+			}
+			failed[c.service.ID] = c.named(err)
 			continue
 		}
 		c.ok = true
 	}
+	var lost []*netService
+	for id := range failed {
+		if svc := m.services[id]; svc != nil {
+			lost = append(lost, svc)
+		}
+	}
+	blocked := func(s *netService) bool {
+		return slices.ContainsFunc(lost, func(f *netService) bool {
+			return f.ID == s.ID || reaches(s.Project, f.Project, ids0(s), ids0(f), isOwn)
+		})
+	}
 	for _, c := range cs {
 		phase := agentops.PhaseDisconnect
-		if broken[group(c.service.Project)] != nil {
+		if blocked(c.service) {
 			if !c.ok || !c.service.NoInternet {
 				continue
 			}
@@ -605,12 +718,15 @@ func (n *Nets) applyOn(ctx context.Context, server string, h NetHost, ids []int6
 			continue
 		}
 		if _, err := apply(ctx, h.Ops, c.args(phase, h.Instance)); err != nil && !agentops.IsCode(err, agent.CodeNotFound) {
+			if errors.Is(err, context.DeadlineExceeded) {
+				return all(err)
+			}
 			failed[c.service.ID] = c.named(err)
 		}
 	}
 	for id, s := range want {
-		if failed[id] == nil && broken[group(s.Project)] != nil {
-			failed[id] = errors.New("another service that shares a network with it could not be joined, so nothing was disconnected")
+		if failed[id] == nil && blocked(s) {
+			failed[id] = errors.New("a service it is to reach could not be joined, so nothing was disconnected")
 		}
 	}
 	for id, s := range want {
@@ -628,31 +744,18 @@ func (n *Nets) applyOn(ctx context.Context, server string, h NetHost, ids []int6
 	return failed
 }
 
-// groups says which projects of a server have to change together: those that have a shared
-// network in common, through any number of them.
-func groups(m *netModel) func(project int64) int64 {
-	root := map[int64]int64{}
-	var find func(int64) int64
-	find = func(p int64) int64 {
-		up, ok := root[p]
-		if !ok || up == p {
-			return p
-		}
-		root[p] = find(up)
-		return root[p]
+// Settle applies a service's saved networks once after its deploy went live: its containers
+// were joined before they started, and this records it, so that "Not applied yet" ends.
+func (n *Nets) Settle(ctx context.Context, server string, service int64) {
+	var pending bool
+	err := n.cfg.DB.R.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM services s LEFT JOIN db_poolers o ON o.service_id = s.id
+		JOIN services d ON d.id = ifnull(o.database_id, s.id) WHERE s.id = ? AND d.network_rev <> s.network_applied_rev)`, service).Scan(&pending)
+	if err == nil && pending {
+		err = n.Apply(ctx, server, []int64{service})[service]
 	}
-	first := map[int64]int64{}
-	for _, id := range m.ids() {
-		s := m.services[id]
-		for _, n := range s.Shared {
-			if other, ok := first[n.ID]; ok {
-				root[find(s.Project)] = find(other)
-			} else {
-				first[n.ID] = s.Project
-			}
-		}
+	if err != nil {
+		n.cfg.Log.Warn("a deployed service's networks are still pending", "service", service, "err", agent.CleanText(err.Error(), 200))
 	}
-	return find
 }
 
 // inUse reports whether any service has networks of its own: while none has, nothing here
@@ -730,18 +833,7 @@ func (n *Nets) RepairOn(ctx context.Context, server string, h NetHost) {
 	if h.Unsupported != "" {
 		return
 	}
-	m, err := loadNetModel(ctx, n.cfg.DB.R, server)
-	if err != nil {
-		warn(err)
-		return
-	}
-	keep := []int64{}
-	for _, row := range m.networks {
-		keep = append(keep, row.ID)
-	}
-	sctx, cancel := bounded(ctx)
-	res, err := h.Ops.NetworkSweep(sctx, agentops.NetworkSweepArgs{Keep: keep})
-	cancel()
+	m, res, err := n.sweep(ctx, server, h)
 	if err != nil {
 		warn(err)
 		return
@@ -768,7 +860,7 @@ func (n *Nets) RepairOn(ctx context.Context, server string, h NetHost) {
 		n.cfg.Log.Warn("a service's networks are still pending", "service", id, "err", agent.CleanText(err.Error(), 200))
 		// What could not be repaired is pending, so that the page says so.
 		if werr := n.cfg.DB.WriteTx(context.WithoutCancel(ctx), func(tx *sql.Tx) error {
-			_, err := tx.ExecContext(ctx, `UPDATE services SET network_rev = network_rev + 1 WHERE id = ? AND network_rev = network_applied_rev`, id)
+			_, err := tx.ExecContext(ctx, `UPDATE services SET network_applied_rev = -1 WHERE id = ?`, id)
 			return err
 		}); werr != nil {
 			warn(werr)
@@ -777,7 +869,7 @@ func (n *Nets) RepairOn(ctx context.Context, server string, h NetHost) {
 	if n.cfg.Alert != nil {
 		why := ""
 		switch {
-		case res.FilterOff != "" && len(ids) > 0:
+		case res.Filtering.FilterOff != "" && len(ids) > 0:
 			why = filterDoubt(res.Filtering)
 		case len(failed) > 0:
 			why = fmt.Sprintf("The networks of %d services could not be applied: they still reach what they reached before. Open the project's Networks page.", len(failed))
@@ -820,6 +912,28 @@ func (n *Nets) Look(ctx context.Context, server string) (agentops.NetworkSweepRe
 	return h.Ops.NetworkSweep(ctx, agentops.NetworkSweepArgs{Look: true})
 }
 
+// sweep reads the rows and removes what has none, in one step with the making of networks.
+func (n *Nets) sweep(ctx context.Context, server string, h NetHost) (*netModel, agentops.NetworkSweepResult, error) {
+	var res agentops.NetworkSweepResult
+	unlock, err := n.ranges(ctx, server)
+	if err != nil {
+		return nil, res, err
+	}
+	defer unlock()
+	m, err := loadNetModel(ctx, n.cfg.DB.R, server)
+	if err != nil {
+		return nil, res, err
+	}
+	keep := []int64{}
+	for _, row := range m.networks {
+		keep = append(keep, row.ID)
+	}
+	sctx, cancel := bounded(ctx)
+	defer cancel()
+	res, err = h.Ops.NetworkSweep(sctx, agentops.NetworkSweepArgs{Keep: keep})
+	return m, res, err
+}
+
 // Sweep removes the own and shared networks of a server that have no row and no container.
 // What cannot be removed now is tried again at the next resync.
 func (n *Nets) Sweep(ctx context.Context, server string) {
@@ -830,17 +944,10 @@ func (n *Nets) Sweep(ctx context.Context, server string) {
 	if h.Release != nil {
 		defer h.Release()
 	}
-	m, err := loadNetModel(ctx, n.cfg.DB.R, server)
-	if err != nil || h.Unsupported != "" {
+	if h.Unsupported != "" {
 		return
 	}
-	keep := []int64{}
-	for _, row := range m.networks {
-		keep = append(keep, row.ID)
-	}
-	ctx, cancel := bounded(ctx)
-	defer cancel()
-	if _, err := h.Ops.NetworkSweep(ctx, agentops.NetworkSweepArgs{Keep: keep}); err != nil {
+	if _, _, err := n.sweep(ctx, server, h); err != nil {
 		n.cfg.Log.Warn("a gone network could not be removed", "server", server, "err", agent.CleanText(err.Error(), 200))
 	}
 }
@@ -856,14 +963,14 @@ type StartOps struct {
 	projects *ProjectNets
 	instance string
 	server   string
-	// SplitTasks: an enrolled server's agent has networks/1, so every task is applied to
-	// between its create and its start.
-	SplitTasks bool
+	// Capable: the server's agent has networks/1 (this server's always does). Where it has
+	// not, nothing that is to be separated is started.
+	Capable bool
 }
 
 // Ops returns c wrapped so that every start applies networks first.
 func (n *Nets) Ops(c *agentops.Client, projects *ProjectNets, instance, server string) StartOps {
-	return StartOps{Client: c, nets: n, projects: projects, instance: instance, server: server}
+	return StartOps{Client: c, nets: n, projects: projects, instance: instance, server: server, Capable: server == ""}
 }
 
 func (o StartOps) before(ctx context.Context, id string) error {
@@ -881,7 +988,33 @@ func (o StartOps) before(ctx context.Context, id string) error {
 	if err != nil {
 		return nil // not a service's container
 	}
+	if err := o.refuseOld(ctx, service); err != nil {
+		return err
+	}
+	if !o.Capable {
+		return nil
+	}
 	return o.nets.applyContainer(ctx, o.Client, o.projects, o.instance, o.server, service, id, st.Labels[agentops.LabelProcess], false)
+}
+
+// refuseOld refuses the start of a service with settings of its own on a server whose agent
+// cannot keep them.
+func (o StartOps) refuseOld(ctx context.Context, service int64) error {
+	if o.Capable {
+		return nil
+	}
+	var name string
+	var set bool
+	err := o.nets.cfg.DB.R.QueryRowContext(ctx, `SELECT p.name || '/' || s.name, d.no_internet = 1 OR d.network_rev > 0 FROM services s
+		JOIN projects p ON p.id = s.project_id LEFT JOIN db_poolers o ON o.service_id = s.id JOIN services d ON d.id = ifnull(o.database_id, s.id)
+		WHERE s.id = ?`, service).Scan(&name, &set)
+	if errors.Is(err, sql.ErrNoRows) || err == nil && !set {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	return fmt.Errorf("%s was not started: it is to be separated, and the agent on %s is too old for networks: update the agent", name, o.server)
 }
 
 // ContainerStart applies the service's networks, then starts.
@@ -904,15 +1037,14 @@ func (o StartOps) ContainerRestart(ctx context.Context, id string, grace int) er
 func (o StartOps) TaskStart(ctx context.Context, a agentops.TaskStartArgs) (string, error) {
 	if o.nets != nil {
 		service, err := strconv.ParseInt(a.Spec.Labels[agentops.LabelService], 10, 64)
-		// Always between create and start where the agent can: a change saved while the task is
-		// made then finds its container, or is read by it. Elsewhere only when something is set.
-		split := err == nil && (o.server == "" || o.SplitTasks)
-		if err == nil && !split {
-			if err := o.nets.cfg.DB.R.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM services WHERE id = ? AND (network_rev > 0 OR no_internet = 1))`, service).Scan(&split); err != nil {
+		if err == nil {
+			if err := o.refuseOld(ctx, service); err != nil {
 				return "", err
 			}
 		}
-		if split {
+		// Always between create and start where the agent can: a change saved while the task is
+		// made then finds its container, or is read by it.
+		if err == nil && o.Capable {
 			a.Before = func(ctx context.Context, id string) error {
 				return o.nets.applyContainer(ctx, o.Client, o.projects, o.instance, o.server, service, id, "", true)
 			}

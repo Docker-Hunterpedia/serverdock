@@ -851,10 +851,10 @@ func (d *svcDeps) judgeTarget(ctx context.Context, out *MovePlanOut, s moveSubje
 	switch {
 	case err != nil:
 		out.Blocks = append(out.Blocks, cmpOr(s.to, "this server")+" did not say whether it can keep the app's networks")
-	case offline && !policy.InternalDNSSafe(res.Engine):
+	case offline && !policy.InternalDNSSafe(res.Filtering.Engine):
 		out.Blocks = append(out.Blocks, cmpOr(s.to, "this server")+": "+agentops.MsgDockerTooOld)
-	case res.FilterOff != "":
-		out.Blocks = append(out.Blocks, "networks do not separate anything on "+cmpOr(s.to, "this server")+": "+agent.CleanText(res.FilterOff, 200))
+	case res.Filtering.FilterOff != "":
+		out.Blocks = append(out.Blocks, "networks do not separate anything on "+cmpOr(s.to, "this server")+": "+agent.CleanText(res.Filtering.FilterOff, 200))
 	}
 }
 

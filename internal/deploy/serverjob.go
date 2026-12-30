@@ -88,12 +88,12 @@ func (ss *ServerSync) ForJob(ctx context.Context, name string) (*JobBundle, erro
 		Net:      &serverNet{ops: lease.Ops, reg: ss.cfg.Servers, name: row.Name, instance: instance},
 		AppNet:   sub,
 		Instance: instance,
-		Projects: NewProjectNets(ProjectNetsConfig{DB: ss.cfg.DB, Instance: instance, Ops: lease.Ops, Remote: true, Log: ss.cfg.Log}),
+		Projects: NewProjectNets(ProjectNetsConfig{DB: ss.cfg.DB, Instance: instance, Ops: lease.Ops, Remote: true, Avoid: lease.HasCap(agent.CapNetworks), Log: ss.cfg.Log}),
 		Host:     serverHost{mem: st.MemBytes, cpus: st.CPUs},
 	}
 	if ss.cfg.Nets != nil {
 		ops := ss.cfg.Nets.Ops(lease.Ops, jb.Projects, instance, row.Name)
-		ops.SplitTasks = lease.HasCap(agent.CapNetworks)
+		ops.Capable = lease.HasCap(agent.CapNetworks)
 		jb.Ops = ops
 	}
 	if ss.cfg.Registries != nil {
@@ -266,7 +266,7 @@ func (ss *ServerSync) AfterJob(ctx context.Context, server string, service int64
 	if !f.HasInfo || f.InstanceChanged {
 		return
 	}
-	rc := ss.reconciler(server, f.Instance, lease.Ops, b, f.HasCap(agent.CapProxy))
+	rc := ss.reconciler(server, f.Instance, lease.Ops, b, f.HasCap(agent.CapProxy), lease.HasCap(agent.CapNetworks))
 	err = rc.serviceResync(ctx, service)
 	note()
 	if err != nil && ctx.Err() == nil {

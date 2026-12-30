@@ -356,6 +356,9 @@ func (t *tailBuffer) text() (string, bool) {
 
 // ---- the client side ----
 
+// beforeCleanup bounds the removal of a task whose Before failed.
+const beforeCleanup = 30 * time.Second
+
 // TaskStart creates and starts a task container, with its config files in place before it
 // starts. After an error of a task that has files its container may exist: the caller looks for
 // it by its task id and ends it.
@@ -383,6 +386,10 @@ func (c *Client) TaskStart(ctx context.Context, a TaskStartArgs) (string, error)
 	}
 	if a.Before != nil {
 		if err := a.Before(ctx, r.ID); err != nil {
+			// Never started, and not left behind: it would be found and changed again and again.
+			ectx, cancel := context.WithTimeout(context.WithoutCancel(ctx), beforeCleanup)
+			defer cancel()
+			_, _ = c.TaskEnd(ectx, r.ID, 0)
 			return "", err
 		}
 	}

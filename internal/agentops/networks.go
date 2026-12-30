@@ -81,8 +81,8 @@ type NetworkApplyResult struct {
 	On []NetworkOn `json:"on"`
 	// KeepsNetRaw: the container was made without dropping NET_RAW, so it may not join a
 	// shared network.
-	KeepsNetRaw bool `json:"keeps_net_raw,omitempty"`
-	Filtering
+	KeepsNetRaw bool      `json:"keeps_net_raw,omitempty"`
+	Filtering   Filtering `json:"filtering"`
 }
 
 // Filtering is what speaks against Docker keeping containers apart, read each time.
@@ -134,9 +134,9 @@ type NetworkMember struct {
 
 // NetworkSweepResult counts the networks removed and lists who is on the others.
 type NetworkSweepResult struct {
-	Removed int             `json:"removed"`
-	Members []NetworkMember `json:"members"`
-	Filtering
+	Removed   int             `json:"removed"`
+	Members   []NetworkMember `json:"members"`
+	Filtering Filtering       `json:"filtering"`
 }
 
 // OthersNetwork stands for the name of a network that may not be told.
@@ -381,11 +381,18 @@ func (h *handlers) connectAll(ctx context.Context, info dockerapi.ContainerInfo,
 	}
 	for i, j := range a.Networks {
 		e, on := info.Networks[j.Name]
-		if on && (j.Alias == "" || slices.Contains(e.Aliases, j.Alias)) {
+		old := on && stale(e, nets[i])
+		if on && !old && (j.Alias == "" || slices.Contains(e.Aliases, j.Alias)) {
 			continue
 		}
-		if on { // another name: an endpoint cannot be renamed
-			if err := h.Docker.NetworkDisconnect(ctx, nets[i].ID, info.ID); err != nil {
+		if on { // another name, or the network was made again: the endpoint is taken off first
+			var err error
+			if old {
+				err = h.Docker.NetworkLeave(ctx, j.Name, info.ID)
+			} else {
+				err = h.Docker.NetworkDisconnect(ctx, nets[i].ID, info.ID)
+			}
+			if err != nil {
 				return h.fail(ctx, agent.OpNetworkApply, err)
 			}
 		}
@@ -404,8 +411,22 @@ func (h *handlers) internetConnect(ctx context.Context, info dockerapi.Container
 	if noInternet {
 		from, to = h.network, off
 	}
-	if _, on := info.Networks[to]; on {
-		return nil
+	// An endpoint on a network that was removed (by hand) keeps the container from starting:
+	// it is taken off and made again.
+	var left netip.Addr
+	again := false
+	if e, on := info.Networks[to]; on {
+		n, err := h.Docker.NetworkInspect(ctx, to)
+		switch {
+		case errors.Is(err, dockerapi.ErrNotFound) && !noInternet:
+			return nil // the app network is made again by the resync, and this runs again
+		case err != nil && !errors.Is(err, dockerapi.ErrNotFound):
+			return h.fail(ctx, agent.OpNetworkApply, err)
+		case err == nil && !stale(e, n):
+			return nil
+		}
+		again = true
+		left, _ = netip.ParseAddr(e.ConfiguredIPv4)
 	}
 	if noInternet {
 		engine, _, err := h.Docker.Info(ctx)
@@ -443,11 +464,29 @@ func (h *handlers) internetConnect(ctx context.Context, info dockerapi.Container
 				return opErr(agent.CodeConflict, "the container's address cannot be carried over: deploy the service again")
 			}
 		}
+		// The same host number as on the removed network.
+		if left.IsValid() && !task {
+			if ts, err := netip.ParsePrefix(target.Subnet); err == nil {
+				if at, ok := netpolicy.SameHost(left, netip.PrefixFrom(left, ts.Bits()).Masked(), ts); ok {
+					ip = at
+				}
+			}
+		}
+	}
+	if again { // only now: the network it moves to is there
+		if err := h.Docker.NetworkLeave(ctx, to, info.ID); err != nil {
+			return h.fail(ctx, agent.OpNetworkApply, err)
+		}
 	}
 	if err := h.Docker.NetworkConnect(ctx, target.ID, info.ID, "", ip); err != nil {
 		return h.fail(ctx, agent.OpNetworkApply, err)
 	}
 	return nil
+}
+
+// stale: the endpoint was made on another network than the one that has the name now.
+func stale(e dockerapi.ContainerNet, n dockerapi.NetworkInfo) bool {
+	return e.NetworkID != "" && n.ID != "" && e.NetworkID != n.ID
 }
 
 // offNetwork is the bridge for services without internet: internal, inter-container traffic
@@ -536,7 +575,12 @@ func (h *handlers) disconnectOld(ctx context.Context, info dockerapi.ContainerIn
 func (h *handlers) disconnect(ctx context.Context, network, container string) error {
 	n, err := h.Docker.NetworkInspect(ctx, network)
 	if errors.Is(err, dockerapi.ErrNotFound) {
-		return nil // removed by hand: there is nothing to reach through it
+		// Removed by hand: there is nothing to reach through it, and the endpoint that is
+		// left would keep the container from starting.
+		if err := h.Docker.NetworkLeave(ctx, network, container); err != nil && !errors.Is(err, dockerapi.ErrNotFound) {
+			return h.fail(ctx, agent.OpNetworkApply, err)
+		}
+		return nil
 	}
 	if err != nil {
 		return h.fail(ctx, agent.OpNetworkApply, err)

@@ -305,6 +305,9 @@ type ContainerNet struct {
 	// and whether it has an IPv6 address.
 	Aliases []string
 	IPv6    bool
+	// NetworkID is the network the endpoint was made on: a network removed and made again
+	// under its name has another one, and the container cannot start on the old one.
+	NetworkID string
 }
 
 // ContainerInfo is an inspected container.
@@ -388,6 +391,7 @@ func (c *Client) ContainerInspect(ctx context.Context, idOrName string) (Contain
 				IPAddress         string
 				Aliases           []string
 				GlobalIPv6Address string
+				NetworkID         string
 				IPAMConfig        *struct{ IPv4Address string }
 			}
 		} `json:"NetworkSettings"`
@@ -422,7 +426,7 @@ func (c *Client) ContainerInspect(ctx context.Context, idOrName string) (Contain
 		info.State.StartedAt = t
 	}
 	for n, e := range r.Network.Networks {
-		cn := ContainerNet{IPAddress: e.IPAddress, Aliases: e.Aliases, IPv6: e.GlobalIPv6Address != ""}
+		cn := ContainerNet{IPAddress: e.IPAddress, Aliases: e.Aliases, IPv6: e.GlobalIPv6Address != "", NetworkID: e.NetworkID}
 		if e.IPAMConfig != nil {
 			cn.ConfiguredIPv4 = e.IPAMConfig.IPv4Address
 		}

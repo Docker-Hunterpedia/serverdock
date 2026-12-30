@@ -485,10 +485,13 @@ func (rn *run) commitTx(ctx context.Context) error {
 		rn.committed = true
 		rn.trace("commit")
 	}
-	// Names of projects may have been swapped, and with them a name in a shared network
-	// (plan 0053 D2): connected again now. What cannot be is shown as pending.
-	if err == nil && rn.snap.Move != 0 && rn.r.cfg.Nets != nil {
-		rn.r.cfg.Nets.Repair(context.WithoutCancel(ctx), rn.r.server.Name)
+	// Plan 0053: the new version's networks are settled. A move may have swapped names of
+	// projects, and with them a name in a shared network (D2): connected again.
+	if err == nil && rn.r.cfg.Nets != nil {
+		rn.r.cfg.Nets.Settle(context.WithoutCancel(ctx), rn.r.server.Name, rn.svc.id)
+		if rn.snap.Move != 0 {
+			rn.r.cfg.Nets.RepairSoon(rn.r.server.Name)
+		}
 	}
 	if err == nil && rn.snap.Switch != nil {
 		pausePoint("data_commit:after")

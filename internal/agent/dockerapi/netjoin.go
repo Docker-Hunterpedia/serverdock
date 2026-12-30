@@ -6,6 +6,7 @@ import (
 	"errors"
 	"net/http"
 	"net/netip"
+	"net/url"
 )
 
 // NetworkConnect connects a container to a network, by the network's full id and the
@@ -54,4 +55,20 @@ func (c *Client) NetworkDisconnect(ctx context.Context, network, container strin
 		return err
 	}
 	return statusErr("network disconnect", st, resp, http.StatusOK)
+}
+
+// NetworkLeave takes off an endpoint whose network is gone or was made again under its
+// name: only the name reaches such an endpoint (Docker answers the old id with "not found").
+func (c *Client) NetworkLeave(ctx context.Context, name, container string) error {
+	if !isName(name, 64) || !ValidFullID(container) {
+		return errors.New("dockerapi: network leave: bad name or id")
+	}
+	body, _ := json.Marshal(struct {
+		Container string `json:"Container"`
+	}{container})
+	st, resp, err := c.call(ctx, c.short, http.MethodPost, "/networks/"+url.PathEscape(name)+"/disconnect", body)
+	if err != nil {
+		return err
+	}
+	return statusErr("network leave", st, resp, http.StatusOK)
 }

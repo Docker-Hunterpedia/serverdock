@@ -1386,6 +1386,7 @@ func runServer(ctx context.Context, cfg serverConfig, log *slog.Logger, ready fu
 		}}
 	nets = deploy.NewNets(deploy.NetsConfig{DB: st, Audit: auditLog, Log: log, Host: netHosts.Host,
 		Alert: func(server, why string) { alertEngine.Networks(server, why) }})
+	defer nets.Close()
 	startOps := nets.Ops(opsClient, projects, installID, "")
 	deploy.RegisterNetworkActions(reg, deploy.NetworkDeps{Nets: nets, Box: box, Log: log})
 	// Deploy logs (step 11): the tail of a container's output is kept before it is removed.
@@ -1403,9 +1404,7 @@ func runServer(ctx context.Context, cfg serverConfig, log *slog.Logger, ready fu
 		ServiceSecrets: secrets.ForService, Box: box, Projects: projects, ProjectLocks: projectLocks, OOM: oom, Engine: engine,
 		OnContainer: alertEngine.ContainerChanged, OnConnected: func(ctx context.Context, first, dockerEnded bool) {
 			restartWatch.OnConnected(ctx, first, dockerEnded)
-			rctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), time.Minute)
-			defer cancel()
-			nets.Repair(rctx, "")
+			nets.RepairSoon("") // not on the goroutine that handles container events
 		}, Log: log, Instance: installID, Hooks: tr.Hooks, Late: lateLooks})
 	deploy.RegisterReconcilerActions(reg, rec)
 	var caPEM func() []byte

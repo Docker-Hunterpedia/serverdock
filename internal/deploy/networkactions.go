@@ -934,8 +934,26 @@ func (a *netActions) commit(ctx context.Context, h NetHost, server string, d *dr
 		switch {
 		case err != nil:
 			return out, &actions.UserError{Kind: actions.ErrUnavailable, Msg: "the server did not answer; nothing was changed"}
-		case res.FilterOff != "":
-			return out, actions.Conflict("networks do not separate anything on this server: %s. Nothing was changed", agent.CleanText(res.FilterOff, 200))
+		case res.Filtering.FilterOff != "":
+			return out, actions.Conflict("networks do not separate anything on this server: %s. Nothing was changed", agent.CleanText(res.Filtering.FilterOff, 200))
+		}
+	}
+	// A network that has no room in the address pool is refused before anything is saved (D3).
+	if len(d.created) > 0 && !h.Remote && h.Projects != nil {
+		need := len(d.created)
+		for _, n := range d.m.networks {
+			if n.Subnet == "" && !slices.Contains(d.removed, n.ID) {
+				need++
+			}
+		}
+		rctx, cancel := bounded(ctx)
+		room, err := h.Projects.ownRoom(rctx)
+		cancel()
+		if err != nil {
+			return out, a.fail(err, "pool")
+		}
+		if need > room {
+			return out, actions.Conflict("the address pool %s has room for %d more networks, and this needs %d: nothing was changed. A larger --project-pool makes room", h.Projects.cfg.Pool, room, need)
 		}
 	}
 	// Every refusal comes before the change is stored.
@@ -1074,7 +1092,7 @@ func (a *netActions) refuse(ctx context.Context, h NetHost, d *draft) error {
 		if res.KeepsNetRaw && shared[c.service.ID] != nil {
 			return actions.Conflict("%s/%s: %s", c.service.ProjectName, c.service.Name, agentops.MsgSharedNeedsNoRaw)
 		}
-		if offline[c.service.ID] != nil && res.Engine != "" && !policy.InternalDNSSafe(res.Engine) {
+		if offline[c.service.ID] != nil && res.Filtering.Engine != "" && !policy.InternalDNSSafe(res.Filtering.Engine) {
 			return actions.Conflict("%s", agentops.MsgDockerTooOld)
 		}
 	}
