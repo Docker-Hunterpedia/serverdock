@@ -130,7 +130,7 @@ test.describe('Networks', () => {
 		await signIn(page, server, admin);
 		await page.goto(`${server.baseURL}/projects/shop/networks`);
 		await page.getByRole('button', { name: 'Actions for database' }).click();
-		await page.getByRole('menuitem', { name: 'Remove' }).click();
+		await page.getByRole('button', { name: 'Remove', exact: true }).click();
 		const confirm = page.getByRole('dialog', { name: 'Remove network database from shop?' });
 		await confirm.getByRole('button', { name: 'Remove network' }).click();
 		await expect(page.getByRole('heading', { name: 'Your networks' })).toBeFocused();

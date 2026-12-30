@@ -304,15 +304,16 @@ func TestASeparationIsRefusedWhereDockerDoesNotFilter(t *testing.T) {
 		return err
 	}
 	const change = `{"project":"p","create":[{"name":"back","services":["db"]}]`
+	// Refused at once: nobody is asked to confirm what will not happen.
 	var ue *actions.UserError
+	if err := save(change + `}`); err == nil || !strings.Contains(err.Error(), "do not separate") || errors.As(err, &ue) && ue.Code == codeConfirmReach {
+		t.Fatalf("a separation with the filter off: %v", err)
+	}
+	ops.filter = agentops.Filtering{FilterUnknown: "no unit"}
 	if err := save(change + `}`); !errors.As(err, &ue) || ue.Code != codeConfirmReach {
 		t.Fatalf("%v", err)
 	}
 	confirm, _ := json.Marshal(ue.Names)
-	if err := save(change + `,"confirm":` + string(confirm) + `}`); err == nil || !strings.Contains(err.Error(), "do not separate") {
-		t.Fatalf("a separation with the filter off: %v", err)
-	}
-	ops.filter = agentops.Filtering{FilterUnknown: "no unit"}
 	if err := save(change + `,"confirm":` + string(confirm) + `}`); err != nil {
 		t.Fatalf("not judged is no refusal: %v", err)
 	}

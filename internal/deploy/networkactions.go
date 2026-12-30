@@ -920,9 +920,6 @@ func parts(line string) bool {
 func (a *netActions) commit(ctx context.Context, h NetHost, server string, d *draft, confirm []string) (NetworksChangeOut, error) {
 	out := NetworksChangeOut{Pending: []NetPending{}}
 	lines := d.changes()
-	if len(lines) > 0 && !slices.Equal(lines, confirm) {
-		return out, &actions.UserError{Kind: actions.ErrConflict, Code: codeConfirmReach, Msg: "confirm what this changes", Names: lines}
-	}
 	if h.Unsupported != "" && (len(lines) > 0 || len(d.created) > 0) {
 		return out, actions.Conflict("%s", h.Unsupported)
 	}
@@ -937,6 +934,10 @@ func (a *netActions) commit(ctx context.Context, h NetHost, server string, d *dr
 		case res.Filtering.FilterOff != "":
 			return out, actions.Conflict("networks do not separate anything on this server: %s. Nothing was changed", agent.CleanText(res.Filtering.FilterOff, 200))
 		}
+	}
+	// Only now is it confirmed: nobody is asked to agree to what will be refused.
+	if len(lines) > 0 && !slices.Equal(lines, confirm) {
+		return out, &actions.UserError{Kind: actions.ErrConflict, Code: codeConfirmReach, Msg: "confirm what this changes", Names: lines}
 	}
 	// A network that has no room in the address pool is refused before anything is saved (D3).
 	if len(d.created) > 0 && !h.Remote && h.Projects != nil {

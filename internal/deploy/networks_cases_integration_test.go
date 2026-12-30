@@ -166,14 +166,15 @@ func TestNetworksCommandsOfAnOfflineAppHaveNoWayOut(t *testing.T) {
 		t.Fatalf("offline: %v", err)
 	}
 	var after int
-	if err := n.x.st.R.QueryRow(`SELECT count(*) FROM task_runs WHERE service_id = ? AND kind IN (?, ?) AND state = ?`, n.svc["p/db"], TaskBefore, "after", TaskSucceeded).Scan(&after); err != nil || after != 2 {
+	if err := n.x.st.R.QueryRow(`SELECT count(*) FROM task_runs WHERE service_id = ? AND kind IN (?, ?) AND state = ?`, n.svc["p/db"], TaskBefore, TaskAfter, TaskSucceeded).Scan(&after); err != nil || after != 2 {
 		t.Errorf("%d commands succeeded %v", after, err)
 	}
 	img, err := n.x.cl.ImageInspect(n.x.g.ctx, ref, false)
 	if err != nil {
 		t.Fatal(err)
 	}
-	e := n.x.r.runTask(n.x.g.ctx, taskSpec{Service: n.svc["p/db"], Kind: TaskCron, Command: cmd, Timeout: time.Minute, Redact: redact.New(),
+	mustExec(t, n.x.st, `INSERT INTO cron_jobs(id, service_id, name, schedule, timezone, command_json, timeout_s, enabled, next_at, created_at, updated_at) VALUES (1, ?, 'out', '0 3 * * *', 'UTC', '["x"]', 60, 0, NULL, 1, 1)`, n.svc["p/db"])
+	e := n.x.r.runTask(n.x.g.ctx, taskSpec{Service: n.svc["p/db"], Kind: TaskCron, Cron: 1, Command: cmd, Timeout: time.Minute, Redact: redact.New(),
 		In: CreateInput{ProjectName: "p", ServiceName: "db", ProjectID: 1, ServiceID: n.svc["p/db"], DeployID: n.deploy["p/db"], Instance: n.x.g.inst,
 			ImageID: img.ID, Network: n.x.g.netName, Subnet: n.x.g.subnet, NoNewPrivileges: true}})
 	if e.State != TaskSucceeded || !strings.Contains(e.Output, "no way out") {
@@ -269,7 +270,9 @@ func TestNetworksAnEnvironmentOfASeparatedProject(t *testing.T) {
 	RegisterEnvActions(n.x.reg, EnvDeps{DB: n.x.st, Box: box, Log: log})
 	mustExec(t, n.x.st, `UPDATE services SET image_ref = ?`, os.Getenv("SD_TEST_APP_IMAGE"))
 	mustExec(t, n.x.st, `UPDATE services SET health_kind = 'tcp'`)
-	n.call("environments.create", map[string]any{"project": "p", "name": "staging", "secrets": "copy"})
+	if _, err := n.x.reg.Invoke(context.Background(), adminActor(), "environments.create", []byte(`{"project":"p","name":"staging","secrets":"copy"}`), actions.Options{}); err != nil {
+		t.Fatal(err)
+	}
 	staging := map[string]string{}
 	for _, name := range []string{"db", "api", "web"} {
 		if _, err := n.x.reg.Invoke(context.Background(), rigWrite, "services.deploy", []byte(`{"service":"p-staging/`+name+`"}`), actions.Options{}); err != nil {
@@ -353,6 +356,8 @@ func TestNetworksConnectedServerAppliesBeforeItStarts(t *testing.T) {
 	old := n.container("p/web")
 	// The deploys and projects are now the server's.
 	mustExec(t, st, `INSERT INTO servers(name, state, created_at, updated_at) VALUES ('web1', 'pending', 'x', 'x')`)
+	// A project never changes server: this one was "made there", which only a test may write.
+	mustExec(t, st, `DROP TRIGGER projects_server_fixed`)
 	mustExec(t, st, `UPDATE projects SET server_name = 'web1'`)
 	mustExec(t, st, `UPDATE deploys SET server_name = 'web1'`)
 	// Saved while the server was away: web and db apart, pending.
@@ -370,7 +375,7 @@ func TestNetworksConnectedServerAppliesBeforeItStarts(t *testing.T) {
 	cand := itDocker(t, append(labels, os.Getenv("SD_TEST_APP_IMAGE"))...)
 	itDocker(t, "start", cand)
 
-	deps := agentops.Deps{Docker: docker, Instance: inst, CheckCreate: policy.CheckCreateAgent, Log: log, Remote: true, AllowLoopbackRegistry: true,
+	deps := agentops.Deps{Docker: docker, Instance: inst, CheckCreate: policy.CheckCreateAgent, Log: log, Remote: true,
 		DatabaseAccess: func(context.Context) (bool, error) { return false, nil },
 		AppSubnet:      func(context.Context) (string, error) { return n.x.g.subnet, nil }}
 	ops, err := agentops.Handlers(deps)

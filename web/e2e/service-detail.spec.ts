@@ -39,7 +39,7 @@ test.describe('Service detail: seeded history', () => {
 		await expect(page.getByRole('tablist')).toHaveCount(0);
 		await expect(nav.locator('[aria-current="page"]')).toHaveCount(1);
 		await expect(page.getByRole('heading', { level: 1 })).toHaveCount(1);
-		await expect(page.getByRole('heading', { level: 2 })).toHaveText(['Live version', 'Traffic', 'Container', 'Image updates', 'Usage']);
+		await expect(page.getByRole('heading', { level: 2 })).toHaveText(['Live version', 'Who can reach this app', 'Traffic', 'Container', 'Image updates', 'Usage']);
 		// The other sections are pages of their tab, or behind the "⋯" button: none is lost.
 		for (const [tab, pages] of Object.entries(GROUPS)) {
 			await nav.getByRole('link', { name: tab, exact: true }).click();

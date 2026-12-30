@@ -44,7 +44,7 @@
 
 {#if me?.kind !== 'static'}
 	<Card landmark={false} id="c-reach" title="Who can reach this app" testid="card-reach">
-		{#snippet actions()}<a class="edit" href="/projects/{project}/networks">Networks<span class="sr"> of {project}</span></a>{/snippet}
+		{#snippet actions()}<a class="edit" href="/projects/{project}/networks">Networks <span class="sr">of {project}</span></a>{/snippet}
 		{#if !data || !me}
 			<div class="cardtext">
 				<p class="note">{error ? 'Status unknown: could not read the networks.' : data ? 'Status unknown.' : 'Reading the networks…'}</p>
@@ -75,3 +75,12 @@
 		{/if}
 	</Card>
 {/if}
+
+<style>
+	.edit {
+		display: inline-flex;
+		align-items: center;
+		min-height: var(--target);
+		font-size: 0.875rem;
+	}
+</style>
