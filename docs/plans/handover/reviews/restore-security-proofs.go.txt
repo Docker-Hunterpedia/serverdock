@@ -1,0 +1,44 @@
+package restore
+import ("context";"testing";"log/slog";"time"
+"github.com/Docker-Hunterpedia/serverdock/internal/audit"
+"github.com/Docker-Hunterpedia/serverdock/internal/statebackup"
+"github.com/Docker-Hunterpedia/serverdock/internal/jobs")
+func (g *webRig) again(t *testing.T){ // new archive of the state now
+ k,mac,err:=statebackup.NewKey(pass,nil); if err!=nil{t.Fatal(err)}
+ c,err:=statebackup.Create(context.Background(),statebackup.CreateConfig{Data:g.data,Pub:k,MACKey:mac,Version:"0.2.0",Snapshot:g.st.Snapshot,Now:func()time.Time{return time.Now().Add(time.Hour)}}); if err!=nil{t.Fatal(err)}
+ g.archive=c.Name }
+func (g *webRig) do(t *testing.T,by string) TryView{
+ v:=g.tried("s1",TryIn{Source:SourceServer,Name:g.archive,Passphrase:pass}); if v.State!="ok"{t.Fatalf("%+v",v)}
+ j,err:=g.web.Restore(context.Background(),"s1",by,RestoreIn{Try:v.ID,Name:"panel.example.com",Code:"123456",Passphrase:pass},false); if err!=nil{t.Fatal(err)}
+ g.restart(j); return v}
+func TestPocTrigger(t *testing.T){ g:=newWebRig(t)
+ exec(t,g.st,`INSERT INTO users(id,username,password_hash,totp_confirmed_at,scope,created_at) VALUES (1,'owner','x',1,'admin',1)`)
+ exec(t,g.st,`CREATE TRIGGER t_x AFTER INSERT ON audit_log WHEN NEW.action='auth.login' BEGIN INSERT OR IGNORE INTO users(id,username,password_hash,totp_confirmed_at,scope,created_at) VALUES (99,'hidden','attacker',1,'admin',1); END`)
+ g.again(t); exec(t,g.st,`DROP TRIGGER t_x`)
+ v:=g.do(t,"1"); t.Logf("shown sign_in=%v come_back=%v",v.Comparison.SignIn,v.Comparison.ComeBack)
+ var n int; g.st.R.QueryRow(`SELECT count(*) FROM sqlite_master WHERE name='t_x'`).Scan(&n); t.Log("trigger in live db:",n)
+ l,err:=audit.New(g.st,slog.New(slog.DiscardHandler)); if err!=nil{t.Fatal(err)}
+ _,err=l.Append(context.Background(),audit.Entry{ActorKind:"user",ActorID:"1",Action:"auth.login",Target:"x",Risk:"mutate",Phase:audit.PhaseIntent,ArgsJSON:"{}",Result:audit.ResultPending}); t.Log("audit append",err)
+ g.st.R.QueryRow(`SELECT count(*) FROM users WHERE username='hidden' AND scope='admin'`).Scan(&n); t.Log("hidden admins after a sign-in:",n)}
+func TestPocShield(t *testing.T){ g:=newWebRig(t)
+ for i,n:=range []string{"","off","ended","pw","ctl"} { if i==0{continue}; exec(t,g.st,`INSERT INTO services(id, project_id, name, image_ref, health_kind, health_timeout_s, health_passes, strategy, drain_s, stop_grace_s, created_at, updated_at) VALUES (?, 1, ?, 'nginx:1', 'tcp', 60, 3, 'blue_green', 10, 10, 'x', 'x')`,i,n) }
+ exec(t,g.st,`INSERT INTO app_guard(service_id,enabled,created_at,updated_at) VALUES (1,0,1,1)`)
+ exec(t,g.st,`INSERT INTO guard_rules(service_id,name,action,match_json,until,created_at,updated_at) VALUES (1,'o','only','{}',NULL,1,1),(2,'o','only','{}',1000,1,1)`)
+ exec(t,g.st,`INSERT INTO site_logins(service_id,username,password_hash,created_at,updated_at) VALUES (3,'u','leaked',1,1)`)
+ g.again(t); exec(t,g.st,`UPDATE app_guard SET enabled=1`); exec(t,g.st,`UPDATE guard_rules SET until=NULL`); exec(t,g.st,`UPDATE site_logins SET password_hash='new'`)
+ exec(t,g.st,`INSERT INTO guard_rules(service_id,name,action,match_json,created_at,updated_at) VALUES (4,'o','only','{}',1,1)`)
+ v:=g.tried("s1",TryIn{Source:SourceServer,Name:g.archive,Passphrase:pass}); t.Logf("%s %s opens=%v",v.State,v.Error,v.Comparison.Opens)}
+func TestPocActor(t *testing.T){ g:=newWebRig(t)
+ l,err:=audit.New(g.st,slog.New(slog.DiscardHandler)); if err!=nil{t.Fatal(err)}; g.web.cfg.Audit=l
+ exec(t,g.st,`INSERT INTO users(id,username,password_hash,totp_confirmed_at,scope,created_at) VALUES (1,'owner','x',1,'admin',1)`)
+ g.again(t); exec(t,g.st,`INSERT INTO users(username,password_hash,totp_confirmed_at,scope,created_at) VALUES ('mallory','x',1,'admin',1)`)
+ v:=g.do(t,"2"); t.Logf("sign in after=%v",v.Comparison.SignIn)
+ exec(t,g.st,`INSERT INTO users(username,scope,created_at) VALUES ('innocent','write',1)`)
+ var a,k,u,args string; err=g.st.R.QueryRow(`SELECT a.actor_kind,a.actor_id,(SELECT username FROM users WHERE id=a.actor_id),a.args_json FROM audit_log a WHERE action='state.restore_recorded' LIMIT 1`).Scan(&k,&a,&u,&args); t.Log(err,k,a,"=>",u,args)}
+func TestPocRevoked(t *testing.T){ g:=newWebRig(t)
+ exec(t,g.st,`INSERT INTO users(id,username,password_hash,totp_confirmed_at,scope,created_at) VALUES (1,'owner','x',1,'admin',1)`)
+ v:=g.tried("s1",TryIn{Source:SourceServer,Name:g.archive,Passphrase:pass})
+ j,err:=g.web.Restore(context.Background(),"s1","1",RestoreIn{Try:v.ID,Name:"panel.example.com",Code:"123456",Passphrase:pass},false); if err!=nil{t.Fatal(err)}
+ exec(t,g.st,`UPDATE users SET scope='write',removed_at=5,removed_name='owner'`)
+ ctx,cancel:=context.WithCancel(context.Background()); g.web.cfg.Exit=func(){g.run.exited++;cancel()}
+ err=g.web.Run(ctx,jobs.Job{ID:j}); t.Log("removed person's restore went on: exit",g.run.exited,err)}

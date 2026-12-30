@@ -23,6 +23,7 @@ const list: [title: string, guides: [slug: string, label: string, text: string][
 		['previews', 'Preview pull requests', 'Run a copy of your project for each pull request, at its own address.'],
 		['workers-and-copies', 'Run workers and several copies', 'Share visitors between containers and run background programs beside the app.'],
 		['migrations', 'Run database migrations on deploy', 'Run your migration command before the new version goes live.'],
+		['why-a-deploy-failed', 'When a deploy fails', 'What the reasons mean, the buttons that fix them, and the question for your AI.'],
 	]],
 	['Domains and HTTPS', [
 		['dns-cloudflare', 'Manage DNS with Cloudflare', 'Let ServerDock make your DNS records and get wildcard certificates.'],
@@ -51,6 +52,7 @@ const list: [title: string, guides: [slug: string, label: string, text: string][
 	['Servers', [
 		['your-server', 'Manage your server from the dashboard', 'Restart services, read logs, free space, change settings and repair ServerDock with buttons.'],
 		['firewall', 'Turn on the server\'s firewall', 'Close every port you do not need, limit who may use SSH, and get the old rules back if a change locks you out.'],
+		['update-serverdock', 'Update ServerDock', 'Update from the dashboard, see each step and know what happened if it fails.'],
 		['add-a-server', 'Add a server', 'Manage another server from the panel without opening a port on it.'],
 		['moving-apps', 'Move an app to another server', 'Move an app, its volumes and its domains, and keep the old copy to go back.'],
 		['safe-server-updates', 'Update the server safely', 'Install Linux updates from the panel or over SSH, without surprises.'],

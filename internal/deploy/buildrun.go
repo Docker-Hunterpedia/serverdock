@@ -409,14 +409,14 @@ func (e *BuildEngine) runBuild(ctx context.Context, c actions.Call, in RunBuildI
 	}
 	// Whatever else was to follow the build must never turn into an ordinary deploy.
 	if next, err := e.buildNext(ctx, in.Job); err != nil {
-		return fail("deploy_not_queued", "the image was built, but what follows it could not be read")
+		return fail(build.CodeDeployNotQueued, "the image was built, but what follows it could not be read")
 	} else if next != nil && next.Kind != NextDeploy {
 		if err := e.followUp(b, *next, res, log); errors.Is(err, errStopped) {
 			return fail(build.CodeCancelled, "the build was stopped")
 		} else if err != nil {
 			e.Log.Warn("what follows a build could not be queued", "build", b.id, "err", agent.CleanText(err.Error(), 200))
 			// A refusal says why (a server that is not the confirmed one, say).
-			return fail("deploy_not_queued", shownConfig(err, errors.New("the image was built, but what follows this build could not be queued")).Error())
+			return fail(build.CodeDeployNotQueued, shownConfig(err, errors.New("the image was built, but what follows this build could not be queued")).Error())
 		}
 		return RunBuildOut{Build: b.number, Status: "succeeded"}, nil
 	}
@@ -432,7 +432,7 @@ func (e *BuildEngine) runBuild(ctx context.Context, c actions.Call, in RunBuildI
 		case errors.As(err, &de):
 			msg += ": " + de.Reason
 		}
-		return fail("deploy_not_queued", msg)
+		return fail(build.CodeDeployNotQueued, msg)
 	}
 	e.finishOK(b, depID, log)
 	// GitLab refuses to set a status to the state it already has.
