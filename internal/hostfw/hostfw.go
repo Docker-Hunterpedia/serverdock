@@ -98,6 +98,8 @@ type Settings struct {
 	// ForwardDrop: the programs whose FORWARD policy was DROP when ufw was turned off, and
 	// is put back. Written before `ufw disable`, dropped once it was read back.
 	ForwardDrop []string `json:"forward_drop,omitempty"`
+	// UFWOff: this firewall turned ufw off, which whoever turns it off again is told.
+	UFWOff bool `json:"ufw_off,omitempty"`
 	// Rules is the SHA-256 of the active.json these settings belong to.
 	Rules string `json:"rules_sha256,omitempty"`
 }

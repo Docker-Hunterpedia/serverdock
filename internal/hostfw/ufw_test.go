@@ -221,3 +221,27 @@ func TestSourcePortRulesAreNotEverybody(t *testing.T) {
 		t.Fatalf("%+v", r)
 	}
 }
+
+// That this firewall turned ufw off is remembered, also over a later change, so that
+// turning the firewall off can say that ufw is off too.
+func TestItIsRememberedThatUFWWasTurnedOff(t *testing.T) {
+	f := ufwWaits(t)
+	ctx := context.Background()
+	if f.h.UFWOff(ctx) {
+		t.Fatal("before Keep")
+	}
+	if reason := f.h.Keep(ctx, idA, "sess1"); reason != "" {
+		t.Fatal(reason)
+	}
+	if reason := f.apply(idB, rule(t, false, SSHEverybody, nil, nil)); reason != "" {
+		t.Fatal(reason)
+	}
+	if !f.h.UFWOff(ctx) || !f.read().UFWOff {
+		t.Fatal("forgotten")
+	}
+	// Turned on again by hand, it is no longer said.
+	f.ufw = true
+	if f.h.UFWOff(ctx) || f.read().UFWOff {
+		t.Fatal("said while ufw is on")
+	}
+}

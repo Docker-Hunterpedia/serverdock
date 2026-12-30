@@ -144,6 +144,7 @@
 		const warnings = turnOn ? warnLocal(next) : [];
 		if (closes.length) warnings.unshift(`This closes ${closes.join(', ')}.`);
 		if (turnOn && f.needs_nft) warnings.push('The package nftables is installed first.');
+		if (!turnOn && f.ufw_off) warnings.push('ufw is off too and stays off. To have it again, run on the server: sudo ufw enable');
 		change(`Turn the firewall ${turnOn ? 'on' : 'off'} on this server?`, `Turn firewall ${turnOn ? 'on' : 'off'}`,
 			turnOn ? 'Only the ports below can be reached from the internet.' : 'Every open port can be reached from the internet. This does not wait for Keep.', next, ruleLines(f, next), warnings);
 	}

@@ -58,6 +58,8 @@ type Data struct {
 	// NeedsNft: turning on installs the package nftables first.
 	NeedsNft bool `json:"needs_nft,omitempty"`
 	UFW      *UFW `json:"ufw,omitempty"`
+	// UFWOff: this firewall turned ufw off, and it is off still.
+	UFWOff bool `json:"ufw_off,omitempty"`
 }
 
 // EmptyData has no nil list.
@@ -149,6 +151,7 @@ func (h *Host) Read(ctx context.Context) Data {
 	out.SSHPort = scan.Found.SSH
 
 	ufw, uerr := h.ufwActive(ctx)
+	out.UFWOff = s.UFWOff && !ufw && uerr == nil
 	if ufw {
 		if u, err := h.readUFW(ctx, scan); err == nil {
 			out.UFW = &u

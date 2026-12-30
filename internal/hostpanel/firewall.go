@@ -170,6 +170,7 @@ type FirewallOut struct {
 	Iface     string              `json:"iface,omitempty"`
 	NeedsNft  bool                `json:"needs_nft,omitempty" doc:"turning on installs the package nftables first"`
 	UFW       *hostfw.UFW         `json:"ufw,omitempty"`
+	UFWOff    bool                `json:"ufw_off,omitempty" doc:"this firewall turned ufw off: it stays off when the firewall is turned off"`
 	// While a change waits.
 	ChangeID    string `json:"change_id,omitempty"`
 	SecondsLeft int    `json:"seconds_left,omitempty"`
@@ -291,7 +292,7 @@ func (d *Deps) firewallRead(ctx context.Context, c actions.Call, _ actions.None)
 	}
 	out := FirewallOut{State: data.State, On: data.On, SSH: data.SSH, Addresses: data.Address, Keep: data.Keep,
 		SSHPorts: data.SSHPort, Docker: data.Docker, Warnings: data.Warnings, Blocker: data.Blocker, Iface: data.Iface,
-		NeedsNft: data.NeedsNft, UFW: data.UFW, Address: d.ownAddress(ctx)}
+		NeedsNft: data.NeedsNft, UFW: data.UFW, UFWOff: data.UFWOff, Address: d.ownAddress(ctx)}
 	out.Ports = d.firewallPorts(ctx, data.Ports)
 	if waiting && err == nil {
 		out.ChangeID = change.ID

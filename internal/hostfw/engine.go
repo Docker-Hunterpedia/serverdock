@@ -263,7 +263,7 @@ func (h *Host) Apply(ctx context.Context, in ApplyInput) string {
 	}
 	h.settleForward(ctx, &cur)
 	next := Settings{Format: Format, On: in.Rule.On, SSH: in.Rule.SSH, Addresses: in.Rule.Addresses,
-		Keep: in.Rule.Keep, Found: cur.Found, ChangeID: in.ID, ForwardDrop: cur.ForwardDrop}
+		Keep: in.Rule.Keep, Found: cur.Found, ChangeID: in.ID, ForwardDrop: cur.ForwardDrop, UFWOff: cur.UFWOff}
 
 	// Turning off only removes our rules, so it cannot lock anybody out: it does not wait.
 	if !in.Rule.On {

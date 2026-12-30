@@ -502,6 +502,12 @@ func (h *Host) dropUFW(ctx context.Context, s Settings) string {
 		active, err = h.ufwActive(ctx)
 	}
 	restored := h.restoreForward(ctx, s.ForwardDrop)
+	if err == nil && !active && !s.UFWOff {
+		s.UFWOff = true
+		if werr := h.writeJSON(Dir, SettingsFile, s); werr != nil {
+			h.say("the settings could not be written: %v", werr)
+		}
+	}
 	switch {
 	case err != nil || active:
 		return ReasonUFWStillOn
@@ -514,6 +520,16 @@ func (h *Host) dropUFW(ctx context.Context, s Settings) string {
 		h.say("the settings could not be written: %v", err)
 	}
 	return ""
+}
+
+// UFWOff says that this firewall turned ufw off and it is off still.
+func (h *Host) UFWOff(ctx context.Context) bool {
+	s, err := h.settings()
+	if err != nil || !s.UFWOff {
+		return false
+	}
+	active, err := h.ufwActive(ctx)
+	return err != nil || !active
 }
 
 var forwardProgs = []string{"iptables", "ip6tables"}
@@ -560,7 +576,7 @@ func (h *Host) settleForward(ctx context.Context, s *Settings) {
 	if active, err := h.ufwActive(ctx); err != nil || active {
 		return // ufw is still to be turned off: Keep again does it
 	}
-	s.ReplaceUFW, s.ForwardDrop = false, nil
+	s.ReplaceUFW, s.ForwardDrop, s.UFWOff = false, nil, true
 	if err := h.writeJSON(Dir, SettingsFile, *s); err != nil {
 		h.say("the settings could not be written: %v", err)
 	}

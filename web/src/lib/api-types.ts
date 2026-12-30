@@ -12595,6 +12595,8 @@ export interface components {
                 }[];
                 seen: string;
             } | null;
+            /** @description this firewall turned ufw off: it stays off when the firewall is turned off */
+            ufw_off?: boolean;
             warnings: string[];
         };
         HostFirewallSetInput: {

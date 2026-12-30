@@ -261,6 +261,9 @@ func (e *installEnv) printUninstallPlan(p uninstallPlan, o uninstallOpts) {
 	}
 	if p.Firewall {
 		e.say("  - the server's firewall: its rules are removed, with its units and files. The server is then open again")
+		if e.firewall().UFWOff(context.Background()) {
+			e.say("    " + textUFWOffToo)
+		}
 	}
 	if p.HostJobs {
 		e.say("  - the server buttons (serverdock-host-read and serverdock-host-job): their sockets are stopped, the four unit files, the user %s and the \"turned off\" markers in %s are removed", checks.JournalUser, instEtc)

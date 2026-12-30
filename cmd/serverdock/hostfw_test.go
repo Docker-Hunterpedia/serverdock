@@ -103,3 +103,29 @@ func TestHostJobsWaitForTheFirewall(t *testing.T) {
 		}
 	}
 }
+
+// `firewall off` says that ufw is off too when this firewall turned it off.
+func TestFirewallOffSaysUFWIsOff(t *testing.T) {
+	h := newHost(t)
+	h.uninstallSetup()
+	h.env.Firewall = &hostfw.Host{Sys: &hostfw.Sys{Root: h.env.Root, RootUID: h.env.RootUID, GID: os.Getgid(),
+		Run: func(context.Context, ...string) ([]byte, error) { return []byte("Status: inactive\n"), nil },
+		Has: func(n string) bool { return n == "ufw" }}, BootID: func() string { return "x" }, Mono: func() int64 { return 1 }}
+	dir := h.p(hostfw.Dir)
+	if err := os.MkdirAll(dir, 0o750); err != nil {
+		t.Fatal(err)
+	}
+	p := filepath.Join(dir, hostfw.SettingsFile)
+	if err := os.WriteFile(p, []byte(`{"format":1,"on":false,"ssh":"everybody","addresses":[],"keep":[],"found":{},"ufw_off":true}`), 0o640); err != nil {
+		t.Fatal(err)
+	}
+	for path, mode := range map[string]os.FileMode{dir: 0o750, p: 0o640} {
+		if err := os.Chmod(path, mode); err != nil {
+			t.Fatal(err)
+		}
+	}
+	h.out.Reset()
+	if code := runFirewallCmd(context.Background(), h.env, "off"); code != 0 || !strings.Contains(h.out.String(), textUFWOffToo) {
+		t.Fatalf("%d\n%s", code, h.out.String())
+	}
+}

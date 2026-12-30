@@ -126,6 +126,8 @@ func (e *installEnv) firewallWaits(ctx context.Context) bool {
 	return e.firewallArmed()
 }
 
+const textUFWOffToo = "ufw is off too: this firewall turned it off. To have it again, run: sudo ufw enable"
+
 const textFirewallWaits = "A firewall change waits for Keep in the dashboard. It goes back by itself within a minute; run this again then. Nothing was changed."
 
 // runFirewallSet is the job firewall.set.
@@ -221,6 +223,8 @@ func runFirewallCmd(ctx context.Context, e *installEnv, verb string) int {
 		e.say("The dashboard may turn the firewall on again. Nothing was turned on.")
 		return 0
 	}
+	// Asked before: ConsoleOff removes the settings that remember it.
+	ufwOff := fw.UFWOff(ctx)
 	err := fw.ConsoleOff(ctx, func() error {
 		if err := e.writeMarker(hostfw.OffMarker, firewallOffText); err == nil {
 			return nil
@@ -233,6 +237,9 @@ func runFirewallCmd(ctx context.Context, e *installEnv, verb string) int {
 		return 1
 	}
 	e.say("The firewall is off: its rules are removed and it is not loaded at boot.")
+	if ufwOff {
+		e.say(textUFWOffToo)
+	}
 	if err != nil {
 		e.say("%v, so the dashboard can turn the firewall on again.", err)
 		return 1
