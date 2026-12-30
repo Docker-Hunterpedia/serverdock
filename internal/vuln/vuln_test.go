@@ -127,7 +127,7 @@ func TestDebian(t *testing.T) {
 			kernel = append(kernel, f)
 		}
 	}
-	if len(ssl) != 5 || len(kernel) != 5 || kernel[0].Installed != "6.1.119-1" || strings.Join(kernel[0].Binaries, "") != "linux-image-6.1.0-28-amd64" || !kernel[0].Kernel {
+	if len(ssl) != 5 || len(kernel) != 5 || kernel[0].Installed != "6.1.119-1" || kernel[0].Flavour != "amd64" || strings.Join(kernel[0].Binaries, "") != "linux-image-6.1.0-28-amd64" || !kernel[0].Kernel {
 		t.Fatalf("ssl %+v\nkernel %+v", ssl, kernel)
 	}
 	for _, f := range ssl {
@@ -251,13 +251,25 @@ func TestAListOfAnotherFormIsRefused(t *testing.T) {
 		"ends after definitions":  xml[:end],
 		"no definitions":          append([]byte(nil), bytes.ReplaceAll(xml, []byte("<definition "), []byte("<other "))...),
 		"the closing tag is gone": xml[:bytes.LastIndex(xml, []byte("</"))],
+		"test_ref renamed":        renamed("test_ref="),
+		"criterion renamed":       renamed("criterion "),
+		"criteria renamed":        renamed("criteria"),
+		"class renamed":           renamed("class="),
+		"source renamed":          renamed("source="),
+		"os_release renamed":      renamed("os_release"),
+		"object_ref renamed":      renamed("object_ref="),
+		"state_ref renamed":       renamed("state_ref="),
+		"var_ref renamed":         renamed("var_ref="),
+		"objects renamed":         renamed("dpkginfo_object"),
+		"versions renamed":        renamed("evr"),
 	} {
 		a, err := Run(Task{Distro: "ubuntu", Release: "noble", List: pack(body), Status: st, AptDir: t.TempDir(), Kernel: "6.8.0-31-generic"})
 		if err == nil {
 			t.Errorf("%s: no error, %d findings, %d entries", name, len(a.Findings), a.Entries)
 		}
 	}
-	for name, body := range map[string]string{"empty sections": "VERSION 1\n\n\n\n", "no rows": "VERSION 1\nCVE-1,,x\n\n\n\n"} {
+	for name, body := range map[string]string{"empty sections": "VERSION 1\n\n\n\n", "no rows": "VERSION 1\nCVE-1,,x\n\n\n\n",
+		"no problems": "VERSION 1\n\nother,0,S  F,1.0,\n\n\n"} {
 		var b bytes.Buffer
 		z := zlib.NewWriter(&b)
 		_, _ = io.WriteString(z, body)
@@ -302,5 +314,33 @@ func TestUbuntuProIsTheDistribution(t *testing.T) {
 	}
 	if names, ok := otherRepositories(dir, []Package{{Name: "bash", Version: "5.2"}}); !ok || len(names) != 0 {
 		t.Fatal(names, ok)
+	}
+}
+
+// A list cut off at the unpacked limit must not read as whole.
+func TestTheUnpackedLimitIsAnError(t *testing.T) {
+	c := &capped{r: strings.NewReader("0123456789"), left: 4}
+	if _, err := io.ReadAll(c); err != ErrTooBig {
+		t.Fatal(err)
+	}
+}
+
+func TestAnUnfinishedSetupIsStillInstalled(t *testing.T) {
+	got, err := ReadStatus(strings.NewReader("Package: a\nStatus: install ok half-configured\nVersion: 1\n\nPackage: b\nStatus: install ok triggers-pending\nVersion: 1\n\nPackage: c\nStatus: install ok half-installed\nVersion: 1\n"))
+	if err != nil || len(got) != 2 {
+		t.Fatal(got, err)
+	}
+}
+
+func TestCISAReadIsSaid(t *testing.T) {
+	task := Task{Distro: "debian", Release: "bookworm", Number: "12", List: "testdata/bookworm.z", AptDir: t.TempDir(), Status: status(t, "openssl 3.0.15-1~deb12u1"),
+		CISA: filepath.Join(t.TempDir(), "cisa.json")}
+	for body, want := range map[string]bool{`{"date":"2026-12-29T00:00:00Z","known":{}}`: true, "not json": false} {
+		if err := os.WriteFile(task.CISA, []byte(body), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if a, err := Run(task); err != nil || a.CISARead != want {
+			t.Fatalf("%s: %v %v", body, a.CISARead, err)
+		}
 	}
 }

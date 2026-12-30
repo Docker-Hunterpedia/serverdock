@@ -121,16 +121,16 @@ var (
 )
 
 // ovalTables is pass 1.
-func ovalTables(t Task, pkgs []Package, a *Answer) (map[string]ovalRef, error) {
+func ovalTables(t Task, pkgs []Package, a *Answer) (refs map[string]ovalRef, known map[string]bool, err error) {
 	f, r, err := openList(t.List)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	defer f.Close()
 	var head []byte
 	tail, err := seek(r, endDefinitions, &head)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	if m := ovalTime().FindSubmatch(head); m != nil {
 		if at, err := time.Parse("2006-01-02T15:04:05", string(m[1])); err == nil {
@@ -139,7 +139,7 @@ func ovalTables(t Task, pkgs []Package, a *Answer) (map[string]ovalRef, error) {
 	}
 	// The file names its release in every id.
 	if !bytes.Contains(head, []byte("com.ubuntu."+t.Release+":")) {
-		return nil, ErrRelease
+		return nil, nil, ErrRelease
 	}
 	installed := map[string]Package{}
 	for _, p := range pkgs {
@@ -151,6 +151,7 @@ func ovalTables(t Task, pkgs []Package, a *Answer) (map[string]ovalRef, error) {
 		states  = map[string]string{}    // state -> version
 		unames  = map[string]bool{}      // state: the running kernel matches
 		vars    = map[string][]Package{} // variable -> installed binaries
+		varIDs  = map[string]bool{}      // every variable
 	)
 	lim := &tokenLimit{r: tail, left: maxToken}
 	d := xml.NewDecoder(lim)
@@ -167,7 +168,7 @@ func ovalTables(t Task, pkgs []Package, a *Answer) (map[string]ovalRef, error) {
 			break
 		}
 		if err != nil {
-			return nil, ErrFormat
+			return nil, nil, ErrFormat
 		}
 		switch e := tok.(type) {
 		case xml.StartElement:
@@ -176,7 +177,7 @@ func ovalTables(t Task, pkgs []Package, a *Answer) (map[string]ovalRef, error) {
 			case "dpkginfo_test", "uname_test", "variable_test":
 				id = attr(e, "id")
 				if len(tests) >= maxTests {
-					return nil, ErrTooBig
+					return nil, nil, ErrTooBig
 				}
 				switch name {
 				case "dpkginfo_test":
@@ -201,6 +202,9 @@ func ovalTables(t Task, pkgs []Package, a *Answer) (map[string]ovalRef, error) {
 				}
 			case "dpkginfo_object", "dpkginfo_state", "uname_state", "variable_state", "constant_variable":
 				id = attr(e, "id")
+				if name == "constant_variable" {
+					varIDs[id] = true
+				}
 			case "name":
 				objects[id] = attr(e, "var_ref")
 				objectRefs++
@@ -234,14 +238,27 @@ func ovalTables(t Task, pkgs []Package, a *Answer) (map[string]ovalRef, error) {
 			capture = ""
 		}
 	}
-	if !whole || pkgTests == 0 || unameTests == 0 || objectRefs == 0 || versions == 0 || len(vars) == 0 {
-		return nil, ErrFormat
+	// The parts must point at each other: a renamed reference loses findings silently.
+	var pkgLinked, unameLinked bool
+	known = make(map[string]bool, len(tests))
+	for id, ts := range tests {
+		known[id] = true
+		switch {
+		case ts.uname:
+			_, ok := unames[ts.state]
+			unameLinked = unameLinked || ok
+		case !ts.kver:
+			pkgLinked = pkgLinked || varIDs[objects[ts.object]] && states[ts.state] != ""
+		}
+	}
+	if !whole || pkgTests == 0 || unameTests == 0 || objectRefs == 0 || versions == 0 || len(vars) == 0 || !pkgLinked || !unameLinked {
+		return nil, nil, ErrFormat
 	}
 	running := kernelVersion(t.Kernel)
 	// Several flavours share one release pattern (linux and linux-riscv both end in
 	// -generic): the source of the running image settles it.
 	mine := kernelSource(pkgs, t.Kernel)
-	refs := map[string]ovalRef{}
+	refs = map[string]ovalRef{}
 	for id, ts := range tests {
 		switch {
 		case ts.uname:
@@ -268,7 +285,7 @@ func ovalTables(t Task, pkgs []Package, a *Answer) (map[string]ovalRef, error) {
 			}
 		}
 	}
-	return refs, nil
+	return refs, known, nil
 }
 
 // kernelSource is the source the running kernel image was built from, "" when its package
@@ -300,12 +317,14 @@ type ovalCriteria struct {
 	} `xml:"criterion"`
 }
 
+type ovalCVE struct {
+	ID     string `xml:"ref_id,attr"`
+	Source string `xml:"source,attr"`
+}
+
 type ovalDefinition struct {
-	Class string `xml:"class,attr"`
-	CVE   []struct {
-		ID     string `xml:"ref_id,attr"`
-		Source string `xml:"source,attr"`
-	} `xml:"metadata>reference"`
+	Class       string       `xml:"class,attr"`
+	CVE         []ovalCVE    `xml:"metadata>reference"`
 	Description string       `xml:"metadata>description"`
 	Severity    string       `xml:"metadata>advisory>severity"`
 	Criteria    ovalCriteria `xml:"criteria"`
@@ -371,7 +390,7 @@ func quoted(s string) string {
 
 // ubuntu reads the file twice and returns the findings.
 func ubuntu(t Task, pkgs []Package, a *Answer) ([]Finding, error) {
-	refs, err := ovalTables(t, pkgs, a)
+	refs, known, err := ovalTables(t, pkgs, a)
 	if err != nil {
 		return nil, err
 	}
@@ -381,8 +400,12 @@ func ubuntu(t Task, pkgs []Package, a *Answer) ([]Finding, error) {
 	}
 	defer f.Close()
 	var out []Finding
+	proved := false // one definition has been seen to lead to a test of this file
 	err = blocks(r, func(block []byte) error {
 		a.Entries++
+		if !proved {
+			proved = leads(block, known)
+		}
 		if !named(block, refs) {
 			return nil
 		}
@@ -452,10 +475,32 @@ func ubuntu(t Task, pkgs []Package, a *Answer) ([]Finding, error) {
 		}
 		return nil
 	})
-	if err == nil && a.Entries == 0 {
+	if err == nil && !proved {
 		err = ErrFormat
 	}
 	return out, err
+}
+
+// leads reports whether the block is a vulnerability with a CVE whose criteria name a
+// test the file has. Without one such block the list is not in the form that is read.
+func leads(block []byte, known map[string]bool) bool {
+	var d ovalDefinition
+	if xml.Unmarshal(block, &d) != nil || d.Class != "vulnerability" {
+		return false
+	}
+	if !slices.ContainsFunc(d.CVE, func(c ovalCVE) bool { return c.Source == "CVE" && c.ID != "" }) {
+		return false
+	}
+	var any func(c ovalCriteria, depth int) bool
+	any = func(c ovalCriteria, depth int) bool {
+		for _, k := range c.Criteri {
+			if known[k.Ref] {
+				return true
+			}
+		}
+		return depth < 8 && slices.ContainsFunc(c.Criteria, func(s ovalCriteria) bool { return any(s, depth+1) })
+	}
+	return any(d.Criteria, 0)
 }
 
 // named reports whether the block names a test that is in refs.
