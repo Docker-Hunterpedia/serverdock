@@ -144,6 +144,11 @@ Set by the maintainer on 2026-12-28, in four parts, each released by itself: [pl
 
 **Exit:** a new server cared for during a week without SSH after the install; a firewall change that locks the browser out goes back by itself.
 
+### Website, right after v0.3.0
+
+- [ ] **Live demo** of the dashboard with sample data, inside the browser and on its own address (plan 0072)
+- [ ] **Compare page** with CapRover and Dokku, every cell with a source and a date (plan 0073)
+
 ### 3B — Moving in
 
 - [ ] **Import from Dokploy, then Coolify** (moved from Phase 5), to a new server or on the same one ([ADR 0055](decisions/0055-moving-in-beside-the-old-panel.md)): a check step first that says what was found and what can move, then copy and test, switch app by app with a way back, and the ports last. CapRover only if people ask
@@ -151,6 +156,8 @@ Set by the maintainer on 2026-12-28, in four parts, each released by itself: [pl
 - [ ] Free space for the upload and for the unpacked data checked before a load, with both numbers ([plan 0057](plans/0057-load-data.md))
 - [ ] **Deploy on a Git tag**, with name patterns for each service, and **a preview of any branch** without a pull request ([plan 0070](plans/0070-deploy-on-a-tag-and-branch-previews.md))
 - [ ] **Missed pushes are caught up by themselves**, also for open previews ([plan 0066](plans/0066-missed-pushes.md), part 2)
+- [ ] **Deploy lock** for a service, with a reason and who set it (plan 0074)
+- [ ] **The page for an app that is not available** or in maintenance reloads by itself, spread out (plan 0075)
 - [ ] Project export/import between ServerDock installs
 
 **Exit:** a real Dokploy moved on the same server and to another one, with every domain answering, and one app moved back.
@@ -187,6 +194,7 @@ Daily comfort (moved from Phase 3 on 2026-12-28):
 - [ ] Postgres point-in-time recovery; one-click DB password rotation
 - [ ] Azure DevOps, Codeberg sources
 - [ ] Prometheus/OTLP export; request analytics; Coolify's templates (Dokploy's are in, [ADR 0051](decisions/0051-community-templates.md))
+- [ ] **Own error and maintenance pages** for each app: text and logo, no scripts (added by the maintainer, 2026-12-30)
 - [ ] Volume file browser; registry cache; optional built-in registry (Zot)
 - [ ] Compose files and adoption keep networks that separate services; until then they are refused with the reason ([ADR 0056](decisions/0056-networks-of-ones-own.md), point 5)
 
