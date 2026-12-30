@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # The one-command release: make release VERSION=X.Y.Z [CHECK=1] (RELEASING.md, "The one command").
 # It does steps 1 to 6 of the runbook and leaves to the person: reading the changes, the tag key's
-# passphrase, the approval on GitHub in the browser, Touch ID for the two signatures and the final word.
+# passphrase, the approval on GitHub in the browser, Touch ID for each signature and the final word.
 #
 # It keeps no state of its own: every step looks at git, GitHub and the files first, so running the same
 # command again continues. It must run with macOS's bash 3.2.
@@ -20,6 +20,9 @@ PREFLIGHT_LIMIT=5400
 CHECK_LIMIT=5400
 
 MANIFESTS="serverdock-release.txt serverdock-agent-release.txt"
+# The text of the update dialog (plan 0054). The build writes it only when CHANGELOG.md has a part for it;
+# when it did, it is signed, uploaded and checked like the manifests.
+NEWS=serverdock-news.txt
 # The assets that must be on the draft, byte for byte as they are here.
 VERIFIED_ASSETS="serverdock-linux-amd64 serverdock-linux-arm64 serverdock-agent-linux-amd64 serverdock-agent-linux-arm64 install.sh docker.asc serverdock-release.txt serverdock-agent-release.txt serverdock-release.txt.sig serverdock-agent-release.txt.sig"
 # The other assets a draft may hold. Anything else stops the release.
@@ -39,6 +42,11 @@ have_terminal() { [ -t 0 ] && [ -t 1 ]; }
 origin_url() { git -C "$REPO_DIR" remote get-url "$@" origin; }
 g() { git -C "$REPO_DIR" "$@"; }
 sha256_of() { openssl dgst -sha256 -r "$1" | awk '{ print $1 }'; }
+# signed_files: what gets a signature. Your build decides about the news file, never the draft.
+signed_files() {
+	printf '%s' "$MANIFESTS"
+	if [ -f "$CLONE/dist/$NEWS" ]; then printf ' %s' "$NEWS"; fi
+}
 is_final() { case $VERSION in *-*) return 1 ;; *) return 0 ;; esac; }
 
 # ask_exact PROMPT ANSWER: goes on only when the person types exactly ANSWER.
@@ -453,14 +461,14 @@ confirm_read() {
 	ask_exact "Read the changes above. Typing the version says that you have read them and want to release them." "$VERSION"
 }
 
-# signed_on_draft: both signatures are on the draft and verify against the finished build here, so the
+# signed_on_draft: all signatures are on the draft and verify against the finished build here, so the
 # questions about the changes were answered in an earlier run.
 signed_on_draft() {
 	local m
 	release_state
 	[ "$RELEASE_STATE" = draft ] || return 1
 	clone_is_at_tag && build_matches || return 1
-	for m in $MANIFESTS; do
+	for m in $(signed_files); do
 		[ -n "$(asset_field "$m.sig" name)" ] || return 1
 		rm -rf "$TMP/dl"
 		mkdir "$TMP/dl"
@@ -475,7 +483,7 @@ tag_and_push() {
 	if [ -n "$REMOTE_TAG" ]; then
 		signer=$(tag_signer "$TAG" "$COMMIT" "$COMMIT") || die "$TAG on origin is not signed by a key listed in docs/release-keys/tag-signers. Do not go on; find out who made it."
 		if signed_on_draft; then
-			say "$TAG is on origin, signed by $signer, and both signatures are on the draft"
+			say "$TAG is on origin, signed by $signer, and the signatures are on the draft"
 			return 0
 		fi
 		say "$TAG is already on origin: commit $COMMIT, signed by $signer"
@@ -661,35 +669,41 @@ verify_draft() {
 		die "release-verify did not say OK. Do not sign and do not publish. Find out why first (RELEASING.md, \"The required rebuild\")."
 }
 
-# ---- step 9: the two signatures ----
+# ---- step 9: the signatures ----
 
 signature_is_good() {
 	openssl dgst -sha256 -verify "$CLONE/internal/release/keys/current.pem" -signature "$2" "$1" >/dev/null 2>&1
 }
 
 sign_and_upload() {
-	step "Signing your manifests"
-	local m dist="$CLONE/dist" upload=""
+	step "Signing your files"
+	local m what dist="$CLONE/dist" upload=""
 	release_state
 	[ "$RELEASE_STATE" = draft ] || die "$TAG is not a draft any more."
-	for m in $MANIFESTS; do
+	for m in $(signed_files); do
+		what=manifest
+		if [ "$m" = "$NEWS" ]; then what="news file"; fi
 		if [ -n "$(asset_field "$m.sig" name)" ]; then
 			rm -rf "$TMP/dl"
 			mkdir "$TMP/dl"
 			gh release download "$TAG" -R "$SLUG" --pattern "$m.sig" --dir "$TMP/dl" 2>&1 >/dev/null | clean >&2 || die "cannot download $m.sig from the draft. Run this again."
 			signature_is_good "$dist/$m" "$TMP/dl/$m.sig" ||
-				die "the draft already holds a $m.sig that does not verify against your manifest. Do not publish; find out who uploaded it."
+				die "the draft already holds a $m.sig that does not verify against your $what. Do not publish; find out who uploaded it."
 			if [ -f "$dist/$m.sig" ] && ! signature_is_good "$dist/$m" "$dist/$m.sig"; then
-				die "$dist/$m.sig does not verify against your manifest. Remove it and run this again."
+				die "$dist/$m.sig does not verify against your $what. Remove it and run this again."
 			fi
 			cp "$TMP/dl/$m.sig" "$dist/$m.sig"
 			say "$m.sig is on the draft and verifies"
 			continue
 		fi
 		if [ -f "$dist/$m.sig" ]; then
-			signature_is_good "$dist/$m" "$dist/$m.sig" || die "$dist/$m.sig does not verify against your manifest. Remove it and run this again."
+			signature_is_good "$dist/$m" "$dist/$m.sig" || die "$dist/$m.sig does not verify against your $what. Remove it and run this again."
 			say "Using the signature of $m that is already here"
 		else
+			if [ "$m" = "$NEWS" ]; then
+				say "These lines are what people read before they update. Your signature says they are right:"
+				clean <"$dist/$m" || die "cannot read $dist/$m."
+			fi
 			say "Touch ID: signing $m"
 			"$REPO_DIR/bin/sesign" sign --key "$HOME/.serverdock-release/current.sekey" --in "$dist/$m" --out "$dist/$m.sig" ||
 				die "signing $m failed or was cancelled. Run the same command again."
@@ -846,8 +860,10 @@ preflight() {
 	step "The preflight of the draft"
 	local since list line status result url attempt start=1
 	release_state
-	since=$(printf '%s' "$RELEASE_JSON" | jq -r '[.assets[] | select(.name == "serverdock-release.txt.sig" or .name == "serverdock-agent-release.txt.sig") | .updatedAt] | if length == 2 then max else empty end')
-	[ -n "$since" ] || die "the two signatures are not on the draft. Run this again."
+	# The newest upload of a signature: a preflight older than that did not see this draft.
+	since=$(printf '%s' "$RELEASE_JSON" | jq -r --arg files "$(signed_files)" '($files | split(" ") | map(. + ".sig")) as $sigs
+		| [.assets[] | select(.name as $n | any($sigs[]; . == $n)) | .updatedAt] | if length == ($sigs | length) then max else empty end')
+	[ -n "$since" ] || die "not every signature is on the draft. Run this again."
 	list=$(runs release-preflight.yml) || die "cannot read the preflight runs. Run this again."
 	line=$(printf '%s' "$list" | jq -r --arg b "$TAG" --arg s "$since" '[.[] | select(.event == "workflow_dispatch" and .headBranch == $b and .createdAt >= $s)][0] // empty | "\(.databaseId) \(.status) \(.conclusion | if . == null or . == "" then "-" else . end) \(.url)"')
 	if [ -n "$line" ]; then
@@ -882,9 +898,10 @@ Read it first. Start a new preflight?" "preflight again"
 # assets_match: the release holds nothing that does not belong there, and every verified file has the bytes
 # that are here. When it does not, PROBLEM says what is wrong.
 assets_match() {
-	local name want have allowed names
+	local name want have allowed names verified="$VERIFIED_ASSETS"
 	PROBLEM=""
-	allowed=" $VERIFIED_ASSETS $OTHER_ASSETS "
+	if [ -f "$CLONE/dist/$NEWS" ]; then verified="$verified $NEWS $NEWS.sig"; fi
+	allowed=" $verified $OTHER_ASSETS "
 	names=$(printf '%s' "$RELEASE_JSON" | jq -r '.assets[].name') || die "GitHub's list of assets cannot be read."
 	while IFS= read -r name; do
 		case $name in *" "* | "") PROBLEM="it has an asset that does not belong there." ;; esac
@@ -896,7 +913,7 @@ assets_match() {
 	done <<EOF
 $names
 EOF
-	for name in $VERIFIED_ASSETS; do
+	for name in $verified; do
 		want=sha256:$(sha256_of "$CLONE/dist/$name")
 		have=$(asset_field "$name" digest)
 		if [ "$have" != "$want" ]; then
@@ -941,7 +958,7 @@ check_published() {
 	release_state
 	check_prerelease_flag
 	if clone_is_at_tag && build_matches; then
-		for m in $MANIFESTS; do
+		for m in $(signed_files); do
 			signature_is_good "$CLONE/dist/$m" "$CLONE/dist/$m.sig" || verified=0
 		done
 	else

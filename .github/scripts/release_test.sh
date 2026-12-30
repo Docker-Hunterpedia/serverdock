@@ -57,7 +57,7 @@ dir=$2 target=$3 v=${4#VERSION=}
 echo "make $target" >>"$W/calls"
 case $target in
 release-build) artifacts "$dir/dist" "$v" ;;
-release-manifest) ;;
+release-manifest) if [ -f "$W/news" ]; then cp "$W/news" "$dir/dist/serverdock-news.txt"; fi ;;
 release-verify) [ ! -f "$W/verify-fails" ] ;;
 *) exit 2 ;;
 esac
@@ -161,6 +161,7 @@ case "$1 $2" in
 	echo "gh release upload $(basename "$f")" >>"$W/calls"
 	cp "$f" "$S/assets/"
 	echo 2026-12-29T10:00:00Z >"$S/time/$(basename "$f")"
+	if [ -f "$S/after-upload" ]; then . "$S/after-upload"; fi
 	;;
 "release edit")
 	echo "gh release edit $args" >>"$W/calls"
@@ -394,6 +395,12 @@ local_tag() { git_ rev-parse --verify --quiet "refs/tags/v$V" >/dev/null; }
 no_publish() { calls "gh release edit" 0; }
 
 ALL='0.2.0\npublish 0.2.0\n'
+
+# with_news: the changelog has a "What you get." part, so the build and the draft hold the news file.
+with_news() {
+	printf 'serverdock-release-news 1\nversion %s\nA line of news.\n' "$V" >"$W/news"
+	cp "$W/news" "$W/gh/assets/serverdock-news.txt"
+}
 
 # ---- tests ----
 
@@ -883,7 +890,75 @@ release "" --check "$V"
 stops "running: templates.yml"
 }
 
-parts="1 2 3 4 5 6"
+# The news file of the update dialog (plan 0054): signed, uploaded and checked like the manifests.
+part_7() {
+world "a release with a news file"
+with_news
+release "$ALL"
+ok
+calls "sesign" 3
+calls "gh release upload serverdock-news.txt.sig" 1
+says "A line of news."
+[ "$(grep -n -F -e 'A line of news.' "$W/out" | head -1 | cut -d: -f1)" -lt "$(grep -n -F -e 'signing serverdock-news.txt' "$W/out" | cut -d: -f1)" ] || fail "the news was not shown before Touch ID"
+release ""
+ok
+says "The published files are the verified ones"
+rm "$W/home/.cache/serverdock-release/v$V/dist/serverdock-news.txt.sig"
+release ""
+ok
+says "This run did not verify the published files"
+
+world "a bad news signature on the draft"
+with_news
+echo junk >"$W/gh/assets/serverdock-news.txt.sig"
+release "$ALL"
+stops "does not verify against your news file"
+calls "gh release upload" 0
+calls "gh workflow" 0
+no_publish
+
+world "a bad news signature lying here"
+with_news
+touch "$W/verify-fails"
+release "$ALL"
+rm "$W/verify-fails"
+echo junk >"$W/home/.cache/serverdock-release/v$V/dist/serverdock-news.txt.sig"
+release "$ALL"
+stops "serverdock-news.txt.sig does not verify"
+calls "gh release upload" 0
+no_publish
+
+world "a news signature that went missing is uploaded again, with a new preflight"
+with_news
+release '0.2.0\nno\n'
+stops "you typed something else"
+rm "$W/gh/assets/serverdock-news.txt.sig"
+run_json 30 workflow_dispatch "v$V" success "" 2026-12-29T14:00:00Z >"$W/gh/dispatch/release-preflight.yml"
+# GitHub dates the new upload after the first preflight.
+echo 'echo 2026-12-29T13:00:00Z >"$S/time/serverdock-news.txt.sig"' >"$W/gh/after-upload"
+release "$ALL"
+ok
+calls "sesign" 3
+calls "gh release upload serverdock-news.txt.sig" 2
+calls "gh workflow run release-preflight.yml" 2
+
+world "changed news never publishes"
+with_news
+release '0.2.0\nno\n'
+echo changed >>"$W/gh/assets/serverdock-news.txt"
+release "publish 0.2.0\n"
+stops "serverdock-news.txt is not the file that was verified"
+no_publish
+
+world "a news file that your build did not write never publishes"
+echo x >"$W/gh/assets/serverdock-news.txt"
+release "$ALL"
+stops "does not belong there: serverdock-news.txt"
+calls "sesign" 2
+no_publish
+}
+
+parts="1 2 3 4 5 6 7"
 pids=""
 for n in $parts; do
 	(
