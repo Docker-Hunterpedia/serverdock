@@ -1,6 +1,6 @@
 # Plan 0068 — "Is this blocked, and why?" (Phase 3C: C7)
 
-**Status:** Approved with changes worked in; built in 3C; one question open. **Author:** AI · **Date:** 2026-12-30
+**Status:** Approved with changes worked in; built in 3C; no question open (the maintainer decided on the permission for each token). **Author:** AI · **Date:** 2026-12-30
 **Parent:** [plan 0048](0048-phase-3.md), C7 (v0.5.0). **Builds on:** [plan 0040](0040-request-logs-and-app-protection.md) (app protection), [plan 0041](0041-dns-provider-wildcards-and-tunnel.md) (who the visitor is). **Screen:** none in the approved mock; see "Screen".
 
 | Review change | Where solved |
@@ -8,7 +8,7 @@
 | 1 proof of what is in force; 5 usable verdict; 6 hidden parts | D6; D3; D3 |
 | 2 a ban's own scope; 3 own proxy on a private network; 4 `Partly` | D5 |
 | 7 ranges, change of 0040's rule; 8 typed text in logs and errors; 9 two places | "Roles" and T3; "What was typed"; "Limits" |
-| 10 AI clients, rule names, permission for each token | "Roles", "AI clients", the question |
+| 10 AI clients, rule names, permission for each token | "Roles", "Permission for each token" |
 | 11 facts; 12 members and wiring; 13 SSH line cut | "What can refuse"; D1, S3, "Screen"; Out of scope |
 
 ## Goal
@@ -105,23 +105,24 @@ The guard believes an address only by how the visitor came (`Visitor` in `client
 
 ## Action, roles, AI clients
 
-**No migration** (only with choice B below). Nothing is stored, and the typed text is not in the page's address. `guard.check`: `{what, address?}` → `{read_as, covers, verdict, lines[], everybody[], not_known[], hidden[]}`. Risk read, scope read, `POST`. What is shown depends on the **kind** of actor and its scope, not on the role alone: `MCPActor` carries its owner's role.
+**One migration** (next free number): the column `can_check_blocked` on `api_tokens`, 0 for every row. No question or answer is stored, and the typed text is not in the page's address. `guard.check`: `{what, address?}` → `{read_as, covers, verdict, lines[], everybody[], not_known[], hidden[]}`. Risk read, scope read, `POST`. What is shown depends on the **kind** of actor and its scope, not on the role alone: `MCPActor` carries its owner's role.
 
 **Roles**
 
 | Who | Sees |
 |---|---|
 | Administrator, signed in | Everything: rule names, ranges, bans with strikes, numbers, port lists, the panel's list |
-| Member signed in; API token with write scope | Verdict, app, kind, until, and names of an app's **own** rules, addresses in them masked. A rule for all apps has no name. Members see every project (plan 0039) |
-| API token with read scope; MCP client, whoever owns it | The same without any rule name: kind, the rule's number, until. A name can hold a person, and is free text for a model |
+| Any token without the permission, over MCP or REST | Nothing: the tool is not listed, and the action is refused |
+| Member signed in; allowed API token with write scope | Verdict, app, kind, until, and names of an app's **own** rules, addresses in them masked. A rule for all apps has no name. Members see every project (plan 0039) |
+| Allowed API token with read scope; MCP client with an allowed token | The same without any rule name: kind, the rule's number, until. A name can hold a person, and is free text for a model |
 
 - **Who may not see addresses** (`seesAddresses`; MCP never may) gets no address beside the typed one, no strikes, hits or "since", and **no number for a range**. A range is always judged as the whole /24 or /48 around it, and the page says which: "at least one address in 203.0.113.0/24 is banned" or "none"; rules "all", "a part" or "none". Wider ranges are refused. Port lists and the panel are in `hidden[]`.
-- **This changes a rule of plan 0040**, that members and tokens "cannot filter by" an address. The ADR and `docs/security.md` say it: a member and every token that may ask can test one address they already have. Questions by members and API tokens leave no entry in the activity log; MCP calls do, without the address.
+- **This changes a rule of plan 0040**, that members and tokens "cannot filter by" an address. The ADR and `docs/security.md` say it: a member and an allowed token can test one address they already have. Questions by members and over REST leave no entry in the activity log; MCP calls do, without the address.
 - **Limits:** 20 questions a minute for each person or token. **Two places on the server:** one for signed-in people, one for tokens and AI clients, one question at a time in each. A signed-in person waits up to 5 seconds; an administrator's check after a lift goes first.
 - **What was typed** never reaches a log or an error. Both input fields are tagged `sd:"secret"`, so the row of a denied call holds neither. Input that cannot be decoded gives **one fixed sentence**, made before the audit sees the error, because the decoder's own names the unknown field. The MCP recorder, which runs before decoding, writes only `address`, `range`, `url` or `unreadable`.
-- **AI clients.** By its flags the action becomes the MCP tool `guard_check` (never `AuditRead`, which would remove it); it joins `remoteTextActions`. `guard.bans`, `guard.unban` and `guard.get` stay closed. An ADR (next free number) records the choice and replaces the line of plan 0040.
-- **Choice A, every token:** nothing more to build. The release notes and `mcp.md` say that existing read tokens get the tool with the update.
-- **Choice B, a permission for each token:** a column on the tokens (migration, next free number), **off for every existing token**, and a tick in the token dialog, set by an administrator. The database is asked on each call and for the tool list, as `mayPropose` is. `guard.check` itself refuses a read-scope token without it, or the REST API would be a way around. About one S step more.
+- **Permission for each token (decided by the maintainer).** It is **off for every token, existing and new**, until an administrator turns it on; an update gives no token anything new. The tick "May ask whether an address is blocked" is in the dialog for a new token, and a small action `tokens.allow_check` (administrator, session only, in the activity log) turns it on or off for an existing one. As with log access (ADR 0046) it works only for an administrator's own tokens: a member's token cannot have it, and it ends when the owner is no longer an administrator. Upload-only tokens never get it.
+- **Where it is checked:** in `guard.check` itself, for every actor that is a token, so MCP and REST are the same and neither is a way around. Permission and owner's role are read from the database on each call, and for the MCP tool list, as `mayPropose` does.
+- **AI clients.** With the permission the action is the MCP tool `guard_check` (never `AuditRead`, which would remove it); it joins `remoteTextActions`. `guard.bans`, `guard.unban` and `guard.get` stay closed. An ADR (next free number) records this: it is the decision and the permission that plan 0040 asked for.
 
 ## Screen
 
@@ -135,7 +136,7 @@ Tab **Is this blocked?** in ShieldDock, route `/shield/check`. From top to botto
 |---|---|---|---|
 | T1 | The server calls a typed address (SSRF) | No request, no DNS; tested with every dial forbidden | — |
 | T2 | A password or token in the URL | D2, "What was typed" | An API client sends what it sends; it is refused and not kept |
-| T3 | A member or AI client looks for hidden addresses | No addresses, no numbers, whole /24 or /48, 20 a minute | **It can test an address it has, and trying the 256 of a /24 takes 13 minutes.** In the guide |
+| T3 | A member or AI client looks for hidden addresses | Tokens only with the permission; no addresses, no numbers, whole /24 or /48, 20 a minute | **It can test an address it has, and trying the 256 of a /24 takes 13 minutes.** In the guide |
 | T4 | False comfort | "By ServerDock", D3, D5, D6 | A counter near its limit, a waiting login or port are not seen |
 | T5 | Text from a server or a rule name | Cleaned, shown as text, marked untrusted; other servers' apps dropped (`appsOn`) | A taken-over server can lie about its bans and the versions it holds |
 
@@ -151,7 +152,7 @@ Idle: nothing. One question: up to 4 policy sets at a time, 20 ban pages of 128 
 |---|---|---|
 | **S1** (M) | `guard/explain.go` | Agreement test and fuzz |
 | **S2** (M) | Input; `guard.check`: hosts, ways in, bans, policies held, ports, maintenance, login | Table tests with stub servers; memory and time |
-| **S3** (S) | Roles, ranges, places, what was typed, MCP tool (A or B), ADR; `memberApps`, golden files, route matrix, `api-types.ts`. No entry in `held.go` or `previewguard.go`: it changes nothing | A test for each row of "Roles" |
+| **S3** (M) | Roles, ranges, places, what was typed; the token's permission (migration, `tokens.allow_check`, dialog and list), MCP tool, ADR; `memberApps`, golden files, route matrix, `api-types.ts`. `guard.check` needs no entry in `held.go` or `previewguard.go` (it changes nothing); `tokens.allow_check` gets what those lists ask of a changing action | A test for each row of "Roles" |
 | **S4** (M) | The page, lifting, members' access, the panel's list (**the first thing to drop** if this grows: `access.check` has a page) | Browser tests, also as a member |
 | **S5** (S) | Guide with pictures, website, Guide link, `docs/security.md`, `mcp.md`, sizes | Site built and its gates run before the push |
 
@@ -160,13 +161,10 @@ Idle: nothing. One question: up to 4 policy sets at a time, 20 ban pages of 128 
 - **Agreement (the most important):** random policies, bans, addresses, ways in and requests. "Blocked": `Before` refuses each request outside the exceptions. "Not blocked": every refusal has a reason from the "everybody" list. "Some": one refused and one let through, or a rate. It includes an app-wide ban on a Cloudflare name, a domain's ban against direct traffic, and a private own proxy. Changing the order in `Explain` must break it.
 - **Not known:** the last rule for all apps removed, and `shield off`, each with the server away; service 0 behind; unreadable policy; missing list with "every country but these"; old agent; list not read to its end; timeout. None gives "not blocked". `Partly` set by a local peer adds its sentence and changes no verdict.
 - **Input fuzz:** mapped forms, zones, host bits, `/0`, international names, user parts, `%2f` and `;`. **Privacy:** a password and a token are in no request of the browser, and in no log row or error after a normal call, a denied call, an unknown field, a wrong type and a URL without a scheme.
-- **Roles:** member, read and write token, MCP of an administrator; halving a range tells nothing more; `guard.unban` refused to each; a member on every other `/shield` page is refused. A hanging server and a busy token do not stop an administrator.
+- **Permission:** after the migration every old token, and a new one without the tick, is refused over MCP and REST and does not see the tool; turning it off, or an owner who becomes a member, ends it at the next call; a member cannot turn it on.
+- **Roles:** member, allowed read and write token, MCP of an administrator; halving a range tells nothing more; `guard.unban` refused to each; a member on every other `/shield` page is refused. A hanging server and a busy token do not stop an administrator.
 - **Lifting:** a /64, one of two bans, one already gone, a lost answer. **By hand on a 1 GB server:** a real ban from another network, lifted, then the visitor gets in. **Page:** keyboard, screen reader words, 390 px, dark mode. **Only a person can test:** a real Cloudflare zone, and whether the words are understood by somebody who did not set the rules up.
 
 ## Guide and reviews
 
 `docs/guides/is-this-blocked.md` and its entry in `site/src/data/guides.ts`: ask the visitor for their address, and why it may change; what the words mean, and what everybody meets; lifting a ban and why it can come back; behind Cloudflare; what ServerDock cannot see; what members and AI clients can ask. `app-protection.md` and `mcp.md` link to it. **Reviews required:** `reviewer` (diffs), `security` (S2, S3), `systems` (D5, D6), `accessibility` (S4), `footprint` (S2, S5).
-
-## Question for the maintainer
-
-**May every MCP read token use this tool, or only one with a permission for it?** Plan 0040 promised that guard data for AI clients comes only with a **permission of its own for each token**. **Choice A drops that promise, and every read token that exists today gets the tool with the update.** Choice B keeps it: existing tokens get nothing until an administrator ticks it. Recommended: **A**. The answer is about an address the asker already has; it shows no other address, no rule name and no log text, and changes nothing. A leaked token could test addresses, 20 a minute; its MCP calls are in the activity log, its REST calls are not. The plan is written so that either can be built; S3 waits for the answer.
