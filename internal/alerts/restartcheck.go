@@ -36,6 +36,7 @@ type RestartCheck struct {
 	DockerDown    bool // Docker was not answering, so nothing could be checked
 	Bad           []ServiceWhy
 	NotChecked    []ServiceWhy
+	Stopped       int // services that are stopped on purpose (plan 0052): not looked at
 }
 
 const maxListed = 10
@@ -50,6 +51,13 @@ func (e *Engine) RestartChecked(rc RestartCheck) {
 	}
 	key := fmt.Sprintf("%s:%s:%d", KindHostRestart, rc.First.What, rc.First.At.Unix())
 	title, detail, quiet := restartText(rc)
+	if n := rc.Stopped; n > 0 && !rc.DockerDown {
+		verb := "is stopped and was"
+		if n > 1 {
+			verb = "are stopped and were"
+		}
+		detail += " " + serviceWord(n) + " " + verb + " left out."
+	}
 	e.enqueue(func(ctx context.Context) {
 		var n int
 		if err := e.DB.R.QueryRowContext(ctx, `SELECT count(*) FROM alerts WHERE key = ?`, key).Scan(&n); err == nil && n > 0 {

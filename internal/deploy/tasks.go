@@ -12,6 +12,7 @@ import (
 	"github.com/Docker-Hunterpedia/serverdock/internal/agent"
 	"github.com/Docker-Hunterpedia/serverdock/internal/agent/dockerapi"
 	"github.com/Docker-Hunterpedia/serverdock/internal/agentops"
+	"github.com/Docker-Hunterpedia/serverdock/internal/jobs"
 	"github.com/Docker-Hunterpedia/serverdock/internal/policy"
 	"github.com/Docker-Hunterpedia/serverdock/internal/redact"
 	"github.com/Docker-Hunterpedia/serverdock/internal/store"
@@ -174,6 +175,13 @@ func nullUnix(t time.Time) any {
 func insertTask(ctx context.Context, db *store.Store, s taskSpec, now time.Time) (int64, error) {
 	var id int64
 	err := db.WriteTx(ctx, func(tx *sql.Tx) error {
+		// Plan 0052: asked with the write, so that a Stop pressed a moment ago is not overtaken
+		// (a Stop is refused while a run is recorded as running).
+		if s.Kind == TaskCron {
+			if err := jobs.RefuseStopped(ctx, tx, s.Service); err != nil {
+				return err
+			}
+		}
 		res, err := tx.ExecContext(ctx, `INSERT INTO task_runs(service_id, kind, cron_id, deploy_id, version, manual, state, scheduled_at, started_at, deadline_at)
 			VALUES (?, ?, ?, ?, ?, ?, 'running', ?, ?, ?)`, s.Service, s.Kind, nullID(s.Cron), nullID(s.Deploy), s.Version, s.Manual, nullUnix(s.Scheduled), now.Unix(), now.Add(s.Timeout).Unix())
 		if err != nil {

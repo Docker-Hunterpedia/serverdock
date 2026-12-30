@@ -180,6 +180,15 @@ func queueCheck(ctx context.Context, tx *sql.Tx, h *DataHooks, service int64, sn
 	if err := mayRun(ctx, tx, h, service, 0, &by); err != nil {
 		return err
 	}
+	// Plan 0052: a switch of the data and a move need the service running; any other deploy
+	// of a stopped service is a way of starting it.
+	if snap.Switch != nil || snap.Move != 0 {
+		if err := refuseStopped(ctx, tx, service); err != nil {
+			return err
+		}
+	} else if err := mayStart(ctx, tx, service, by, saidStart(ctx)); err != nil {
+		return err
+	}
 	if h != nil && h.CheckQueue != nil {
 		return h.CheckQueue(ctx, tx, service, snap)
 	}

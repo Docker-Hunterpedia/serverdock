@@ -10,6 +10,7 @@ import { absolute } from './time';
 import type { IconName, Mark } from './mark';
 import { docUrl } from './site';
 import { names, partlyBack, summary as containers, visitorsServed } from './processes';
+import { bare } from './power';
 
 /** The first-deploy guide (plan 0012): where every empty state about services points. */
 export const DOCS_URL = docUrl('guides/first-deploy/');
@@ -17,7 +18,7 @@ export const DOCS_URL = docUrl('guides/first-deploy/');
 export const MCP_DOCS_URL = docUrl('guides/mcp/');
 export const SEC6_DOCS_URL = 'https://github.com/Docker-Hunterpedia/serverdock/blob/main/docs/security.md';
 
-export type ServiceState = 'published' | 'not_deployed' | 'running' | 'restarting' | 'exited' | 'missing' | 'unknown' | 'moved';
+export type ServiceState = 'published' | 'not_deployed' | 'running' | 'restarting' | 'exited' | 'missing' | 'unknown' | 'moved' | 'stopping' | 'stopped' | 'stop_failed' | 'starting' | 'start_failed';
 
 // The shapes come from the generated API types (docs/api/openapi.json); only the
 // state word is narrowed to the words the API documents.
@@ -69,9 +70,15 @@ const STATES: Record<ServiceState, Mark> = {
 	not_deployed: { symbol: '○', word: 'Not deployed' },
 	published: { symbol: '●', word: 'Published' },
 	// Moved to another server (plan 0046): stopped, its data kept for the way back.
-	moved: { symbol: '→', word: 'Moved' }
+	moved: { symbol: '→', word: 'Moved' },
+	// Stopped by a person (plan 0052).
+	stopping: { symbol: '…', word: 'Stopping' },
+	stopped: { symbol: '■', word: 'Stopped' },
+	stop_failed: { icon: 'error', word: 'Failed to stop' },
+	starting: { symbol: '…', word: 'Starting' },
+	start_failed: { icon: 'error', word: 'Failed to start' }
 };
-export const STATE_ORDER: ServiceState[] = ['running', 'published', 'restarting', 'exited', 'missing', 'unknown', 'not_deployed', 'moved'];
+export const STATE_ORDER: ServiceState[] = ['running', 'published', 'restarting', 'exited', 'missing', 'unknown', 'not_deployed', 'moved', 'stopping', 'stopped', 'stop_failed', 'starting', 'start_failed'];
 export function stateInfo(state: string): Mark {
 	return STATES[state as ServiceState] ?? STATES.unknown;
 }
@@ -147,7 +154,7 @@ export function attentionOf(s: Service): Attention[] {
 	if (s.restore_held) out.push({ icon: 'warn', text: 'Held after a restore: nothing of it starts by itself until an administrator confirms it or deploys it.' });
 	if (l && l.status === 'failed') {
 		const safe = l.app_safe === 'yes' ? 'the previous version kept serving' : l.app_safe === 'no' ? 'the app is not safe' : 'whether the app is safe is unknown';
-		out.push({ icon: 'error', text: `Last deploy #${l.number} failed (${safe}).` });
+		out.push({ icon: 'error', text: s.stop?.at ? `Last deploy #${l.number} failed. The service is still stopped.` : `Last deploy #${l.number} failed (${safe}).` });
 	}
 	if (s.instances?.length) {
 		// Decided from all containers: the state alone is the worst of them.
@@ -157,6 +164,8 @@ export function attentionOf(s: Service): Attention[] {
 	if (!s.instances?.length && s.state === 'exited') out.push({ icon: 'error', text: 'The live version has exited.' });
 	if (!s.instances?.length && s.state === 'restarting') out.push({ icon: 'warn', text: 'The live version keeps restarting.' });
 	if (s.state === 'unknown') out.push({ symbol: '◌', text: "ServerDock cannot confirm this service's state with Docker right now." });
+	if (s.state === 'stop_failed') out.push({ icon: 'error', text: `It was asked to stop and still runs${s.stop?.reason ? `: ${bare(s.stop.reason)}.` : '.'}` });
+	if (s.state === 'start_failed') out.push({ icon: 'error', text: `It was started and is not healthy${s.stop?.reason ? `: ${bare(s.stop.reason)}.` : '.'}` });
 	if (s.route_error) out.push({ icon: 'error', text: `Route problem: ${s.route_error}` });
 	// The server decides when this shows: until the next successful deploy, or for 24 hours.
 	// It names the limit of the deploy whose container was killed (never the live one's), and
@@ -504,7 +513,9 @@ export function hasStarted(d: DeployGet): boolean {
 }
 
 /** "Your app: …" in words, by what the deploy did to it. The server's app_safe decides for every ended deploy that did not succeed. */
-export function appSafetyText(d: DeployGet['deploy'], previous?: number, started = true): AppSafety {
+export function appSafetyText(d: DeployGet['deploy'], previous?: number, started = true, stopped = false): AppSafety {
+	// Plan 0052: nothing serves while the service is stopped, so nothing is said to.
+	if (stopped && (d.status === 'queued' || d.status === 'running')) return plain('…', 'the service is stopped. It runs again when this deploy succeeds.');
 	if (d.status === 'queued') return plain('○', 'nothing has changed yet. The current version keeps serving while this deploy waits.');
 	if (d.status === 'running') {
 		return d.strategy === 'stop_first'

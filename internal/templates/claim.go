@@ -214,6 +214,15 @@ func (d Deps) claimed(ctx context.Context, c actions.Call, in ClaimIn) (ClaimedO
 		}
 		changes = append(changes, one)
 	}
+	// Plan 0052: a stopped service cannot take the closed sign-up, so nothing is changed or
+	// reported closed.
+	for _, x := range changes {
+		if stopped, err := deploy.IsStopped(ctx, d.DB.R, x.ref); err != nil {
+			return out, err
+		} else if stopped {
+			return out, actions.Conflict("%s is stopped, so sign-up cannot be closed: start it and press again", x.ref)
+		}
+	}
 	for _, x := range changes {
 		if x.env != nil {
 			if _, err := d.call(ctx, c, "services.env_set", *x.env); err != nil {

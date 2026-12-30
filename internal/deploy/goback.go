@@ -304,6 +304,10 @@ func (d *svcDeps) goBack(ctx context.Context, c actions.Call, in GoBackIn) (GoBa
 	if err != nil {
 		return out, err
 	}
+	// Going back starts the old app: what was stopped stays so until a person starts it.
+	if err := refuseStopped(ctx, d.DB.R, m.to); err != nil {
+		return out, err
+	}
 	old, err := d.loadID(ctx, m.from)
 	if err != nil {
 		return out, err
