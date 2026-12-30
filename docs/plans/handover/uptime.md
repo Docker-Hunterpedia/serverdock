@@ -1,6 +1,6 @@
 # Hand-over: plan 0063, uptime checks and status page
 
-Phase 3 is paused. This branch is `wip/uptime`. Plan: [0063](../0063-uptime-and-status-page.md).
+Phase 3 goes on. This branch is `wip/uptime`. Plan: [0063](../0063-uptime-and-status-page.md).
 
 **Do not merge it as it is.** It builds, but the measuring gate of S2 is missed, and reviews and guide pictures are missing.
 
@@ -19,11 +19,13 @@ Phase 3 is paused. This branch is `wip/uptime`. Plan: [0063](../0063-uptime-and-
 | S8 editor, preview, publish, public page | Not started |
 | S9 guide "Status page", footprint run | Not started |
 
-`feat/phase-3a` is merged in (as it was then). The checks use migration `0034_uptime.sql`, since 0033 is the passkey handles. The domains rebuild of S6 takes the next free number.
+`feat/phase-3a` is merged in again (2026-12-30). The checks use migration `0035_uptime.sql`, since 0033 and 0034 are taken. The domains rebuild of S6 takes the next free number.
 
 ## The 3 MB gate
 
-Limit (D1 of the plan): 50 checks of one minute may cost 1 % of one processor and 3 MB of memory. The maintainer's coordinator said the limit stays.
+Limit (D1 of the plan): 50 checks of one minute may cost 1 % of one processor and 3 MB of memory. Decided: the limit stays, counted as anonymous memory (`RssAnon`) of the real panel. Still missed: +3.8 MB.
+
+The heap and goroutine profile for the last 0.8 MB is **not taken**: the permission check of the command tool blocked it twice (a profiling build in the measuring container, then the measuring test on the host). It needs the maintainer's permission.
 
 **Test binary** (first round, `internal/uptime/measure_test.go`, 1 GB and 1 CPU, one hour): processor +0.22 %, resident memory +4.04 MB.
 
