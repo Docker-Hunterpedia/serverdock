@@ -666,21 +666,17 @@ func (n *Nets) applyOn(ctx context.Context, server string, h NetHost, ids []int6
 	if err != nil {
 		return all(err)
 	}
-	// What could not be joined keeps what it has, and so does everything it is to reach: no
-	// other service waits for it.
-	isOwn := func(id int64) bool {
-		row, ok := m.network(id)
-		return ok && row.Project != 0
-	}
-	ids0 := func(s *netService) []int64 {
-		var out []int64
-		for _, row := range slices.Concat(s.Own, s.Shared) {
-			out = append(out, row.ID)
+	// Projects that share a network change together; the others do not wait for them.
+	group := groups(m)
+	broken := map[int64]error{}
+	for id, err := range failed {
+		if svc := m.services[id]; svc != nil {
+			broken[group(svc.Project)] = err
 		}
-		return out
 	}
 	for _, c := range cs {
 		if _, err := apply(ctx, h.Ops, c.args(agentops.PhaseConnect, h.Instance)); err != nil {
+			// "Not found" is also a network that is gone: the container is asked for itself.
 			if agentops.IsCode(err, agent.CodeNotFound) && !c.task {
 				if _, gerr := h.Ops.ContainerInspect(ctx, c.id); agentops.IsCode(gerr, agent.CodeNotFound) {
 					c.gone = true // removed since it was listed: nothing of it reaches anything
@@ -690,25 +686,15 @@ func (n *Nets) applyOn(ctx context.Context, server string, h NetHost, ids []int6
 			if errors.Is(err, context.DeadlineExceeded) {
 				return all(err) // a server that does not answer is not asked again and again
 			}
-			failed[c.service.ID] = c.named(err)
+			err = c.named(err)
+			failed[c.service.ID], broken[group(c.service.Project)] = err, err
 			continue
 		}
 		c.ok = true
 	}
-	var lost []*netService
-	for id := range failed {
-		if svc := m.services[id]; svc != nil {
-			lost = append(lost, svc)
-		}
-	}
-	blocked := func(s *netService) bool {
-		return slices.ContainsFunc(lost, func(f *netService) bool {
-			return f.ID == s.ID || reaches(s.Project, f.Project, ids0(s), ids0(f), isOwn)
-		})
-	}
 	for _, c := range cs {
 		phase := agentops.PhaseDisconnect
-		if blocked(c.service) {
+		if broken[group(c.service.Project)] != nil {
 			if !c.ok || !c.service.NoInternet {
 				continue
 			}
@@ -725,8 +711,8 @@ func (n *Nets) applyOn(ctx context.Context, server string, h NetHost, ids []int6
 		}
 	}
 	for id, s := range want {
-		if failed[id] == nil && blocked(s) {
-			failed[id] = errors.New("a service it is to reach could not be joined, so nothing was disconnected")
+		if failed[id] == nil && broken[group(s.Project)] != nil {
+			failed[id] = errors.New("another service that shares a network with it could not be joined, so nothing was disconnected")
 		}
 	}
 	for id, s := range want {
@@ -742,6 +728,33 @@ func (n *Nets) applyOn(ctx context.Context, server string, h NetHost, ids []int6
 		}
 	}
 	return failed
+}
+
+// groups says which projects of a server have to change together: those that have a shared
+// network in common, through any number of them.
+func groups(m *netModel) func(project int64) int64 {
+	root := map[int64]int64{}
+	var find func(int64) int64
+	find = func(p int64) int64 {
+		up, ok := root[p]
+		if !ok || up == p {
+			return p
+		}
+		root[p] = find(up)
+		return root[p]
+	}
+	first := map[int64]int64{}
+	for _, id := range m.ids() {
+		s := m.services[id]
+		for _, n := range s.Shared {
+			if other, ok := first[n.ID]; ok {
+				root[find(s.Project)] = find(other)
+			} else {
+				first[n.ID] = s.Project
+			}
+		}
+	}
+	return find
 }
 
 // Settle applies a service's saved networks once after its deploy went live: its containers
@@ -779,7 +792,7 @@ func (n *Nets) applyContainer(ctx context.Context, ops NetOps, projects *Project
 		return nil
 	}
 	fail := func(err error) error {
-		return fmt.Errorf("the networks of %s/%s could not be applied, so it was not started: %w", s.ProjectName, s.Name, err)
+		return &refusedStart{msg: fmt.Sprintf("the networks of %s/%s could not be applied, so it was not started: %s", s.ProjectName, s.Name, err), err: err}
 	}
 	if err := n.ensure(ctx, h, server, s); err != nil {
 		return fail(err)
@@ -831,6 +844,7 @@ func (n *Nets) RepairOn(ctx context.Context, server string, h NetHost) {
 		n.cfg.Log.Warn("the networks of a server could not be repaired", "server", server, "err", agent.CleanText(err.Error(), 200))
 	}
 	if h.Unsupported != "" {
+		n.sayUnsupported(ctx, server, h.Unsupported, warn)
 		return
 	}
 	m, res, err := n.sweep(ctx, server, h)
@@ -886,6 +900,26 @@ func (n *Nets) RepairOn(ctx context.Context, server string, h NetHost) {
 			warn(err)
 		}
 	}
+}
+
+// sayUnsupported raises the server's alert when something on it is to be separated and it
+// cannot do that.
+func (n *Nets) sayUnsupported(ctx context.Context, server, why string, warn func(error)) {
+	m, err := loadNetModel(ctx, n.cfg.DB.R, server)
+	if err != nil {
+		warn(err)
+		return
+	}
+	if n.cfg.Alert == nil {
+		return
+	}
+	for _, id := range m.ids() {
+		if m.services[id].needs() {
+			n.cfg.Alert(server, "Services here are to be separated, but "+why+". None of them is started until then.")
+			return
+		}
+	}
+	n.cfg.Alert(server, "")
 }
 
 func cmpOr(a, b string) string {
@@ -1014,8 +1048,18 @@ func (o StartOps) refuseOld(ctx context.Context, service int64) error {
 	if err != nil {
 		return err
 	}
-	return fmt.Errorf("%s was not started: it is to be separated, and the agent on %s is too old for networks: update the agent", name, o.server)
+	return &refusedStart{msg: fmt.Sprintf("%s was not started: it is to be separated, and the agent on %s is too old for networks: update the agent", name, o.server)}
 }
+
+// refusedStart is ServerDock's own reason not to start a container: it is shown as it is,
+// where another error would read "Docker did not answer".
+type refusedStart struct {
+	msg string
+	err error // what it came from, for those that ask for its code
+}
+
+func (e *refusedStart) Error() string { return e.msg }
+func (e *refusedStart) Unwrap() error { return e.err }
 
 // ContainerStart applies the service's networks, then starts.
 func (o StartOps) ContainerStart(ctx context.Context, id string) error {

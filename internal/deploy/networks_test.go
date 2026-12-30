@@ -28,6 +28,12 @@ type isoOps struct {
 	// unfiltered and on are what the server answers when it is read.
 	filter agentops.Filtering
 	on     []agentops.NetworkOn
+	// applied is every apply's arguments, swept every sweep's keep list; members is what a
+	// sweep reports.
+	applied []agentops.NetworkApplyArgs
+	swept   [][]int64
+	members []agentops.NetworkMember
+	silent  bool // the server does not answer
 }
 
 func (o *isoOps) ContainerList(context.Context) (agentops.ListResult, error) {
@@ -48,9 +54,13 @@ func (o *isoOps) OwnNetworkEnsure(_ context.Context, a agentops.OwnNetworkArgs) 
 }
 func (o *isoOps) NetworkApply(_ context.Context, a agentops.NetworkApplyArgs) (agentops.NetworkApplyResult, error) {
 	o.calls = append(o.calls, a.Phase+" "+a.Container)
+	o.applied = append(o.applied, a)
 	if o.during != nil {
 		o.during()
 		o.during = nil
+	}
+	if o.silent {
+		return agentops.NetworkApplyResult{}, context.DeadlineExceeded
 	}
 	if a.Phase == agentops.PhaseConnect && a.Container == o.failOn {
 		return agentops.NetworkApplyResult{}, errors.New("docker said no")
@@ -58,8 +68,15 @@ func (o *isoOps) NetworkApply(_ context.Context, a agentops.NetworkApplyArgs) (a
 	return agentops.NetworkApplyResult{On: o.on}, nil
 }
 
-func (o *isoOps) NetworkSweep(context.Context, agentops.NetworkSweepArgs) (agentops.NetworkSweepResult, error) {
-	return agentops.NetworkSweepResult{Filtering: o.filter}, nil // one look for orphans at a reconnect
+func (o *isoOps) NetworkSweep(_ context.Context, a agentops.NetworkSweepArgs) (agentops.NetworkSweepResult, error) {
+	if !a.Look {
+		o.swept = append(o.swept, a.Keep)
+	}
+	return agentops.NetworkSweepResult{Filtering: o.filter, Members: o.members}, nil
+}
+
+func (o *isoOps) ProjectNetworkEnsure(context.Context, string, string, int64) (agentops.ProjectNetworkResult, error) {
+	return agentops.ProjectNetworkResult{ID: "p", Subnet: "10.8.0.0/25"}, nil
 }
 
 func (o *isoOps) NetworkRemove(context.Context, string) error { return nil }
@@ -74,7 +91,9 @@ func isoStore(t *testing.T) (*store.Store, int64, int64) {
 
 func isoNets(st *store.Store, ops *isoOps) *Nets {
 	return NewNets(NetsConfig{DB: st, Log: slog.New(slog.NewTextHandler(io.Discard, nil)), Host: func(context.Context, string) (NetHost, error) {
-		return NetHost{Ops: ops, Instance: "0123456789abcdef0123456789abcdef", Remote: true}, nil
+		const instance = "0123456789abcdef0123456789abcdef"
+		return NetHost{Ops: ops, Instance: instance, Remote: true,
+			Projects: NewProjectNets(ProjectNetsConfig{DB: st, Instance: instance, Ops: ops, Docker: poolDocker{}, Remote: true, Log: slog.New(slog.NewTextHandler(io.Discard, nil))})}, nil
 	}})
 }
 

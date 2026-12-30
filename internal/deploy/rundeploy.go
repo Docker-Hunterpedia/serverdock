@@ -930,6 +930,10 @@ func (rn *run) opText(err error, fallback string) string {
 // versions and the registry passwords of its images). hook nil keeps the M3a
 // behaviour; a hook that fails gives a fixed text (fail closed).
 func serviceOpText(ctx context.Context, hook ServiceSecretsFunc, service int64, err error, fallback string) string {
+	var ours *refusedStart
+	if errors.As(err, &ours) {
+		return cleanRedactCut(nil, ours.msg, 240)
+	}
 	var oe *agent.OpError
 	if !errors.As(err, &oe) || oe.Msg == "" {
 		return fallback

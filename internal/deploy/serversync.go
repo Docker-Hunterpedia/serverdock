@@ -472,7 +472,7 @@ func (ss *ServerSync) Run(ctx context.Context, s *hub.Session) error {
 	// do not know. Neither may block: they hold this sync's slot and its lease, which is
 	// released on return, so work that outlasts the call takes its own.
 	if err == nil && !st.TooOld && !st.Changed {
-		if ss.cfg.Nets != nil && lease.HasCap(agent.CapNetworks) {
+		if ss.cfg.Nets != nil {
 			ss.cfg.Nets.RepairSoon(s.ID) // with its own lease and bound
 		}
 		ss.syncDNS01(s.ID, lease)

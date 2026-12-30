@@ -3,6 +3,7 @@ package agentops
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"slices"
 	"strconv"
@@ -10,6 +11,7 @@ import (
 	"testing"
 
 	"github.com/Docker-Hunterpedia/serverdock/internal/agent"
+	"github.com/Docker-Hunterpedia/serverdock/internal/agent/dockerapi"
 	"github.com/Docker-Hunterpedia/serverdock/internal/policy"
 )
 
@@ -326,5 +328,33 @@ func TestNetworkSweepRemovesOnlyWhatIsOursUnusedAndNotKept(t *testing.T) {
 	}
 	if len(res.Members) != 1 || res.Members[0].Service != "7" {
 		t.Errorf("members %+v", res.Members)
+	}
+}
+
+// A task whose networks could not be applied is not left behind, never started.
+func TestATaskIsRemovedWhenItsBeforeFails(t *testing.T) {
+	r := newRig(t)
+	no := errors.New("no")
+	_, err := r.cl.TaskStart(context.Background(), TaskStartArgs{Name: "sd-shop-web-t9", Spec: taskSpec(), ImageID: imgID,
+		Before: func(context.Context, string) error { return no }})
+	if !errors.Is(err, no) {
+		t.Fatal(err)
+	}
+	left, err := r.cl.TaskList(context.Background())
+	if err != nil || len(left) != 0 {
+		t.Errorf("left behind: %+v %v", left, err)
+	}
+}
+
+// Health checks and requests dial the address the container has: on the bridge without
+// internet when it has no app address.
+func TestDialAddrOfAContainerWithoutInternet(t *testing.T) {
+	nets := map[string]dockerapi.ContainerNet{offNetName: {IPAddress: "10.250.20.5"}, ownNetName: {IPAddress: "10.250.9.2"}}
+	if got := DialAddr(nets, testInstance); got != "10.250.20.5" {
+		t.Errorf("without internet: %q", got)
+	}
+	nets[testNet] = dockerapi.ContainerNet{IPAddress: "10.250.7.5"}
+	if got := DialAddr(nets, testInstance); got != "10.250.7.5" {
+		t.Errorf("on the app network: %q", got)
 	}
 }
