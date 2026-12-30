@@ -15,7 +15,7 @@ Each service is a card with its state in words. A line between two cards means t
 
 ## The menu of a service
 
-Open it with the **⋯** button of a card, with a right click, or with the Menu key or Shift+F10. It deploys, restarts, opens logs, variables and the terminal, opens the website, and deletes. What it offers depends on what you may do.
+Open it with the **⋯** button of a card, with a right click, or with the Menu key or Shift+F10. It deploys, restarts, stops and starts, opens logs, variables and the terminal, opens the website, and deletes. What it offers depends on what you may do.
 
 Logs, variables and the terminal open over the canvas. **Open full page** leads to the page itself. Closing asks first when a terminal is running or a change is not saved.
 

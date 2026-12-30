@@ -657,6 +657,8 @@ test.describe('Review fixes', () => {
 		await signIn(page, server, admin);
 		await addVolume(page, server, [{ kind: 'volume', name: 'data', target: '/data' }]);
 		await openSettings(page, server, 'general');
+		// The sections above load after the page: a forced click must not meet one that is still moving.
+		await page.waitForLoadState('networkidle');
 		await page.getByRole('radio', { name: 'Blue-green' }).click({ force: true });
 		await expect(page.getByRole('status').filter({ hasText: 'Blue-green is not available: a writable mount forces stop-first.' })).toBeVisible();
 		await expect(page.getByRole('radio', { name: 'Stop-first' })).toBeChecked();

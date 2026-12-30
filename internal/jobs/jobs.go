@@ -24,6 +24,10 @@ const (
 	KindDeploy        = "deploy"
 	KindRestart       = "restart"
 	KindServiceDelete = "service_delete"
+	// KindServiceStop and KindServiceStart stop and start a service's containers (plan 0052).
+	// The wanted state (services.stopped_at) is written by the transaction that queues them.
+	KindServiceStop  = "service_stop"
+	KindServiceStart = "service_start"
 	// KindBuild builds a service's git source and, on success, queues a deploy of the
 	// built image (plan 0007). Its lock key is the service's.
 	KindBuild = "build"

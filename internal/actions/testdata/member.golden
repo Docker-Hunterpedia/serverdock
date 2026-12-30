@@ -23,6 +23,8 @@ app investigate.overview
 app jobs.run_build
 app jobs.run_deploy
 app jobs.run_restart
+app jobs.run_start
+app jobs.run_stop
 app logs.live
 app logs.search
 app metrics.service
@@ -49,6 +51,8 @@ app services.rollback
 app services.runtime
 app services.set_maintenance
 app services.site
+app services.start
+app services.stop
 app services.versions
 app system.host
 app system.info

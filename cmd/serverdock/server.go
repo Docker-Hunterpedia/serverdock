@@ -994,7 +994,8 @@ func runServer(ctx context.Context, cfg serverConfig, log *slog.Logger, ready fu
 				if ss := serverSync.Load(); ss != nil {
 					askAfterDelete(context.Background(), jobStore, ss, j.ID, srv.Name)
 				}
-			case j.Kind == jobs.KindVolumeBackup || j.Kind == jobs.KindVolumeBackupScheduled || j.Kind == jobs.KindVolumeRestore:
+			case settledAfterJob(j.Kind):
+				// Plan 0052: a Stop or Start that never reached its run is settled by the server's resync.
 				// Plan 0042 B7. Only now: while the job's row says running, a resync starts nothing
 				// of its service. Deploys do this at their own end.
 				if ss := serverSync.Load(); ss != nil {
@@ -1383,7 +1384,7 @@ func runServer(ctx context.Context, cfg serverConfig, log *slog.Logger, ready fu
 	rec = deploy.NewReconciler(deploy.ReconcilerConfig{DB: st, Ops: opsClient, Routes: routes, Locks: locks, Act: inv, Proxy: cfg.Proxy,
 		OpenGate: sync.OnceFunc(func() { sched.OpenGate(); close(gateOpen) }), PanelUp: panelUp, Since: processStart, Audit: auditLog, KeepLog: logs.Keep, SweepLogs: logs.Sweep,
 		ServiceSecrets: secrets.ForService, Box: box, Projects: projects, ProjectLocks: projectLocks, OOM: oom, Engine: engine,
-		OnContainer: alertEngine.ContainerChanged, OnConnected: restartWatch.OnConnected, Log: log, Instance: installID, Hooks: tr.Hooks, Late: lateLooks})
+		OnContainer: alertEngine.ContainerChanged, OnStopped: alertEngine.Stopped, OnConnected: restartWatch.OnConnected, Log: log, Instance: installID, Hooks: tr.Hooks, Late: lateLooks})
 	deploy.RegisterReconcilerActions(reg, rec)
 	var caPEM func() []byte
 	if mgr != nil {
@@ -1399,7 +1400,7 @@ func runServer(ctx context.Context, cfg serverConfig, log *slog.Logger, ready fu
 		}
 	}
 	ss := deploy.NewServerSync(deploy.SyncConfig{DNS: dnsSide, DB: st, Servers: serverReg, Resolver: resolver, Locks: locks, Audit: auditLog,
-		Logs: logs, Registries: registries, ServiceSecrets: secrets.ForService, Instance: installID, Hooks: tr.Hooks,
+		Logs: logs, Registries: registries, ServiceSecrets: secrets.ForService, Instance: installID, Hooks: tr.Hooks, OnStopped: alertEngine.Stopped,
 		Domains: domStore, DNS01: dnsSide, ACME: domainACME(st, cfg), PanelHosts: func() []string { return cfg.PanelHosts }, Slot: h.SyncSlot, Raise: alertEngine.Raise, Resolve: alertEngine.Resolve,
 		Renew: serverReg, Disconnect: h.CloseSession, CAPEM: caPEM,
 		QueueOffline: func(ctx context.Context, server string) error {
@@ -1449,7 +1450,10 @@ func runServer(ctx context.Context, cfg serverConfig, log *slog.Logger, ready fu
 				previewHooks.Deployed(service, status)
 			}
 		},
-		AutoUpdate: autoHub, AfterAutoUpdate: func(ctx context.Context) { afterAutoUpdate(ctx) }, Servers: ss, OnTask: taskEnded, HoldTasks: cronJobs.Hold, HoldNewTasks: cronJobs.HoldNew, Hooks: tr.Hooks,
+		AutoUpdate: autoHub, AfterAutoUpdate: func(ctx context.Context) { afterAutoUpdate(ctx) }, Servers: ss, OnTask: taskEnded, OnStop: func(service int64, ok bool, by string) {
+			kind, id, _ := strings.Cut(by, ":")
+			alertEngine.StopEnded(service, ok, kind, id)
+		}, OnStarted: alertEngine.Stopped, HoldTasks: cronJobs.Hold, HoldNewTasks: cronJobs.HoldNew, Hooks: tr.Hooks,
 		Preview: previewHooks})
 	cronJobs.SetRunner(runner)
 	deploy.WireMoveRunner(tr.Hooks, runner)
@@ -1982,4 +1986,14 @@ func startMoveSettle(ctx context.Context, bg *sync.WaitGroup, settle func(contex
 	if settle != nil {
 		bg.Go(func() { settle(ctx) })
 	}
+}
+
+// settledAfterJob is true of the jobs after which a service on another server is settled by
+// that server's resync.
+func settledAfterJob(kind string) bool {
+	switch kind {
+	case jobs.KindVolumeBackup, jobs.KindVolumeBackupScheduled, jobs.KindVolumeRestore, jobs.KindServiceStop, jobs.KindServiceStart:
+		return true
+	}
+	return false
 }

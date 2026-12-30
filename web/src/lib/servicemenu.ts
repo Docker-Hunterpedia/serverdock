@@ -1,12 +1,15 @@
 // What can be done with one service from the project page: the same menu on a card of the canvas and of the grid
-// (plan 0051 D2). Plan 0052 adds Stop and Start beside Restart, plan 0053 adds its networks entry.
+// (plan 0051 D2). Stop and Start are plan 0052's; plan 0053 adds its networks entry.
 import type { MenuEntry } from './MenuButton.svelte';
+import { powerEntries, wantedStopped } from './power';
 import { isKept, servicePath, cannotStart, type Service } from './services';
 
 export type ServiceDo = {
 	admin: boolean;
 	deploy: (s: Service) => void;
 	restart: (s: Service) => void;
+	stop: (s: Service) => void;
+	start: (s: Service) => void;
 	/** Logs, variables and terminal over the project's page (plan 0051 D14). */
 	show: (kind: 'logs' | 'environment' | 'terminal', s: Service) => void;
 };
@@ -25,8 +28,9 @@ export function serviceEntries(s: Service, on: ServiceDo): MenuEntry[] {
 	const kept = isKept(s);
 	if (!kept && !cannotStart(s, on.admin)) {
 		out.push({ label: 'Deploy', icon: 'download', onpick: () => on.deploy(s) });
-		if (s.state === 'running' || s.state === 'restarting' || s.state === 'exited') out.push({ label: 'Restart', icon: 'refresh', onpick: () => on.restart(s) });
+		if (!wantedStopped(s) && (s.state === 'running' || s.state === 'restarting' || s.state === 'exited')) out.push({ label: 'Restart', icon: 'refresh', onpick: () => on.restart(s) });
 	}
+	if (!kept) out.push(...powerEntries(s, on.admin, { stop: () => on.stop(s), start: () => on.start(s) }));
 	if (!kept && !s.static) out.push({ label: 'View logs', icon: 'list', onpick: () => on.show('logs', s) });
 	if (!kept) out.push({ label: 'Variables', icon: 'key', onpick: () => on.show('environment', s) });
 	if (!kept && !s.static && on.admin) out.push({ label: 'Terminal', icon: 'monitor', onpick: () => on.show('terminal', s) });

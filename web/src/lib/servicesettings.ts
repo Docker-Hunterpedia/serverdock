@@ -15,8 +15,10 @@ const PARTS: Part[] = [
 ];
 const HEADINGS = ['port', 'ports', 'h-network', 'h-storage', 'h-volbackups', 'h-resources', 'h-processes', 'h-config', 'h-autoupdate', 'h-source', 'h-fields', 'h-port', 'move', 'h-danger'];
 
-/** A static site has no container: nothing to limit, copy or mount. */
-export const partsOf = (svc: Pick<Service, 'static'> | undefined): Part[] => PARTS.filter((p) => !(svc?.static && (p.id === 'resources' || p.id === 'storage')));
+/** A static site has no container: nothing to limit, copy or mount, and nothing to run on a schedule unless it
+ *  is built from a folder of the image. */
+export const partsOf = (svc: Pick<Service, 'static'> | undefined): Part[] =>
+	PARTS.filter((p) => !(svc?.static && (p.id === 'resources' || p.id === 'storage' || (p.id === 'schedules' && !svc.static.dir.startsWith('/')))));
 
 /** The place on the General page that an old Settings address asked for: a heading, a section, or the top. */
 export function sectionOf(url: { hash: string; searchParams: { get(name: string): string | null } }): string {

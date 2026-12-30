@@ -112,9 +112,14 @@ const READS = {
 	'metrics.service': (b) => ({ service: b.service, range: b.range ?? '1h', step_s: 60, collected: true, mem_limit_bytes: 512 * MIB, latest: { t: ago(0), cpu_pct: 3.2, mem_bytes: 196 * MIB }, points: Array.from({ length: 60 }, (_, i) => ({ t: ago(59 - i), cpu_pct: Math.round((4 + 2.5 * Math.sin(i / 6)) * 10) / 10, mem_bytes: Math.round((190 + 12 * Math.sin(i / 9)) * MIB) })) }),
 	'services.list': () => ({ services: SERVICES }),
 	'services.get': (b) => find(b.service),
+	'projects.links': (b) => ({ project: b.project, links: b.project === 'shop' ? [{ from: 'api', to: 'db', names: ['DATABASE_URL'] }, { from: 'web', to: 'api', names: ['API_URL'] }] : [], unread: [] }),
+	// Stop and Start change the demo's own data, so that a stopped service can be looked at; a restart of the demo puts it back.
+	'services.stop': (b) => find(b.service) && (Object.assign(find(b.service), { state: 'stopped', stop: { at: ago(0) } }), { service: b.service, job: 41, status: 'queued' }),
+	'services.start': (b) => find(b.service) && (Object.assign(find(b.service), { state: 'running', stop: undefined }), { service: b.service, job: 42, status: 'queued' }),
 	'services.runtime': (b) => {
 		const s = find(b.service);
-		return { service: b.service, sampled_at: ago(0), cpu_pct: 3.2, mem_bytes: 196 * MIB, mem_limit_bytes: 512 * MIB, containers: s?.active_deploy ? [{ name: `sd-${s.project}-${s.name}-d${s.active_deploy}-a1`, role: 'live', state: s.state === 'exited' ? 'exited' : 'running', started_at: ago(s.last_deploy.status === 'succeeded' ? 41 : 4000), restart_count: 0 }] : [] };
+		const off = s?.state === 'exited' || s?.state === 'stopped';
+		return { service: b.service, sampled_at: ago(0), ...(off ? {} : { cpu_pct: 3.2, mem_bytes: 196 * MIB, mem_limit_bytes: 512 * MIB }), containers: s?.active_deploy ? [{ name: `sd-${s.project}-${s.name}-d${s.active_deploy}-a1`, role: 'live', state: off ? 'exited' : 'running', started_at: ago(s.last_deploy.status === 'succeeded' ? 41 : 4000), restart_count: 0 }] : [] };
 	},
 	'services.versions': (b) => {
 		const s = find(b.service);

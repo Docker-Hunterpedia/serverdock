@@ -233,7 +233,9 @@ type ServiceOut struct {
 	// State is what the control plane sees now: not_deployed, moved, running, restarting,
 	// exited, missing, or unknown (the events stream is down, or the first resync
 	// has not finished).
-	State string `json:"state" doc:"not_deployed, moved (the app runs on another server now and its old version is kept for going back), running, restarting, exited, missing or unknown (the events stream is down or the first resync has not finished); a static site shows published, or missing while its files are gone"`
+	State string `json:"state" doc:"not_deployed, moved (the app runs on another server now and its old version is kept for going back), running, restarting, exited, missing, stopping, stopped, stop_failed, starting, start_failed or unknown (the events stream is down or the first resync has not finished); a static site shows published, or missing while its files are gone"`
+	// Stop is set while the service is wanted stopped, and while its last Start failed.
+	Stop *StopOut `json:"stop,omitempty" doc:"set while the service is wanted stopped (services.stop), and after a Start that failed"`
 	// Static is set for a static site: it has no container.
 	Static         *StaticSpec    `json:"static,omitempty" doc:"set for a static site: the folder it publishes and whether unknown paths get index.html"`
 	ActiveDeploy   *int           `json:"active_deploy" doc:"the number of the live deploy, if any"`
@@ -407,6 +409,7 @@ func (in ServiceRefIn) Validate() error { _, _, err := splitRef(in.Service); ret
 
 // RedeployIn is the input of services.redeploy.
 type RedeployIn struct {
+	Start   bool   `json:"start,omitempty" doc:"of a stopped service: also start it. An API token has to say true; what an administrator stopped needs an administrator"`
 	Service string `json:"service" doc:"<project>/<service>"`
 	Deploy  int    `json:"deploy,omitempty" doc:"the number of the live deploy you saw; when another version runs now, nothing is deployed (409 live_changed). Without it, whatever runs when the call arrives is deployed again"`
 }
@@ -917,7 +920,13 @@ const serviceCols = `s.id, p.name, s.name, s.image_ref, s.container_port, s.publ
 	(SELECT COALESCE(m.to_server, '') FROM app_moves m WHERE m.to_service_id = s.id AND m.state = 'failed' AND m.reason_code IS NOT 'restored' LIMIT 1),
 	s.refused_push_at, s.refused_push_commit, s.refused_push_reason,
 	(SELECT m.id FROM app_moves m WHERE m.from_service_id = s.id AND (m.state = 'switched' AND m.mode = 'move' OR m.state = 'failed' AND m.reason_code = 'restored')
-		OR m.to_service_id = s.id AND m.state = 'failed' ORDER BY m.id DESC LIMIT 1)`
+		OR m.to_service_id = s.id AND m.state = 'failed' ORDER BY m.id DESC LIMIT 1),
+	s.stopped_at, s.stopped_by_admin, s.refused_push_stopped, ` + restoredStop + `,
+	(SELECT j.kind || char(31) || j.state || char(31) || EXISTS(SELECT 1 FROM jobs k WHERE k.lock_key = j.lock_key AND k.id > j.id
+		AND k.state = 'succeeded' AND k.kind IN ('deploy', 'restart', 'data_deploy')) || char(31) || COALESCE(j.error, '') FROM jobs j WHERE j.lock_key = 'service:' || s.id
+		AND j.kind IN ('service_stop', 'service_start') ORDER BY j.id DESC LIMIT 1),
+	(SELECT j.kind FROM jobs j WHERE j.lock_key = 'service:' || s.id AND j.state = 'running' LIMIT 1),
+	EXISTS(SELECT 1 FROM jobs j WHERE j.lock_key = 'service:' || s.id AND j.kind = 'deploy' AND j.state IN ('queued', 'running') AND j.id > s.stop_job_id)`
 
 const serviceFrom = ` FROM services s JOIN projects p ON p.id = s.project_id LEFT JOIN deploys d ON d.id = s.active_deploy_id
 	LEFT JOIN service_env_versions ev ON ev.id = s.env_version_id AND ev.service_id = s.id
@@ -986,6 +995,11 @@ type svcRow struct {
 	refusedAt, refusedCommit, refusedReason sql.NullString
 	// moveID is the move that says why the app is moved, left behind or restored.
 	moveID sql.NullInt64
+	// Plan 0052: the wanted state, the newest Stop or Start job (its kind, state and error),
+	// the kind of the job that runs now, and whether a deploy queued after the Stop waits or runs.
+	stoppedAt, power, runningJob               sql.NullString
+	stoppedByAdmin, refusedStopped, startingUp bool
+	restoredStop                               bool
 }
 
 // lastRow is the newest deploy of a service (every field null when there is none).
@@ -1005,7 +1019,8 @@ func scanService(s rowScanner) (svcRow, error) {
 		&r.last.number, &r.last.kind, &r.last.status, &r.last.reasonCode, &r.last.appSafe, &r.last.imageRef, &r.last.created, &r.last.finished,
 		&r.activeSnap, &lost, &r.memoryMB, &r.cpusMilli, &nnp, &r.envID, &r.envNumber, &r.lastOOM, &r.lastOK, &r.oomDeploy, &r.oomNumber, &r.oomSnap, &r.command, &r.keepVersions, &r.server,
 		&maint, &r.maintenanceMsg, &r.beforeDeploy, &r.afterDeploy, &r.logins, &r.fileID, &r.filesLost, &r.engine,
-		&r.environment, &r.environmentOf, &r.replicas, &r.processes, &r.static, &r.databaseOpen, &r.unchecked, &r.run, &r.instances, &r.moved, &r.restoreHeld, &r.leftOn, &r.refusedAt, &r.refusedCommit, &r.refusedReason, &r.moveID)
+		&r.environment, &r.environmentOf, &r.replicas, &r.processes, &r.static, &r.databaseOpen, &r.unchecked, &r.run, &r.instances, &r.moved, &r.restoreHeld, &r.leftOn, &r.refusedAt, &r.refusedCommit, &r.refusedReason, &r.moveID,
+		&r.stoppedAt, &r.stoppedByAdmin, &r.refusedStopped, &r.restoredStop, &r.power, &r.runningJob, &r.startingUp)
 	r.envLost, r.nnp, r.maintenance = lost == 1, nnp == 1, maint == 1
 	r.database = r.engine != ""
 	if r.database { // plan 0042: the older ones too
@@ -1129,6 +1144,7 @@ func (d *svcDeps) outWith(ctx context.Context, r svcRow, mounts []SnapMount) Ser
 			o.NeedsAttention = AttentionSiteMissing
 		}
 	}
+	d.powerState(ctx, &o, r)
 	d.fillInstances(ctx, &o, r)
 	if r.server.Valid {
 		o.Server = r.server.String
@@ -1140,6 +1156,9 @@ func (d *svcDeps) outWith(ctx context.Context, r svcRow, mounts []SnapMount) Ser
 	o.RestoreHeld = r.restoreHeld
 	if r.refusedAt.Valid {
 		o.RefusedPush = &RefusedPushOut{At: r.refusedAt.String, Commit: r.refusedCommit.String, Reason: r.refusedReason.String}
+		if r.refusedStopped {
+			o.RefusedPush.Reason = RefusedStopped
+		}
 	}
 	o.MoveID = r.moveID.Int64
 	if r.leftOn.Valid {
@@ -1276,7 +1295,7 @@ func SharesPanelAddressMessage(port int) string {
 // that run. It needs a state that was read now: for unknown there is nothing to count.
 func (d *svcDeps) fillInstances(ctx context.Context, o *ServiceOut, r svcRow) {
 	wanted := parseInstances(r.instances.String)
-	if len(wanted) < 2 || o.State == ServiceUnknown || !r.activeDeploy.Valid {
+	if len(wanted) < 2 || o.State == ServiceUnknown || !r.activeDeploy.Valid || r.stoppedAt.Valid { // a stopped service is not "0 of 2 running"
 		return
 	}
 	routes := d.Routes

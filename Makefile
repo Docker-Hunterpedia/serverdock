@@ -123,9 +123,11 @@ release-verify:
 release-manifest: release-install-script
 	$(need_release_version)
 	$(RELTOOL) check-version --tag "v$(VERSION_STAMP)" --floor-file build/FLOOR
+	# The news file first: `make release` takes the two manifests as the sign of a finished build, so
+	# they are written last.
+	$(RELTOOL) news --version "$(VERSION_STAMP)" --changelog CHANGELOG.md --out "$(DIST)/serverdock-news.txt"
 	go run ./internal/release/mkmanifest --version "$(VERSION_STAMP)" --floor "$(FLOOR)" --dir "$(DIST)"
 	go run ./internal/release/mkmanifest --version "$(VERSION_STAMP)" --floor "$(FLOOR)" --dir "$(DIST)" --agent
-	$(RELTOOL) news --version "$(VERSION_STAMP)" --changelog CHANGELOG.md --out "$(DIST)/serverdock-news.txt"
 
 # Write the release copy of install.sh (the security floor and both committed public keys filled in)
 # and docker.asc into $(DIST). It refuses while the committed release keys are placeholders. The wrapper

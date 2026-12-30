@@ -46,6 +46,7 @@ type DeployOut struct {
 type ServiceDeployIn struct {
 	Service  string  `json:"service" doc:"<project>/<service>"`
 	ImageRef *string `json:"image_ref,omitempty" doc:"another tag or digest of the service's current repository (changing the repository needs services.set_source)"`
+	Start    bool    `json:"start,omitempty" doc:"of a stopped service: also start it. An API token has to say true; what an administrator stopped needs an administrator"`
 }
 
 // Validate implements actions.Validator.
@@ -297,6 +298,7 @@ func afterOf(ctx context.Context) []int64 {
 
 // RollbackIn is the input of services.rollback.
 type RollbackIn struct {
+	Start   bool   `json:"start,omitempty" doc:"of a stopped service: also start it. An API token has to say true; what an administrator stopped needs an administrator"`
 	Service string `json:"service" doc:"<project>/<service>"`
 	To      int    `json:"to" doc:"the number of an earlier deploy that was once live"`
 }
@@ -756,7 +758,7 @@ func registerDeployActions(r *actions.Registry, d *svcDeps) {
 		Name: "services.deploy", Summary: "Queue a deploy of a service, optionally of another tag or digest of its current repository. A newer deploy replaces older queued ones.",
 		Risk: actions.RiskMutate, Scope: actions.ScopeWrite, Target: func(in ServiceDeployIn) string { return in.Service },
 		Execute: func(ctx context.Context, c actions.Call, in ServiceDeployIn) (DeployOut, error) {
-			return d.deploy(ctx, c, in)
+			return d.deploy(withStart(ctx, in.Start), c, in)
 		},
 	})
 	refTarget := func(in ServiceRefIn) string { return in.Service }
@@ -764,14 +766,14 @@ func registerDeployActions(r *actions.Registry, d *svcDeps) {
 		Name: "services.redeploy", Summary: "Run the live version's image again without rebuilding: a new deploy with a new address and the service's strategy. It also recreates a container that went missing.",
 		Risk: actions.RiskMutate, Scope: actions.ScopeWrite, Target: func(in RedeployIn) string { return in.Service },
 		Execute: func(ctx context.Context, c actions.Call, in RedeployIn) (DeployOut, error) {
-			return d.redeploy(ctx, c, in)
+			return d.redeploy(withStart(ctx, in.Start), c, in)
 		},
 	})
 	actions.Register(r, actions.Def[RollbackIn, DeployOut]{
 		Name: "services.rollback", Summary: "Run an earlier version again (only a deploy that was once live), pinned to its image.",
 		Risk: actions.RiskMutate, Scope: actions.ScopeWrite, Target: func(in RollbackIn) string { return in.Service },
 		Execute: func(ctx context.Context, c actions.Call, in RollbackIn) (DeployOut, error) {
-			return d.rollback(ctx, c, in)
+			return d.rollback(withStart(ctx, in.Start), c, in)
 		},
 	})
 	actions.Register(r, actions.Def[ServiceDeleteIn, DeleteOut]{
@@ -794,6 +796,20 @@ func registerDeployActions(r *actions.Registry, d *svcDeps) {
 		Risk: actions.RiskMutate, Scope: actions.ScopeWrite, Target: refTarget,
 		Execute: func(ctx context.Context, c actions.Call, in ServiceRefIn) (RestartOut, error) {
 			return d.restart(ctx, c, in)
+		},
+	})
+	actions.Register(r, actions.Def[ServiceRefIn, PowerOut]{
+		Name: "services.stop", Summary: "Stop a service. It stays stopped, whatever restarts, until a person starts or deploys it: its domains answer 503 and its containers are kept. What an administrator stops, only an administrator starts. A running backup is waited for.",
+		Risk: actions.RiskMutate, Scope: actions.ScopeWrite, Target: refTarget,
+		Execute: func(ctx context.Context, c actions.Call, in ServiceRefIn) (PowerOut, error) {
+			return d.stop(ctx, c, in)
+		},
+	})
+	actions.Register(r, actions.Def[ServiceRefIn, PowerOut]{
+		Name: "services.start", Summary: "Start a stopped service again and check its health. When its containers are gone, the live version is deployed again. A service that an administrator stopped needs an administrator.",
+		Risk: actions.RiskMutate, Scope: actions.ScopeWrite, Target: refTarget,
+		Execute: func(ctx context.Context, c actions.Call, in ServiceRefIn) (PowerOut, error) {
+			return d.start(ctx, c, in)
 		},
 	})
 	actions.Register(r, actions.Def[CancelIn, CancelOut]{

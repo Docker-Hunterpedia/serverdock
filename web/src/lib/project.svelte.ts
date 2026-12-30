@@ -1,5 +1,5 @@
 // What the pages of one project share (plan 0051 D2): its services and the lines between them. The layout creates it.
-// Nothing is read on a timer, except while a card says a deploy or a restart is under way and the page is visible.
+// Nothing is read on a timer, except while a card says a deploy, a restart, a Stop or a Start is under way and the page is visible.
 import { getContext, setContext } from 'svelte';
 import { runAction } from './api';
 import type { ProjectRef } from './environments';
@@ -11,8 +11,8 @@ import { listProjectRefs, listServices, loadErrorMessage, type Service } from '.
 const KEY = Symbol('project');
 const EVERY_MS = 4000;
 
-/** A deploy or a restart that has not ended. */
-export const working = (s: Service) => s.state === 'restarting' || !!s.restart || s.last_deploy?.status === 'queued' || s.last_deploy?.status === 'running';
+/** A deploy, a restart, a Stop or a Start that has not ended. */
+export const working = (s: Service) => s.state === 'restarting' || s.state === 'stopping' || s.state === 'starting' || !!s.restart || s.last_deploy?.status === 'queued' || s.last_deploy?.status === 'running';
 
 export class ProjectCtx {
 	services: Service[] | undefined = $state.raw();

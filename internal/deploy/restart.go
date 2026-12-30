@@ -70,6 +70,11 @@ func (d *svcDeps) restart(ctx context.Context, c actions.Call, in ServiceRefIn) 
 	if err := mayRun(ctx, d.DB.R, d.Hooks, r.id, 0, &c.Actor); err != nil {
 		return RestartOut{}, err
 	}
+	if stopped, err := loadStop(ctx, d.DB.R, r.id); err != nil {
+		return RestartOut{}, err
+	} else if stopped.stopped {
+		return RestartOut{}, actions.Conflict("%s is stopped: use Start", in.Service)
+	}
 	if !r.activeDeploy.Valid {
 		return RestartOut{}, actions.Conflict("%s has no live version to restart; deploy it first", in.Service)
 	}
@@ -173,6 +178,9 @@ func (r *Runner) runRestart(ctx context.Context, c actions.Call, jobID int64) (R
 	}
 	defer unlock()
 	if err := mayRun(ctx, r.cfg.DB.R, r.cfg.Hooks, p.Service, j.ID, nil); err != nil {
+		return RunRestartOut{}, errors.New(refusal(err) + ", so nothing was restarted")
+	}
+	if err := refuseStopped(ctx, r.cfg.DB.R, p.Service); err != nil {
 		return RunRestartOut{}, errors.New(refusal(err) + ", so nothing was restarted")
 	}
 	kept, err := serviceVersionsKept(ctx, r.cfg.DB.R, p.Service)

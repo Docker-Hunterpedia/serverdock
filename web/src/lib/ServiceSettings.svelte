@@ -1,6 +1,9 @@
 <script lang="ts">
 	import { previewNumber } from './previews';
 	import StatusIcon from './StatusIcon.svelte';
+	import GuideLink from './GuideLink.svelte';
+	import { docUrl } from './site';
+	import { canStart, canStop, stopWord, wantedStopped } from './power';
 	import { goto } from '$app/navigation';
 	import { onMount, tick } from 'svelte';
 	import { ApiError, changedSince, runAction } from './api';
@@ -22,6 +25,7 @@
 	import { builtHere } from './versions';
 	import { lastServiceLines } from './sharedvars';
 	import type { components } from './api-types';
+	import { isAdmin } from './me.svelte';
 	import { useService } from './servicectx.svelte';
 	import MoveSection from './MoveSection.svelte';
 	import {
@@ -705,6 +709,14 @@
 		<section aria-labelledby="h-danger" class="danger">
 			<h2 id="h-danger">Danger zone</h2>
 			{#if svc.needs_attention === 'delete_confirm_again'}<p><StatusIcon name="warn" /> A delete of this service was queued and did not run: the sign-in that queued it had ended. Nothing was deleted. Deploys and restarts that were queued were cancelled, and a deploy that was running was stopped or, if it had already switched, finished early. The service was left as it was.</p>{/if}
+			{#if !kept && (canStop(svc, isAdmin()) || canStart(svc, isAdmin()))}
+				<p>{wantedStopped(svc) ? `${ctx.ref} is stopped, or was asked to stop. Start runs it again.` : `Stop ${ctx.ref}: it stops answering until you start it again. Nothing is deleted.`}</p>
+				<div class="actions">
+					{#if canStart(svc, isAdmin())}<button type="button" onclick={() => ctx.start?.()} aria-disabled={ctx.busy ? 'true' : undefined}>Start service</button>{/if}
+					{#if canStop(svc, isAdmin())}<button type="button" onclick={() => ctx.stop?.()} aria-disabled={ctx.busy ? 'true' : undefined}>{stopWord(svc)} service</button>{/if}
+					<GuideLink href={docUrl('guides/stop-and-start/')} about="stopping and starting" />
+				</div>
+			{/if}
 			<p>Delete {ctx.ref}: stops and removes its containers and deletes its deploy history and logs. This cannot be undone. Its volumes stay on this server unless you choose to delete them.</p>
 			<Alerts error={dSummary} status={dStatus} bind:this={dAlerts} />
 			<div class="actions"><button type="button" class="danger-confirm" onclick={() => deleteService()} aria-disabled={ctx.busy ? 'true' : undefined}>{deleteAgain ? 'Delete again' : 'Delete service'}</button></div>
@@ -720,6 +732,10 @@
 		scroll-margin-top: 5rem;
 	}
 	/* the public port's address has no spaces to wrap at (320 px with 200 % text) */
+	/* a long service name has no place to wrap (320 px) */
+	.settings {
+		overflow-wrap: anywhere;
+	}
 	#port {
 		overflow-wrap: anywhere;
 		min-width: 0;

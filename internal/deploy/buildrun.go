@@ -422,7 +422,7 @@ func (e *BuildEngine) runBuild(ctx context.Context, c actions.Call, in RunBuildI
 		return RunBuildOut{Build: b.number, Status: "succeeded"}, nil
 	}
 	log.Line("== queuing the deploy of " + res.Tag)
-	dep, depID, err := e.svc.queueBuilt(ctx, c, b.service, res.Tag, res.ImageID, b.commit, builtFrom{config: b.configID, upload: b.source == "upload", folder: b.folder, preview: in.preview})
+	dep, depID, err := e.svc.queueBuilt(ctx, c, b.service, res.Tag, res.ImageID, b.commit, builtFrom{config: b.configID, upload: b.source == "upload", folder: b.folder, preview: in.preview, job: in.Job})
 	if err != nil {
 		msg := "the image was built but its deploy could not be queued"
 		var ue *actions.UserError
@@ -923,6 +923,8 @@ type builtFrom struct {
 	folder string // the folder of the repository the image holds, "" when it was not built from one
 	// preview is the step of a preview's build.
 	preview *jobs.PreviewStep
+	// job is the build's job: one queued before a Stop queues no deploy (plan 0052).
+	job int64
 }
 
 // previewQueue is the scheduler's preview deploy: *jobs.Scheduler.
@@ -972,6 +974,14 @@ func (d *svcDeps) queueBuilt(ctx context.Context, c actions.Call, service int64,
 		}
 		if err := bindBuild(ctx, tx, c, r.id); err != nil {
 			return err
+		}
+		// A build queued before a Stop never leads to a deploy that starts the service. One
+		// queued after it was allowed to start it then.
+		if from.job != 0 {
+			if err := stoppedCheck(ctx, tx, r.id, from.job, deploys); err != nil {
+				return err
+			}
+			ctx = withStart(ctx, true)
 		}
 		if err := d.queueCheck(ctx, tx, r.id, snap, c.Actor); err != nil {
 			return err

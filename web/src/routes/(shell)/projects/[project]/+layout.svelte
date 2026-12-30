@@ -10,6 +10,8 @@
 	import MenuButton, { type MenuEntry } from '../../../../lib/MenuButton.svelte';
 	import PageHeading from '../../../../lib/PageHeading.svelte';
 	import ProjectDialog, { type Shown } from '../../../../lib/ProjectDialog.svelte';
+	import PowerDialog from '../../../../lib/PowerDialog.svelte';
+	import { alsoStarts } from '../../../../lib/power';
 	import PopMenu from '../../../../lib/PopMenu.svelte';
 	import RestoreHold from '../../../../lib/RestoreHold.svelte';
 	import { ApiError, runAction } from '../../../../lib/api';
@@ -29,6 +31,7 @@
 	let alerts: Alerts | undefined = $state();
 	let confirmDialog: ConfirmDialog | undefined = $state();
 	let busy = false;
+	let power: PowerDialog | undefined = $state();
 	let over: ProjectDialog | undefined = $state();
 	const show = (what: Shown) => void over?.open(what);
 
@@ -88,14 +91,14 @@
 		deploy: (s: Service) => {
 			const ref = s.service;
 			if (s.git)
-				return void act(`Build and deploy ${ref}?`, [`Builds the newest commit of ${s.git.branch}, then deploys it when the build succeeds.`], 'Build and deploy', async () => {
+				return void act(`Build and deploy ${ref}?`, [`Builds the newest commit of ${s.git.branch}, then deploys it when the build succeeds.`, ...alsoStarts(s)], 'Build and deploy', async () => {
 					const out = await runAction<{ build: number; status: string }>('builds.start', { service: ref });
 					return out.status === 'duplicate' ? `That commit was already built or queued: build #${out.build}.` : `Build #${out.build} queued. It builds, then deploys.${after}`;
 				});
 			const line = builtHere(s.image_ref)
 				? "Runs the image of the newest upload that built. To deploy new code, run serverdock up again in the app's folder."
 				: `Starts a new deploy. It pulls ${s.image_ref} again, so a moving tag such as latest may bring a newer version.`;
-			void act(`Deploy ${ref}?`, [line], 'Deploy', async () => {
+			void act(`Deploy ${ref}?`, [line, ...alsoStarts(s)], 'Deploy', async () => {
 				const out = await runAction<{ deploy: number }>('services.deploy', { service: ref });
 				return `Deploy queued as deploy #${out.deploy}.${after}`;
 			});
@@ -107,10 +110,27 @@
 				return `Restart queued.${after}`;
 			});
 		},
+		stop: (s: Service) => void power?.stop(s),
+		start: (s: Service) => void power?.start(s),
 		show: (kind, s: Service) => show({ kind, name: s.name })
 	};
 	ctx.menu = (s) => serviceEntries(s, todo);
 	ctx.create = () => (isAdmin() ? createEntries(project, show) : []);
+
+	/** One request at a time, shared with deploy and restart. */
+	function begin(label: string) {
+		if (busy) return void (ctx.status = 'Another action is running. Try again when it finishes.'), null;
+		busy = true;
+		ctx.error = null;
+		ctx.status = label;
+		return () => void (busy = false);
+	}
+	async function powerQueued(message: string) {
+		await ctx.load();
+		ctx.status = message;
+		await tick();
+		alerts?.focusStatus();
+	}
 
 	async function heldDone(message: string) {
 		await ctx.load();
@@ -162,6 +182,7 @@
 {#if !onPreviews}<Alerts error={ctx.error} status={ctx.status} bind:this={alerts} />{/if}
 <ConfirmDialog bind:this={confirmDialog} />
 <PopMenu />
+<PowerDialog bind:this={power} queued={powerQueued} failed={heldFailed} {begin} say={(message) => (ctx.status = message)} />
 <!-- Read again on close: a dialog may have changed what the services are. -->
 <ProjectDialog bind:this={over} {project} onclose={() => void ctx.load()} />
 
