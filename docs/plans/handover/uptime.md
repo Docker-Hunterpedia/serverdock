@@ -1,77 +1,64 @@
 # Hand-over: plan 0063, uptime checks and status page
 
-Phase 3 goes on. This branch is `wip/uptime`. Plan: [0063](../0063-uptime-and-status-page.md).
+Stopped on 2026-12-30: the maintainer closed the scope of v0.3.0, uptime is a later part. This branch is `wip/uptime`. Plan: [0063](../0063-uptime-and-status-page.md).
 
-**Do not merge it as it is.** It builds, but the measuring gate of S2 is missed, and reviews and guide pictures are missing.
+**Do not merge it as it is.** Two reviews found that a large outage is never reported, the measuring gate of S2 is missed, and S7 to S9 are unfinished.
+
+## Reviews of S1 to S5 (commit d0676bb1), nothing fixed yet
+
+- [Security](uptime-review-sec.md): 5 required, 9 should.
+- [Systems and footprint](uptime-review-sys.md): 8 required, 7 should.
+- [Accessibility](uptime-review-a11y.md): 13 required, 4 smaller.
+
+S6 to S9 have no review.
+
+## Order of work
+
+1. **A large outage is never reported** (security R1, systems 1): with about 16 or more hanging checks in one call the caller gives up first, every check becomes unknown and no alert is sent.
+2. New memory measurements, only after 1. The limit stays 3 MB.
+3. The other required findings: systems 2 (an alert not sent the first time is never sent), 3 to 8; security R2 to R5; accessibility 1 to 13. Then the "should" points.
+4. Finish and test S6 to S9 (below), then their reviews and the pictures.
 
 ## State per step
 
 | Step | State |
 |---|---|
-| Reviews folded into the plan | Done (table "review change -> where solved") |
-| S1 address rule, probe | Done |
-| S2 `probe_run`, hook on the metrics tick, measurement | Code done. **Gate missed** (below) |
-| S3 checks, states, alerts, actions | Done |
-| S4 Uptime page, card on the app page | Done and tested in a browser, not reviewed |
-| S5 guide "Uptime checks" | Text done. **Pictures missing** |
-| S6 domains rebuild, status domain | Not started |
-| S7 status pages, incidents, maintenance | Not started |
-| S8 editor, preview, publish, public page | Not started |
-| S9 guide "Status page", footprint run | Not started |
+| S1 to S3: probe, `probe_run`, checks, alerts, actions | Built, reviewed, changes required |
+| S4 Uptime page, card on the app page | Built, reviewed, changes required |
+| S5 guide "Uptime checks" | Text done, pictures missing |
+| S6 domains rebuild (`0036_status_pages.sql`), status name, route, serving | Built (commit 359e1660). **Only partly tested** |
+| S7 status pages, incidents, planned work, file writing (`internal/statuspage`) | Built, WIP commit. **Only partly tested** |
+| S8 `/status-pages` screen, preview, publish | Built, WIP commit. **Never run in a browser** |
+| S9 guide "Status page", links, CHANGELOG | Text done; pictures and footprint run missing |
 
-`feat/phase-3a` is merged in again (2026-12-30). The checks use migration `0035_uptime.sql`, since 0033 and 0034 are taken. The domains rebuild of S6 takes the next free number.
-
-## The 3 MB gate
-
-Limit (D1 of the plan): 50 checks of one minute may cost 1 % of one processor and 3 MB of memory. Decided: the limit stays, counted as anonymous memory (`RssAnon`) of the real panel. Still missed: +3.8 MB.
-
-The heap and goroutine profile for the last 0.8 MB is **not taken**: the permission check of the command tool blocked it twice (a profiling build in the measuring container, then the measuring test on the host). It needs the maintainer's permission.
-
-**Test binary** (first round, `internal/uptime/measure_test.go`, 1 GB and 1 CPU, one hour): processor +0.22 %, resident memory +4.04 MB.
-
-**Real panel** (release build, 1 GB and 1 CPU, own Docker, 3 apps, 50 HTTPS checks against a second container; three pairs of runs, each a fresh start, 3 minutes to settle, 10 minutes measured). The machine was shared and busy (load 5 to 29). MB, without / with checks:
-
-| Pair | Before the cuts: resident | anonymous | After the cuts: resident | anonymous |
-|---|---|---|---|---|
-| 1 | 58.74 / 74.68 | 14.06 / 19.47 | 38.36 / 72.42 | 15.67 / 19.22 |
-| 2 | 67.61 / 74.98 | 15.88 / 19.80 | 67.21 / 56.69 | 15.11 / 18.91 |
-| 3 | 67.65 / 72.25 | 15.57 / 19.91 | 68.51 / 72.49 | 15.55 / 19.47 |
-| Difference, anonymous | | +5.4, +3.9, +4.3 (mean **+4.6**) | | +3.6, +3.8, +3.9 (mean **+3.8**) |
-
-- Processor: +0.2 % before and after. Met.
-- Resident memory is mostly noise here: the pages of the program file changed by up to 30 MB between runs without any change (-10.5 to +34 MB as a difference after the cuts). Anonymous memory is steady.
-- **Still missed:** +3.8 MB anonymous, limit 3 MB.
-- Cuts made: 2 checks at a time instead of 5 (the call may now take 135 s), 1 KB connection buffers, the word looked for through a 4 KB window. No GC setting, no freeing call.
-
-**Best proposal (for the footprint review):** say what the 3 MB counts. Measure it as anonymous memory, since file pages are shared and can be dropped by the system, and either set the limit to 4 MB with that reason written, or look at a memory profile first to find the remaining 0.8 MB (likely the TLS handshake of each new connection). Reusing connections or TLS sessions would cost less, but then a check no longer tests a new connection, so it is not proposed.
-
-The harness for the real panel was a script outside the repository. To repeat: run a release build in a privileged container limited to 1 GB and 1 CPU with Docker inside, deploy three apps, copy the data folder once without and once with 50 checks, and compare `RssAnon` of the server process.
+The migrations are `0035_uptime.sql` and `0036_status_pages.sql`. Neither is merged: renumber them if v0.3.0 takes these numbers.
 
 ## Tested
 
-Run on the last code state:
+After the last code change:
 
-- `go vet ./...`: clean.
-- `go test` for `uptime`, `probe`, `actions`, `api`, `mcp`, `store`, `secretbox`, `alerts`, `push`, `auth`, `metrics`, `agent`, `agentops`, `deploy`: pass.
-- `netpolicy`: only `TestDialerJudgesTheDialledAddress` fails (no IPv6 on the machine, known).
-- `cmd/serverdock`: only the 8 tests that fail when run as root (known).
-- `npm run check`, `npm run check:e2e`: pass. `npm run build`: JavaScript in normal use 693.9 KB gzip (budget 800).
-- Playwright `uptime.spec.ts` on desktop, phone-390 and dark: 9 pass (run before the last change, which touched Go only).
+- `go build ./...` and `go vet ./...`: clean.
+- `npm run check` (svelte-check 0 errors, 147 script tests) and `npm run check:e2e`: pass.
+
+Earlier on the way, before later changes:
+
+- `go test ./internal/store` (with the rebuild of `domains` on a database made by all earlier migrations, rows in every table that points at it): pass.
+- `go test ./internal/statuspage` (golden page, harmful text, confirmation before publishing, incidents, planned work, who may do what): pass. `internal/api` OpenAPI golden written and passing.
 
 ## Not tested
 
-- The whole `go test ./...`, the whole Playwright suite, the site tests (`site/`), Linux system tests.
-- An agent on a second server answering `probe_run`; only the server itself was tried in a real panel.
-- How 2 at a time behaves when many checks hang: one call can take up to 125 s, and 30 s checks of that server then show "checks are running late".
+- The Go tests of `deploy` (with the new `statusname_test.go`), `agent/proxy`, `agentops`, `domainstore`, `alerts`, `actions`, `api` (the rest), `uptime`, `mcp`, `auth`, `secretbox`, `push`, `settingssum`, `previews`, `cmd/serverdock`: queued on the shared machine and ended unfinished.
+- `npm run build`, `make build` with these screens, all Playwright tests (`web/e2e/status-pages.spec.ts` is new and never ran).
+- A certificate for a status name (the Pebble test of the plan), a real status name served by the proxy, the site build and its gates (`docs/guides/status-page.md` is new).
 
-## Open points
+## The 3 MB gate
 
-1. The gate (above). Nothing after S2 counts as accepted until it is decided.
-2. Pictures: `docs/guides/images/uptime-checks-list.webp` and `uptime-checks-detail.webp` (shot lines are in `site/scripts/guide-screens.mjs`). The guide points at them now.
-3. The `screens` check will report stale after the web changes; refresh from the CI artifact.
-4. Reviews: footprint and systems (the gate), security (S1 to S3), accessibility (the Uptime page).
-5. `CHANGELOG.md` already announces the uptime checks under Unreleased.
+50 checks of one minute may cost 1 % of one processor and 3 MB of memory, counted as `RssAnon` of the real panel. Processor: +0.2 %, met. Memory with the release build, three pairs: +3.6, +3.8, +3.9 MB (mean +3.8): **missed**.
 
-## Next step
+The maintainer allowed a memory profile and the main session took it on 2026-12-30 (one pair, 50 checks, 4 minutes each, a profile build, busy machine; figures as reported to me, not checked here): `RssAnon` 20.06 MB without and 22.82 MB with checks (+2.7 MB; one pair, **not** a new gate result). Live heap nearly the same (about +0.25 MB system certificates, under 0.1 MB for the checker's own data), stacks the same, garbage collections 10.6 against 4.4 on average. So nothing is kept that should not be: the rest is garbage between two collections, mostly TLS record buffers in `probe.contains` (1.7 MB) and the agent's JSON. Next idea: reuse one read buffer and read less of the body; then three new pairs with the plain build.
 
-Decide the gate. If it passes: get the reviews and the pictures, then S1 to S5 can ship alone. Then S6, starting with the rebuild of the `domains` table and its test on a database with every old migration.
+## Smaller open points
+
+- Pictures: `uptime-checks-list.webp`, `uptime-checks-detail.webp`, `status-page-editor.webp`, `status-page-public.webp` in `docs/guides/images/` (shot lines in `site/scripts/guide-screens.mjs`). The guides point at them.
+- The `screens` check will report stale after the web changes; refresh from the CI artifact.
+- Where S6 to S8 differ from the plan, to write into the plan: one action `status_pages.publish` also unpublishes; `status_pages.list` also gives the checks that can be shown; a resolved incident stays 14 days; planned work lasts at most 7 days; at most 10 pages; `domains.retry` works for a status name.
