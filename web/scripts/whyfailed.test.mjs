@@ -228,3 +228,10 @@ test('a build with a full disk links the server only when it was built there', (
 	assert.deepEqual(href('eu-1', undefined), ['/servers']);
 	assert.deepEqual(href('local', 'eu-1'), ['/servers']);
 });
+
+test('a person who may not start the stopped app is offered nothing that deploys it', () => {
+	const why = 'An administrator stopped this service; ask one to start it.';
+	const i = { project: 'shop', name: 'api', deploy: { number: 2, kind: 'deploy', reason_code: 'timeout', image_ref: 'x:1' }, service: { image_ref: 'x:1' }, newest: true, admin: false, open: () => true };
+	assert.equal(again(i).call, 'deploy');
+	assert.deepEqual(again({ ...i, startRefused: why }), { note: why, link: ['/services/shop/api', 'Open shop/api'], why: true, pending: [] });
+});

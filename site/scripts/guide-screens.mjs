@@ -96,6 +96,7 @@ const SHOTS = [
 	['terminal-open', '/services/shop/web/terminal', null, panel('Terminal')],
 	['volume-backups-card', '/services/shop/web/settings?part=storage', null, panel('Volume backups')],
 	['volume-backups-targets', '/settings/backups/storage', null, panel('Backup targets')],
+	['stop-and-start-dialog', '/services/shop/web', press(/^Stop$/), dialog],
 	['workers-and-copies-card', '/services/shop/web/settings?part=resources', null, panel('Copies and workers')],
 	['add-a-server-dialog', '/servers', press(/Add server/), dialog],
 	['add-a-server-list', '/servers', null, main],

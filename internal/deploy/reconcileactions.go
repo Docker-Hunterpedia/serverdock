@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"strconv"
+	"sync"
 	"time"
 
 	"github.com/Docker-Hunterpedia/serverdock/internal/actions"
@@ -25,6 +26,7 @@ import (
 const (
 	ActionRemoveContainer = "reconciler.remove_container"
 	ActionFinishDeploy    = "reconciler.finish_deploy"
+	ActionStopStopped     = "reconciler.stop_stopped"
 	ActionRemoveNetwork   = "reconciler.remove_network"
 	ActionStartOutside    = "reconciler.start_outside"
 )
@@ -162,6 +164,15 @@ func RegisterReconcilerActions(reg *actions.Registry, rc *Reconciler) {
 			return rc.removeNetwork(ctx, in)
 		},
 	})
+	actions.Register(reg, actions.Def[StopStoppedIn, StopStoppedOut]{
+		Name: ActionStopStopped, Summary: "Stop the containers of a service that is wanted stopped and still runs (only the reconciler can run this, as the system).",
+		Risk: actions.RiskMutate, Scope: actions.ScopeWrite, ConsoleOnly: true,
+		System: "reconciler: stops the containers of a service that a person stopped (services.stopped_at), when one runs after a failed or cut-off Stop; nothing is removed",
+		Target: func(in StopStoppedIn) string { return fmt.Sprintf("service:%d", in.Service) },
+		Execute: func(ctx context.Context, _ actions.Call, in StopStoppedIn) (StopStoppedOut, error) {
+			return rc.stopStopped(ctx, in)
+		},
+	})
 	actions.Register(reg, actions.Def[FinishDeployIn, FinishDeployOut]{
 		Name: ActionFinishDeploy, Summary: "Start the stopped container of a service's live deploy again (only the reconciler can run this, as the system).",
 		Risk: actions.RiskMutate, Scope: actions.ScopeWrite, ConsoleOnly: true,
@@ -236,6 +247,10 @@ func (rc *Reconciler) removeContainer(ctx context.Context, in RemoveContainerIn)
 // being deleted: the state may have changed since the resync read it.
 func (rc *Reconciler) finishDeploy(ctx context.Context, in FinishDeployIn) (FinishDeployOut, error) {
 	var out FinishDeployOut
+	// Plan 0052: refused here, whatever called it.
+	if err := refuseStopped(ctx, rc.cfg.DB.R, in.Service); err != nil {
+		return out, errors.New(refusal(err))
+	}
 	var active sql.NullInt64
 	var attention sql.NullString
 	if err := rc.cfg.DB.R.QueryRowContext(ctx, `SELECT active_deploy_id, needs_attention FROM services WHERE id = ?`, in.Service).Scan(&active, &attention); err != nil {
@@ -294,6 +309,76 @@ func (rc *Reconciler) finishDeploy(ctx context.Context, in FinishDeployIn) (Fini
 		}
 		out.Started++
 	}
+	return out, failed
+}
+
+// StopStoppedIn is the input of reconciler.stop_stopped.
+type StopStoppedIn struct {
+	Service int64 `json:"service"`
+}
+
+// Validate implements actions.Validator.
+func (in StopStoppedIn) Validate() error {
+	if in.Service < 1 {
+		return errors.New("service must be a service id")
+	}
+	return nil
+}
+
+// StopStoppedOut is the output of reconciler.stop_stopped.
+type StopStoppedOut struct {
+	Stopped int `json:"stopped"`
+}
+
+// stopStopped stops what runs of a service that is wanted stopped (plan 0052: a Stop that
+// failed or was cut off, a container started by hand). Nothing is removed.
+func (rc *Reconciler) stopStopped(ctx context.Context, in StopStoppedIn) (StopStoppedOut, error) {
+	var out StopStoppedOut
+	s, err := loadStop(ctx, rc.cfg.DB.R, in.Service)
+	if err != nil {
+		return out, errors.New("the service could not be read")
+	}
+	if !s.stopped {
+		return out, errors.New("the service is not stopped")
+	}
+	var graceS int
+	if err := rc.cfg.DB.R.QueryRowContext(ctx, `SELECT stop_grace_s FROM services WHERE id = ?`, in.Service).Scan(&graceS); err != nil {
+		return out, errors.New("the service could not be read")
+	}
+	list, err := rc.cfg.Ops.ContainerList(ctx)
+	if err != nil {
+		return out, fmt.Errorf("listing containers: %s", serviceOpText(ctx, rc.cfg.ServiceSecrets, in.Service, err, "Docker did not answer"))
+	}
+	svc := strconv.FormatInt(in.Service, 10)
+	var ids []string
+	for _, c := range list.Containers {
+		if !c.Unowned && c.Labels.Service == svc && c.Labels.Deploy != "" {
+			ids = append(ids, c.ID)
+		}
+	}
+	// Side by side: each may take its whole grace time, and the full resync waits for this.
+	var mu sync.Mutex
+	var failed error
+	inParallel(len(ids), func(i int) {
+		st, err := rc.cfg.Ops.ContainerInspect(ctx, ids[i])
+		if agentops.IsCode(err, agent.CodeNotFound) || err == nil && !st.Running && !st.Restarting {
+			return
+		}
+		if err == nil {
+			sctx, cancel := context.WithTimeout(ctx, time.Duration(graceS)*time.Second+StopExtra)
+			err = rc.cfg.Ops.ContainerStop(sctx, ids[i], graceS)
+			cancel()
+		}
+		mu.Lock()
+		defer mu.Unlock()
+		if err != nil {
+			if failed == nil {
+				failed = fmt.Errorf("a container could not be stopped: %s", serviceOpText(ctx, rc.cfg.ServiceSecrets, in.Service, err, "Docker did not answer"))
+			}
+			return
+		}
+		out.Stopped++
+	})
 	return out, failed
 }
 

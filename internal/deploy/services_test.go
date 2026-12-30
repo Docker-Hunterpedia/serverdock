@@ -917,6 +917,8 @@ func TestServiceActionRiskAndScopeTable(t *testing.T) {
 		// Step 9: run again, run an earlier version, restart (write scope, like deploy).
 		"services.redeploy": {actions.RiskMutate, actions.ScopeWrite}, "services.rollback": {actions.RiskMutate, actions.ScopeWrite},
 		"services.restart": {actions.RiskMutate, actions.ScopeWrite},
+		// Plan 0052: Stop and Start, as a restart.
+		"services.stop": {actions.RiskMutate, actions.ScopeWrite}, "services.start": {actions.RiskMutate, actions.ScopeWrite},
 		// Step 9: delete is destructive, admin scope, fresh 2FA and Confirm; no token may run it.
 		"services.delete": {actions.RiskDestructive, actions.ScopeAdmin},
 		// Plan 0005 step 8: storage is admin, mutate and Sensitive (fresh 2FA, no tokens).

@@ -10,6 +10,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/Docker-Hunterpedia/serverdock/internal/actions"
 	"github.com/Docker-Hunterpedia/serverdock/internal/agent"
 	"github.com/Docker-Hunterpedia/serverdock/internal/agentops"
 	"github.com/Docker-Hunterpedia/serverdock/internal/cron"
@@ -391,6 +392,10 @@ func (c *Cron) run(ctx context.Context, j cronJob, manual bool) {
 	spec.Manual, spec.Scheduled = manual, scheduled
 	start := r.cfg.Now()
 	id, ierr := insertTask(ctx, r.cfg.DB, spec, start)
+	if errors.Is(ierr, actions.ErrConflict) {
+		c.note(j, TaskSkipped, refusal(ierr), scheduled)
+		return
+	}
 	if ierr != nil {
 		c.cfg.Log.Error("a scheduled job could not be recorded, so it did not run", "job", j.id, "err", ierr.Error())
 		return
@@ -458,6 +463,9 @@ func (c *Cron) spec(ctx context.Context, j cronJob) (s taskSpec, srv Server, ski
 		err = mayRun(ctx, r.cfg.DB.R, r.cfg.Hooks, j.service, 0, nil)
 	} else {
 		err = mayRunUnattended(ctx, r.cfg.DB.R, r.cfg.Hooks, j.service, 0)
+	}
+	if err == nil {
+		err = refuseStopped(ctx, r.cfg.DB.R, j.service)
 	}
 	if err != nil {
 		return s, srv, refusal(err), nil

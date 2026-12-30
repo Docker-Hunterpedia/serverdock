@@ -1,4 +1,8 @@
 <script lang="ts">
+	import { docUrl } from '../../../../../../../lib/site';
+	import GuideLink from '../../../../../../../lib/GuideLink.svelte';
+	import { canStart, canStop, stopWord, wantedStopped } from '../../../../../../../lib/power';
+	import { isAdmin } from '../../../../../../../lib/me.svelte';
 	import { previewNumber } from '../../../../../../../lib/previews';
 	import StatusIcon from '../../../../../../../lib/StatusIcon.svelte';
 	import { goto } from '$app/navigation';
@@ -648,6 +652,14 @@
 		<section aria-labelledby="h-danger" class="danger">
 			<h2 id="h-danger">Danger zone</h2>
 			{#if svc.needs_attention === 'delete_confirm_again'}<p><StatusIcon name="warn" /> A delete of this service was queued and did not run: the sign-in that queued it had ended. Nothing was deleted. Deploys and restarts that were queued were cancelled, and a deploy that was running was stopped or, if it had already switched, finished early. The service was left as it was.</p>{/if}
+			{#if !kept && (canStop(svc, isAdmin()) || canStart(svc, isAdmin()))}
+				<p>{wantedStopped(svc) ? `${ctx.ref} is stopped, or was asked to stop. Start runs it again.` : `Stop ${ctx.ref}: it stops answering until you start it again. Nothing is deleted.`}</p>
+				<div class="actions">
+					{#if canStart(svc, isAdmin())}<button type="button" onclick={() => ctx.start?.()} aria-disabled={ctx.busy ? 'true' : undefined}>Start service</button>{/if}
+					{#if canStop(svc, isAdmin())}<button type="button" onclick={() => ctx.stop?.()} aria-disabled={ctx.busy ? 'true' : undefined}>{stopWord(svc)} service</button>{/if}
+					<GuideLink href={docUrl('guides/stop-and-start/')} about="stopping and starting" />
+				</div>
+			{/if}
 			<p>Delete {ctx.ref}: stops and removes its containers and deletes its deploy history and logs. This cannot be undone. Its volumes stay on this server unless you choose to delete them.</p>
 			<Alerts error={dSummary} status={dStatus} bind:this={dAlerts} />
 			<div class="actions"><button type="button" class="danger-confirm" onclick={() => deleteService()} aria-disabled={ctx.busy ? 'true' : undefined}>{deleteAgain ? 'Delete again' : 'Delete service'}</button></div>

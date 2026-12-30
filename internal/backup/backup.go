@@ -524,6 +524,10 @@ func (r *Runner) finished(service int64, scheduled bool, err error) {
 	if r.d.OnFinished == nil || service < 1 || errors.Is(err, context.Canceled) {
 		return
 	}
+	// A skipped dump of a stopped database is not a failure to tell anyone about.
+	if errors.Is(err, errSkippedStopped) {
+		return
+	}
 	r.d.OnFinished(service, scheduled, err != nil)
 }
 

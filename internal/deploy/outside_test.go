@@ -116,6 +116,33 @@ func TestStoppedOutsideStaysWhileTheAppIsBeingDeleted(t *testing.T) {
 	}
 }
 
+// What a failed "Deploy again" stopped is not started once a person has stopped the app. A
+// Stop that only came with the restored state does not count: the backup may be older than a
+// Start.
+func TestStoppedOutsideStaysAfterAStop(t *testing.T) {
+	g := newRecRig(t, nil)
+	svc := addService(t, g.st, "halted")
+	added := g.put(svc, 901, 1, "10.250.0.9", false)
+	record := func() {
+		mustExec(t, g.st, `INSERT INTO meta(key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value`, stoppedOutsideKey(svc), `["`+added+`"]`)
+	}
+	record()
+	mustExec(t, g.st, `UPDATE services SET stopped_at = 'x', stopped_by_kind = 'user', stopped_by_id = '1' WHERE id = ?`, svc)
+	out, err := g.rec.startOutside(context.Background(), StartOutsideIn{Service: svc})
+	if err != nil || out.Started != 0 || g.runningC(added) {
+		t.Fatalf("a stopped app was started: %+v %v", out, err)
+	}
+	if ids, _ := stoppedOutside(context.Background(), g.st.R, svc); len(ids) != 1 {
+		t.Error("the record was forgotten")
+	}
+	// Only the restored state's word: what the deploy stopped comes back.
+	mustExec(t, g.st, `UPDATE services SET restore_hold = 1, stopped_by_kind = NULL, stopped_by_id = NULL WHERE id = ?`, svc)
+	out, err = g.rec.startOutside(context.Background(), StartOutsideIn{Service: svc})
+	if err != nil || out.Started != 1 || !g.runningC(added) {
+		t.Fatalf("not started again: %+v %v", out, err)
+	}
+}
+
 // A connected server that cannot be reached is named, never passed over: the list says it was
 // not checked, a removal says the app may still run there, and an app that is found nowhere
 // is not reported as gone.

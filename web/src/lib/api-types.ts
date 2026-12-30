@@ -5206,6 +5206,40 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/actions/services.start": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Start a stopped service again and check its health. When its containers are gone, the live version is deployed again. A service that an administrator stopped needs an administrator. */
+        post: operations["services.start"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/actions/services.stop": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Stop a service. It stays stopped, whatever restarts, until a person starts or deploys it: its domains answer 503 and its containers are kept. What an administrator stops, only an administrator starts. A running backup is waited for. */
+        post: operations["services.stop"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/actions/services.update": {
         parameters: {
             query?: never;
@@ -6588,7 +6622,7 @@ export interface components {
                 count?: number;
                 /** @description deploy only: deploy, redeploy or rollback */
                 deploy_kind?: string;
-                /** @description what happened: deploy, signed_in, sign_in_step_old (an older record that may be only the password step), sign_in_incomplete (password accepted, second factor not completed), sign_in_refused, signed_out, password_changed, authenticator_reset, recovery_codes_regenerated, sessions_revoked, token_created, token_revoked, project_cloned, service_created, service_deleted, environment_changed, files_changed, resources_changed, volumes_changed, source_changed, processes_changed, public_port_changed, port_opened (also a change of an open one), port_closed, port_confirmed, database_access_opened, database_access_closed, service_restarted, service_rolled_back, domain_added, domain_removed, domain_moved, certificate_uploaded, certificate_added, certificate_replaced, certificate_deleted, certificate_used, certificates_moved, certificate_event, internal_ca_created, internal_ca_replaced, internal_ca_removed, internal_ca_server_confirmed, internal_ca_confirmed, internal_ca_used, panel_domain_changed, keep_ip_changed, acme_changed, registry_saved, registry_deleted, docker_acknowledged, lifecycle, docker_restarted, docker_reconnected, server_restarted restart_checked, restart_docker_down, environment_added, environment_set, environment_deleted, person_invited, person_joined, role_changed, person_removed, terminal_opened, server_shell_opened, terminal_ended, explorer_enabled, explorer_disabled, device_added, device_removed, server_removed, restore_started, restored or restore_returned */
+                /** @description what happened: deploy, signed_in, sign_in_step_old (an older record that may be only the password step), sign_in_incomplete (password accepted, second factor not completed), sign_in_refused, signed_out, password_changed, authenticator_reset, recovery_codes_regenerated, sessions_revoked, token_created, token_revoked, project_cloned, service_created, service_deleted, environment_changed, files_changed, resources_changed, volumes_changed, source_changed, processes_changed, public_port_changed, port_opened (also a change of an open one), port_closed, port_confirmed, database_access_opened, database_access_closed, service_restarted, service_stopped, service_started, service_rolled_back, domain_added, domain_removed, domain_moved, certificate_uploaded, certificate_added, certificate_replaced, certificate_deleted, certificate_used, certificates_moved, certificate_event, internal_ca_created, internal_ca_replaced, internal_ca_removed, internal_ca_server_confirmed, internal_ca_confirmed, internal_ca_used, panel_domain_changed, keep_ip_changed, acme_changed, registry_saved, registry_deleted, docker_acknowledged, lifecycle, docker_restarted, docker_reconnected, server_restarted restart_checked, restart_docker_down, environment_added, environment_set, environment_deleted, person_invited, person_joined, role_changed, person_removed, terminal_opened, server_shell_opened, terminal_ended, explorer_enabled, explorer_disabled, device_added, device_removed, server_removed, restore_started, restored or restore_returned */
                 kind: string;
                 /** @description deploy only: the deploy's number */
                 number?: number;
@@ -7624,6 +7658,8 @@ export interface components {
             commit?: string;
             /** @description <project>/<service> */
             service: string;
+            /** @description of a stopped service: also start it. An API token has to say true; what an administrator stopped needs an administrator */
+            start?: boolean;
         };
         BuildsStartOutput: {
             /** @description the build's number within the service */
@@ -7639,6 +7675,8 @@ export interface components {
             service: string;
             /** @description the SHA-256 of the gzip tar that was sent, in lowercase hex */
             sha256: string;
+            /** @description of a stopped service: also start it. An API token has to say true; what an administrator stopped needs an administrator */
+            start?: boolean;
             /** @description the id of builds.upload_begin, after its archive arrived */
             upload: string;
         };
@@ -16142,7 +16180,7 @@ export interface components {
                     at: string;
                     /** @description the commit it named; left out when it named none */
                     commit?: string;
-                    /** @description held: a restore of the server held the app; moved: a move of the app refused it */
+                    /** @description held: a restore of the server held the app; moved: a move of the app refused it; stopped: the service was stopped */
                     reason?: string;
                 } | null;
                 /** @description the saved copies of the web process; left out when it is 1 */
@@ -16197,7 +16235,7 @@ export interface components {
                 server_status?: string;
                 /** @description <project>/<service>: the name every service action takes */
                 service: string;
-                /** @description not_deployed, moved (the app runs on another server now and its old version is kept for going back), running, restarting, exited, missing or unknown (the events stream is down or the first resync has not finished); a static site shows published, or missing while its files are gone */
+                /** @description not_deployed, moved (the app runs on another server now and its old version is kept for going back), running, restarting, exited, missing, stopping, stopped, stop_failed, starting, start_failed or unknown (the events stream is down or the first resync has not finished); a static site shows published, or missing while its files are gone */
                 state: string;
                 /** @description how many seconds ago that last state was read (the server's last check) */
                 state_age_s?: number | null;
@@ -16205,6 +16243,17 @@ export interface components {
                 static?: {
                     dir: string;
                     spa: boolean;
+                } | null;
+                /** @description set while the service is wanted stopped (services.stop), and after a Start that failed */
+                stop?: {
+                    /** @description when it was stopped; left out for a failed Start */
+                    at?: string;
+                    /** @description an administrator stopped it: only an administrator starts it */
+                    by_admin?: boolean;
+                    /** @description why the Stop or the Start failed */
+                    reason?: string;
+                    /** @description while stopping: the kind of job the Stop waits for (backup, deploy, build, ...); the app still runs */
+                    waiting_for?: string;
                 } | null;
                 stop_grace_s: number;
                 /** @description blue_green or stop_first */
@@ -16267,6 +16316,8 @@ export interface components {
             image_ref?: string | null;
             /** @description <project>/<service> */
             service: string;
+            /** @description of a stopped service: also start it. An API token has to say true; what an administrator stopped needs an administrator */
+            start?: boolean;
         };
         ServicesDeployOutput: {
             /** @description the deploy's number within the service */
@@ -16731,7 +16782,7 @@ export interface components {
                 at: string;
                 /** @description the commit it named; left out when it named none */
                 commit?: string;
-                /** @description held: a restore of the server held the app; moved: a move of the app refused it */
+                /** @description held: a restore of the server held the app; moved: a move of the app refused it; stopped: the service was stopped */
                 reason?: string;
             } | null;
             /** @description the saved copies of the web process; left out when it is 1 */
@@ -16786,7 +16837,7 @@ export interface components {
             server_status?: string;
             /** @description <project>/<service>: the name every service action takes */
             service: string;
-            /** @description not_deployed, moved (the app runs on another server now and its old version is kept for going back), running, restarting, exited, missing or unknown (the events stream is down or the first resync has not finished); a static site shows published, or missing while its files are gone */
+            /** @description not_deployed, moved (the app runs on another server now and its old version is kept for going back), running, restarting, exited, missing, stopping, stopped, stop_failed, starting, start_failed or unknown (the events stream is down or the first resync has not finished); a static site shows published, or missing while its files are gone */
             state: string;
             /** @description how many seconds ago that last state was read (the server's last check) */
             state_age_s?: number | null;
@@ -16794,6 +16845,17 @@ export interface components {
             static?: {
                 dir: string;
                 spa: boolean;
+            } | null;
+            /** @description set while the service is wanted stopped (services.stop), and after a Start that failed */
+            stop?: {
+                /** @description when it was stopped; left out for a failed Start */
+                at?: string;
+                /** @description an administrator stopped it: only an administrator starts it */
+                by_admin?: boolean;
+                /** @description why the Stop or the Start failed */
+                reason?: string;
+                /** @description while stopping: the kind of job the Stop waits for (backup, deploy, build, ...); the app still runs */
+                waiting_for?: string;
             } | null;
             stop_grace_s: number;
             /** @description blue_green or stop_first */
@@ -17145,7 +17207,7 @@ export interface components {
                     at: string;
                     /** @description the commit it named; left out when it named none */
                     commit?: string;
-                    /** @description held: a restore of the server held the app; moved: a move of the app refused it */
+                    /** @description held: a restore of the server held the app; moved: a move of the app refused it; stopped: the service was stopped */
                     reason?: string;
                 } | null;
                 /** @description the saved copies of the web process; left out when it is 1 */
@@ -17200,7 +17262,7 @@ export interface components {
                 server_status?: string;
                 /** @description <project>/<service>: the name every service action takes */
                 service: string;
-                /** @description not_deployed, moved (the app runs on another server now and its old version is kept for going back), running, restarting, exited, missing or unknown (the events stream is down or the first resync has not finished); a static site shows published, or missing while its files are gone */
+                /** @description not_deployed, moved (the app runs on another server now and its old version is kept for going back), running, restarting, exited, missing, stopping, stopped, stop_failed, starting, start_failed or unknown (the events stream is down or the first resync has not finished); a static site shows published, or missing while its files are gone */
                 state: string;
                 /** @description how many seconds ago that last state was read (the server's last check) */
                 state_age_s?: number | null;
@@ -17208,6 +17270,17 @@ export interface components {
                 static?: {
                     dir: string;
                     spa: boolean;
+                } | null;
+                /** @description set while the service is wanted stopped (services.stop), and after a Start that failed */
+                stop?: {
+                    /** @description when it was stopped; left out for a failed Start */
+                    at?: string;
+                    /** @description an administrator stopped it: only an administrator starts it */
+                    by_admin?: boolean;
+                    /** @description why the Stop or the Start failed */
+                    reason?: string;
+                    /** @description while stopping: the kind of job the Stop waits for (backup, deploy, build, ...); the app still runs */
+                    waiting_for?: string;
                 } | null;
                 stop_grace_s: number;
                 /** @description blue_green or stop_first */
@@ -17238,6 +17311,8 @@ export interface components {
             deploy?: number;
             /** @description <project>/<service> whose live version is copied */
             from: string;
+            /** @description of a stopped target: also start it. An API token has to say true; what an administrator stopped needs an administrator */
+            start?: boolean;
             /** @description <project>/<service> that gets it */
             to: string;
         };
@@ -17257,6 +17332,8 @@ export interface components {
             deploy?: number;
             /** @description <project>/<service> */
             service: string;
+            /** @description of a stopped service: also start it. An API token has to say true; what an administrator stopped needs an administrator */
+            start?: boolean;
         };
         ServicesRedeployOutput: {
             /** @description the deploy's number within the service */
@@ -17697,7 +17774,7 @@ export interface components {
                     at: string;
                     /** @description the commit it named; left out when it named none */
                     commit?: string;
-                    /** @description held: a restore of the server held the app; moved: a move of the app refused it */
+                    /** @description held: a restore of the server held the app; moved: a move of the app refused it; stopped: the service was stopped */
                     reason?: string;
                 } | null;
                 /** @description the saved copies of the web process; left out when it is 1 */
@@ -17752,7 +17829,7 @@ export interface components {
                 server_status?: string;
                 /** @description <project>/<service>: the name every service action takes */
                 service: string;
-                /** @description not_deployed, moved (the app runs on another server now and its old version is kept for going back), running, restarting, exited, missing or unknown (the events stream is down or the first resync has not finished); a static site shows published, or missing while its files are gone */
+                /** @description not_deployed, moved (the app runs on another server now and its old version is kept for going back), running, restarting, exited, missing, stopping, stopped, stop_failed, starting, start_failed or unknown (the events stream is down or the first resync has not finished); a static site shows published, or missing while its files are gone */
                 state: string;
                 /** @description how many seconds ago that last state was read (the server's last check) */
                 state_age_s?: number | null;
@@ -17760,6 +17837,17 @@ export interface components {
                 static?: {
                     dir: string;
                     spa: boolean;
+                } | null;
+                /** @description set while the service is wanted stopped (services.stop), and after a Start that failed */
+                stop?: {
+                    /** @description when it was stopped; left out for a failed Start */
+                    at?: string;
+                    /** @description an administrator stopped it: only an administrator starts it */
+                    by_admin?: boolean;
+                    /** @description why the Stop or the Start failed */
+                    reason?: string;
+                    /** @description while stopping: the kind of job the Stop waits for (backup, deploy, build, ...); the app still runs */
+                    waiting_for?: string;
                 } | null;
                 stop_grace_s: number;
                 /** @description blue_green or stop_first */
@@ -17786,6 +17874,8 @@ export interface components {
         ServicesRollbackInput: {
             /** @description <project>/<service> */
             service: string;
+            /** @description of a stopped service: also start it. An API token has to say true; what an administrator stopped needs an administrator */
+            start?: boolean;
             /** @description the number of an earlier deploy that was once live */
             to: number;
         };
@@ -18235,7 +18325,7 @@ export interface components {
                     at: string;
                     /** @description the commit it named; left out when it named none */
                     commit?: string;
-                    /** @description held: a restore of the server held the app; moved: a move of the app refused it */
+                    /** @description held: a restore of the server held the app; moved: a move of the app refused it; stopped: the service was stopped */
                     reason?: string;
                 } | null;
                 /** @description the saved copies of the web process; left out when it is 1 */
@@ -18290,7 +18380,7 @@ export interface components {
                 server_status?: string;
                 /** @description <project>/<service>: the name every service action takes */
                 service: string;
-                /** @description not_deployed, moved (the app runs on another server now and its old version is kept for going back), running, restarting, exited, missing or unknown (the events stream is down or the first resync has not finished); a static site shows published, or missing while its files are gone */
+                /** @description not_deployed, moved (the app runs on another server now and its old version is kept for going back), running, restarting, exited, missing, stopping, stopped, stop_failed, starting, start_failed or unknown (the events stream is down or the first resync has not finished); a static site shows published, or missing while its files are gone */
                 state: string;
                 /** @description how many seconds ago that last state was read (the server's last check) */
                 state_age_s?: number | null;
@@ -18298,6 +18388,17 @@ export interface components {
                 static?: {
                     dir: string;
                     spa: boolean;
+                } | null;
+                /** @description set while the service is wanted stopped (services.stop), and after a Start that failed */
+                stop?: {
+                    /** @description when it was stopped; left out for a failed Start */
+                    at?: string;
+                    /** @description an administrator stopped it: only an administrator starts it */
+                    by_admin?: boolean;
+                    /** @description why the Stop or the Start failed */
+                    reason?: string;
+                    /** @description while stopping: the kind of job the Stop waits for (backup, deploy, build, ...); the app still runs */
+                    waiting_for?: string;
                 } | null;
                 stop_grace_s: number;
                 /** @description blue_green or stop_first */
@@ -18738,7 +18839,7 @@ export interface components {
                     at: string;
                     /** @description the commit it named; left out when it named none */
                     commit?: string;
-                    /** @description held: a restore of the server held the app; moved: a move of the app refused it */
+                    /** @description held: a restore of the server held the app; moved: a move of the app refused it; stopped: the service was stopped */
                     reason?: string;
                 } | null;
                 /** @description the saved copies of the web process; left out when it is 1 */
@@ -18793,7 +18894,7 @@ export interface components {
                 server_status?: string;
                 /** @description <project>/<service>: the name every service action takes */
                 service: string;
-                /** @description not_deployed, moved (the app runs on another server now and its old version is kept for going back), running, restarting, exited, missing or unknown (the events stream is down or the first resync has not finished); a static site shows published, or missing while its files are gone */
+                /** @description not_deployed, moved (the app runs on another server now and its old version is kept for going back), running, restarting, exited, missing, stopping, stopped, stop_failed, starting, start_failed or unknown (the events stream is down or the first resync has not finished); a static site shows published, or missing while its files are gone */
                 state: string;
                 /** @description how many seconds ago that last state was read (the server's last check) */
                 state_age_s?: number | null;
@@ -18801,6 +18902,17 @@ export interface components {
                 static?: {
                     dir: string;
                     spa: boolean;
+                } | null;
+                /** @description set while the service is wanted stopped (services.stop), and after a Start that failed */
+                stop?: {
+                    /** @description when it was stopped; left out for a failed Start */
+                    at?: string;
+                    /** @description an administrator stopped it: only an administrator starts it */
+                    by_admin?: boolean;
+                    /** @description why the Stop or the Start failed */
+                    reason?: string;
+                    /** @description while stopping: the kind of job the Stop waits for (backup, deploy, build, ...); the app still runs */
+                    waiting_for?: string;
                 } | null;
                 stop_grace_s: number;
                 /** @description blue_green or stop_first */
@@ -19204,7 +19316,7 @@ export interface components {
                     at: string;
                     /** @description the commit it named; left out when it named none */
                     commit?: string;
-                    /** @description held: a restore of the server held the app; moved: a move of the app refused it */
+                    /** @description held: a restore of the server held the app; moved: a move of the app refused it; stopped: the service was stopped */
                     reason?: string;
                 } | null;
                 /** @description the saved copies of the web process; left out when it is 1 */
@@ -19259,7 +19371,7 @@ export interface components {
                 server_status?: string;
                 /** @description <project>/<service>: the name every service action takes */
                 service: string;
-                /** @description not_deployed, moved (the app runs on another server now and its old version is kept for going back), running, restarting, exited, missing or unknown (the events stream is down or the first resync has not finished); a static site shows published, or missing while its files are gone */
+                /** @description not_deployed, moved (the app runs on another server now and its old version is kept for going back), running, restarting, exited, missing, stopping, stopped, stop_failed, starting, start_failed or unknown (the events stream is down or the first resync has not finished); a static site shows published, or missing while its files are gone */
                 state: string;
                 /** @description how many seconds ago that last state was read (the server's last check) */
                 state_age_s?: number | null;
@@ -19267,6 +19379,17 @@ export interface components {
                 static?: {
                     dir: string;
                     spa: boolean;
+                } | null;
+                /** @description set while the service is wanted stopped (services.stop), and after a Start that failed */
+                stop?: {
+                    /** @description when it was stopped; left out for a failed Start */
+                    at?: string;
+                    /** @description an administrator stopped it: only an administrator starts it */
+                    by_admin?: boolean;
+                    /** @description why the Stop or the Start failed */
+                    reason?: string;
+                    /** @description while stopping: the kind of job the Stop waits for (backup, deploy, build, ...); the app still runs */
+                    waiting_for?: string;
                 } | null;
                 stop_grace_s: number;
                 /** @description blue_green or stop_first */
@@ -19737,7 +19860,7 @@ export interface components {
                     at: string;
                     /** @description the commit it named; left out when it named none */
                     commit?: string;
-                    /** @description held: a restore of the server held the app; moved: a move of the app refused it */
+                    /** @description held: a restore of the server held the app; moved: a move of the app refused it; stopped: the service was stopped */
                     reason?: string;
                 } | null;
                 /** @description the saved copies of the web process; left out when it is 1 */
@@ -19792,7 +19915,7 @@ export interface components {
                 server_status?: string;
                 /** @description <project>/<service>: the name every service action takes */
                 service: string;
-                /** @description not_deployed, moved (the app runs on another server now and its old version is kept for going back), running, restarting, exited, missing or unknown (the events stream is down or the first resync has not finished); a static site shows published, or missing while its files are gone */
+                /** @description not_deployed, moved (the app runs on another server now and its old version is kept for going back), running, restarting, exited, missing, stopping, stopped, stop_failed, starting, start_failed or unknown (the events stream is down or the first resync has not finished); a static site shows published, or missing while its files are gone */
                 state: string;
                 /** @description how many seconds ago that last state was read (the server's last check) */
                 state_age_s?: number | null;
@@ -19800,6 +19923,17 @@ export interface components {
                 static?: {
                     dir: string;
                     spa: boolean;
+                } | null;
+                /** @description set while the service is wanted stopped (services.stop), and after a Start that failed */
+                stop?: {
+                    /** @description when it was stopped; left out for a failed Start */
+                    at?: string;
+                    /** @description an administrator stopped it: only an administrator starts it */
+                    by_admin?: boolean;
+                    /** @description why the Stop or the Start failed */
+                    reason?: string;
+                    /** @description while stopping: the kind of job the Stop waits for (backup, deploy, build, ...); the app still runs */
+                    waiting_for?: string;
                 } | null;
                 stop_grace_s: number;
                 /** @description blue_green or stop_first */
@@ -20185,7 +20319,7 @@ export interface components {
                     at: string;
                     /** @description the commit it named; left out when it named none */
                     commit?: string;
-                    /** @description held: a restore of the server held the app; moved: a move of the app refused it */
+                    /** @description held: a restore of the server held the app; moved: a move of the app refused it; stopped: the service was stopped */
                     reason?: string;
                 } | null;
                 /** @description the saved copies of the web process; left out when it is 1 */
@@ -20240,7 +20374,7 @@ export interface components {
                 server_status?: string;
                 /** @description <project>/<service>: the name every service action takes */
                 service: string;
-                /** @description not_deployed, moved (the app runs on another server now and its old version is kept for going back), running, restarting, exited, missing or unknown (the events stream is down or the first resync has not finished); a static site shows published, or missing while its files are gone */
+                /** @description not_deployed, moved (the app runs on another server now and its old version is kept for going back), running, restarting, exited, missing, stopping, stopped, stop_failed, starting, start_failed or unknown (the events stream is down or the first resync has not finished); a static site shows published, or missing while its files are gone */
                 state: string;
                 /** @description how many seconds ago that last state was read (the server's last check) */
                 state_age_s?: number | null;
@@ -20248,6 +20382,17 @@ export interface components {
                 static?: {
                     dir: string;
                     spa: boolean;
+                } | null;
+                /** @description set while the service is wanted stopped (services.stop), and after a Start that failed */
+                stop?: {
+                    /** @description when it was stopped; left out for a failed Start */
+                    at?: string;
+                    /** @description an administrator stopped it: only an administrator starts it */
+                    by_admin?: boolean;
+                    /** @description why the Stop or the Start failed */
+                    reason?: string;
+                    /** @description while stopping: the kind of job the Stop waits for (backup, deploy, build, ...); the app still runs */
+                    waiting_for?: string;
                 } | null;
                 stop_grace_s: number;
                 /** @description blue_green or stop_first */
@@ -20676,7 +20821,7 @@ export interface components {
                     at: string;
                     /** @description the commit it named; left out when it named none */
                     commit?: string;
-                    /** @description held: a restore of the server held the app; moved: a move of the app refused it */
+                    /** @description held: a restore of the server held the app; moved: a move of the app refused it; stopped: the service was stopped */
                     reason?: string;
                 } | null;
                 /** @description the saved copies of the web process; left out when it is 1 */
@@ -20731,7 +20876,7 @@ export interface components {
                 server_status?: string;
                 /** @description <project>/<service>: the name every service action takes */
                 service: string;
-                /** @description not_deployed, moved (the app runs on another server now and its old version is kept for going back), running, restarting, exited, missing or unknown (the events stream is down or the first resync has not finished); a static site shows published, or missing while its files are gone */
+                /** @description not_deployed, moved (the app runs on another server now and its old version is kept for going back), running, restarting, exited, missing, stopping, stopped, stop_failed, starting, start_failed or unknown (the events stream is down or the first resync has not finished); a static site shows published, or missing while its files are gone */
                 state: string;
                 /** @description how many seconds ago that last state was read (the server's last check) */
                 state_age_s?: number | null;
@@ -20739,6 +20884,17 @@ export interface components {
                 static?: {
                     dir: string;
                     spa: boolean;
+                } | null;
+                /** @description set while the service is wanted stopped (services.stop), and after a Start that failed */
+                stop?: {
+                    /** @description when it was stopped; left out for a failed Start */
+                    at?: string;
+                    /** @description an administrator stopped it: only an administrator starts it */
+                    by_admin?: boolean;
+                    /** @description why the Stop or the Start failed */
+                    reason?: string;
+                    /** @description while stopping: the kind of job the Stop waits for (backup, deploy, build, ...); the app still runs */
+                    waiting_for?: string;
                 } | null;
                 stop_grace_s: number;
                 /** @description blue_green or stop_first */
@@ -21148,7 +21304,7 @@ export interface components {
                     at: string;
                     /** @description the commit it named; left out when it named none */
                     commit?: string;
-                    /** @description held: a restore of the server held the app; moved: a move of the app refused it */
+                    /** @description held: a restore of the server held the app; moved: a move of the app refused it; stopped: the service was stopped */
                     reason?: string;
                 } | null;
                 /** @description the saved copies of the web process; left out when it is 1 */
@@ -21203,7 +21359,7 @@ export interface components {
                 server_status?: string;
                 /** @description <project>/<service>: the name every service action takes */
                 service: string;
-                /** @description not_deployed, moved (the app runs on another server now and its old version is kept for going back), running, restarting, exited, missing or unknown (the events stream is down or the first resync has not finished); a static site shows published, or missing while its files are gone */
+                /** @description not_deployed, moved (the app runs on another server now and its old version is kept for going back), running, restarting, exited, missing, stopping, stopped, stop_failed, starting, start_failed or unknown (the events stream is down or the first resync has not finished); a static site shows published, or missing while its files are gone */
                 state: string;
                 /** @description how many seconds ago that last state was read (the server's last check) */
                 state_age_s?: number | null;
@@ -21211,6 +21367,17 @@ export interface components {
                 static?: {
                     dir: string;
                     spa: boolean;
+                } | null;
+                /** @description set while the service is wanted stopped (services.stop), and after a Start that failed */
+                stop?: {
+                    /** @description when it was stopped; left out for a failed Start */
+                    at?: string;
+                    /** @description an administrator stopped it: only an administrator starts it */
+                    by_admin?: boolean;
+                    /** @description why the Stop or the Start failed */
+                    reason?: string;
+                    /** @description while stopping: the kind of job the Stop waits for (backup, deploy, build, ...); the app still runs */
+                    waiting_for?: string;
                 } | null;
                 stop_grace_s: number;
                 /** @description blue_green or stop_first */
@@ -21594,7 +21761,7 @@ export interface components {
                     at: string;
                     /** @description the commit it named; left out when it named none */
                     commit?: string;
-                    /** @description held: a restore of the server held the app; moved: a move of the app refused it */
+                    /** @description held: a restore of the server held the app; moved: a move of the app refused it; stopped: the service was stopped */
                     reason?: string;
                 } | null;
                 /** @description the saved copies of the web process; left out when it is 1 */
@@ -21649,7 +21816,7 @@ export interface components {
                 server_status?: string;
                 /** @description <project>/<service>: the name every service action takes */
                 service: string;
-                /** @description not_deployed, moved (the app runs on another server now and its old version is kept for going back), running, restarting, exited, missing or unknown (the events stream is down or the first resync has not finished); a static site shows published, or missing while its files are gone */
+                /** @description not_deployed, moved (the app runs on another server now and its old version is kept for going back), running, restarting, exited, missing, stopping, stopped, stop_failed, starting, start_failed or unknown (the events stream is down or the first resync has not finished); a static site shows published, or missing while its files are gone */
                 state: string;
                 /** @description how many seconds ago that last state was read (the server's last check) */
                 state_age_s?: number | null;
@@ -21657,6 +21824,17 @@ export interface components {
                 static?: {
                     dir: string;
                     spa: boolean;
+                } | null;
+                /** @description set while the service is wanted stopped (services.stop), and after a Start that failed */
+                stop?: {
+                    /** @description when it was stopped; left out for a failed Start */
+                    at?: string;
+                    /** @description an administrator stopped it: only an administrator starts it */
+                    by_admin?: boolean;
+                    /** @description why the Stop or the Start failed */
+                    reason?: string;
+                    /** @description while stopping: the kind of job the Stop waits for (backup, deploy, build, ...); the app still runs */
+                    waiting_for?: string;
                 } | null;
                 stop_grace_s: number;
                 /** @description blue_green or stop_first */
@@ -22042,7 +22220,7 @@ export interface components {
                     at: string;
                     /** @description the commit it named; left out when it named none */
                     commit?: string;
-                    /** @description held: a restore of the server held the app; moved: a move of the app refused it */
+                    /** @description held: a restore of the server held the app; moved: a move of the app refused it; stopped: the service was stopped */
                     reason?: string;
                 } | null;
                 /** @description the saved copies of the web process; left out when it is 1 */
@@ -22097,7 +22275,7 @@ export interface components {
                 server_status?: string;
                 /** @description <project>/<service>: the name every service action takes */
                 service: string;
-                /** @description not_deployed, moved (the app runs on another server now and its old version is kept for going back), running, restarting, exited, missing or unknown (the events stream is down or the first resync has not finished); a static site shows published, or missing while its files are gone */
+                /** @description not_deployed, moved (the app runs on another server now and its old version is kept for going back), running, restarting, exited, missing, stopping, stopped, stop_failed, starting, start_failed or unknown (the events stream is down or the first resync has not finished); a static site shows published, or missing while its files are gone */
                 state: string;
                 /** @description how many seconds ago that last state was read (the server's last check) */
                 state_age_s?: number | null;
@@ -22105,6 +22283,17 @@ export interface components {
                 static?: {
                     dir: string;
                     spa: boolean;
+                } | null;
+                /** @description set while the service is wanted stopped (services.stop), and after a Start that failed */
+                stop?: {
+                    /** @description when it was stopped; left out for a failed Start */
+                    at?: string;
+                    /** @description an administrator stopped it: only an administrator starts it */
+                    by_admin?: boolean;
+                    /** @description why the Stop or the Start failed */
+                    reason?: string;
+                    /** @description while stopping: the kind of job the Stop waits for (backup, deploy, build, ...); the app still runs */
+                    waiting_for?: string;
                 } | null;
                 stop_grace_s: number;
                 /** @description blue_green or stop_first */
@@ -22498,7 +22687,7 @@ export interface components {
                     at: string;
                     /** @description the commit it named; left out when it named none */
                     commit?: string;
-                    /** @description held: a restore of the server held the app; moved: a move of the app refused it */
+                    /** @description held: a restore of the server held the app; moved: a move of the app refused it; stopped: the service was stopped */
                     reason?: string;
                 } | null;
                 /** @description the saved copies of the web process; left out when it is 1 */
@@ -22553,7 +22742,7 @@ export interface components {
                 server_status?: string;
                 /** @description <project>/<service>: the name every service action takes */
                 service: string;
-                /** @description not_deployed, moved (the app runs on another server now and its old version is kept for going back), running, restarting, exited, missing or unknown (the events stream is down or the first resync has not finished); a static site shows published, or missing while its files are gone */
+                /** @description not_deployed, moved (the app runs on another server now and its old version is kept for going back), running, restarting, exited, missing, stopping, stopped, stop_failed, starting, start_failed or unknown (the events stream is down or the first resync has not finished); a static site shows published, or missing while its files are gone */
                 state: string;
                 /** @description how many seconds ago that last state was read (the server's last check) */
                 state_age_s?: number | null;
@@ -22561,6 +22750,17 @@ export interface components {
                 static?: {
                     dir: string;
                     spa: boolean;
+                } | null;
+                /** @description set while the service is wanted stopped (services.stop), and after a Start that failed */
+                stop?: {
+                    /** @description when it was stopped; left out for a failed Start */
+                    at?: string;
+                    /** @description an administrator stopped it: only an administrator starts it */
+                    by_admin?: boolean;
+                    /** @description why the Stop or the Start failed */
+                    reason?: string;
+                    /** @description while stopping: the kind of job the Stop waits for (backup, deploy, build, ...); the app still runs */
+                    waiting_for?: string;
                 } | null;
                 stop_grace_s: number;
                 /** @description blue_green or stop_first */
@@ -22610,6 +22810,32 @@ export interface components {
                 to: string;
             }[];
             service: string;
+        };
+        ServicesStartInput: {
+            /** @description <project>/<service> */
+            service: string;
+        };
+        ServicesStartOutput: {
+            /** @description set when the containers were gone, so the live version is deployed again */
+            deploy?: number;
+            job: number;
+            /** @description <project>/<service> */
+            service: string;
+            /** @description queued: it runs when the service's other work has ended; poll services.get */
+            status: string;
+        };
+        ServicesStopInput: {
+            /** @description <project>/<service> */
+            service: string;
+        };
+        ServicesStopOutput: {
+            /** @description set when the containers were gone, so the live version is deployed again */
+            deploy?: number;
+            job: number;
+            /** @description <project>/<service> */
+            service: string;
+            /** @description queued: it runs when the service's other work has ended; poll services.get */
+            status: string;
         };
         ServicesUpdateInput: {
             container_port?: number | null;
@@ -22987,7 +23213,7 @@ export interface components {
                     at: string;
                     /** @description the commit it named; left out when it named none */
                     commit?: string;
-                    /** @description held: a restore of the server held the app; moved: a move of the app refused it */
+                    /** @description held: a restore of the server held the app; moved: a move of the app refused it; stopped: the service was stopped */
                     reason?: string;
                 } | null;
                 /** @description the saved copies of the web process; left out when it is 1 */
@@ -23042,7 +23268,7 @@ export interface components {
                 server_status?: string;
                 /** @description <project>/<service>: the name every service action takes */
                 service: string;
-                /** @description not_deployed, moved (the app runs on another server now and its old version is kept for going back), running, restarting, exited, missing or unknown (the events stream is down or the first resync has not finished); a static site shows published, or missing while its files are gone */
+                /** @description not_deployed, moved (the app runs on another server now and its old version is kept for going back), running, restarting, exited, missing, stopping, stopped, stop_failed, starting, start_failed or unknown (the events stream is down or the first resync has not finished); a static site shows published, or missing while its files are gone */
                 state: string;
                 /** @description how many seconds ago that last state was read (the server's last check) */
                 state_age_s?: number | null;
@@ -23050,6 +23276,17 @@ export interface components {
                 static?: {
                     dir: string;
                     spa: boolean;
+                } | null;
+                /** @description set while the service is wanted stopped (services.stop), and after a Start that failed */
+                stop?: {
+                    /** @description when it was stopped; left out for a failed Start */
+                    at?: string;
+                    /** @description an administrator stopped it: only an administrator starts it */
+                    by_admin?: boolean;
+                    /** @description why the Stop or the Start failed */
+                    reason?: string;
+                    /** @description while stopping: the kind of job the Stop waits for (backup, deploy, build, ...); the app still runs */
+                    waiting_for?: string;
                 } | null;
                 stop_grace_s: number;
                 /** @description blue_green or stop_first */
@@ -60554,6 +60791,240 @@ export interface operations {
                         /** @enum {string} */
                         audit: "recorded" | "unrecorded" | "not_audited";
                         data?: components["schemas"]["ServicesSiteOutput"];
+                        plan?: {
+                            steps?: string[];
+                            summary?: string;
+                        };
+                        request_id: string;
+                    };
+                };
+            };
+            /** @description Error (invalid_input). */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (unauthenticated, token_expired, idle_expired, absolute_expired or revoked). */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (denied, mfa_required, confirm, csrf or origin). */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (unknown_action or not_found). */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (conflict or needs_ack). */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (misdirected). */
+            421: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (rate_limited). */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (action_failed). */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (audit_unavailable, busy or unavailable). */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    "services.start": {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description 1: report what the action would do, run nothing (only for actions with a dry run) */
+                "SD-Dry-Run"?: "1";
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ServicesStartInput"];
+            };
+        };
+        responses: {
+            /** @description The action ran (or, with SD-Dry-Run, its plan). */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @enum {string} */
+                        audit: "recorded" | "unrecorded" | "not_audited";
+                        data?: components["schemas"]["ServicesStartOutput"];
+                        plan?: {
+                            steps?: string[];
+                            summary?: string;
+                        };
+                        request_id: string;
+                    };
+                };
+            };
+            /** @description Error (invalid_input). */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (unauthenticated, token_expired, idle_expired, absolute_expired or revoked). */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (denied, mfa_required, confirm, csrf or origin). */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (unknown_action or not_found). */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (conflict or needs_ack). */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (misdirected). */
+            421: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (rate_limited). */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (action_failed). */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (audit_unavailable, busy or unavailable). */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    "services.stop": {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description 1: report what the action would do, run nothing (only for actions with a dry run) */
+                "SD-Dry-Run"?: "1";
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ServicesStopInput"];
+            };
+        };
+        responses: {
+            /** @description The action ran (or, with SD-Dry-Run, its plan). */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @enum {string} */
+                        audit: "recorded" | "unrecorded" | "not_audited";
+                        data?: components["schemas"]["ServicesStopOutput"];
                         plan?: {
                             steps?: string[];
                             summary?: string;

@@ -73,6 +73,9 @@ type rsvc struct {
 	snap            Snapshot
 	snapOK          bool
 	restoreHold     bool // services.restore_hold (plan 0046)
+	// Plan 0052: the service is wanted stopped, and a Stop for it still waits in the queue.
+	stopped, stopWaits bool
+	restoredStop       bool // the Stop came with a restored state: see restoredStop
 }
 
 // pass is one resync: the list as it was seen and the services' rows.
@@ -171,16 +174,19 @@ func (rc *Reconciler) collect(ctx context.Context, only int64) ([]*rcItem, error
 	return items, nil
 }
 
+// stopColumns are rsvc's stopped and stopWaits.
+const stopColumns = `s.stopped_at IS NOT NULL, EXISTS (SELECT 1 FROM jobs j WHERE j.lock_key = 'service:' || s.id AND j.kind = 'service_stop' AND j.state = 'queued'), ` + restoredStop
+
 func (rc *Reconciler) loadServices(ctx context.Context, only int64) (map[int64]*rsvc, error) {
 	q := `SELECT s.id, COALESCE(s.active_deploy_id, 0), COALESCE(s.needs_attention, ''), ` + liveGrace + `,
-		COALESCE(d.ip, ''), COALESCE(d.status, ''), COALESCE(d.committed_at IS NOT NULL, 0), COALESCE(d.snapshot_json, ''), s.restore_hold
+		COALESCE(d.ip, ''), COALESCE(d.status, ''), COALESCE(d.committed_at IS NOT NULL, 0), COALESCE(d.snapshot_json, ''), s.restore_hold, ` + stopColumns + `
 		FROM services s JOIN projects p ON p.id = s.project_id LEFT JOIN deploys d ON d.id = s.active_deploy_id
 		WHERE p.server_name IS NULL` // this server's services only (plan 0031 D6): a remote service is settled by its server's sync
 	args := []any{}
 	if rc.cfg.Server != "" {
 		// The reconciler of a remote server's sync reads that server's services only.
 		q = `SELECT s.id, COALESCE(s.active_deploy_id, 0), COALESCE(s.needs_attention, ''), ` + liveGrace + `,
-			COALESCE(d.ip, ''), COALESCE(d.status, ''), COALESCE(d.committed_at IS NOT NULL, 0), COALESCE(d.snapshot_json, ''), s.restore_hold
+			COALESCE(d.ip, ''), COALESCE(d.status, ''), COALESCE(d.committed_at IS NOT NULL, 0), COALESCE(d.snapshot_json, ''), s.restore_hold, ` + stopColumns + `
 			FROM services s JOIN projects p ON p.id = s.project_id LEFT JOIN deploys d ON d.id = s.active_deploy_id
 			WHERE p.server_name = ?`
 		args = append(args, rc.cfg.Server)
@@ -198,7 +204,7 @@ func (rc *Reconciler) loadServices(ctx context.Context, only int64) (map[int64]*
 	for rs.Next() {
 		var s rsvc
 		var raw string
-		if err := rs.Scan(&s.id, &s.active, &s.attention, &s.graceS, &s.activeIP, &s.activeStatus, &s.activeCommitted, &raw, &s.restoreHold); err != nil {
+		if err := rs.Scan(&s.id, &s.active, &s.attention, &s.graceS, &s.activeIP, &s.activeStatus, &s.activeCommitted, &raw, &s.restoreHold, &s.stopped, &s.stopWaits, &s.restoredStop); err != nil {
 			return nil, err
 		}
 		s.exists = true
@@ -712,7 +718,7 @@ func (p *pass) confirmRoutes(sv *rsvc) bool {
 
 // startPending: the service's active deploy has containers and none of them runs.
 func (p *pass) startPending(sv *rsvc, mine []*rcItem) bool {
-	if !sv.exists || sv.active < 1 {
+	if !sv.exists || sv.active < 1 || sv.stopped {
 		return false
 	}
 	any := false
@@ -765,6 +771,10 @@ func (p *pass) noteErr(service int64, err error) {
 // previous_version_down and versions_kept are cleared when it runs, and
 // previous_version_down is set when it does not come up (or is gone) after versions_kept.
 func (p *pass) startStopped(sv *rsvc, mine []*rcItem) {
+	if sv.stopped {
+		p.keepStopped(sv, mine)
+		return
+	}
 	if sv.active < 1 || sv.attention == AttentionDeleteInterrupted || p.rc.cfg.Routes.State().DeleteFailed(sv.id) {
 		return
 	}
@@ -850,6 +860,45 @@ func (p *pass) startStopped(sv *rsvc, mine []*rcItem) {
 	}
 	if sv.attention == AttentionVersionsKept {
 		p.setAttention(sv, AttentionPreviousDown)
+	}
+}
+
+// keepStopped is startStopped for a service that is wanted stopped (plan 0052): nothing is
+// started, and what runs is stopped. While its Stop job still waits (for a backup, say) the
+// app is left running: the job stops it.
+func (p *pass) keepStopped(sv *rsvc, mine []*rcItem) {
+	if sv.restoredStop || sv.stopWaits || sv.attention == AttentionDeleteInterrupted || p.rc.cfg.Routes.State().DeleteFailed(sv.id) {
+		return
+	}
+	isUp := func(it *rcItem) bool {
+		return !it.gone && (it.c.State == StateRunning || it.c.State == StateRestarting || it.c.State == "paused")
+	}
+	// Nothing of the service runs: a flag about two versions says nothing any more (a deploy
+	// that was cut off left it, and it would refuse every deploy and Stop from here on).
+	down := func() {
+		if sv.attention == AttentionVersionsKept || sv.attention == AttentionPreviousDown {
+			p.setAttention(sv, "")
+		}
+		if p.rc.cfg.OnStopped != nil {
+			p.rc.cfg.OnStopped(sv.id)
+		}
+	}
+	p.refresh(mine)
+	if !slices.ContainsFunc(mine, isUp) {
+		p.rc.cfg.Routes.State().ClearUnknown(sv.id)
+		down()
+		return
+	}
+	raw, _ := json.Marshal(StopStoppedIn{Service: sv.id})
+	if _, err := p.rc.cfg.Act.Invoke(p.ctx, ActionStopStopped, raw, actions.Options{}); err != nil {
+		p.noteErr(sv.id, err)
+		p.rc.leftOpen("stopping a stopped app")
+		p.rc.retryLater(sv.id)
+		p.rc.cfg.Log.Warn("a stopped app still runs; the next resync tries again", "service", sv.id, "err", agent.CleanText(err.Error(), 200))
+	}
+	p.refresh(mine)
+	if !slices.ContainsFunc(mine, isUp) {
+		down()
 	}
 }
 

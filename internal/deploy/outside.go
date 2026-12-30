@@ -194,6 +194,10 @@ func startStoppedOutside(ctx context.Context, ops interface {
 	if err != nil || len(ids) == 0 {
 		return 0, err
 	}
+	// What a person stopped since stays stopped (plan 0052).
+	if down, err := keptDown(ctx, db, service); err != nil || down {
+		return 0, err
+	}
 	cs, err := serviceContainers(ctx, ops, db, service)
 	if err != nil {
 		return 0, err

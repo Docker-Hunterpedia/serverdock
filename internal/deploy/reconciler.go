@@ -110,6 +110,10 @@ type ReconcilerConfig struct {
 	// map: its service, deploy and Docker state (plan 0011, M8: the "service stopped
 	// outside a deploy" alert). It runs on the reconciler's goroutine and must not block.
 	OnContainer func(service, deploy int64, state string, live ...alerts.Live)
+	// OnStopped, if set, is told a service that is wanted stopped and of which no container
+	// was seen running (plan 0052): a "failed to stop" alert has nothing left to say. It must
+	// not block.
+	OnStopped func(service int64)
 	// OnConnected, if set, is called once per successful events connection, right after
 	// Engine.Observe, on the reconciler's goroutine under a 5 s context (plan 0023 D6). first
 	// is true on the first connection of this process. dockerEnded is true when, since the
