@@ -1,6 +1,7 @@
 package loadfile
 
 import (
+	"context"
 	"bufio"
 	"bytes"
 	"encoding/binary"
@@ -93,7 +94,7 @@ type Target struct {
 }
 
 // Database reads a database dump once completely.
-func Database(path string, t Target) (string, Findings, error) {
+func Database(ctx context.Context, path string, t Target) (string, Findings, error) {
 	var f Findings
 	s, err := Open(path)
 	if err != nil {
@@ -131,7 +132,8 @@ func Database(path string, t Target) (string, Findings, error) {
 		}
 		return nil
 	}
-	count := &counter{r: s.Reader}
+	// A cancelled upload is not read on.
+	count := &counter{r: ctxReader{ctx, s.Reader}}
 	body := bufio.NewReaderSize(count, 64<<10)
 	switch {
 	case t.Engine == "postgres" && kind == PostgresCustom:
@@ -519,4 +521,17 @@ func bsonStrings(d []byte) map[string]string {
 		d = d[skip:]
 	}
 	return out
+}
+
+// ctxReader ends a reading whose upload was cancelled, or whose session ended.
+type ctxReader struct {
+	ctx context.Context
+	r   io.Reader
+}
+
+func (c ctxReader) Read(p []byte) (int, error) {
+	if err := c.ctx.Err(); err != nil {
+		return 0, err
+	}
+	return c.r.Read(p)
 }

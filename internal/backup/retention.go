@@ -6,6 +6,7 @@ import (
 
 	"github.com/Docker-Hunterpedia/serverdock/internal/backup/stream"
 	"github.com/Docker-Hunterpedia/serverdock/internal/databases"
+	"github.com/Docker-Hunterpedia/serverdock/internal/deploy"
 )
 
 // Retention: which old copies are deleted after a successful backup.
@@ -27,6 +28,13 @@ func (r *Runner) prune(ctx context.Context, service int64) {
 	d := r.d
 	info, err := databases.Lookup(ctx, d.DB.R, service)
 	if err != nil {
+		return
+	}
+	// Nothing is deleted while a load left the database incomplete: the copy from before it is
+	// the way back, and copies of the half database must not push out the good ones.
+	var half bool
+	if err := d.DB.R.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM services s JOIN loads l ON l.service_id = s.id AND l.state = 'incomplete' WHERE s.id = ? AND s.needs_attention = ?)`,
+		service, deploy.AttentionRestoreInterrupted).Scan(&half); err != nil || half {
 		return
 	}
 	cutoff := d.Now().Add(-PreRestoreKeep).UTC().Format(timeLayout)

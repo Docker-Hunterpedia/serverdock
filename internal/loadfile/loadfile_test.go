@@ -1,6 +1,7 @@
 package loadfile
 
 import (
+	"context"
 	"archive/tar"
 	"bufio"
 	"bytes"
@@ -38,7 +39,7 @@ var (
 const pgText = "--\n-- PostgreSQL database dump\n--\n\n\\restrict k\n-- Dumped from database version 17.6\n\nCREATE TABLE public.users (\n    id integer\n);\nALTER TABLE public.users OWNER TO bob;\nCOPY public.users (id) FROM stdin;\n\\N\nCREATE DATABASE not_a_statement\n\\.\n\n--\n-- PostgreSQL database dump complete\n--\n\n\\unrestrict k\n\n"
 
 func TestPostgresText(t *testing.T) {
-	format, f, err := Database(file(t, []byte(pgText)), pg)
+	format, f, err := Database(context.Background(), file(t, []byte(pgText)), pg)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -77,11 +78,11 @@ func TestPostgresTextRefused(t *testing.T) {
 		"a redis file":   {"REDIS0012\xff", "Redis"},
 		"empty":          {"", "empty"},
 	} {
-		if _, _, err := Database(file(t, []byte(tc.in)), pg); err == nil || !strings.Contains(err.Error(), tc.want) {
+		if _, _, err := Database(context.Background(), file(t, []byte(tc.in)), pg); err == nil || !strings.Contains(err.Error(), tc.want) {
 			t.Errorf("%s: %v", name, err)
 		}
 	}
-	if _, f, err := Database(file(t, []byte("create table a (x int);\n")), pg); err != nil || len(f.Warnings) != 1 {
+	if _, f, err := Database(context.Background(), file(t, []byte("create table a (x int);\n")), pg); err != nil || len(f.Warnings) != 1 {
 		t.Errorf("plain text: %v %v", f.Warnings, err)
 	}
 }
@@ -89,7 +90,7 @@ func TestPostgresTextRefused(t *testing.T) {
 const myText = "-- MySQL dump 10.13  Distrib 8.4.6\n-- Server version\t8.4.6\nCREATE DATABASE /*!32312 IF NOT EXISTS*/ `shop` /*!40100 DEFAULT CHARACTER SET utf8mb4 */ /*!80016 DEFAULT ENCRYPTION='N' */;\n\nUSE `shop`;\nCREATE TABLE `t` (\n  `id` int\n);\n/*!50003 CREATE*/ /*!50017 DEFINER=`bob`@`%`*/ /*!50003 TRIGGER x */;\n-- Dump completed on 2026-01-01\n"
 
 func TestMySQLText(t *testing.T) {
-	format, f, err := Database(file(t, gz([]byte(myText))), my)
+	format, f, err := Database(context.Background(), file(t, gz([]byte(myText))), my)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -122,7 +123,7 @@ func TestMySQLTextRefused(t *testing.T) {
 		"cut":          "-- MySQL dump\nINSERT INTO t VALUES (1);\n",
 		"mysql as pg?": "PGDMP",
 	} {
-		if _, _, err := Database(file(t, []byte(in)), my); err == nil {
+		if _, _, err := Database(context.Background(), file(t, []byte(in)), my); err == nil {
 			t.Errorf("%s: taken", name)
 		}
 	}
@@ -130,7 +131,7 @@ func TestMySQLTextRefused(t *testing.T) {
 
 func TestMariaDBSandboxLine(t *testing.T) {
 	in := "/*M!999999\\- enable the sandbox mode */ \n-- MariaDB dump 10.19\nCREATE TABLE `t` (x int);\n-- Dump completed\n"
-	_, f, err := Database(file(t, []byte(in)), my)
+	_, f, err := Database(context.Background(), file(t, []byte(in)), my)
 	if err != nil || !f.MariaDB || len(f.Warnings) != 1 {
 		t.Fatalf("%v %+v", err, f)
 	}
@@ -165,13 +166,13 @@ func TestRDB(t *testing.T) {
 	good := []byte("REDIS0012\xfa\x09redis-ver\x057.4.5\xff")
 	good = binary.LittleEndian.AppendUint64(good, rdbSum(0, good))
 	r := Target{Engine: "redis", Version: "7.4"}
-	if _, f, err := Database(file(t, good), r); err != nil || f.RDB != 12 || len(f.Warnings) != 0 {
+	if _, f, err := Database(context.Background(), file(t, good), r); err != nil || f.RDB != 12 || len(f.Warnings) != 0 {
 		t.Fatalf("%v %+v", err, f)
 	}
 	bad := bytes.Clone(good)
 	bad[12] ^= 1
 	for name, in := range map[string][]byte{"wrong sum": bad, "cut": good[:len(good)-4], "newer": bytes.Replace(good, []byte("0012"), []byte("0099"), 1)} {
-		if _, _, err := Database(file(t, in), r); err == nil {
+		if _, _, err := Database(context.Background(), file(t, in), r); err == nil {
 			t.Errorf("%s: taken", name)
 		}
 	}
@@ -239,7 +240,7 @@ func names(t *testing.T, data []byte) (out []string) {
 
 func TestVolume(t *testing.T) {
 	one := tarOf(ent{"./", "", tar.TypeDir}, ent{"./uploads/", "", tar.TypeDir}, ent{"./uploads/a", "", tar.TypeReg}, ent{"./uploads/b", "uploads/a", tar.TypeLink})
-	f, err := Volume(file(t, gz(one)))
+	f, err := Volume(context.Background(), file(t, gz(one)))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -263,7 +264,7 @@ func TestVolume(t *testing.T) {
 	if got := strings.Join(names(t, out.Bytes()), " "); got != "a/x b/y ./ a/ b/" {
 		t.Errorf("%q", got)
 	}
-	if f, err := Volume(file(t, two)); err != nil || f.Volume.Top != "" {
+	if f, err := Volume(context.Background(), file(t, two)); err != nil || f.Volume.Top != "" {
 		t.Errorf("two folders: %v %+v", err, f.Volume)
 	}
 	for name, es := range map[string][]ent{
@@ -273,7 +274,7 @@ func TestVolume(t *testing.T) {
 		"device":        {{"uploads/d", "", tar.TypeChar}},
 		"nothing in it": {},
 	} {
-		if _, err := Volume(file(t, tarOf(es...))); err == nil {
+		if _, err := Volume(context.Background(), file(t, tarOf(es...))); err == nil {
 			t.Errorf("%s: taken", name)
 		}
 	}
@@ -287,7 +288,7 @@ func TestVolume(t *testing.T) {
 			t.Errorf("%s: taken", name)
 		}
 	}
-	if _, err := Volume(file(t, one[:700])); err == nil {
+	if _, err := Volume(context.Background(), file(t, one[:700])); err == nil {
 		t.Error("a cut archive was taken")
 	}
 }
@@ -301,6 +302,54 @@ func TestMariaDBCollation(t *testing.T) {
 	for _, in := range []string{") ENGINE=InnoDB COLLATE=utf8mb4_uca1400_ai_ci;\n", "  `a` varchar(9) COLLATE utf8mb4_uca1400_ai_ci,\n"} {
 		if _, err := MySQLText(bufio.NewReader(strings.NewReader(in)), nil); err == nil {
 			t.Errorf("%q taken", in)
+		}
+	}
+}
+
+// No program that runs as another user and no file capability comes with an archive,
+// whatever owner is chosen.
+func TestRewriteBringsNoSetuidAndNoCapability(t *testing.T) {
+	var in bytes.Buffer
+	w := tar.NewWriter(&in)
+	for _, h := range []*tar.Header{
+		{Name: "bin/", Typeflag: tar.TypeDir, Mode: 0o3775, Uid: 501},
+		{Name: "bin/su", Typeflag: tar.TypeReg, Mode: 0o6755, Uid: 501, Size: 1, Format: tar.FormatPAX,
+			PAXRecords: map[string]string{"SCHILY.xattr.security.capability": "\x01\x00\x00\x02", "SCHILY.xattr.user.x": "1"}},
+	} {
+		if err := w.WriteHeader(h); err != nil {
+			t.Fatal(err)
+		}
+		if h.Typeflag == tar.TypeReg {
+			_, _ = w.Write([]byte("x"))
+		}
+	}
+	if err := w.Close(); err != nil {
+		t.Fatal(err)
+	}
+	for _, o := range []Options{{}, {Owner: true, UID: 0, GID: 0}} {
+		var out bytes.Buffer
+		if _, err := Rewrite(bytes.NewReader(in.Bytes()), &out, o); err != nil {
+			t.Fatal(err)
+		}
+		r := tar.NewReader(&out)
+		seen := 0
+		for {
+			h, err := r.Next()
+			if err != nil {
+				break
+			}
+			seen++
+			if h.Mode&^0o1777 != 0 {
+				t.Errorf("%+v: %s keeps mode %o", o, h.Name, h.Mode)
+			}
+			for k := range h.PAXRecords {
+				if k != "mtime" && k != "atime" && k != "ctime" {
+					t.Errorf("%+v: %s keeps the record %s", o, h.Name, k)
+				}
+			}
+		}
+		if seen < 2 {
+			t.Fatal("entries", seen)
 		}
 	}
 }

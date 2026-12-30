@@ -95,9 +95,11 @@ type LoadReport struct {
 	GoneAccounts    []string `json:"gone_accounts,omitempty"`
 	NewDatabases    []string `json:"new_databases,omitempty"`
 	// ListsUnknown: the accounts could not be listed, or are too many to compare.
-	ListsUnknown  bool     `json:"lists_unknown,omitempty"`
-	PasswordReset bool     `json:"password_reset,omitempty"`
-	NotStarted    []string `json:"not_started,omitempty"`
+	ListsUnknown  bool `json:"lists_unknown,omitempty"`
+	PasswordReset bool `json:"password_reset,omitempty"`
+	// SignInUnchecked: whether a wrong password is refused could not be asked afterwards.
+	SignInUnchecked bool     `json:"sign_in_unchecked,omitempty"`
+	NotStarted      []string `json:"not_started,omitempty"`
 }
 
 func (p LoadReport) left() string {
@@ -180,39 +182,6 @@ func (x *loadRun) set(ctx context.Context, column string, value any) error {
 	return err
 }
 
-func (x *loadRun) stage(ctx context.Context, s string) error {
-	x.l.Stage = s
-	return x.set(ctx, "stage", s)
-}
-
-func (x *loadRun) step(ctx context.Context, step string) (agentops.LoadInfo, error) {
-	a := x.args
-	a.Step = step
-	return x.ops.DatabaseLoad(ctx, a)
-}
-
-// written stores durably a stage after which no start of ServerDock empties the database.
-// Until it is on the disk the apps stay stopped, so it tries again; false: the job's time ran
-// out or ServerDock is stopping, and the next start settles the load.
-func (x *loadRun) written(ctx context.Context, stage string) bool {
-	for wait := time.Second; ; wait = min(2*wait, time.Minute) {
-		err := x.r.d.DB.WriteTxDurable(context.WithoutCancel(ctx), func(tx *sql.Tx) error {
-			_, err := tx.Exec(`UPDATE loads SET stage = ? WHERE id = ?`, stage, x.l.ID)
-			return err
-		})
-		if err == nil {
-			x.l.Stage = stage
-			return true
-		}
-		x.r.d.Log.Warn("the end of a load could not be written: its apps stay stopped", "service", x.l.Service, "err", agent.CleanText(err.Error(), 200))
-		select {
-		case <-ctx.Done():
-			return false
-		case <-time.After(wait):
-		}
-	}
-}
-
 // loadArgs builds the args every step of a load needs from the database's live variables.
 func (r *Runner) loadArgs(ctx context.Context, service int64, id string) (databases.Info, agentops.LoadArgs, map[string]string, error) {
 	var a agentops.LoadArgs
@@ -237,6 +206,11 @@ func (r *Runner) loadArgs(ctx context.Context, service int64, id string) (databa
 		return info, a, nil, errors.New("the database has no password to load with")
 	}
 	a = agentops.LoadArgs{Container: container, Service: service, Engine: info.Engine, DB: info.DBName, User: info.User, ID: id, Env: spec.Env}
+	if info.Engine == databases.Postgres {
+		if a.Earlier, err = r.earlierLoads(ctx, service, id); err != nil {
+			return info, a, nil, err
+		}
+	}
 	switch info.Engine {
 	case databases.Postgres:
 		// PGOPTIONS of a restore is not a password, and the load sets its own.
@@ -245,6 +219,25 @@ func (r *Runner) loadArgs(ctx context.Context, service int64, id string) (databa
 		a.DB, a.User = "", ""
 	}
 	return info, a, live.Env, nil
+}
+
+// earlierLoads are the loads of the database that are over, done or failed: what one of them
+// left under the load's names may go. One that ended incomplete may hold the only good copy.
+func (r *Runner) earlierLoads(ctx context.Context, service int64, id string) ([]string, error) {
+	rows, err := r.d.DB.R.QueryContext(ctx, `SELECT id FROM loads WHERE service_id = ? AND kind = 'database' AND state IN ('done', 'failed') AND stage <> '' AND id <> ? ORDER BY created_at DESC LIMIT 40`, service, id)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var ids []string
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		ids = append(ids, id)
+	}
+	return ids, rows.Err()
 }
 
 // appPassword is the saved password of the app's own account.
@@ -339,17 +332,9 @@ func (r *Runner) LoadInto(ctx context.Context, x *loadRun, src LoadSource, stop 
 	if x.l.WasEmpty && !x.l.CodeAsked && !before.Empty {
 		return refused("The database is not empty any more. Please press Load again.")
 	}
-	var pre int64
-	if !before.Empty { // step 3
+	if !before.Empty {
 		if err := d.needTarget(ctx, x.args.Service); err != nil {
 			return refused("Set up a backup place first, or make a new database and load into that.")
-		}
-		pre, err = r.backup(ctx, x.args.Service, "pre_restore", x.job)
-		if pre > 0 {
-			_ = x.set(ctx, "pre_backup_id", pre)
-		}
-		if err != nil {
-			return refused("The backup before the load failed: %s.", agent.CleanText(err.Error(), 200))
 		}
 	}
 	if d.FreeDisk != nil { // step 4
@@ -361,47 +346,55 @@ func (r *Runner) LoadInto(ctx context.Context, x *loadRun, src LoadSource, stop 
 			return refused("Not enough free disk space: the load needs %d MB free and %d MB are.", (need+1<<20-1)>>20, free>>20)
 		}
 	}
-	if d.HoldDatabase != nil {
-		release, err := d.HoldDatabase(ctx, x.args.Service)
-		if err != nil {
-			return refused("%s.", upper(err.Error()))
-		}
-		defer release()
-	}
-	if d.Replacing != nil {
-		if err := d.Replacing(ctx, x.args.Service); err != nil {
-			return refused("%s.", upper(err.Error()))
-		}
-	}
 
 	postgres := x.info.Engine == databases.Postgres
-	// Apps that run their migrations at start would fill the database between emptying and
-	// loading (MySQL, MongoDB, Redis). Whatever happens next, they are started again unless
-	// the database is left incomplete.
+	// MySQL, MongoDB and Redis: the apps are stopped before the backup, so that the backup
+	// holds all they wrote, and nothing fills the database between emptying and loading.
+	// Whatever happens next, they are started again unless the database is left incomplete.
 	var stopped []StoppedApp
+	finish := func(o outcome) outcome {
+		if o.state == "" {
+			return o
+		}
+		o, ok := x.end(o, stopped)
+		if !ok {
+			return outcome{}
+		}
+		return o
+	}
 	if !postgres && len(stop) > 0 {
 		if err := x.stage(ctx, stageStopping); err != nil {
 			return refused("The load could not be written down.")
 		}
 		stopped, err = x.stopApps(ctx, stop)
 		if err != nil {
-			out := refused("%s.", upper(err.Error()))
-			out.report.NotStarted = x.startApps(context.WithoutCancel(ctx), stopped)
-			return out
+			return finish(refused("%s.", upper(err.Error())))
 		}
 	}
-	finish := func(o outcome) outcome {
-		// Once the apps start, or anything else writes, a later start of ServerDock must not
-		// empty the database again: that the load is over is on the disk first.
-		if (x.l.Stage == stagePreparing || x.l.Stage == stageLoading) && o.state == loads.Failed {
-			if !x.written(ctx, stageCleared) {
-				return outcome{}
+	if !before.Empty { // step 3
+		pre, err := r.backup(ctx, x.args.Service, "pre_restore", x.job)
+		if pre > 0 {
+			x.l.PreBackup = pre
+			// Without it on the disk a later start could take the database for empty.
+			if werr := x.write(ctx, "pre_backup_id = ?", pre); werr != nil && err == nil {
+				err = errors.New("it could not be written down")
 			}
 		}
-		if o.state != loads.Incomplete {
-			o.report.NotStarted = x.startApps(context.WithoutCancel(ctx), stopped)
+		if err != nil {
+			return finish(refused("The backup before the load failed: %s.", agent.CleanText(err.Error(), 200)))
 		}
-		return o
+	}
+	if d.HoldDatabase != nil {
+		release, err := d.HoldDatabase(ctx, x.args.Service)
+		if err != nil {
+			return finish(refused("%s.", upper(err.Error())))
+		}
+		defer release()
+	}
+	if d.Replacing != nil {
+		if err := d.Replacing(ctx, x.args.Service); err != nil {
+			return finish(refused("%s.", upper(err.Error())))
+		}
 	}
 
 	// Step 6: the last look.
@@ -426,19 +419,29 @@ func (r *Runner) LoadInto(ctx context.Context, x *loadRun, src LoadSource, stop 
 		return finish(refused("Access from outside could not be turned off."))
 	}
 
-	// Step 8.
+	// Step 8. MySQL's character set is kept, so that the database can be made again.
+	if before.Charset != "" {
+		if err := x.write(ctx, "charset = ?", before.Charset); err != nil {
+			return finish(refused("The load could not be written down."))
+		}
+		x.l.Charset = before.Charset
+	}
+	// fail ends a load from here on: by the stage, as after a restart.
+	fail := func(why string, ended bool) outcome {
+		o, ok := x.settle(why, &before, ended)
+		if !ok {
+			return outcome{}
+		}
+		return finish(o)
+	}
 	if err := x.stage(ctx, stagePreparing); err != nil {
 		return finish(refused("The load could not be written down."))
 	}
 	if _, err := x.step(ctx, agentops.LoadPrepare); err != nil {
-		why := "The database could not be prepared: " + loadErrText(err) + "."
-		if x.info.Engine == databases.Redis {
-			return finish(refused("%s", why)) // Redis is not touched by preparing
-		}
-		return finish(x.failed(ctx, before, pre, why, false))
+		return fail("The database could not be prepared: "+loadErrText(err)+".", true)
 	}
 	if err := x.stage(ctx, stageLoading); err != nil {
-		return finish(x.failed(ctx, before, pre, "The load could not be written down.", false))
+		return fail("The load could not be written down.", true)
 	}
 	a := x.args
 	a.Kind, a.Source = src.Format, src.Database
@@ -453,39 +456,45 @@ func (r *Runner) LoadInto(ctx context.Context, x *loadRun, src LoadSource, stop 
 	// After any error of the source the target is incomplete, whatever the program said.
 	switch {
 	case agentops.IsCode(err, agent.CodeDiskFull):
-		return finish(x.failed(ctx, before, pre, "Stopped: "+loadErrText(err)+".", false))
+		return fail("Stopped: "+loadErrText(err)+".", false)
 	case err != nil && readErr != nil && errors.Is(err, readErr):
-		return finish(x.failed(ctx, before, pre, "The dump stopped before its end.", false))
+		return fail("The dump stopped before its end.", false)
 	case err != nil:
-		return finish(x.failed(ctx, before, pre, "The load stopped: "+loadErrText(err)+".", false))
+		return fail("The load stopped: "+loadErrText(err)+".", false)
 	case res.Code != 0:
-		return finish(x.failed(ctx, before, pre, loadStopped(x.l, res), true))
+		return fail(loadStopped(x.l, res), true)
 	}
 
 	// Step 9.
 	count, err := x.step(ctx, agentops.LoadCheck)
 	if err != nil {
-		return finish(x.failed(ctx, before, pre, "What was loaded could not be checked: "+loadErrText(err)+".", true))
+		return fail("What was loaded could not be checked: "+loadErrText(err)+".", true)
 	}
 	// The count decides: what holds something and left nothing is never "done".
 	if why := nothingArrived(x.info.Engine, src, count); why != "" {
-		return finish(x.failed(ctx, before, pre, why, true))
+		return fail(why, true)
 	}
 	if postgres {
 		if err := x.stage(ctx, stageExchanging); err != nil {
-			return finish(x.failed(ctx, before, pre, "The load could not be written down.", false))
+			return fail("The load could not be written down.", true)
 		}
-		if _, err := x.step(ctx, agentops.LoadExchange); err != nil {
-			return finish(x.failed(ctx, before, pre, upper(loadErrText(err))+".", true))
+		// Not stopped by the job's cancel: it has its own time.
+		if _, err := x.step(context.WithoutCancel(ctx), agentops.LoadExchange); err != nil {
+			// Its answer may be an error after the names were exchanged: they are looked at.
+			o, ok := x.settle(upper(loadErrText(err))+".", &before, true)
+			if !ok {
+				return outcome{}
+			}
+			if o.state != loads.Done {
+				return finish(o)
+			}
+		} else {
+			// The old database stays until it is on the disk that the load is over.
+			if !x.written(stageLoaded) || x.dropOld() != nil {
+				return outcome{}
+			}
 		}
-		// The old database stays until it is on the disk that the load is over.
-		if !x.written(ctx, stageLoaded) {
-			return outcome{}
-		}
-		if _, err := x.step(context.WithoutCancel(ctx), agentops.LoadDropOld); err != nil {
-			x.r.d.Log.Warn("the old database could not be removed", "service", x.args.Service, "err", loadErrText(err))
-		}
-	} else if !x.written(ctx, stageLoaded) {
+	} else if !x.written(stageLoaded) {
 		return outcome{}
 	}
 	out := x.after(context.WithoutCancel(ctx), before)
@@ -520,9 +529,29 @@ func nothingArrived(engine string, src LoadSource, count agentops.LoadInfo) stri
 	return "The file holds tables and none is there after loading it."
 }
 
-// after looks at a database that was loaded: who can sign in now, and whether the app's own
-// password still does.
+// after looks at a database that was loaded: who can sign in now, whether the app's own
+// password still does, and whether a wrong one does not.
 func (x *loadRun) after(ctx context.Context, before agentops.LoadInfo) outcome {
+	out := x.accounts(ctx, before)
+	check := x.r.d.CheckSignIn
+	if check == nil || x.info.Engine == databases.Redis {
+		return out
+	}
+	// A dump can change the server's own sign-in rules, which no list shows.
+	ctx, cancel := context.WithTimeout(ctx, time.Minute)
+	defer cancel()
+	switch err := check(ctx, x.l.Service); {
+	case errors.Is(err, databases.ErrNotRefused):
+		out.state = loads.Failed
+		out.message = "The data was loaded, but " + agent.CleanText(err.Error(), 200) + ". The dump may have changed how the database checks passwords: check it before you use it."
+	case err != nil:
+		x.r.d.Log.Warn("the sign-in of a loaded database could not be checked", "service", x.l.Service, "err", agent.CleanText(err.Error(), 160))
+		out.report.SignInUnchecked = true
+	}
+	return out
+}
+
+func (x *loadRun) accounts(ctx context.Context, before agentops.LoadInfo) outcome {
 	out := outcome{state: loads.Done}
 	if x.info.Engine == databases.Redis {
 		return out // an RDB file holds no accounts
@@ -557,7 +586,7 @@ func (x *loadRun) after(ctx context.Context, before agentops.LoadInfo) outcome {
 }
 
 func (x *loadRun) ownDatabases() []string {
-	return []string{x.info.DBName, x.info.DBName + "_sdload", x.info.DBName + "_sdold"}
+	return []string{x.info.DBName}
 }
 
 func (x *loadRun) resetPassword(ctx context.Context) error {
@@ -572,74 +601,6 @@ func (x *loadRun) resetPassword(ctx context.Context) error {
 	}
 	_, err = x.ops.DatabaseLoad(ctx, a)
 	return err
-}
-
-// failed cleans up after a load that did not finish, by what D3 says for the engine, and
-// says what is in the database now. ended: the loading program is known to have exited, or
-// was never started, so nothing has to be ended.
-func (x *loadRun) failed(ctx context.Context, before agentops.LoadInfo, pre int64, why string, ended bool) outcome {
-	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Minute)
-	defer cancel()
-	out := outcome{state: loads.Failed, message: why}
-	incomplete := func(more string) outcome {
-		out.state = loads.Incomplete
-		out.message = why + " The database is incomplete." + more
-		if pre > 0 {
-			out.message += " Put back the backup taken just before the load."
-		}
-		x.r.attention(ctx, x.args.Service)
-		return out
-	}
-	// What the program left running is ended first: for MySQL and MongoDB that is a new
-	// start of the container, which is not asked for when the program itself ended.
-	if !ended || x.info.Engine == databases.Postgres {
-		if _, err := x.step(ctx, agentops.LoadEnd); err != nil {
-			return incomplete(" What the load left running could not be ended.")
-		}
-	}
-	switch x.info.Engine {
-	case databases.Postgres:
-		if _, err := x.step(ctx, agentops.LoadDiscard); err != nil {
-			x.r.d.Log.Warn("the database beside could not be removed", "service", x.args.Service, "err", loadErrText(err))
-		}
-		if before.Empty {
-			out.message = why + " Nothing was loaded. The database is empty, as before."
-		} else {
-			out.message = why + " Nothing was changed. The data in " + x.info.Ref + " is as it was."
-		}
-	case databases.Redis:
-		if before.Empty {
-			if _, err := x.step(ctx, agentops.LoadDiscard); err != nil {
-				return incomplete(" It could not be emptied again.")
-			}
-			out.message = why + " Nothing was loaded. The database is empty, as before."
-			break
-		}
-		if !ended {
-			// A half file stays unread: Redis is left stopped.
-			return incomplete(" Redis was left stopped, so that the half file is not read.")
-		}
-		return incomplete("")
-	default:
-		if !before.Empty {
-			return incomplete("")
-		}
-		if _, err := x.step(ctx, agentops.LoadPrepare); err != nil {
-			return incomplete(" It could not be emptied again.")
-		}
-		out.message = why + " Nothing was loaded. The database is empty, as before."
-	}
-	// The sentence holds only if the server has the same accounts and databases as before.
-	after, err := x.step(ctx, agentops.LoadInspect)
-	if err != nil {
-		out.report.ListsUnknown = true
-	} else {
-		out.report = compare(before, after, x.ownDatabases())
-	}
-	if left := out.report.left(); left != "" {
-		out.message = strings.TrimSuffix(out.message, ".") + ", but these were left behind: " + left + "."
-	}
-	return out
 }
 
 // attention marks a database that was left incomplete, as a cut-off restore does.

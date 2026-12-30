@@ -157,7 +157,7 @@ func (d *Deps) queueLoad(ctx context.Context, a actions.Call, in LoadIn) (Queued
 		}
 		return QueuedOut{}, err
 	}
-	if _, err := d.DB.W.ExecContext(context.WithoutCancel(ctx), `UPDATE loads SET job_id = ? WHERE id = ?`, job, l.ID); err != nil {
+	if err := d.Loads.Queued(ctx, l.ID, job); err != nil {
 		return QueuedOut{}, err
 	}
 	return QueuedOut{Service: in.Service, Job: job, Status: "queued"}, nil
@@ -354,7 +354,7 @@ var errEnough = errors.New("volumes: enough was read")
 // Analyze is the first reading of an archive for a volume: what it holds, and who owns the
 // files of the volume now.
 func (d *Deps) Analyze(ctx context.Context, l loads.Load, path string) (string, loadfile.Findings, error) {
-	f, err := loadfile.Volume(path)
+	f, err := loadfile.Volume(ctx, path)
 	if err != nil {
 		var refused *loadfile.Refused
 		if errors.As(err, &refused) {

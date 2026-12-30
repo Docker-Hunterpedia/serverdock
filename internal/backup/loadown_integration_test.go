@@ -3,8 +3,13 @@
 package backup
 
 import (
+	"bytes"
+	"fmt"
+	"log/slog"
 	"strings"
+	"sync"
 	"testing"
+	"time"
 
 	"github.com/Docker-Hunterpedia/serverdock/internal/databases"
 	"github.com/Docker-Hunterpedia/serverdock/internal/loads"
@@ -72,4 +77,138 @@ func TestIntegrationLoadLeavesOthers(t *testing.T) {
 	if _, err := g.press(person(true), id, nil); err == nil || !strings.Contains(err.Error(), "app_sdold") {
 		t.Errorf("the next load: %v", err)
 	}
+}
+
+// Who reads a dump: never root, for every program a load starts.
+func TestIntegrationLoadProgramsAreNotRoot(t *testing.T) {
+	// The program waits in the database while its process is looked at.
+	const uids = `for p in /proc/[0-9]*; do c=$(tr '\0' ' ' < $p/cmdline 2>/dev/null); case "$c" in *$1*) echo "$(awk '/^Uid:/{print $2}' $p/status) $c";; esac; done`
+	custom := []string{"sh", "-c", `psql -U app -d app -v ON_ERROR_STOP=1 -c "CREATE FUNCTION public.wait() RETURNS int LANGUAGE sql AS 'SELECT pg_sleep(8); SELECT 1'" -c "CREATE MATERIALIZED VIEW public.slow AS SELECT public.wait() AS n" >/dev/null && pg_dump -Fc -U app -d app`}
+	for _, c := range []struct {
+		engine, program string
+		dump            []string
+		text            string
+	}{
+		{databases.Postgres, "pg_restore -U", custom, ""},
+		{databases.Postgres, "psql -X -q -v", nil, "--\n-- PostgreSQL database dump\n--\n\nCREATE TABLE public.t (n int);\nSELECT pg_sleep(8);\n\n--\n-- PostgreSQL database dump complete\n--\n"},
+		{databases.MySQL, "mysql -uroot --binary-mode app", nil, "-- MySQL dump 10.13\n--\n-- Server version\t8.4.6\n\nCREATE TABLE u (n int);\nSELECT SLEEP(8);\n\n-- Dump completed on 2026-12-01\n"},
+	} {
+		t.Run(c.program, func(t *testing.T) {
+			box := newJobBox(t, c.engine)
+			dump := c.text
+			if c.dump != nil {
+				out, err := box.in(c.dump)
+				if err != nil {
+					t.Fatal(err, out)
+				}
+				dump = out
+				if out, err := box.in([]string{"psql", "-U", "app", "-d", "app", "-c", "DROP MATERIALIZED VIEW public.slow; DROP FUNCTION public.wait()"}); err != nil {
+					t.Fatal(err, out)
+				}
+			}
+			seen := make(chan string, 1)
+			stop := make(chan struct{})
+			go func() {
+				for {
+					out, _ := box.in([]string{"sh", "-c", uids, "look", "'" + c.program + "'"})
+					for _, line := range strings.Split(out, "\n") {
+						if strings.Contains(line, c.program) && !strings.Contains(line, "/proc/") {
+							seen <- line
+							return
+						}
+					}
+					select {
+					case <-stop:
+						seen <- ""
+						return
+					case <-time.After(200 * time.Millisecond):
+					}
+				}
+			}()
+			l, err := box.g.press(person(true), box.g.upload(dump), map[string]any{"no_other_apps": true})
+			close(stop)
+			line := <-seen
+			if err != nil || l.State != loads.Done {
+				t.Fatal(err, l.State, l.Error)
+			}
+			t.Log(line)
+			if line == "" || strings.HasPrefix(line, "0 ") {
+				t.Errorf("the program ran as %q", line)
+			}
+		})
+	}
+}
+
+// What a dump holds reaches no row, job, activity entry or log line when the load fails.
+func TestIntegrationLoadLeaksNoRow(t *testing.T) {
+	const planted = "planted-secret-7f3a9c"
+	for _, engine := range []string{databases.Postgres, databases.MySQL} {
+		t.Run(engine, func(t *testing.T) {
+			box := newJobBox(t, engine)
+			var log lockedBuffer
+			box.g.deps.Log = slog.New(slog.NewTextHandler(&log, &slog.HandlerOptions{Level: slog.LevelDebug}))
+			dump := "--\n-- PostgreSQL database dump\n--\n\nCREATE TABLE public.u (n text PRIMARY KEY);\nINSERT INTO public.u VALUES ('" + planted + "');\nINSERT INTO public.u VALUES ('" + planted + "');\n\n--\n-- PostgreSQL database dump complete\n--\n"
+			if engine == databases.MySQL {
+				dump = "-- MySQL dump 10.13\n--\n-- Server version\t8.4.6\n\nCREATE TABLE u (n varchar(64) PRIMARY KEY);\nINSERT INTO u VALUES ('" + planted + "');\nINSERT INTO u VALUES ('" + planted + "');\n\n-- Dump completed on 2026-12-01\n"
+			}
+			l, err := box.g.press(person(true), box.g.upload(dump), map[string]any{"no_other_apps": true})
+			if err == nil || l.State == loads.Done {
+				t.Fatal(err, l.State)
+			}
+			all := l.Error + string(l.Result) + string(l.Findings) + err.Error() + log.String()
+			tables, qerr := box.g.st.R.Query(`SELECT name FROM sqlite_master WHERE type = 'table'`)
+			if qerr != nil {
+				t.Fatal(qerr)
+			}
+			var names []string
+			for tables.Next() {
+				var n string
+				_ = tables.Scan(&n)
+				names = append(names, n)
+			}
+			tables.Close()
+			for _, n := range names {
+				rows, qerr := box.g.st.R.Query(`SELECT * FROM "` + n + `"`)
+				if qerr != nil {
+					continue
+				}
+				cols, _ := rows.Columns()
+				for rows.Next() {
+					vals := make([]any, len(cols))
+					ptr := make([]any, len(cols))
+					for i := range vals {
+						ptr[i] = &vals[i]
+					}
+					_ = rows.Scan(ptr...)
+					for _, v := range vals {
+						if b, ok := v.([]byte); ok {
+							v = string(b)
+						}
+						all += fmt.Sprint(v, " ")
+					}
+				}
+				rows.Close()
+			}
+			if strings.Contains(all, planted) {
+				t.Error("a value of the dump was kept or said")
+			}
+		})
+	}
+}
+
+type lockedBuffer struct {
+	mu sync.Mutex
+	b  bytes.Buffer
+}
+
+func (l *lockedBuffer) Write(p []byte) (int, error) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.b.Write(p)
+}
+
+func (l *lockedBuffer) String() string {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.b.String()
 }

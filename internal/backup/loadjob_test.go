@@ -46,6 +46,10 @@ func (f *loadFake) DatabaseLoad(_ context.Context, a agentops.LoadArgs) (agentop
 		}
 		return out, nil
 	case agentops.LoadState:
+		// Unless a test says more: the database, and the one beside.
+		if !f.state.Has && !f.state.HasOld {
+			return agentops.LoadInfo{Has: true, HasNew: true}, nil
+		}
 		return f.state, nil
 	case agentops.LoadCheck:
 		return agentops.LoadInfo{Count: 3}, nil

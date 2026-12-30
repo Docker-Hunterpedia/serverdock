@@ -2,6 +2,7 @@ package loadfile
 
 import (
 	"archive/tar"
+	"context"
 	"errors"
 	"fmt"
 	"io"
@@ -55,7 +56,7 @@ func safeName(name string) bool {
 
 // Volume reads an archive of files once completely. It refuses what a volume copy refuses:
 // devices, names that leave the folder, hard links out of it, and too much.
-func Volume(path string) (Findings, error) {
+func Volume(ctx context.Context, path string) (Findings, error) {
 	var f Findings
 	s, err := Open(path)
 	if err != nil {
@@ -65,16 +66,22 @@ func Volume(path string) (Findings, error) {
 	f.Gzip = s.Gzip
 	t := &Tree{Names: []string{}}
 	tops, onTop := map[string]bool{}, false
-	vt := agentops.NewVolumeTar(s.Reader, agentops.TarOptions{})
+	vt := agentops.NewVolumeTar(ctxReader{ctx, s.Reader}, agentops.TarOptions{})
 	for {
 		h, err := vt.Next()
 		if errors.Is(err, io.EOF) {
 			break
 		}
+		if ctx.Err() != nil {
+			return f, ctx.Err()
+		}
 		if err != nil {
 			return f, tarRefusal(err)
 		}
 		if _, err := io.Copy(io.Discard, vt); err != nil {
+			if ctx.Err() != nil {
+				return f, ctx.Err()
+			}
 			return f, tarRefusal(err)
 		}
 		name := entryName(h.Name)
@@ -191,9 +198,14 @@ func Rewrite(r io.Reader, w io.Writer, o Options) (Sum, error) {
 		if o.Owner {
 			out.Uid, out.Gid = o.UID, o.GID
 		}
+		// A stranger's archive brings no program that runs as another user: no setuid or
+		// setgid bit and no file capability (nor any other extended attribute), whatever
+		// owner is chosen. Of its records only the times are kept.
+		out.Mode &= 0o1777
+		out.Xattrs = nil //nolint:staticcheck // the old field is written too
 		out.PAXRecords = maps.Clone(h.PAXRecords)
 		maps.DeleteFunc(out.PAXRecords, func(k, _ string) bool {
-			return k == "path" || k == "linkpath" || o.Owner && (k == "uid" || k == "gid" || k == "uname" || k == "gname")
+			return k != "mtime" && k != "atime" && k != "ctime"
 		})
 		if first.IsZero() {
 			first = h.ModTime

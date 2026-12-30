@@ -2,7 +2,7 @@
 
 Bring data from somewhere else into an app on ServerDock: a database dump into a managed database, or an archive of files into a volume.
 
-**Load only files you trust.** A dump is a program: it can run commands inside the database's container.
+**Load only files you trust.** A dump is a program that runs with all rights of the database: it can make accounts and run commands inside the database's container. ServerDock reads a file before loading it to catch mistakes, not attacks.
 
 ## Make the dump
 
@@ -30,7 +30,7 @@ Open the database's page and choose **Load a dump**.
 
 1. Choose the file and press **Upload and check**. Nothing is changed yet.
 2. Read what ServerDock found: the version the file was made with, its tables, and warnings.
-3. For MySQL, Redis and MongoDB, tick the apps that use the database. They are stopped while it is loaded, and started afterwards. Postgres keeps your apps running; what they write while it loads is not in the new data.
+3. For MySQL, Redis and MongoDB, tick the apps that use the database. They are stopped before the backup and started after the load, so they are down during both. Apps of other projects are not listed: stop those yourself first. Postgres keeps your apps running; what they write while it loads is not in the new data.
 4. Type the name and press **Load the dump**. Unless the database is empty, ServerDock asks for a new two-factor code and takes a backup first. If the backup fails, nothing is changed.
 
 The page then says what happens. Press **Refresh** to follow it.
@@ -42,6 +42,7 @@ The page then says what happens. Press **Refresh** to follow it.
 Everything in the database is replaced by what is in the file.
 
 - **Postgres:** the file is loaded beside the old data. Only when all of it is there do the two change places. If loading fails, nothing was changed.
+- **Redis** is started empty after a failed load, so that the backup can be put back.
 - **MySQL, MongoDB and Redis:** if loading fails, the database is incomplete. The page offers **Put back the backup from** the time it was taken. Your apps stay stopped until you do, or until you press **Start them anyway**.
 
 ServerDock only says a load is done when the database holds something from a file that had something in it. When it cannot tell, it says so.
@@ -52,6 +53,8 @@ For Redis: if you switched the append-only file on by hand, it is off after the 
 
 The backup taken just before the load is in the list under **Backups**. To have the old data again after a load that worked, or after one that failed, choose **Restore** on it. After a failed load the page also offers it as **Put back the backup from** its time. Loading into an empty database takes no backup.
 
+The backup taken before a load is kept for 7 days, and for as long as the database is left incomplete. While it is incomplete, no older backup is deleted either.
+
 For files there is nothing to go back from: the old volume is kept until you delete it, and you can switch back to it.
 
 ## After loading
@@ -60,7 +63,9 @@ For files there is nothing to go back from: the old volume is kept until you del
 
 The page lists **new accounts, changed accounts and new databases**. They came with the file. Remove what you did not expect. A dump that ran with all rights can also hide what it did, so load only files you trust.
 
-The app's own password still works.
+The app's own password still works, or the load is reported as failed.
+
+A database called `<name>_sdload` or `<name>_sdold` on the same server stops a Postgres load: ServerDock uses these names and never touches one it did not make. Rename or remove it first.
 
 ## Files into a volume
 
@@ -80,4 +85,6 @@ The data folder of a managed database is not loaded this way: load a dump instea
 
 If ServerDock restarts during a load, it sorts it out when it starts and says on the page what became of it. Once a load was written down as complete, nothing is emptied again.
 
-A file that was uploaded and not loaded is deleted after an hour.
+A file that was uploaded and not loaded is deleted after an hour. A file of a load that was cancelled is deleted at once.
+
+If you reach the dashboard through a tunnel or another proxy, it may limit the size of an upload or end a long one.

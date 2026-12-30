@@ -8,6 +8,7 @@ CREATE TABLE loads (
 	name          TEXT NOT NULL,                  -- the file's name, cleaned
 	bytes         INTEGER NOT NULL,
 	sha256        TEXT NOT NULL DEFAULT '',
+	charset       TEXT NOT NULL DEFAULT '',       -- MySQL's, read before the database is dropped
 	format        TEXT NOT NULL DEFAULT '',
 	findings_json TEXT CHECK (findings_json IS NULL OR json_valid(findings_json)),  -- names and numbers only
 	was_empty     INTEGER NOT NULL DEFAULT 0,     -- as the press saw it

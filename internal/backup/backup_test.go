@@ -233,13 +233,16 @@ func (g *rig) target() {
 }
 
 // runJob picks the queued job of the given id and runs it through the runner.
-func (g *rig) runJob(id int64) error {
+func (g *rig) runJob(id int64) error { return g.runJobCtx(context.Background(), id) }
+
+// runJobCtx is runJob with the job's own context.
+func (g *rig) runJobCtx(ctx context.Context, id int64) error {
 	g.t.Helper()
 	j, err := g.sched.Store().Get(context.Background(), id)
 	if err != nil {
 		g.t.Fatal(err)
 	}
-	return g.run.Run(context.Background(), j)
+	return g.run.Run(ctx, j)
 }
 
 func TestTargetIsSealedAndNeverReturned(t *testing.T) {

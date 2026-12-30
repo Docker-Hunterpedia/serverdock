@@ -8,10 +8,8 @@ import (
 	"fmt"
 	"slices"
 	"strings"
-	"time"
 
 	"github.com/Docker-Hunterpedia/serverdock/internal/actions"
-	"github.com/Docker-Hunterpedia/serverdock/internal/agent"
 	"github.com/Docker-Hunterpedia/serverdock/internal/agentops"
 	"github.com/Docker-Hunterpedia/serverdock/internal/databases"
 	"github.com/Docker-Hunterpedia/serverdock/internal/deploy"
@@ -118,17 +116,21 @@ func (r *Runner) queueLoad(ctx context.Context, c actions.Call, in LoadIn) (Queu
 	if held.Blocked != "" {
 		return QueuedOut{}, actions.Conflict("%s", held.Blocked)
 	}
-	if !held.Empty {
+	// A dump reaches every database of its server, not only the one it goes into.
+	destructive := !held.Empty || otherDatabases(info, held)
+	if destructive {
 		// The code is asked here and not at the action, which an empty database needs none
 		// for (D3 step 6 looks again).
 		if !c.Actor.CodeUntil().After(d.Now()) {
 			return QueuedOut{}, &actions.DeniedError{Reason: "fresh two-factor confirmation required", Code: "mfa_required"}
 		}
+	}
+	if !held.Empty {
 		if err := d.needTarget(ctx, info.ServiceID); err != nil {
 			return QueuedOut{}, actions.Conflict("set up a backup place first, or make a new database and load into that")
 		}
 	}
-	if err := d.Loads.Claim(ctx, ownerOf(c.Actor), l.ID, held.Empty, !held.Empty); err != nil {
+	if err := d.Loads.Claim(ctx, ownerOf(c.Actor), l.ID, held.Empty, destructive); err != nil {
 		return QueuedOut{}, actions.Conflict("%s", err.Error())
 	}
 	payload, _ := json.Marshal(p)
@@ -141,10 +143,21 @@ func (r *Runner) queueLoad(ctx context.Context, c actions.Call, in LoadIn) (Queu
 		}
 		return QueuedOut{}, err
 	}
-	if _, err := d.DB.W.ExecContext(context.WithoutCancel(ctx), `UPDATE loads SET job_id = ? WHERE id = ?`, id, l.ID); err != nil {
+	if err := d.Loads.Queued(ctx, l.ID, id); err != nil {
 		return QueuedOut{}, err
 	}
 	return QueuedOut{Service: in.Service, Job: id, Status: "queued"}, nil
+}
+
+// otherDatabases reports whether the server holds a database that is neither the one loaded
+// into nor one of the engine's own.
+func otherDatabases(info databases.Info, held agentops.LoadInfo) bool {
+	system := map[string][]string{
+		databases.Postgres: {"postgres", "template0", "template1"},
+		databases.MySQL:    {"information_schema", "mysql", "performance_schema", "sys"},
+		databases.MongoDB:  {"admin", "config", "local"},
+	}[info.Engine]
+	return held.Truncated || slices.ContainsFunc(held.Databases, func(db string) bool { return db != info.DBName && !slices.Contains(system, db) })
 }
 
 // appsToStop reads the refs of apps of the database's project.
@@ -200,12 +213,11 @@ func (r *Runner) runLoad(ctx context.Context, job int64, actor actions.Actor) (r
 			return runOut{}, err
 		}
 	}
+	x := &loadRun{r: r, ops: ops, l: l, job: job, actor: actor}
 	end := func(o outcome) (runOut, error) {
-		if o.state == "" { // the row stays, for the next start to settle
+		// The row stays, for the next start to settle.
+		if o.state == "" || !x.finish(o) {
 			return runOut{}, errors.New("the end of the load could not be written: it is settled at the next start")
-		}
-		if err := d.Loads.Finish(context.WithoutCancel(ctx), l.ID, o.state, o.message, o.report); err != nil {
-			d.Log.Error("the end of a load could not be written", "service", p.Service, "err", err.Error())
 		}
 		if d.Restored != nil {
 			d.Restored(p.Service)
@@ -231,7 +243,7 @@ func (r *Runner) runLoad(ctx context.Context, job int64, actor actions.Actor) (r
 	if err != nil {
 		return runOut{}, err
 	}
-	x := &loadRun{r: r, ops: ops, l: l, info: info, args: args, job: job, actor: actor}
+	x.info, x.args = info, args
 	return end(r.LoadInto(ctx, x, fileSource(l, path, f, p.Source), p.Stop, at))
 }
 
@@ -256,221 +268,6 @@ func (r *Runner) startStopped(ctx context.Context, service int64, job int64, act
 	_ = x.set(ctx, "stopped_json", nil)
 }
 
-// ---- after a stop of ServerDock ----
-
-// SettleLoads takes, before the scheduler runs, the locks of the databases whose load was cut
-// off after it began to change something, so that no job runs on them first. The function it
-// returns settles each (D6) and lets its database go.
-func (r *Runner) SettleLoads(ctx context.Context) (func(context.Context), error) {
-	d := r.d
-	if d.Loads == nil {
-		return func(context.Context) {}, nil
-	}
-	rows, err := d.DB.R.QueryContext(ctx, `SELECT l.id FROM loads l WHERE l.state = 'running' AND l.stage <> '' AND l.kind = 'database'
-		AND NOT EXISTS (SELECT 1 FROM jobs j WHERE j.id = l.job_id AND j.state IN ('queued', 'running'))`)
-	if err != nil {
-		return nil, err
-	}
-	var ids []string
-	for rows.Next() {
-		var id string
-		if err := rows.Scan(&id); err != nil {
-			rows.Close()
-			return nil, err
-		}
-		ids = append(ids, id)
-	}
-	if err := rows.Close(); err != nil {
-		return nil, err
-	}
-	var all []func(context.Context)
-	for _, id := range ids {
-		l, err := d.Loads.Get(ctx, id)
-		if err != nil {
-			return nil, err
-		}
-		unlock, err := r.lock(ctx, l.Service)
-		if err != nil {
-			return nil, err
-		}
-		all = append(all, func(ctx context.Context) {
-			defer unlock()
-			r.settleLoad(ctx, l)
-		})
-	}
-	return func(ctx context.Context) {
-		for _, f := range all {
-			f(ctx)
-		}
-	}, nil
-}
-
-// settleLoad tries until it works or the server stops; the row stays running meanwhile, so
-// the next start tries again.
-func (r *Runner) settleLoad(ctx context.Context, l loads.Load) {
-	for wait := time.Second; ; wait = min(2*wait, 5*time.Minute) {
-		err := r.settleOnce(ctx, l)
-		if err == nil || ctx.Err() != nil {
-			return
-		}
-		r.d.Log.Warn("a load that was cut off could not be settled yet", "service", l.Service, "err", agent.CleanText(err.Error(), 200))
-		select {
-		case <-ctx.Done():
-			return
-		case <-time.After(wait):
-		}
-	}
-}
-
-// jobActor is the person who queued a job, as they are now.
-func (r *Runner) jobActor(ctx context.Context, job int64) (actions.Actor, error) {
-	d := r.d
-	var j jobs.Job
-	var at string
-	if err := d.DB.R.QueryRowContext(ctx, `SELECT actor_kind, actor_id, COALESCE(actor_session, ''), actor_blob, enqueued_at FROM jobs WHERE id = ?`, job).
-		Scan(&j.Actor.Kind, &j.Actor.ID, &j.Actor.Session, &j.Actor.Blob, &at); err != nil {
-		return actions.Actor{}, err
-	}
-	a, err := j.RebuildActor(d.inv)
-	if err != nil {
-		return actions.Actor{}, err
-	}
-	enqueued, err := jobs.ParseTime(at)
-	if err != nil || d.Refresh == nil {
-		return actions.Actor{}, errors.New("the person cannot be checked")
-	}
-	return d.Refresh.RefreshJobActor(ctx, a, enqueued)
-}
-
-const restarted = "ServerDock was restarted during the load."
-
-func (r *Runner) settleOnce(ctx context.Context, l loads.Load) error {
-	d := r.d
-	var stopped []StoppedApp
-	if len(l.Stopped) > 0 {
-		if err := json.Unmarshal(l.Stopped, &stopped); err != nil {
-			return err
-		}
-	}
-	x := &loadRun{r: r, l: l, job: l.Job}
-	finish := func(state, message string, report LoadReport) error {
-		if state != loads.Incomplete && len(stopped) > 0 {
-			actor, err := r.jobActor(ctx, l.Job)
-			if err != nil {
-				for _, s := range stopped {
-					report.NotStarted = append(report.NotStarted, s.Ref)
-				}
-			} else {
-				x.actor = actor
-				report.NotStarted = x.startApps(ctx, stopped)
-			}
-		}
-		return d.Loads.Finish(ctx, l.ID, state, message, report)
-	}
-	if l.Stage == stageStopping || l.Stage == stageClosing {
-		return finish(loads.Failed, restarted+" Nothing was changed.", LoadReport{})
-	}
-	// The load was over and written down: forward only. The apps may have written since.
-	const unchecked = " The accounts could not be compared: check them before you open access from outside."
-	loaded := func() error {
-		return finish(loads.Done, restarted+" The data was loaded."+unchecked, LoadReport{ListsUnknown: true})
-	}
-	switch l.Stage {
-	case stageLoaded:
-		// Postgres: the old database may still be there.
-		info, args, _, err := r.loadArgs(ctx, l.Service, l.ID)
-		if err != nil {
-			return err
-		}
-		if info.Engine == databases.Postgres {
-			if x.ops, err = r.loadOps(); err != nil {
-				return err
-			}
-			x.args = args
-			if _, err := x.step(ctx, agentops.LoadDropOld); err != nil {
-				return err
-			}
-		}
-		return loaded()
-	case stageCleared:
-		return finish(loads.Failed, restarted+" The load had failed. Nothing of the file is in use."+unchecked, LoadReport{ListsUnknown: true})
-	}
-	ops, err := r.loadOps()
-	if err != nil {
-		return err
-	}
-	info, args, _, err := r.loadArgs(ctx, l.Service, l.ID)
-	if err != nil {
-		return err
-	}
-	x.ops, x.info, x.args = ops, info, args
-	if _, err := x.step(ctx, agentops.LoadEnd); err != nil {
-		return err
-	}
-	// The accounts of before are not kept, so they cannot be compared now.
-	unknown := LoadReport{ListsUnknown: info.Engine != databases.Redis}
-	check := unchecked
-	if info.Engine == databases.Redis {
-		check = ""
-	}
-	done := func() error {
-		return finish(loads.Done, restarted+" The data was loaded."+check, unknown)
-	}
-	nothing := func() error {
-		if l.WasEmpty {
-			return finish(loads.Failed, restarted+" Nothing was loaded. The database is empty, as before."+check, unknown)
-		}
-		return finish(loads.Failed, restarted+" Nothing was changed. The data in "+info.Ref+" is as it was."+check, unknown)
-	}
-	switch info.Engine {
-	case databases.Postgres:
-		at, err := x.step(ctx, agentops.LoadState)
-		if err != nil {
-			return err
-		}
-		switch {
-		case at.Has && at.HasOld: // the exchange was done
-			if !x.written(ctx, stageLoaded) {
-				return ctx.Err()
-			}
-			if _, err := x.step(ctx, agentops.LoadDropOld); err != nil {
-				return err
-			}
-			return done()
-		case !at.Has && at.HasOld:
-			if _, err := x.step(ctx, agentops.LoadRestoreName); err != nil {
-				return err
-			}
-		case !at.Has:
-			return errors.New("the database is not there")
-		}
-		if _, err := x.step(ctx, agentops.LoadDiscard); err != nil {
-			return err
-		}
-		return nothing()
-	}
-	if l.WasEmpty {
-		step := agentops.LoadPrepare
-		if info.Engine == databases.Redis {
-			step = agentops.LoadDiscard
-		}
-		if _, err := x.step(ctx, step); err != nil {
-			return err
-		}
-		// Before the apps start: a later start of ServerDock must not empty it again.
-		if !x.written(ctx, stageCleared) {
-			return ctx.Err()
-		}
-		return finish(loads.Failed, restarted+" Nothing was loaded. The database is empty, as before."+check, unknown)
-	}
-	r.attention(ctx, l.Service)
-	msg := restarted + " The database is incomplete."
-	if l.PreBackup > 0 {
-		msg += " Put back the backup taken just before the load."
-	}
-	return finish(loads.Incomplete, msg, unknown)
-}
-
 // Analyze is the first reading of an uploaded dump, with what the database itself
 // says that the person should know before the button.
 func (r *Runner) Analyze(ctx context.Context, l loads.Load, path string) (string, loadfile.Findings, error) {
@@ -488,7 +285,7 @@ func (r *Runner) Analyze(ctx context.Context, l loads.Load, path string) (string
 	if err != nil {
 		return "", loadfile.Findings{}, err
 	}
-	format, f, err := loadfile.Database(path, loadfile.Target{Engine: info.Engine, Version: version, User: info.User})
+	format, f, err := loadfile.Database(ctx, path, loadfile.Target{Engine: info.Engine, Version: version, User: info.User})
 	if err != nil {
 		var refused *loadfile.Refused
 		if errors.As(err, &refused) {

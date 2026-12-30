@@ -381,7 +381,10 @@ Tried by hand as the account on PostgreSQL 17 and 18, outside a read-only transa
 
 An uploaded dump is a program. It can run commands in the database's container, and the dialog says so. Signed-in admins only; no token and no AI client; a fresh two-factor code unless the database is empty.
 
-- The file is checked before anything changes. SQL text that runs a shell command, switches or creates a database, or (Postgres) is not from a `pg_dump` with `\restrict` is refused. Custom-format Postgres is restored as the database's own role, not as a superuser.
+- **Every dump runs with all rights of the database**, custom format too: the account that loads it is a superuser of that database server (Postgres and MongoDB) or `root` of MySQL. A dump from a stranger can make accounts and databases and can run programs in the database's container. The programs run as the database's system user there, never as root, and no dump text reaches a shell of the server. Loading as a lesser role was looked at and not done: ordinary dumps with extensions such as `pg_stat_statements` then fail.
+- The file is read before anything changes. SQL text that runs a shell command, switches or creates a database, or (Postgres) is not from a `pg_dump` with `\restrict` is refused. This catches honest mistakes, not attacks: hostile text can be written so that the reading does not see it.
+- An archive of files brings no setuid or setgid bit, no file capability and no other extended attribute into a volume.
+- After the load ServerDock asks the database again that it refuses a wrong password, and says when it could not ask.
 - A backup is taken first. Access from outside is turned off and is not turned on by ServerDock again. New and changed accounts and new databases are listed; a dump that ran with all rights can hide from this list.
 - What the database program says is not passed on, because it can quote rows. The page gets a fixed sentence.
 - The upload lies on the server's disk unencrypted until the load ends, or for an hour without use.

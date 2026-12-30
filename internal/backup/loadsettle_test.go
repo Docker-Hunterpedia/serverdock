@@ -61,10 +61,10 @@ func TestSettlingTheOtherRows(t *testing.T) {
 		{"Postgres, loaded, into an empty one", databases.Postgres, stageLoaded, true, agentops.LoadInfo{Has: true}, loads.Done, "data was loaded", []string{"drop_old"}},
 		{"Postgres, failed and cleaned up", databases.Postgres, stageCleared, false, agentops.LoadInfo{}, loads.Failed, "had failed", nil},
 		{"MySQL, failed and cleaned up, was empty", databases.MySQL, stageCleared, true, agentops.LoadInfo{}, loads.Failed, "had failed", nil},
-		{"Redis, empty before", databases.Redis, stageLoading, true, agentops.LoadInfo{}, loads.Failed, "empty, as before", []string{"end", "discard"}},
-		{"Redis, data before", databases.Redis, stageLoading, false, agentops.LoadInfo{}, loads.Incomplete, "incomplete", []string{"end"}},
+		{"Redis, empty before", databases.Redis, stageLoading, true, agentops.LoadInfo{}, loads.Failed, "empty, as before", []string{"discard"}},
+		{"Redis, data before", databases.Redis, stageLoading, false, agentops.LoadInfo{}, loads.Incomplete, "incomplete", []string{"discard"}},
 		{"MySQL, empty before", databases.MySQL, stageLoading, true, agentops.LoadInfo{}, loads.Failed, "empty, as before", []string{"end", "prepare"}},
-		{"MySQL, cut while preparing, data before", databases.MySQL, stagePreparing, false, agentops.LoadInfo{}, loads.Incomplete, "incomplete", []string{"end"}},
+		{"MySQL, cut while preparing, data before", databases.MySQL, stagePreparing, false, agentops.LoadInfo{}, loads.Incomplete, "incomplete", []string{"end", "ensure"}},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			g := newLoadRig(t, c.engine)
@@ -79,7 +79,7 @@ func TestSettlingTheOtherRows(t *testing.T) {
 				t.Errorf("steps %v, want %v", did, c.steps)
 			}
 			// Once anything was removed, it is written that the load is over: before apps start.
-			if (slices.Contains(c.steps, "discard") || slices.Contains(c.steps, "prepare")) && l.Stage != stageCleared {
+			if c.state == loads.Failed && (slices.Contains(c.steps, "discard") || slices.Contains(c.steps, "prepare")) && l.Stage != stageCleared {
 				t.Errorf("stage %q", l.Stage)
 			}
 		})

@@ -108,6 +108,7 @@ type Load struct {
 	Session    string
 	CreatedAt  string
 	FinishedAt string
+	Charset    string
 }
 
 // Config is what New needs.
@@ -130,6 +131,8 @@ type Store struct {
 	mu     sync.Mutex
 	timer  *time.Timer
 	cancel map[string]context.CancelFunc // the receives that run
+	// claiming are the files given to a job whose number is not written yet.
+	claiming map[string]bool
 }
 
 // New returns a Store. It touches no file until it is used.
@@ -143,7 +146,7 @@ func New(cfg Config) *Store {
 	if cfg.TTL <= 0 {
 		cfg.TTL = TTL
 	}
-	return &Store{cfg: cfg, cancel: map[string]context.CancelFunc{}}
+	return &Store{cfg: cfg, cancel: map[string]context.CancelFunc{}, claiming: map[string]bool{}}
 }
 
 func validID(id string) bool {
@@ -182,13 +185,13 @@ func CleanName(name string) string {
 
 const cols = `id, service_id, kind, volume, name, bytes, sha256, format, COALESCE(findings_json, ''), was_empty, code_asked, stage,
 	COALESCE(stopped_json, ''), COALESCE(outside_json, ''), COALESCE(result_json, ''), state, COALESCE(error, ''), COALESCE(job_id, 0),
-	COALESCE(pre_backup_id, 0), created_by, session_id, created_at, COALESCE(finished_at, '')`
+	COALESCE(pre_backup_id, 0), created_by, session_id, created_at, COALESCE(finished_at, ''), charset`
 
 func scan(r interface{ Scan(...any) error }) (Load, error) {
 	var l Load
 	var findings, stopped, outside, result string
 	err := r.Scan(&l.ID, &l.Service, &l.Kind, &l.Volume, &l.Name, &l.Bytes, &l.SHA256, &l.Format, &findings, &l.WasEmpty, &l.CodeAsked, &l.Stage,
-		&stopped, &outside, &result, &l.State, &l.Error, &l.Job, &l.PreBackup, &l.CreatedBy, &l.Session, &l.CreatedAt, &l.FinishedAt)
+		&stopped, &outside, &result, &l.State, &l.Error, &l.Job, &l.PreBackup, &l.CreatedBy, &l.Session, &l.CreatedAt, &l.FinishedAt, &l.Charset)
 	l.Findings, l.Stopped, l.Outside, l.Result = json.RawMessage(findings), json.RawMessage(stopped), json.RawMessage(outside), json.RawMessage(result)
 	return l, err
 }
@@ -334,37 +337,69 @@ func (s *Store) remove(id string) {
 	}
 }
 
-// settle ends the loads whose job is over, or was cancelled, without the end being written.
-// The caller holds s.mu.
+// settle ends the loads whose job is over without the end being written: cancelled while it
+// waited, refused before it ran, or gone from the list of jobs. Their files are deleted. One
+// that had begun to change something is settled by the backup runner (D6), which needs no
+// file. The caller holds s.mu.
 func (s *Store) settle(ctx context.Context) error {
-	rows, err := s.cfg.DB.R.QueryContext(ctx, `SELECT id FROM loads l WHERE state = 'running' AND job_id IS NOT NULL
+	rows, err := s.cfg.DB.R.QueryContext(ctx, `SELECT id, stage FROM loads l WHERE state = 'running'
 		AND NOT EXISTS (SELECT 1 FROM jobs j WHERE j.id = l.job_id AND j.state IN ('queued', 'running'))`)
 	if err != nil {
 		return err
 	}
-	var ids []string
+	ended := map[string]string{}
 	for rows.Next() {
-		var id string
-		if err := rows.Scan(&id); err != nil {
+		var id, stage string
+		if err := rows.Scan(&id, &stage); err != nil {
 			rows.Close()
 			return err
 		}
-		ids = append(ids, id)
+		if !s.claiming[id] {
+			ended[id] = stage
+		}
 	}
 	if err := rows.Close(); err != nil {
 		return err
 	}
-	for _, id := range ids {
-		// A load that had begun to change something is settled by its own job (D6).
-		if _, err := s.cfg.DB.W.ExecContext(ctx, `UPDATE loads SET state = 'failed', error = 'it was cancelled before anything was changed', finished_at = ?
-			WHERE id = ? AND state = 'running' AND stage = ''`, s.now(), id); err != nil {
-			return err
+	for id, stage := range ended {
+		if stage == "" {
+			if _, err := s.cfg.DB.W.ExecContext(ctx, `UPDATE loads SET state = 'failed', error = 'it was cancelled before anything was changed', finished_at = ?
+				WHERE id = ? AND state = 'running' AND stage = ''`, s.now(), id); err != nil {
+				return err
+			}
 		}
-		if l, err := s.Get(ctx, id); err == nil && l.State != Running {
-			s.remove(id)
-		}
+		s.remove(id)
 	}
 	return nil
+}
+
+// Sweep ends the loads whose job is over and deletes their files. The scheduler calls it
+// when a load's job ended, and the housekeeping once a day.
+func (s *Store) Sweep(ctx context.Context) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.settle(ctx)
+}
+
+// JobEnded is Sweep beside the caller, which must not be blocked.
+func (s *Store) JobEnded() {
+	go func() {
+		if err := s.Sweep(context.Background()); err != nil {
+			s.cfg.Log.Warn("an ended load could not be cleared away", "err", err.Error())
+		}
+	}()
+}
+
+// Queued writes the job a claimed file was given to.
+func (s *Store) Queued(ctx context.Context, id string, job int64) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	delete(s.claiming, id)
+	if _, err := s.cfg.DB.W.ExecContext(context.WithoutCancel(ctx), `UPDATE loads SET job_id = ? WHERE id = ?`, job, id); err != nil {
+		return err
+	}
+	// The job may be over already.
+	return s.settle(context.WithoutCancel(ctx))
 }
 
 // Cancel ends a load nobody started, and deletes its file.
@@ -462,6 +497,7 @@ func (s *Store) Claim(ctx context.Context, o Owner, id string, wasEmpty, codeAsk
 	if n, _ := res.RowsAffected(); n == 0 {
 		return ErrState
 	}
+	s.claiming[id] = true
 	s.disarm()
 	return nil
 }
@@ -470,6 +506,7 @@ func (s *Store) Claim(ctx context.Context, o Owner, id string, wasEmpty, codeAsk
 func (s *Store) Unclaim(ctx context.Context, id string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	delete(s.claiming, id)
 	res, err := s.cfg.DB.W.ExecContext(context.WithoutCancel(ctx), `UPDATE loads SET state = 'ready' WHERE id = ? AND state = 'running' AND job_id IS NULL`, id)
 	if err != nil {
 		s.cfg.Log.Error("an upload could not be given back", "err", err.Error())

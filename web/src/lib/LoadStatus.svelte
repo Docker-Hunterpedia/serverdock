@@ -40,6 +40,7 @@
 		{#if report.new_accounts?.length || report.changed_accounts?.length || report.new_databases?.length}
 			<p><StatusIcon name="warn" /> These came with the file. Remove what you did not expect. A file that ran with all rights can also hide what it did.</p>
 		{/if}
+		{#if report.sign_in_unchecked}<p><StatusIcon name="warn" /> Whether the database still refuses a wrong password could not be checked. It is checked again before access from outside opens.</p>{/if}
 		{#if report.lists_unknown}<p><StatusIcon name="warn" /> The accounts could not be compared. Check them before you open access from outside.</p>{/if}
 		{#if outside}<p><StatusIcon name="info" /> Access from outside was turned off before loading (port {outside.port}). Turn it on again under Access when you have looked at the data.</p>{/if}
 		{#if report.not_started?.length && !load.put_back}<p class="error"><StatusIcon name="error" /> These apps could not be started again: {report.not_started.join(', ')}. Start them on their pages.</p>{/if}

@@ -326,7 +326,7 @@
 						<li>To go back afterwards: under Backups, choose Restore on the backup taken just before the load.</li>
 					{/if}
 					<li>Access from outside is turned off before loading, and stays off.</li>
-					<li>A dump can run commands inside the database. Load only files you trust.</li>
+					<li>A dump runs with all rights of the database: it can run commands inside the database's container. The check before loading catches mistakes, not attacks. Load only files you trust.</li>
 					{#if engine === 'postgres'}<li>The old data stays in use until the file is loaded completely. What your apps write while this runs is not in the new data.</li>{/if}
 				</ul>
 				{#if findings.databases && findings.databases.length > 1}
@@ -342,7 +342,7 @@
 				{#if stops}
 					<fieldset id="{uid}-apps" tabindex="-1" aria-describedby="{uid}-apps-hint{errors.apps ? ` ${uid}-apps-error` : ''}">
 						<legend>Apps that use this database</legend>
-						<p id="{uid}-apps-hint" class="hint">They are stopped while it is loaded, so that none writes into it in between.</p>
+						<p id="{uid}-apps-hint" class="hint">They are stopped before the backup and started again after the load, so they are down during both. Apps of other projects are not listed here: stop those yourself first.</p>
 						{#each list as a (a.service)}
 							<label class="opt"><input type="checkbox" value={a.service} bind:group={chosen} onchange={() => ((none = false), (errors = {}))} /> <span>{a.service}{a.unknown ? ' (not known: its variables could not be read)' : ''}</span></label>
 						{/each}

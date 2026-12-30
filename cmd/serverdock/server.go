@@ -905,9 +905,12 @@ func runServer(ctx context.Context, cfg serverConfig, log *slog.Logger, ready fu
 		}
 	}
 	var moveSched deploy.MoveCleaner // the scheduler, for the delete of a failed move's new app
+	// Set below, once the loads exist; no job runs before.
+	jobEndedLoads, sweepLoads := func() {}, func(context.Context) {}
 	sched, err := jobs.NewScheduler(jobs.Config{Store: jobStore, Log: log, Run: func(ctx context.Context, j jobs.Job) error {
 		switch j.Kind {
 		case jobs.KindHousekeeping:
+			sweepLoads(ctx)
 			return maint.runHousekeeping(ctx)
 		case jobs.KindUpdate:
 			return maint.upd.run(ctx, j)
@@ -966,6 +969,10 @@ func runServer(ctx context.Context, cfg serverConfig, log *slog.Logger, ready fu
 			}
 			if len(moved) > 0 && tr.Hooks.MoveSettle != nil {
 				bg.Go(func() { tr.Hooks.MoveSettle(cpCtx) })
+			}
+			// Plan 0057: the file of a load goes with its job, however that ended.
+			if j.Kind == jobs.KindDatabaseLoad || j.Kind == jobs.KindVolumeLoad {
+				jobEndedLoads()
 			}
 			svc := deploy.ServiceOfJob(j)
 			if runner == nil {
@@ -1288,10 +1295,17 @@ func runServer(ctx context.Context, cfg serverConfig, log *slog.Logger, ready fu
 	backupDeps.Replacing, backupDeps.Restored = templates.Restoring(templateDeps)
 	lowest := uploads.LowestFree(agentupgrade.FreeBytes, docker.DataRoot)
 	backupDeps.FreeDisk = func() (uint64, error) { return lowest(cfg.Data) }
+	jobEndedLoads = loadStore.JobEnded
+	sweepLoads = func(ctx context.Context) {
+		if err := loadStore.Sweep(ctx); err != nil {
+			log.Warn("an ended load could not be cleared away", "err", err.Error())
+		}
+	}
 	loadStore.Register(reg, func(ctx context.Context, service int64, volume string) error {
 		return tr.LoadTarget(ctx, service, volume)
 	})
 	backupDeps.Loads = loadStore
+	backupDeps.Stopping, backupDeps.CheckSignIn = ctx, routes.CheckSignIn
 	backupRunner = backup.Register(reg, backupDeps)
 	// The one system invoker serves the job runner (it runs each job as the actor that
 	// queued it) and the reconciler (its two system-only actions).

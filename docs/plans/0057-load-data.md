@@ -199,6 +199,18 @@ At the start, before any deploy job, each row in `running` is settled. **First, 
 
 The sentences follow the rule on accounts of D3. The stopped apps follow the rule above.
 
+### D6b. How the exchange and settling are built (after the security and systems reviews of the code)
+
+Where this and D3 or D6 differ, this counts.
+
+- **One mark for each load.** A Postgres database is a load's only with the comment `serverdock load <id>`. Nothing is dropped, renamed or counted by its name alone. `<db>_sdload` is made as `sdload_<id>`, marked, then renamed, so a kill leaves no unmarked one. The old database gets the mark inside the exchange's transaction. A database of those names without a mark of this load, or of an earlier load of this database that is over, refuses the upload and the load, and is named.
+- **One durable stage before each step that cannot be repeated:** `stopping`, `closing`, `preparing`, `loading`, `exchanging`, then `loaded` or `cleared`. Also `stopped_json`, the backup's id and MySQL's character set.
+- **Order for MySQL, MongoDB and Redis:** stop the apps, then back up, then change. The apps are down during the backup.
+- **One place settles every end**, for a job that failed and for a start of ServerDock: by the stage and, for Postgres, by which marked names exist. The exchange was done only at `exchanging` with a marked `<db>_sdold` and no `<db>_sdload`. Postgres before the exchange is never `incomplete`. After a failed load Redis is always given an empty file and started, so the backup can be put back. MySQL's database is made again if it is missing.
+- **The lock** is kept until the end is written. Only a stop of ServerDock ends the wait, not the job's cancel or time. A step has 5 minutes; a clean-up that fails is tried again for 15 minutes, then the load ends with the plain reason and the lock is free. Such a row is never emptied later.
+- **The file** is deleted when the job ends in any way (`OnDone`), and by the start and the housekeeping.
+- The copy taken before a load that left the database incomplete is kept while the mark "restore interrupted" is there.
+
 ### D7. A source inside ServerDock
 
 `backup.LoadInto(ctx, service, source, format, opts)` takes a reader. The upload is one source; a dump program in the old container is the other (plan 0056). With that source there is no file and no first reading, so step 1 is left out, and the load is good only when the dump program's exit code was 0, read before the result is written. All other steps stay, the look whether it is empty too. What such a program gives out is as untrusted as an upload.

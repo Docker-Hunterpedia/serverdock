@@ -36,6 +36,7 @@ const (
 	LoadState       = "state"        // Postgres: which of the three names exist
 	LoadRestoreName = "restore_name" // Postgres: the old one gets its name back
 	LoadSetPassword = "set_password" // the app's account gets the saved password again
+	LoadEnsure      = "ensure"       // MySQL: the database is made again if it is not there
 )
 
 // LoadArgs are the args of database_load and database_load_in.
@@ -52,6 +53,11 @@ type LoadArgs struct {
 	Source    string   `json:"source,omitempty"` // mongodb: the database of the archive
 	Bytes     int64    `json:"bytes,omitempty"`  // redis: the file's size
 	Password  string   `json:"password,omitempty"`
+	// Charset is MySQL's "character_set collation" of the database, as inspect gave it.
+	Charset string `json:"charset,omitempty"`
+	// Earlier are the ids of loads of this database that are over: what they left under the
+	// load's names is removed before the next one.
+	Earlier []string `json:"earlier,omitempty"`
 }
 
 // String, GoString, Format and LogValue keep the passwords out of logs and errors.
@@ -79,6 +85,8 @@ type LoadInfo struct {
 	Databases []string  `json:"databases,omitempty"`
 	// Truncated: there are more accounts or databases than are listed.
 	Truncated bool `json:"truncated,omitempty"`
+	// Charset is MySQL's "character_set collation" of the database.
+	Charset string `json:"charset,omitempty"`
 	// Settings are the names set with ALTER DATABASE … SET, which a load does not carry over.
 	Settings []string `json:"settings,omitempty"`
 	// Unconfined: the container has a folder of the server, or may gain privileges.
@@ -121,8 +129,12 @@ const (
 	MaxLoadName = 63 - len(newSuffix)
 )
 
-// ownComment marks the database beside as one of a load.
-const ownComment = "serverdock load"
+// ownMark is the comment of a database that a load made. Nothing else is dropped, renamed or
+// counted as a load's, whatever its name is.
+func ownMark(id string) string { return "serverdock load " + id }
+
+// tempName is the database beside before it has its mark: the load's random id is in it.
+func tempName(id string) string { return "sdload_" + id }
 
 func (a LoadArgs) check() error {
 	if !dockerapi.ValidFullID(a.Container) || a.Service < 1 || !loadID.MatchString(a.ID) || len(a.Env) > 8 {
@@ -139,6 +151,9 @@ func (a LoadArgs) check() error {
 	case "redis":
 	default:
 		return opErr(agent.CodeInvalid, "bad engine")
+	}
+	if len(a.Earlier) > 40 || slices.ContainsFunc(a.Earlier, func(id string) bool { return !loadID.MatchString(id) }) {
+		return opErr(agent.CodeInvalid, "bad load request")
 	}
 	if a.Source != "" && !mongoFrom.MatchString(a.Source) {
 		return opErr(agent.CodeInvalid, "bad source database")
@@ -204,7 +219,7 @@ func (h *handlers) psql(ctx context.Context, a LoadArgs, db, script string, vars
 	for _, v := range vars {
 		argv = append(argv, "-v", v)
 	}
-	code, out, _, err := h.run(ctx, a, "postgres", argv, []string{"PGOPTIONS=-c statement_timeout=120000 -c client_min_messages=error"}, strings.NewReader(script))
+	code, out, _, err := h.run(ctx, a, "postgres", argv, []string{"PGOPTIONS=-c statement_timeout=120000 -c client_min_messages=error", "PGAPPNAME=serverdock-load-" + a.ID}, strings.NewReader(script))
 	if err != nil {
 		return nil, loadRunErr(err)
 	}
@@ -227,7 +242,13 @@ func loadRunErr(err error) error {
 
 // pgVars are the three names, for psql's :"db" and :'db'.
 func pgVars(a LoadArgs) []string {
-	return []string{"db=" + a.DB, "new=" + a.DB + newSuffix, "old=" + a.DB + oldSuffix, "mark=" + ownComment}
+	// marks and temps are this load's and those of the loads that are over.
+	var marks, temps []string
+	for _, id := range append([]string{a.ID}, a.Earlier...) {
+		marks, temps = append(marks, ownMark(id)), append(temps, tempName(id))
+	}
+	return []string{"db=" + a.DB, "new=" + a.DB + newSuffix, "old=" + a.DB + oldSuffix, "tmp=" + tempName(a.ID),
+		"mark=" + ownMark(a.ID), "marks=" + strings.Join(marks, ","), "temps=" + strings.Join(temps, ",")}
 }
 
 const (
@@ -256,29 +277,75 @@ SELECT json_build_object('db', datname) FROM pg_database ORDER BY datname LIMIT 
  ELSE '' END;
 SELECT json_build_object('set', split_part(c, '=', 1)) FROM pg_db_role_setting s JOIN pg_database d ON d.oid = s.setdatabase, unnest(s.setconfig) c WHERE d.datname = :'db' AND s.setrole = 0 LIMIT 50;
 `
+	// pgTaken lists the databases under the load's two names that no load of this database
+	// made.
+	pgTaken = `SELECT 'taken ' || datname FROM pg_database WHERE datname IN (:'new', :'old') AND coalesce(shobj_description(oid, 'pg_database'), '') <> ALL (string_to_array(:'marks', ','));
+`
 	// pgPrepare makes the database beside with the owner, encoding and locale of the old
-	// one. One of that name that no load made is left alone.
-	pgPrepare = `SELECT 'foreign' FROM pg_database WHERE datname = :'new' AND shobj_description(oid, 'pg_database') IS DISTINCT FROM :'mark';
-SELECT format('DROP DATABASE %I WITH (FORCE)', datname) FROM pg_database WHERE datname = :'new' AND shobj_description(oid, 'pg_database') = :'mark' \gexec
-SELECT format('CREATE DATABASE %I TEMPLATE template0 OWNER %I ENCODING %L LC_COLLATE %L LC_CTYPE %L', :'new', pg_get_userbyid(d.datdba), pg_encoding_to_char(d.encoding), d.datcollate, d.datctype)
+	// one. It is made under a name with the load's id, marked, and then renamed: a stop in
+	// between leaves nothing under the load's names that has no mark. The CREATE and the
+	// RENAME fail when a name is taken.
+	pgPrepare = `SELECT format('DROP DATABASE %I WITH (FORCE)', datname) FROM pg_database WHERE datname IN (:'new', :'old') AND shobj_description(oid, 'pg_database') = ANY (string_to_array(:'marks', ',')) \gexec
+SELECT format('DROP DATABASE %I WITH (FORCE)', datname) FROM pg_database WHERE datname = ANY (string_to_array(:'temps', ',')) \gexec
+SELECT format('CREATE DATABASE %I TEMPLATE template0 OWNER %I ENCODING %L LC_COLLATE %L LC_CTYPE %L', :'tmp', pg_get_userbyid(d.datdba), pg_encoding_to_char(d.encoding), d.datcollate, d.datctype)
  || CASE to_jsonb(d)->>'datlocprovider'
     WHEN 'i' THEN format(' LOCALE_PROVIDER icu ICU_LOCALE %L', coalesce(to_jsonb(d)->>'datlocale', to_jsonb(d)->>'daticulocale'))
     WHEN 'b' THEN format(' LOCALE_PROVIDER builtin BUILTIN_LOCALE %L', to_jsonb(d)->>'datlocale')
     ELSE '' END
-FROM pg_database d WHERE d.datname = :'db' AND NOT EXISTS (SELECT 1 FROM pg_database WHERE datname = :'new') \gexec
-SELECT format('COMMENT ON DATABASE %I IS %L', :'new', :'mark') FROM pg_database WHERE datname = :'new' AND shobj_description(oid, 'pg_database') IS NULL \gexec
+FROM pg_database d WHERE d.datname = :'db' \gexec
+COMMENT ON DATABASE :"tmp" IS :'mark';
+ALTER DATABASE :"tmp" RENAME TO :"new";
 `
-	// pgExchange renames both in one transaction: there is no moment with neither.
+	// pgExchange renames both in one transaction: there is no moment with neither, and the
+	// old one has the load's mark from the moment it has its new name.
 	pgExchange = `ALTER DATABASE :"db" ALLOW_CONNECTIONS false;
 SELECT count(pg_terminate_backend(pid)) FROM pg_stat_activity WHERE datname IN (:'db', :'new') AND pid <> pg_backend_pid();
 BEGIN;
 SET LOCAL lock_timeout = '10s';
 ALTER DATABASE :"db" RENAME TO :"old";
+COMMENT ON DATABASE :"old" IS :'mark';
 ALTER DATABASE :"new" RENAME TO :"db";
 COMMIT;
 COMMENT ON DATABASE :"db" IS NULL;
 `
+	pgDropOld = `SELECT format('DROP DATABASE %I WITH (FORCE)', datname) FROM pg_database WHERE datname = :'old' AND shobj_description(oid, 'pg_database') = :'mark' \gexec
+`
+	// pgDiscard drops the database beside; the old one takes connections again, in case an
+	// exchange was stopped.
+	pgDiscard = `SELECT format('DROP DATABASE %I WITH (FORCE)', datname) FROM pg_database WHERE datname = :'new' AND shobj_description(oid, 'pg_database') = :'mark' \gexec
+SELECT format('DROP DATABASE %I WITH (FORCE)', datname) FROM pg_database WHERE datname = :'tmp' \gexec
+SELECT format('ALTER DATABASE %I ALLOW_CONNECTIONS true', datname) FROM pg_database WHERE datname = :'db' \gexec
+`
+	pgState = `SELECT CASE datname WHEN :'db' THEN 'db' WHEN :'new' THEN 'new' ELSE 'old' END FROM pg_database WHERE datname = :'db' OR datname IN (:'new', :'old') AND shobj_description(oid, 'pg_database') = :'mark';
+`
 )
+
+// takenNames is the sentence for a database under one of the load's names that no load made,
+// "" for none.
+func takenNames(out *loadOut) string {
+	var names []string
+	for _, l := range strings.Split(string(out.b), "\n") {
+		if name, ok := strings.CutPrefix(l, "taken "); ok {
+			names = append(names, agent.CleanText(name, 80))
+		}
+	}
+	if len(names) == 0 {
+		return ""
+	}
+	return "there is already a database called " + strings.Join(names, " and one called ") + " that no load made: rename or remove it first"
+}
+
+// noTaken refuses when a name of the load belongs to someone else.
+func (h *handlers) noTaken(ctx context.Context, a LoadArgs) error {
+	out, err := h.psql(ctx, a, "template1", pgTaken, pgVars(a)...)
+	if err != nil {
+		return err
+	}
+	if taken := takenNames(out); taken != "" {
+		return opErr(agent.CodeConflict, "%s", taken)
+	}
+	return nil
+}
 
 // ---- MySQL ----
 
@@ -318,6 +385,15 @@ SELECT JSON_OBJECT('db', SCHEMA_NAME) FROM information_schema.SCHEMATA ORDER BY 
 `
 
 var charsetName = regexp.MustCompile(`^[a-z0-9_]{1,64}$`)
+
+// myCharset is the end of a CREATE DATABASE for the character set as inspect gave it.
+func myCharset(pair string) string {
+	cs, co, ok := strings.Cut(pair, " ")
+	if !ok || !charsetName.MatchString(cs) || !charsetName.MatchString(co) {
+		return ""
+	}
+	return " CHARACTER SET " + cs + " COLLATE " + co
+}
 
 // ---- MongoDB ----
 
@@ -395,13 +471,16 @@ func (h *handlers) inspectLoad(ctx context.Context, a LoadArgs) (LoadInfo, error
 			return info, err
 		}
 		info.Empty = lastLine(out) == "t"
-		if out, err = h.psql(ctx, a, "template1", pgAccounts+pgBlocked, pgVars(a)...); err != nil {
+		if out, err = h.psql(ctx, a, "template1", pgAccounts+pgBlocked+pgTaken, pgVars(a)...); err != nil {
 			return info, err
 		}
 		for _, l := range strings.Split(string(out.b), "\n") {
 			if l == "a replication slot" || l == "a subscription" || l == "a prepared transaction" {
 				info.Blocked = "the database has " + l + ", which stops it from being replaced"
 			}
+		}
+		if taken := takenNames(out); taken != "" {
+			info.Blocked = taken
 		}
 		return info, parseLists(out, &info)
 	case "mysql":
@@ -410,6 +489,10 @@ func (h *handlers) inspectLoad(ctx context.Context, a LoadArgs) (LoadInfo, error
 			return info, err
 		}
 		info.Empty = lastLine(out) == "1"
+		if out, err = h.mysql(ctx, a, fmt.Sprintf("SELECT CONCAT(DEFAULT_CHARACTER_SET_NAME, ' ', DEFAULT_COLLATION_NAME) FROM information_schema.SCHEMATA WHERE SCHEMA_NAME = '%s';\n", a.DB), ""); err != nil {
+			return info, err
+		}
+		info.Charset = lastLine(out)
 		if out, err = h.mysql(ctx, a, myAccounts, ""); err != nil {
 			return info, err
 		}
@@ -478,23 +561,19 @@ func (h *handlers) databaseLoad(ctx context.Context, raw json.RawMessage, _ *age
 	var res LoadInfo
 	switch a.Step + " " + a.Engine {
 	case LoadPrepare + " postgres":
-		out, err := h.psql(ctx, a, "template1", pgPrepare, pgVars(a)...)
-		if err != nil {
+		if err := h.noTaken(ctx, a); err != nil {
 			return nil, err
 		}
-		if strings.Contains(string(out.b), "foreign") {
-			return nil, opErr(agent.CodeConflict, "there is already a database called %s%s that no load made: rename or remove it first", a.DB, newSuffix)
+		if _, err := h.psql(ctx, a, "template1", pgPrepare, pgVars(a)...); err != nil {
+			return nil, err
 		}
 	case LoadPrepare + " mysql":
-		out, err := h.mysql(ctx, a, fmt.Sprintf("SELECT CONCAT(DEFAULT_CHARACTER_SET_NAME, ' ', DEFAULT_COLLATION_NAME) FROM information_schema.SCHEMATA WHERE SCHEMA_NAME = '%s';\n", a.DB), "")
-		if err != nil {
+		if _, err := h.mysql(ctx, a, fmt.Sprintf("DROP DATABASE IF EXISTS `%[1]s`; CREATE DATABASE `%[1]s`%[2]s;\n", a.DB, myCharset(a.Charset)), ""); err != nil {
 			return nil, err
 		}
-		with := ""
-		if cs, co, ok := strings.Cut(lastLine(out), " "); ok && charsetName.MatchString(cs) && charsetName.MatchString(co) {
-			with = " CHARACTER SET " + cs + " COLLATE " + co
-		}
-		if _, err := h.mysql(ctx, a, fmt.Sprintf("DROP DATABASE IF EXISTS `%[1]s`; CREATE DATABASE `%[1]s`%[2]s;\n", a.DB, with), ""); err != nil {
+	case LoadEnsure + " mysql":
+		// A stop between the DROP and the CREATE leaves none, which a restore cannot make.
+		if _, err := h.mysql(ctx, a, fmt.Sprintf("CREATE DATABASE IF NOT EXISTS `%s`%s;\n", a.DB, myCharset(a.Charset)), ""); err != nil {
 			return nil, err
 		}
 	case LoadPrepare + " mongodb":
@@ -506,28 +585,27 @@ func (h *handlers) databaseLoad(ctx context.Context, raw json.RawMessage, _ *age
 	case LoadExchange + " postgres":
 		return res, h.exchange(ctx, a)
 	case LoadDropOld + " postgres":
-		if _, err := h.psql(ctx, a, "template1", `DROP DATABASE IF EXISTS :"old" WITH (FORCE);`+"\n", pgVars(a)...); err != nil {
+		if _, err := h.psql(ctx, a, "template1", pgDropOld, pgVars(a)...); err != nil {
 			return nil, err
 		}
 	case LoadDiscard + " postgres":
-		// Only one a load made. The old one takes connections again, in case an exchange
-		// was stopped.
-		script := `SELECT format('DROP DATABASE %I WITH (FORCE)', datname) FROM pg_database WHERE datname = :'new' AND shobj_description(oid, 'pg_database') = :'mark' \gexec
-SELECT format('ALTER DATABASE %I ALLOW_CONNECTIONS true', datname) FROM pg_database WHERE datname = :'db' \gexec
-`
-		if _, err := h.psql(ctx, a, "template1", script, pgVars(a)...); err != nil {
+		if _, err := h.psql(ctx, a, "template1", pgDiscard, pgVars(a)...); err != nil {
 			return nil, err
 		}
 	case LoadState + " postgres":
-		out, err := h.psql(ctx, a, "template1", `SELECT CASE datname WHEN :'db' THEN 'db' WHEN :'new' THEN 'new' ELSE 'old' END FROM pg_database WHERE datname IN (:'db', :'new', :'old');`+"\n", pgVars(a)...)
+		out, err := h.psql(ctx, a, "template1", pgState, pgVars(a)...)
 		if err != nil {
 			return nil, err
 		}
 		have := strings.Fields(string(out.b))
 		res.Has, res.HasNew, res.HasOld = slices.Contains(have, "db"), slices.Contains(have, "new"), slices.Contains(have, "old")
 	case LoadRestoreName + " postgres":
+		if err := h.noTaken(ctx, a); err != nil {
+			return nil, err
+		}
 		if _, err := h.psql(ctx, a, "template1", `ALTER DATABASE :"old" RENAME TO :"db";
 ALTER DATABASE :"db" ALLOW_CONNECTIONS true;
+COMMENT ON DATABASE :"db" IS NULL;
 `, pgVars(a)...); err != nil {
 			return nil, err
 		}
@@ -571,7 +649,7 @@ ALTER DATABASE :"db" ALLOW_CONNECTIONS true;
 		// Stopped or not, as found: a half file must not be read by a start of ours.
 	case LoadSetPassword + " postgres":
 		sql := "ALTER ROLE \"" + a.User + "\" PASSWORD '" + strings.ReplaceAll(a.Password, "'", "''") + "';\n"
-		if _, err := h.psql(ctx, a, "template1", "SET standard_conforming_strings = on;\nSET log_statement = 'none';\nSET log_min_error_statement = 'panic';\n"+sql); err != nil {
+		if _, err := h.psql(ctx, a, "template1", "SET standard_conforming_strings = on;\nSET log_statement = 'none';\nSET log_min_error_statement = 'panic';\nSET log_min_duration_statement = -1;\nSET log_min_duration_sample = -1;\nSET log_transaction_sample_rate = 0;\n"+sql); err != nil {
 			return nil, err
 		}
 	case LoadSetPassword + " mysql":
@@ -633,7 +711,11 @@ func (h *handlers) endPostgres(ctx context.Context, a LoadArgs) error {
 }
 
 func (h *handlers) exchange(ctx context.Context, a LoadArgs) error {
-	var err error
+	// A name that the dump or a person took since the load began is said by name.
+	err := h.noTaken(ctx, a)
+	if err != nil {
+		return err
+	}
 	for try := 0; try < 3; try++ {
 		if _, err = h.psql(ctx, a, "template1", pgExchange, pgVars(a)...); err == nil {
 			return nil
@@ -738,6 +820,9 @@ var (
 // put before the dump. No program runs as root: what a dump can make one do, it does as the
 // database's own user. restrict is a key for psql's restricted mode, "" without one.
 func loadCommand(a LoadArgs, restrict string) (user string, argv []string, before string, err error) {
+	if engine, _, _ := strings.Cut(a.Kind, "_"); engine != a.Engine {
+		return "", nil, "", opErr(agent.CodeInvalid, "bad format")
+	}
 	switch a.Kind {
 	case "postgres_custom":
 		return "postgres", []string{"pg_restore", "-U", a.User, "-d", a.DB + newSuffix, "--no-owner", "--no-privileges", "--exit-on-error", "--single-transaction"}, "", nil
@@ -833,6 +918,11 @@ func (h *handlers) databaseLoadIn(ctx context.Context, raw json.RawMessage, out 
 	})
 	if full {
 		h.Log.Warn("a load was stopped for lack of disk space", "service", a.Service)
+		// The watcher's words are those of a restore.
+		var oe *agent.OpError
+		if errors.As(err, &oe) {
+			err = opErr(oe.Code, "%s", strings.ReplaceAll(oe.Msg, "the restore was stopped", "the load was stopped"))
+		}
 	}
 	if err != nil {
 		return nil, err

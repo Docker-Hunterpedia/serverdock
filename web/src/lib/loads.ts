@@ -22,6 +22,7 @@ export type Report = {
 	expired?: number;
 	count_unknown?: boolean;
 	append_only_was_on?: boolean;
+	sign_in_unchecked?: boolean;
 	new_accounts?: string[];
 	changed_accounts?: string[];
 	gone_accounts?: string[];

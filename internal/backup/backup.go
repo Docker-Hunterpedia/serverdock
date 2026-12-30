@@ -74,6 +74,14 @@ type Deps struct {
 	OpenWrapped func(aad string, wrapped []byte) ([]byte, error)
 	// Loads are the files of "Load data" (plan 0057); nil: there is none.
 	Loads *loads.Store
+	// Stopping is done when ServerDock stops; only that ends the wait for the end of a load.
+	Stopping context.Context
+	// CheckSignIn asks a running database of this server whether it refuses a wrong password
+	// and takes the saved one (databases.ErrNotRefused when it does not).
+	CheckSignIn func(ctx context.Context, service int64) error
+	// LoadRetry and LoadSettleFor replace the first wait and the whole time of trying to
+	// clean up after a load, in tests.
+	LoadRetry, LoadSettleFor time.Duration
 	// FreeDisk is the free space where a preview's copy of a database is written; nil or an
 	// error: not known, and not checked.
 	FreeDisk func() (uint64, error)
