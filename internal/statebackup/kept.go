@@ -88,6 +88,9 @@ func StageKept(ctx context.Context, cfg RestoreConfig, name string) (Restored, e
 	// The same two checks as of an archive: the kept state is often the broken one that was
 	// the reason for the restore, and the console has no trial.
 	facts, err := keptFacts(ctx, src, at)
+	if errors.Is(err, store.ErrNewer) {
+		return Restored{}, fmt.Errorf("%w: %w", ErrNewerSchema, err)
+	}
 	if err != nil {
 		return Restored{}, fmt.Errorf("statebackup: the kept database: %w; nothing was changed", err)
 	}

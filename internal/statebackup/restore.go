@@ -335,6 +335,9 @@ func RehearseKept(ctx context.Context, cfg RehearseConfig, name string) (Report,
 	at, _ := time.Parse(nameTime, strings.TrimPrefix(name, keptPrefix))
 	// The schema is the copy's own: one from a newer ServerDock is said to be that.
 	facts, err := keptFacts(ctx, copyDir, at)
+	if errors.Is(err, store.ErrNewer) {
+		return Report{Facts: Facts{Created: at}}, nil // not restorable
+	}
 	if err != nil {
 		return Report{}, fmt.Errorf("statebackup: the kept database: %w", err)
 	}
