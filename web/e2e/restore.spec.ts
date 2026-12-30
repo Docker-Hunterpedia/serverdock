@@ -296,6 +296,44 @@ test.describe('Restore ServerDock', () => {
 		await expect(page.getByRole('progressbar')).toHaveCount(0);
 	});
 
+	test('an upload that something else answered, or that was cut off, is not told as done', async ({ page, server, admin, allow5xx }) => {
+		allow5xx();
+		const f = await fake(page);
+		let answer: 'page' | 'cut' = 'page';
+		await page.route(/\/api\/v1\/state-archive\//, (route) => (answer === 'cut' ? route.abort() : route.fulfill({ status: 200, contentType: 'text/html', body: '<title>Sign in to the network</title>' })));
+		await signIn(page, server, admin);
+		await page.goto(`${server.baseURL}${PAGE}`);
+		await page.getByRole('radio', { name: /A file from this computer/ }).check();
+		await page.getByLabel('Backup file', { exact: false }).setInputFiles({ name: 'a.sdstate', mimeType: 'application/octet-stream', buffer: Buffer.alloc(1024) });
+		await page.getByLabel('Backup passphrase').fill('correct horse battery staple');
+		for (const [kind, words] of [['page', 'the file did not arrive'], ['cut', 'Not tried']] as const) {
+			answer = kind;
+			await page.getByRole('button', { name: 'Try it first' }).click();
+			await expect(page.getByRole('alert').filter({ hasText: words })).toBeVisible();
+			await expect(page.getByText('can be restored')).toHaveCount(0);
+			await expect(page.getByRole('button', { name: 'Restore…' })).toHaveCount(0);
+			await expect(page.getByRole('status').filter({ hasText: 'The file is uploaded.' })).toHaveCount(0);
+		}
+		expect(f.sent.filter((s) => s.name === 'state.restore_try')).toHaveLength(0);
+	});
+
+	test('a practice run that failed is told as failed', async ({ page, server, admin, allow5xx }) => {
+		allow5xx();
+		const f = await fake(page);
+		await page.route(/\/api\/v1\/actions\/state\.restore_try$/, (route) => {
+			f.server.status.try = { id: 't'.repeat(32), source: 'server', name: 'x', state: 'failed', error: 'The file is damaged or was changed.' };
+			return route.fulfill(json(200, { audit: 'recorded', data: { id: 't'.repeat(32) } }));
+		});
+		await signIn(page, server, admin);
+		await page.goto(`${server.baseURL}${PAGE}`);
+		await page.getByLabel('Backup passphrase').fill('correct horse battery staple');
+		await page.getByRole('button', { name: 'Try it first' }).click();
+		await expect(page.getByText('The file is damaged or was changed.')).toBeVisible();
+		await expect(page.getByRole('status').filter({ hasText: 'Practice run failed.' })).toHaveCount(1);
+		await expect(page.getByRole('button', { name: 'Restore…' })).toHaveCount(0);
+		await expect(page.getByText('can be restored')).toHaveCount(0);
+	});
+
 	test('removing keeps the focus, names the server, and going back is named plainly (focus)', async ({ page, server, admin, allow5xx }) => {
 		allow5xx();
 		await fake(page, {

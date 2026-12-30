@@ -200,12 +200,16 @@ export function putStateArchive(id: string, file: File, signal: AbortSignal, onp
 		xhr.onabort = cancelled;
 		xhr.onerror = () => reject(new ApiError(0, 'network', NETWORK_MESSAGE));
 		xhr.onload = () => {
-			if (xhr.status >= 200 && xhr.status < 300) return resolve();
-			let env: { error?: { code?: string; message?: string } } = {};
+			let env: { id?: string; error?: { code?: string; message?: string } } = {};
 			try {
 				env = JSON.parse(xhr.responseText) as typeof env;
 			} catch {
 				/* not JSON: keep the status text */
+			}
+			if (xhr.status >= 200 && xhr.status < 300) {
+				// Only ServerDock's own answer counts: a page from something in between is not the file arriving.
+				if (env.id === id) return resolve();
+				return reject(new ApiError(xhr.status, 'error', 'the file did not arrive: the answer was not from ServerDock. Upload it again'));
 			}
 			reject(new ApiError(xhr.status, env.error?.code ?? 'error', env.error?.message ?? xhr.statusText));
 		};
