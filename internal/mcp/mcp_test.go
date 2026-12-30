@@ -293,3 +293,15 @@ func TestPreviewListIsMarkedAsStrangersText(t *testing.T) {
 		t.Error("previews.list is not marked")
 	}
 }
+
+// Plan 0053: no assistant tool for networks yet.
+func TestNetworksReadIsNotATool(t *testing.T) {
+	read := actions.Info{Name: "projects.networks", Risk: actions.RiskRead, Scope: actions.ScopeRead}
+	if Exposed(read) {
+		t.Error("projects.networks is offered to assistants")
+	}
+	read.Name = "projects.list"
+	if !Exposed(read) {
+		t.Error("the check itself is wrong")
+	}
+}

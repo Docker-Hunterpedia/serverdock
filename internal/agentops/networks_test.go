@@ -1,6 +1,7 @@
 package agentops
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -23,6 +24,7 @@ type netWorld struct {
 	containers map[string]*netBox
 	removed    []string
 	made       int
+	version    string // Docker's; "": 29.1.0
 }
 
 type netDef struct {
@@ -87,7 +89,7 @@ func (w *netWorld) mux() *http.ServeMux {
 		return out
 	}
 	m.HandleFunc("GET /version", func(rw http.ResponseWriter, _ *http.Request) {
-		reply(rw, 200, map[string]string{"Version": "29.1.0", "ApiVersion": "1.52"})
+		reply(rw, 200, map[string]string{"Version": cmp.Or(w.version, "29.1.0"), "ApiVersion": "1.52"})
 	})
 	m.HandleFunc("GET /containers/json", func(rw http.ResponseWriter, _ *http.Request) {
 		w.mu.Lock()
@@ -356,5 +358,41 @@ func TestDialAddrOfAContainerWithoutInternet(t *testing.T) {
 	nets[testNet] = dockerapi.ContainerNet{IPAddress: "10.250.7.5"}
 	if got := DialAddr(nets, testInstance); got != "10.250.7.5" {
 		t.Errorf("on the app network: %q", got)
+	}
+}
+
+// Docker 26.0.0 and 26.0.1 leave IPv6 on inside containers, which nothing separates.
+func TestAnEngineThatLeavesIPv6OnDoesNotSeparate(t *testing.T) {
+	for engine, off := range map[string]bool{"26.0.0": true, "26.0.1": true, "26.0.2": false, "29.1.0": false} {
+		r, w, _ := netRig(t)
+		w.version = engine
+		res, err := r.cl.NetworkSweep(context.Background(), NetworkSweepArgs{Look: true})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := res.Filtering.FilterOff == msgIPv6Engine; got != off {
+			t.Errorf("%s: %+v", engine, res.Filtering)
+		}
+	}
+}
+
+// Plan 0046: with --docker-page own an enrolled server says no names of others' containers.
+func TestSweepNamesNoForeignContainerInOwnMode(t *testing.T) {
+	for page, want := range map[string]bool{DockerPageOwn: false, DockerPageView: true} {
+		r := newRigMode(t, agent.ModeEnrolled, func(d *Deps) { d.Remote, d.DockerPage = true, page })
+		w := &netWorld{networks: map[string]*netDef{}, containers: map[string]*netBox{}}
+		w.define(ownNetName, "10.250.9.0/25", true, "3")
+		box := &netBox{labels: map[string]string{}, on: map[string]netEnd{}}
+		id := containerID("theirs")
+		w.containers[id] = box
+		w.join(box, ownNetName, "10.250.9.9")
+		r.fd.extra = w.mux()
+		res, err := r.cl.NetworkSweep(context.Background(), NetworkSweepArgs{Look: true})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(res.Members) != 1 || (res.Members[0].Container == id[:8]) != want {
+			t.Errorf("%s: %+v", page, res.Members)
+		}
 	}
 }

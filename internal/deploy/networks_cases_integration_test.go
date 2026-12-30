@@ -352,7 +352,7 @@ func TestNetworksConnectedServerAppliesBeforeItStarts(t *testing.T) {
 
 	old := n.container("p/web")
 	// The deploys and projects are now the server's.
-	mustExec(t, st, `INSERT INTO servers(name, created_at) VALUES ('web1', 'x')`)
+	mustExec(t, st, `INSERT INTO servers(name, state, created_at, updated_at) VALUES ('web1', 'pending', 'x', 'x')`)
 	mustExec(t, st, `UPDATE projects SET server_name = 'web1'`)
 	mustExec(t, st, `UPDATE deploys SET server_name = 'web1'`)
 	// Saved while the server was away: web and db apart, pending.
@@ -400,4 +400,30 @@ func TestNetworksConnectedServerAppliesBeforeItStarts(t *testing.T) {
 	}
 	time.Sleep(time.Second)
 	n.matrix("applied by the sync", map[string]string{"p/web>p/api": "api", "p/api>p/web": "web", "p/api>p/db": "db", "p/db>p/api": "api"})
+}
+
+// Two projects each have a "db" and share a network: every name leads to the right one.
+func TestNetworksTwoDatabasesOfOneNameInASharedNetwork(t *testing.T) {
+	n := newIsoRig(t)
+	var other int64
+	if err := n.x.st.R.QueryRow(`SELECT id FROM projects WHERE name = 'other'`).Scan(&other); err != nil {
+		t.Fatal(err)
+	}
+	twin := addServiceTo(t, n.x.st, other, "db")
+	mustExec(t, n.x.st, `UPDATE services SET container_port = 8080 WHERE id = ?`, twin)
+	d, err := n.x.deployService(t, twin, itPeerSnapshot(os.Getenv("SD_TEST_APP_IMAGE"), "/cgi-bin/id", 30))
+	if err != nil {
+		t.Fatal(err)
+	}
+	n.call("networks.shared_create", map[string]any{"server": "", "name": "bridge", "members": []map[string]any{
+		{"project": "p", "service": "db"}, {"project": "other", "service": "db"}}})
+	mine, theirs := n.container("p/db"), n.x.containerOf(t, d)
+	for _, c := range []struct{ from, host, want string }{
+		{mine, "db.other.internal", theirs}, {theirs, "db.p.internal", mine},
+		{n.container("p/web"), "db", mine}, {n.container("other/worker"), "db", theirs},
+	} {
+		if body, ok := isoFetch(c.from, c.host); !ok || body != "app-"+c.want[:12] {
+			t.Errorf("%s from %s: %v %q, want %s", c.host, c.from[:12], ok, body, c.want[:12])
+		}
+	}
 }
