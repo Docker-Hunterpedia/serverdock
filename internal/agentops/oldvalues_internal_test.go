@@ -3,6 +3,7 @@ package agentops
 import (
 	"context"
 	"encoding/json"
+	"maps"
 	"slices"
 	"strings"
 	"testing"
@@ -27,14 +28,14 @@ func swarmTask(t *testing.T) (*adoptDocker, map[string]any) {
 	sub(m, "HostConfig")["CgroupnsMode"] = "private"
 	d.networks[adoptID('e')] = map[string]any{"Id": adoptID('e'), "Name": "dokploy-network", "Driver": "overlay"}
 	d.services = map[string]map[string]any{oldServiceID: {
-		"ID": oldServiceID, "CreatedAt": "2026-12-01T08:00:00.5Z",
+		"ID": oldServiceID, "CreatedAt": "2026-12-01T08:00:00.5Z", "Version": map[string]any{"Index": 42},
 		"Spec": map[string]any{"TaskTemplate": map[string]any{"ContainerSpec": map[string]any{"Image": "web-1a2b:latest"}}},
 	}}
 	return d, m
 }
 
 func oldRef() OldRef {
-	return OldRef{Kind: "service", ID: oldServiceID, Created: "2026-12-01T08:00:00.5Z", Image: "web-1a2b:latest"}
+	return OldRef{Kind: "service", ID: oldServiceID, Created: "2026-12-01T08:00:00.5Z", Image: "web-1a2b:latest", Version: 42}
 }
 
 func readOld(t *testing.T, d *adoptDocker, refs ...OldRef) []AdoptContainer {
@@ -92,6 +93,16 @@ func TestOldValuesRefusesOtherIsolation(t *testing.T) {
 // An app that is not the one the look showed gives no value.
 func TestOldValuesRefusesAReplacedApp(t *testing.T) {
 	cases := map[string]func(*adoptDocker, *OldRef){
+		"changed since, by version": func(d *adoptDocker, _ *OldRef) { d.services[oldServiceID]["Version"] = map[string]any{"Index": 43} },
+		"being updated": func(d *adoptDocker, _ *OldRef) {
+			d.services[oldServiceID]["UpdateStatus"] = map[string]any{"State": "updating"}
+		},
+		"old and new containers": func(d *adoptDocker, _ *OldRef) {
+			one := d.containers[adoptID('a')]
+			two := maps.Clone(one)
+			two["Id"], two["Image"] = adoptID('b'), "sha256:"+adoptID('9')
+			d.containers[adoptID('b')] = two
+		},
 		"made again":          func(_ *adoptDocker, r *OldRef) { r.Created = "2026-11-01T08:00:00Z" },
 		"another image":       func(_ *adoptDocker, r *OldRef) { r.Image = "web-1a2b:older" },
 		"the service is gone": func(d *adoptDocker, _ *OldRef) { d.services = nil },
@@ -151,6 +162,7 @@ func TestOldValuesInputAndReach(t *testing.T) {
 		{{Kind: "pod", ID: ref.ID, Created: ref.Created, Image: ref.Image}},
 		{{Kind: "service", ID: ref.ID, Image: ref.Image}},
 		{{Kind: "service", ID: ref.ID, Created: ref.Created}},
+		{{Kind: "service", ID: ref.ID, Created: ref.Created, Image: ref.Image}},
 		slices.Repeat([]OldRef{ref}, AdoptMaxRead+1),
 	} {
 		raw, _ := json.Marshal(OldValuesArgs{Apps: apps})

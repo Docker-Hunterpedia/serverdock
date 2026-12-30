@@ -15,7 +15,7 @@ import (
 // old_values (plan 0056 D10): the variables, commands and mounts of apps of another panel,
 // read from the containers that run now. It is adopt_read with the judge's option for Swarm,
 // and it refuses an app that is not the one the look showed: id, creation time and image
-// are compared. The values are secrets: they go back to the control plane, which seals them
+// are compared, and a service's version. The values are secrets: they go back to the control plane, which seals them
 // at once, and are never logged.
 
 // OldRef names one old app as the look showed it.
@@ -24,6 +24,7 @@ type OldRef struct {
 	ID      string `json:"id"`      // the service's or the container's
 	Created string `json:"created"` // dockerapi.NormTime
 	Image   string `json:"image"`
+	Version uint64 `json:"version,omitempty"` // a service's
 }
 
 // OldValuesArgs is the input of old_values.
@@ -67,8 +68,8 @@ func (a *adopter) oldValues(ctx context.Context, raw json.RawMessage, _ *agent.O
 	seen := map[string]bool{}
 	for _, r := range in.Apps {
 		ok := r.Kind == oldService && dockerapi.ValidSwarmID(r.ID) || r.Kind == oldContainer && isHex(r.ID, 64)
-		if !ok || seen[r.ID] || r.Created == "" || r.Image == "" {
-			return nil, opErr(agent.CodeInvalid, "each app needs its kind, full id, creation time and image, once")
+		if !ok || seen[r.ID] || r.Created == "" || r.Image == "" || r.Kind == oldService && r.Version == 0 {
+			return nil, opErr(agent.CodeInvalid, "each app needs its kind, full id, creation time, image and (a service) version, once")
 		}
 		seen[r.ID] = true
 	}
@@ -126,7 +127,7 @@ func (a *adopter) resolveOld(ctx context.Context, r OldRef) (found, error) {
 		} else if err != nil {
 			return found{}, err
 		}
-		if s.Created != r.Created || agent.CleanText(s.Image, 256) != r.Image {
+		if s.Created != r.Created || s.Version != r.Version || s.Updating || agent.CleanText(s.Image, 256) != r.Image {
 			return changed, nil
 		}
 		list, err := a.Docker.ContainerList(ctx, dockerapi.ListOptions{Labels: []string{"com.docker.swarm.service.id=" + r.ID}})
@@ -134,8 +135,14 @@ func (a *adopter) resolveOld(ctx context.Context, r OldRef) (found, error) {
 			return found{}, err
 		}
 		var ids []string
+		image := ""
 		for _, c := range list {
 			if c.State == "running" {
+				// Old and new containers side by side: which one is the app cannot be told.
+				if image != "" && c.ImageID != image {
+					return changed, nil
+				}
+				image = c.ImageID
 				ids = append(ids, c.ID)
 			}
 		}

@@ -53,10 +53,16 @@ func TestServiceNames(t *testing.T) {
 
 func TestServiceInspect(t *testing.T) {
 	const id = "abcdefghij0123456789klmno"
-	body := `{"ID":"` + id + `","CreatedAt":"2026-12-01T08:00:00.500Z","Spec":{"TaskTemplate":{"ContainerSpec":{"Image":"web:1","Env":["A=invented"]}}}}`
+	body := `{"ID":"` + id + `","CreatedAt":"2026-12-01T08:00:00.500Z","Version":{"Index":42},"Spec":{"TaskTemplate":{"ContainerSpec":{"Image":"web:1","Env":["A=invented"]}}}}`
 	got, err := swarmDaemon(t, 200, body).ServiceInspect(context.Background(), id)
-	if err != nil || got != (ServiceRef{ID: id, Created: "2026-12-01T08:00:00.5Z", Image: "web:1"}) {
+	if err != nil || got != (ServiceRef{ID: id, Created: "2026-12-01T08:00:00.5Z", Image: "web:1", Version: 42}) {
 		t.Fatalf("%+v %v", got, err)
+	}
+	for state, want := range map[string]bool{"updating": true, "paused": true, "rollback_started": true, "completed": false, "rollback_completed": false} {
+		busy := strings.Replace(body, `"Spec"`, `"UpdateStatus":{"State":"`+state+`"},"Spec"`, 1)
+		if got, err := swarmDaemon(t, 200, busy).ServiceInspect(context.Background(), id); err != nil || got.Updating != want {
+			t.Errorf("%s: %+v %v", state, got, err)
+		}
 	}
 	if _, err := swarmDaemon(t, 404, `{"message":"no"}`).ServiceInspect(context.Background(), id); !errors.Is(err, ErrNotFound) {
 		t.Errorf("%v", err)

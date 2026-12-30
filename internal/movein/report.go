@@ -44,6 +44,7 @@ type App struct {
 	Name    string `json:"name"`
 	Created string `json:"created" doc:"when Docker made it (RFC 3339); a different time or id is a different app"`
 	Image   string `json:"image"`
+	Version uint64 `json:"version,omitempty" doc:"a Swarm service's: it changes with every change of the service"`
 	// FromRegistry says the image has a digest of a registry: it can be pulled again. An
 	// image built on this server has none.
 	FromRegistry Fact     `json:"from_registry"`

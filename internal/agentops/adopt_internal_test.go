@@ -357,7 +357,7 @@ func (d *adoptDocker) serve(t *testing.T) *dockerapi.Client {
 				state, _ := c["State"].(map[string]any)
 				config, _ := c["Config"].(map[string]any)
 				list = append(list, map[string]any{"Id": id, "Names": []any{c["Name"]}, "Mounts": c["Mounts"], "NetworkSettings": c["NetworkSettings"],
-					"Labels": config["Labels"], "State": state["Status"]})
+					"Labels": config["Labels"], "State": state["Status"], "ImageID": c["Image"]})
 			}
 			v = list
 		case len(parts) == 3 && parts[2] == "changes":

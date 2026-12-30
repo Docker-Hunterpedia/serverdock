@@ -57,6 +57,11 @@ type ServiceRef struct {
 	ID      string
 	Created string // NormTime
 	Image   string // as the service's spec names it
+	// Version changes with every change of the service; its creation time does not.
+	Version uint64
+	// Updating says that Swarm has not finished (or has stopped half way through) an
+	// update or a rollback: its containers may be old and new.
+	Updating bool
 }
 
 // ServiceInspect reads one Swarm service. ErrNotFound when it is gone. Its variables are
@@ -78,7 +83,10 @@ func (c *Client) ServiceInspect(ctx context.Context, id string) (ServiceRef, err
 	var s struct {
 		ID        string
 		CreatedAt string
-		Spec      struct {
+		Version   struct{ Index uint64 }
+		// Absent for a service that was never updated.
+		UpdateStatus struct{ State string }
+		Spec         struct {
 			TaskTemplate struct {
 				ContainerSpec struct{ Image string }
 			}
@@ -91,5 +99,7 @@ func (c *Client) ServiceInspect(ctx context.Context, id string) (ServiceRef, err
 	if !ok || s.ID != id {
 		return ServiceRef{}, errors.New("dockerapi: bad service answer")
 	}
-	return ServiceRef{ID: s.ID, Created: created, Image: s.Spec.TaskTemplate.ContainerSpec.Image}, nil
+	state := s.UpdateStatus.State
+	return ServiceRef{ID: s.ID, Created: created, Image: s.Spec.TaskTemplate.ContainerSpec.Image,
+		Version: s.Version.Index, Updating: state != "" && state != "completed" && state != "rollback_completed"}, nil
 }
