@@ -51,12 +51,14 @@ type SyncRegistry interface {
 // SyncConfig builds a ServerSync.
 type SyncConfig struct {
 	// Nets repairs a server's own networks after its sync (plan 0053); nil: none.
-	Nets     *Nets
-	DNS      *DNS // the tunnel of a server is checked after its sync (plan 0041); nil: none
-	DB       *store.Store
-	Servers  SyncRegistry
-	Resolver *Resolver
-	Locks    *ServiceLocks
+	Nets *Nets
+	// OnStopped is ReconcilerConfig.OnStopped for the enrolled servers.
+	OnStopped func(service int64)
+	DNS       *DNS // the tunnel of a server is checked after its sync (plan 0041); nil: none
+	DB        *store.Store
+	Servers   SyncRegistry
+	Resolver  *Resolver
+	Locks     *ServiceLocks
 	// Audit receives the sync's container removals and starts (system actor, the server in
 	// the target). Nil writes none (tests).
 	Audit audit.Appender
@@ -621,7 +623,7 @@ func (ss *ServerSync) reconciler(name, instance string, ops *agentops.Client, b 
 	rcc := ReconcilerConfig{Server: name, DB: ss.cfg.DB, Ops: ss.startOps(name, instance, ops, networks), Routes: b.routes, Locks: ss.cfg.Locks, Act: acts,
 		Proxy: proxy, ServiceSecrets: ss.cfg.ServiceSecrets, Log: ss.cfg.Log, MaxQueued: 1,
 		// The server's own install id: its volumes are named with it.
-		Instance: instance, Hooks: ss.cfg.Hooks}
+		Instance: instance, Hooks: ss.cfg.Hooks, OnStopped: ss.cfg.OnStopped}
 	if ss.cfg.Logs != nil {
 		rcc.KeepLog = ss.cfg.Logs.Keep // the sync's context carries its lease: the tail is read from that server
 	}
@@ -716,6 +718,16 @@ func (a *serverActs) Invoke(ctx context.Context, name string, raw json.RawMessag
 		}
 		target, risk = fmt.Sprintf("%s/service:%d", a.server, in.Service), "mutate"
 		run = func() (any, error) { return a.rc.finishDeploy(ctx, in) }
+	case ActionStopStopped:
+		var in StopStoppedIn
+		if err := json.Unmarshal(raw, &in); err != nil {
+			return actions.Result{}, err
+		}
+		if err := in.Validate(); err != nil {
+			return actions.Result{}, err
+		}
+		target, risk = fmt.Sprintf("%s/service:%d", a.server, in.Service), "mutate"
+		run = func() (any, error) { return a.rc.stopStopped(ctx, in) }
 	default:
 		return actions.Result{}, fmt.Errorf("deploy: %s does not run on a server's sync", name)
 	}

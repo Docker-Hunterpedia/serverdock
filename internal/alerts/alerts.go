@@ -1009,6 +1009,14 @@ func (e *Engine) containerChanged(ctx context.Context, service, deploy int64, st
 	if !ok || active != deploy {
 		return // not the live version (a candidate, an old version being stopped)
 	}
+	if e.wantedStopped(ctx, service) {
+		e.resolveDown(ctx, service)
+		return
+	}
+	// A Start brought it up: a Stop that had failed says nothing any more.
+	if state == "running" {
+		e.resolve(ctx, stopFailedKey(service))
+	}
 	if len(live) == 1 && live[0].Wanted > 1 {
 		e.severalChanged(ctx, service, ref, state, live[0])
 		return

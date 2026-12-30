@@ -1,6 +1,6 @@
-# Phase 3: where it stands (paused)
+# Phase 3: where it stands
 
-The maintainer paused Phase 3 on 2026-12-29. Branch `feat/phase-3a`. Read this, then [plan 0048](0048-phase-3.md). Remove this file and [handover/](handover/) before the pull request is merged.
+The maintainer paused Phase 3 on 2026-12-29 and had it go on on 2026-12-30. Branch `feat/phase-3a`. Read this, then [plan 0048](0048-phase-3.md). Remove this file and [handover/](handover/) before the pull request is merged.
 
 ## In this branch
 
@@ -19,7 +19,6 @@ Each part has its own branch on GitHub (`wip/...`, unfinished code, never merged
 
 | Order | Branch | Part | Plan | What is missing | Note |
 |---|---|---|---|---|---|
-| 1 | `wip/stopstart` | Stop and Start | 0052 | Nearly done: one browser test on desktop, the picture, a look at the last changes | [stopstart](handover/stopstart.md) |
 | 2 | `wip/a11y` | Server pages, accessibility | 0049 S6 | A short second review, the full browser run | [server-pages](handover/server-pages.md) |
 | 3 | `wip/firewall` | Firewall | 0050 | Second systems review, the system scenario again | [firewall](handover/firewall.md) |
 | 4 | `wip/sshprotect` | SSH protection | 0060 | Waits for the firewall (shared pieces) | [sshprotect](handover/sshprotect.md) |
@@ -38,7 +37,21 @@ Not started: switch and finish of a move (0058), staging with data (0064 part B)
 
 At the end: the full tests, sizes, `docs/security.md`, the website, a list of what only a person can test, and then the pull request, on the maintainer's word.
 
+## Added on 2026-12-30
+
+A16 missed pushes (plan 0066); A17 to A19 locked tables, memory limit warning, "Deploy started" ([plan 0067](0067-locks-limits-and-deploy-started.md)); C7 "Is this blocked, and why?", planned only ([plan 0068](0068-is-this-blocked.md)). A passkey in Bitwarden works on a real server with v0.2.1 (tested by the maintainer). Before v0.3.0, one real update has to be watched in a browser.
+
+CI does not build the website for a pull request: before each push that touches `docs/` or `site/`, run `npm run check`, `npm run build` and `node scripts/gates.mjs dist` in `site/`.
+
+## For the pull request
+
+List the changes to `make release` **separately** (they touch signing, and the maintainer wants a security review of their own): the signed news file `serverdock-news.txt` in `build/release.sh`, `build/sesign/sesign.swift` (names the file in the Touch ID window; not compiled here), `Makefile` (`release-manifest`), `.github/workflows/release.yml` and `release-preflight.yml`, `.github/scripts/release_test.sh`, `internal/release` (news, reltool) and `RELEASING.md`.
+
 ## Decided by the maintainer
+
+- 2026-12-30: these screens are approved as they are at `9a34d8f1`: the server pages (overview, services, logs, updates, disk, terminal, settings, check everything), the reason of a failed deploy, and the lost login page. **Only accessibility fixes and real faults may change them.** Anything else on them needs a new question to the maintainer.
+- 2026-12-30: still to be shown with demo data before the pull request, each as soon as it is merged into `feat/phase-3a`: [ ] firewall, [ ] networks, [ ] project page with its service menu, [ ] restore, [ ] Stop and Start.
+- 2026-12-30: the scope of v0.3.0 is closed. Project page, networks and restore first. Missed pushes only shown in v0.3.0; by itself in v0.4.0. "Is this blocked?" for AI clients only when an administrator allows it for that token.
 
 - Every server command becomes a button. Only the first install and a lost login stay commands.
 - An approved control is delivered unless it cannot be true or is unsafe. "Not built yet" is work, not a reason to drop it.

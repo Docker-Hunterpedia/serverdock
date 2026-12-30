@@ -71,6 +71,8 @@ export type DeployInput = {
 	folder?: boolean;
 	/** Nothing of the app is started from here (moved away, or held). */
 	noStart?: boolean;
+	/** Why this person may not start the stopped app; nothing that deploys it is offered then. */
+	startRefused?: string;
 	/** Whether the person may open a page. */
 	open?: (href: string) => boolean;
 };
@@ -177,6 +179,7 @@ export function again(i: DeployInput): Plan {
 	const toApp: [string, string] = [app, `Open ${i.project}/${i.name}`];
 	const toBuilds: [string, string] = [`${app}/builds`, 'Open Builds'];
 	if (!s || i.noStart || i.newest === undefined) return none();
+	if (i.startRefused) return none(i.startRefused, toApp, true);
 	if (!i.newest) return none('There is a newer deploy of this app.', toApp);
 	if (i.changesData) return none("This deploy changed the app's data. Start it again from where it was started.", toApp, true);
 	if (s.env_lost || s.files_lost) return none("The app's variables or files were lost. Set them again first.", [`${app}/environment`, 'Open Environment'], true);

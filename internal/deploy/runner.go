@@ -151,6 +151,12 @@ type RunnerConfig struct {
 	HoldTasks func(ctx context.Context, service int64) (release func())
 	// Hooks are plan 0042's data hooks (nil: none).
 	Hooks *DataHooks
+	// OnStop, if set, is told how a Stop ended (plan 0052: the notice and the alert): ok is
+	// false when the service is wanted stopped and could not be. by is who asked (the actor
+	// kind). It must not block.
+	OnStop func(service int64, ok bool, by string)
+	// OnStarted, if set, is told a Start that succeeded: an alert about a failed Stop is past.
+	OnStarted func(service int64)
 	// TaskRetry is the first pause after a failed look at a running command: 2 s.
 	TaskRetry time.Duration
 }
@@ -412,6 +418,10 @@ func (r *Runner) Run(ctx context.Context, j jobs.Job) error {
 		action = "jobs.run_restart"
 	case jobs.KindServiceDelete:
 		action = "jobs.run_service_delete"
+	case jobs.KindServiceStop:
+		action = "jobs.run_stop"
+	case jobs.KindServiceStart:
+		action = "jobs.run_start"
 	default:
 		return fmt.Errorf("deploy: jobs of kind %q are not supported", j.Kind)
 	}
@@ -485,6 +495,22 @@ func RegisterJobActions(reg *actions.Registry, r *Runner) {
 		Target: func(in RunRestartIn) string { return fmt.Sprintf("job:%d", in.Job) },
 		Execute: func(ctx context.Context, c actions.Call, in RunRestartIn) (RunRestartOut, error) {
 			return r.runRestart(ctx, c, in.Job)
+		},
+	})
+	actions.Register(reg, actions.Def[RunPowerIn, RunPowerOut]{
+		Name: "jobs.run_stop", Summary: "Stop the containers of a stopped service (only the job runner can invoke this, as the actor that queued it).",
+		Risk: actions.RiskMutate, Scope: actions.ScopeWrite, JobOnly: true,
+		Target: func(in RunPowerIn) string { return fmt.Sprintf("job:%d", in.Job) },
+		Execute: func(ctx context.Context, _ actions.Call, in RunPowerIn) (RunPowerOut, error) {
+			return r.runStop(ctx, in.Job)
+		},
+	})
+	actions.Register(reg, actions.Def[RunPowerIn, RunPowerOut]{
+		Name: "jobs.run_start", Summary: "Start a service again and check it (only the job runner can invoke this, as the actor that queued it).",
+		Risk: actions.RiskMutate, Scope: actions.ScopeWrite, JobOnly: true,
+		Target: func(in RunPowerIn) string { return fmt.Sprintf("job:%d", in.Job) },
+		Execute: func(ctx context.Context, _ actions.Call, in RunPowerIn) (RunPowerOut, error) {
+			return r.runStart(ctx, in.Job)
 		},
 	})
 	actions.Register(reg, actions.Def[RunDeployIn, RunDeployOut]{

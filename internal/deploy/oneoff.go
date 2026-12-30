@@ -285,6 +285,9 @@ func (d *svcDeps) runCommand(ctx context.Context, c actions.Call, in RunCommandI
 		if err := mayRun(ctx, tx, d.Hooks, r.id, 0, &c.Actor); err != nil {
 			return err
 		}
+		if err := refuseStopped(ctx, tx, r.id); err != nil {
+			return err
+		}
 		if err := jobs.RefuseSwitching(ctx, tx, r.id); errors.Is(err, jobs.ErrDataSwitching) {
 			return actions.Conflict("%s", dataSwitchingMessage)
 		} else if err != nil {

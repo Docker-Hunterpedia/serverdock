@@ -64,7 +64,7 @@ func (n NewJob) validate() error {
 		if n.LockKey != AdoptLockKey {
 			return invalid("the lock key of an adoption must be " + AdoptLockKey)
 		}
-	case KindDeploy, KindRestart, KindServiceDelete, KindBuild, KindBackup, KindRestore, KindVolumeBackup, KindVolumeRestore:
+	case KindDeploy, KindRestart, KindServiceDelete, KindServiceStop, KindServiceStart, KindBuild, KindBackup, KindRestore, KindVolumeBackup, KindVolumeRestore:
 		if !lockKeyRe().MatchString(n.LockKey) {
 			return invalid("lock key must be service:<id>")
 		}
@@ -232,6 +232,12 @@ func (s *Store) Enqueue(ctx context.Context, n NewJob) (int64, error) {
 	err := s.st.WriteTx(ctx, func(tx *sql.Tx) error {
 		if err := refusePending(ctx, tx, n.Kind, n.LockKey); err != nil {
 			return err
+		}
+		// Plan 0052: a restore needs the service running.
+		if n.Kind == KindRestore || n.Kind == KindVolumeRestore {
+			if err := refuseStoppedLock(ctx, tx, n.LockKey); err != nil {
+				return err
+			}
 		}
 		if err := pruneFinished(ctx, tx, now); err != nil {
 			return err

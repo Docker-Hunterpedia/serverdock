@@ -349,3 +349,32 @@ test('A failed build has the same card: links, no button, and the question', asy
 	await expect(page.getByTestId('why-question')).toHaveCount(0);
 	await expect(fix(page)).toHaveCount(0);
 });
+
+// Plan 0052: the card's buttons deploy, and a deploy by a person starts a stopped app.
+test('A stopped app: the dialog says that this also starts it', async ({ page, server, admin }) => {
+	const app: App = { service: { state: 'stopped', stop: { at: AT } }, deploy: failed('timeout') };
+	const sent = await fake(page, app);
+	await open(page, server, admin);
+	await fix(page).click();
+	await expect(dialog(page)).toContainText('It is stopped: this also starts it.');
+	await dialog(page).getByRole('button', { name: 'Deploy again' }).click();
+	await expect.poll(() => sent).toEqual([{ name: 'services.deploy', body: { service: 'shop/api' } }]);
+});
+
+test('An administrator stopped the app: a member is offered no button, and is told why', async ({ page, server, admin }) => {
+	await becomeMember(page, server, admin);
+	const app: App = { service: { state: 'stopped', stop: { at: AT, by_admin: true } }, deploy: failed('timeout') };
+	await fake(page, app);
+	await page.goto(`${server.baseURL}/services/shop/api/deploys/18`);
+	await expect(page.getByTestId('why-note')).toContainText('An administrator stopped this service; ask one to start it.');
+	await expect(fix(page)).toHaveCount(0);
+});
+
+test('A Stop that failed leaves the app running: the dialog speaks of the running app', async ({ page, server, admin }) => {
+	const app: App = { service: { state: 'stop_failed', stop: { at: AT, reason: 'no answer' } }, deploy: failed('timeout') };
+	await fake(page, app);
+	await open(page, server, admin);
+	await fix(page).click();
+	await expect(dialog(page)).toContainText('the app keeps serving until the new version is healthy');
+	await expect(dialog(page)).not.toContainText('It is stopped');
+});

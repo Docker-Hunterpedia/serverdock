@@ -136,6 +136,10 @@ Set by the maintainer on 2026-12-28, in four parts, each released by itself: [pl
 - [ ] **Shared variables** for a project and for an environment
 - [ ] **Networks** ([ADR 0056](decisions/0056-networks-of-ones-own.md)): the automatic ones shown, own ones in a project, shared ones between projects
 - [ ] **Plain explanations without AI** for common failures, such as "stopped because it reached its 512 MB limit", and **"Ask your AI"**, which copies a ready question for the MCP client a person already uses
+- [ ] **Missed pushes are shown** after a restart or an update of ServerDock: "a newer commit is there", with a Deploy button ([plan 0066](plans/0066-missed-pushes.md))
+- [ ] **A backup does not wait for hours on a locked table**, and names it; **a warning when a memory limit is lower than what the app uses**; **a "Deploy started" notification**, off by default ([plan 0067](plans/0067-locks-limits-and-deploy-started.md))
+- [ ] **Logs by time** ("since" and "until") in the panel and for MCP, and **the seconds passed while a service stops** ([plan 0069](plans/0069-logs-by-time-and-time-while-stopping.md))
+- [ ] **Restore tests:** a damaged archive or a cut-off download never touches live data and is never called a success; binary MySQL data comes back complete
 - [ ] **Guides on the website** for every topic, and a link from each panel page to its guide *(31 guides are live since 2026-12-28)*
 
 **Exit:** a new server cared for during a week without SSH after the install; a firewall change that locks the browser out goes back by itself.
@@ -144,6 +148,9 @@ Set by the maintainer on 2026-12-28, in four parts, each released by itself: [pl
 
 - [ ] **Import from Dokploy, then Coolify** (moved from Phase 5), to a new server or on the same one ([ADR 0055](decisions/0055-moving-in-beside-the-old-panel.md)): a check step first that says what was found and what can move, then copy and test, switch app by app with a way back, and the ports last. CapRover only if people ask
 - [ ] Load a database dump, and files into a volume
+- [ ] Free space for the upload and for the unpacked data checked before a load, with both numbers ([plan 0057](plans/0057-load-data.md))
+- [ ] **Deploy on a Git tag**, with name patterns for each service, and **a preview of any branch** without a pull request ([plan 0070](plans/0070-deploy-on-a-tag-and-branch-previews.md))
+- [ ] **Missed pushes are caught up by themselves**, also for open previews ([plan 0066](plans/0066-missed-pushes.md), part 2)
 - [ ] Project export/import between ServerDock installs
 
 **Exit:** a real Dokploy moved on the same server and to another one, with every domain answering, and one app moved back.
@@ -155,6 +162,8 @@ Set by the maintainer on 2026-12-28, in four parts, each released by itself: [pl
 - [ ] **Vulnerable app dependencies:** read an app's lock files when it is built from Git (opt-in), beside image vulnerability scanning (opt-in, on the builder)
 - [ ] SSH hardening and alerts for failed SSH sign-ins; fail2ban and CrowdSec add-ons ([plan 0015](plans/0015-abuse-and-host-protection.md) P3-0 to P3-8; its firewall is in 3A)
 - [ ] MCP with real AI clients, and a prompt-injection review
+- [ ] **"Is this blocked, and why?"** in ShieldDock: an address, a range or a URL, the ban or rule that applies, and a button to lift the ban ([plan 0068](plans/0068-is-this-blocked.md))
+- [ ] **MCP sign-in with OAuth** beside tokens, approved by the person and revoked at once ([plan 0071](plans/0071-mcp-sign-in-with-oauth.md))
 
 Built earlier: the server security checks (pending updates, restart needed, SSH password login, open ports, firewall) are ShieldDock's host checks since Phase 1.
 

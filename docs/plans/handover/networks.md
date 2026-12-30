@@ -9,7 +9,7 @@ Paused on 2026-12-29. Branch `wip/networks`.
 ## Done
 
 - Plan 0053 as first built (commit 45b5ee7): own and shared networks, "no internet", connection test, project Networks page, Docker page, guide.
-- `feat/phase-3a` merged in (it may have moved since). The migration is `0035_networks.sql`.
+- `feat/phase-3a` merged in. The migration is `0036_networks.sql`.
 - The security review's 12 points and the accessibility review's 16 points are in the code (details below, with what is missing).
 - Service page card "Who can reach this app" with its Internet line (`web/src/lib/networks/ServiceReach.svelte`).
 - A planned move asks the new server's Docker version and filter, asks a tick for own networks it joins in an existing project, and names a shared network of the same name it does not join.
