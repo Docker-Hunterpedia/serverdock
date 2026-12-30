@@ -11,6 +11,7 @@ The maintainer paused Phase 3 on 2026-12-29 and had it go on on 2026-12-30. Bran
 | Lost login | 0055 part 2 | Built, reviewed |
 | Why it failed | 0055 part 1 | Built. The fixes of its reviews were not reviewed a second time |
 | Update button for ServerDock | 0054 part B | Built, all three reviews approved. No real update was watched in a browser |
+| Stop and Start | 0052 | Built, reviewed, run with real Docker on Ubuntu 24.04. Merged 2026-12-30, waits for the maintainer's look |
 | Program size limit 40 MB | ADR 0064 | Done |
 
 ## Not in this branch
