@@ -22,8 +22,9 @@ export const ADMIN_STOPPED = 'An administrator stopped this service; ask one to 
 /** Whether the service is wanted stopped: a deploy by a person also starts it. */
 export const wantedStopped = (s: Pick<PowerService, 'stop'> | undefined) => !!s?.stop?.at;
 
-/** What a confirmation of a deploy adds for a stopped service. */
-export const alsoStarts = (s: Pick<PowerService, 'stop'> | undefined) => (wantedStopped(s) ? ['It is stopped: this also starts it.'] : []);
+/** What a confirmation of a deploy adds for a stopped service. After a Stop that failed the app still runs, so
+ *  nothing is added. */
+export const alsoStarts = (s: (Pick<PowerService, 'stop'> & { state?: string }) | undefined) => (wantedStopped(s) && s?.state !== 'stop_failed' ? ['It is stopped: this also starts it.'] : []);
 
 /** A reason as the server gave it, without its full stop: the sentence that quotes it has its own. */
 export const bare = (reason: string | undefined) => (reason ?? '').replace(/[.\s]+$/, '');
