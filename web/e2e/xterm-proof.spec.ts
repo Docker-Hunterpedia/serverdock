@@ -49,7 +49,7 @@ declare global {
 /** Opens the proof page under the CSP header the server sends with `/`. */
 async function proofPage(page: Page, dir: string) {
 	const csp = (await page.request.get('/')).headers()['content-security-policy'];
-	expect(csp).toContain("style-src 'self';");
+	expect(csp).toMatch(/style-src 'self' 'sha256-[A-Za-z0-9+/=]+';/); // the status page preview's sheet
 	expect(csp).not.toContain('unsafe');
 	await page.addInitScript(() => {
 		window.violations = [];

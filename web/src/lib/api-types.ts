@@ -5274,6 +5274,193 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/actions/status_pages.get": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** One status page with its checks, incidents and planned work. */
+        post: operations["status_pages.get"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/actions/status_pages.incident_add": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Write an incident on a status page. */
+        post: operations["status_pages.incident_add"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/actions/status_pages.incident_remove": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Remove an incident and its messages. */
+        post: operations["status_pages.incident_remove"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/actions/status_pages.incident_update": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Add a message to an incident. */
+        post: operations["status_pages.incident_update"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/actions/status_pages.list": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** The status pages. */
+        post: operations["status_pages.list"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/actions/status_pages.maintenance_add": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Plan work: it is shown 7 days before, and the alerts of its checks wait while it runs. */
+        post: operations["status_pages.maintenance_add"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/actions/status_pages.maintenance_remove": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Remove planned work. */
+        post: operations["status_pages.maintenance_remove"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/actions/status_pages.preview": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** A status page as visitors would see it, as HTML for a sandboxed frame. */
+        post: operations["status_pages.preview"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/actions/status_pages.publish": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Publish a status page at its domain, with everything it shows listed; or unpublish it. */
+        post: operations["status_pages.publish"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/actions/status_pages.remove": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Remove a status page, its domain, incidents and planned work. */
+        post: operations["status_pages.remove"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/actions/status_pages.save": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Make or change a status page. On a published page, what becomes public for the first time must be listed in public. */
+        post: operations["status_pages.save"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/actions/system.checks": {
         parameters: {
             query?: never;
@@ -7835,7 +8022,7 @@ export interface components {
                     route_error?: string;
                     /** @description a wildcard: preview names it serves, each of which needs its own certificate once it is removed */
                     serves_names?: number;
-                    /** @description <project>/<service> the domain belongs to */
+                    /** @description <project>/<service> the domain belongs to; empty for a status page's name */
                     service: string;
                     sha256?: string;
                     /** @description the certificate of your own authority, made on the server of the app; present once a signing request was asked for */
@@ -8034,7 +8221,7 @@ export interface components {
                 route_error?: string;
                 /** @description a wildcard: preview names it serves, each of which needs its own certificate once it is removed */
                 serves_names?: number;
-                /** @description <project>/<service> the domain belongs to */
+                /** @description <project>/<service> the domain belongs to; empty for a status page's name */
                 service: string;
                 sha256?: string;
                 /** @description the certificate of your own authority, made on the server of the app; present once a signing request was asked for */
@@ -9983,7 +10170,7 @@ export interface components {
                 route_error?: string;
                 /** @description a wildcard: preview names it serves, each of which needs its own certificate once it is removed */
                 serves_names?: number;
-                /** @description <project>/<service> the domain belongs to */
+                /** @description <project>/<service> the domain belongs to; empty for a status page's name */
                 service: string;
                 sha256?: string;
                 /** @description the certificate of your own authority, made on the server of the app; present once a signing request was asked for */
@@ -10278,7 +10465,7 @@ export interface components {
                 route_error?: string;
                 /** @description a wildcard: preview names it serves, each of which needs its own certificate once it is removed */
                 serves_names?: number;
-                /** @description <project>/<service> the domain belongs to */
+                /** @description <project>/<service> the domain belongs to; empty for a status page's name */
                 service: string;
                 sha256?: string;
                 /** @description the certificate of your own authority, made on the server of the app; present once a signing request was asked for */
@@ -10426,7 +10613,7 @@ export interface components {
                 route_error?: string;
                 /** @description a wildcard: preview names it serves, each of which needs its own certificate once it is removed */
                 serves_names?: number;
-                /** @description <project>/<service> the domain belongs to */
+                /** @description <project>/<service> the domain belongs to; empty for a status page's name */
                 service: string;
                 sha256?: string;
                 /** @description the certificate of your own authority, made on the server of the app; present once a signing request was asked for */
@@ -10538,7 +10725,7 @@ export interface components {
                 route_error?: string;
                 /** @description a wildcard: preview names it serves, each of which needs its own certificate once it is removed */
                 serves_names?: number;
-                /** @description <project>/<service> the domain belongs to */
+                /** @description <project>/<service> the domain belongs to; empty for a status page's name */
                 service: string;
                 sha256?: string;
                 /** @description the certificate of your own authority, made on the server of the app; present once a signing request was asked for */
@@ -10685,7 +10872,7 @@ export interface components {
                 route_error?: string;
                 /** @description a wildcard: preview names it serves, each of which needs its own certificate once it is removed */
                 serves_names?: number;
-                /** @description <project>/<service> the domain belongs to */
+                /** @description <project>/<service> the domain belongs to; empty for a status page's name */
                 service: string;
                 sha256?: string;
                 /** @description the certificate of your own authority, made on the server of the app; present once a signing request was asked for */
@@ -10830,7 +11017,7 @@ export interface components {
                 route_error?: string;
                 /** @description a wildcard: preview names it serves, each of which needs its own certificate once it is removed */
                 serves_names?: number;
-                /** @description <project>/<service> the domain belongs to */
+                /** @description <project>/<service> the domain belongs to; empty for a status page's name */
                 service: string;
                 sha256?: string;
                 /** @description the certificate of your own authority, made on the server of the app; present once a signing request was asked for */
@@ -10980,7 +11167,7 @@ export interface components {
                 route_error?: string;
                 /** @description a wildcard: preview names it serves, each of which needs its own certificate once it is removed */
                 serves_names?: number;
-                /** @description <project>/<service> the domain belongs to */
+                /** @description <project>/<service> the domain belongs to; empty for a status page's name */
                 service: string;
                 sha256?: string;
                 /** @description the certificate of your own authority, made on the server of the app; present once a signing request was asked for */
@@ -11126,7 +11313,7 @@ export interface components {
                 route_error?: string;
                 /** @description a wildcard: preview names it serves, each of which needs its own certificate once it is removed */
                 serves_names?: number;
-                /** @description <project>/<service> the domain belongs to */
+                /** @description <project>/<service> the domain belongs to; empty for a status page's name */
                 service: string;
                 sha256?: string;
                 /** @description the certificate of your own authority, made on the server of the app; present once a signing request was asked for */
@@ -11279,7 +11466,7 @@ export interface components {
                 route_error?: string;
                 /** @description a wildcard: preview names it serves, each of which needs its own certificate once it is removed */
                 serves_names?: number;
-                /** @description <project>/<service> the domain belongs to */
+                /** @description <project>/<service> the domain belongs to; empty for a status page's name */
                 service: string;
                 sha256?: string;
                 /** @description the certificate of your own authority, made on the server of the app; present once a signing request was asked for */
@@ -11424,7 +11611,7 @@ export interface components {
                 route_error?: string;
                 /** @description a wildcard: preview names it serves, each of which needs its own certificate once it is removed */
                 serves_names?: number;
-                /** @description <project>/<service> the domain belongs to */
+                /** @description <project>/<service> the domain belongs to; empty for a status page's name */
                 service: string;
                 sha256?: string;
                 /** @description the certificate of your own authority, made on the server of the app; present once a signing request was asked for */
@@ -11571,7 +11758,7 @@ export interface components {
                 route_error?: string;
                 /** @description a wildcard: preview names it serves, each of which needs its own certificate once it is removed */
                 serves_names?: number;
-                /** @description <project>/<service> the domain belongs to */
+                /** @description <project>/<service> the domain belongs to; empty for a status page's name */
                 service: string;
                 sha256?: string;
                 /** @description the certificate of your own authority, made on the server of the app; present once a signing request was asked for */
@@ -11721,7 +11908,7 @@ export interface components {
                 route_error?: string;
                 /** @description a wildcard: preview names it serves, each of which needs its own certificate once it is removed */
                 serves_names?: number;
-                /** @description <project>/<service> the domain belongs to */
+                /** @description <project>/<service> the domain belongs to; empty for a status page's name */
                 service: string;
                 sha256?: string;
                 /** @description the certificate of your own authority, made on the server of the app; present once a signing request was asked for */
@@ -16022,7 +16209,7 @@ export interface components {
                     route_error?: string;
                     /** @description a wildcard: preview names it serves, each of which needs its own certificate once it is removed */
                     serves_names?: number;
-                    /** @description <project>/<service> the domain belongs to */
+                    /** @description <project>/<service> the domain belongs to; empty for a status page's name */
                     service: string;
                     sha256?: string;
                     /** @description the certificate of your own authority, made on the server of the app; present once a signing request was asked for */
@@ -16613,7 +16800,7 @@ export interface components {
                 route_error?: string;
                 /** @description a wildcard: preview names it serves, each of which needs its own certificate once it is removed */
                 serves_names?: number;
-                /** @description <project>/<service> the domain belongs to */
+                /** @description <project>/<service> the domain belongs to; empty for a status page's name */
                 service: string;
                 sha256?: string;
                 /** @description the certificate of your own authority, made on the server of the app; present once a signing request was asked for */
@@ -17029,7 +17216,7 @@ export interface components {
                     route_error?: string;
                     /** @description a wildcard: preview names it serves, each of which needs its own certificate once it is removed */
                     serves_names?: number;
-                    /** @description <project>/<service> the domain belongs to */
+                    /** @description <project>/<service> the domain belongs to; empty for a status page's name */
                     service: string;
                     sha256?: string;
                     /** @description the certificate of your own authority, made on the server of the app; present once a signing request was asked for */
@@ -17583,7 +17770,7 @@ export interface components {
                     route_error?: string;
                     /** @description a wildcard: preview names it serves, each of which needs its own certificate once it is removed */
                     serves_names?: number;
-                    /** @description <project>/<service> the domain belongs to */
+                    /** @description <project>/<service> the domain belongs to; empty for a status page's name */
                     service: string;
                     sha256?: string;
                     /** @description the certificate of your own authority, made on the server of the app; present once a signing request was asked for */
@@ -18123,7 +18310,7 @@ export interface components {
                     route_error?: string;
                     /** @description a wildcard: preview names it serves, each of which needs its own certificate once it is removed */
                     serves_names?: number;
-                    /** @description <project>/<service> the domain belongs to */
+                    /** @description <project>/<service> the domain belongs to; empty for a status page's name */
                     service: string;
                     sha256?: string;
                     /** @description the certificate of your own authority, made on the server of the app; present once a signing request was asked for */
@@ -18628,7 +18815,7 @@ export interface components {
                     route_error?: string;
                     /** @description a wildcard: preview names it serves, each of which needs its own certificate once it is removed */
                     serves_names?: number;
-                    /** @description <project>/<service> the domain belongs to */
+                    /** @description <project>/<service> the domain belongs to; empty for a status page's name */
                     service: string;
                     sha256?: string;
                     /** @description the certificate of your own authority, made on the server of the app; present once a signing request was asked for */
@@ -19096,7 +19283,7 @@ export interface components {
                     route_error?: string;
                     /** @description a wildcard: preview names it serves, each of which needs its own certificate once it is removed */
                     serves_names?: number;
-                    /** @description <project>/<service> the domain belongs to */
+                    /** @description <project>/<service> the domain belongs to; empty for a status page's name */
                     service: string;
                     sha256?: string;
                     /** @description the certificate of your own authority, made on the server of the app; present once a signing request was asked for */
@@ -19631,7 +19818,7 @@ export interface components {
                     route_error?: string;
                     /** @description a wildcard: preview names it serves, each of which needs its own certificate once it is removed */
                     serves_names?: number;
-                    /** @description <project>/<service> the domain belongs to */
+                    /** @description <project>/<service> the domain belongs to; empty for a status page's name */
                     service: string;
                     sha256?: string;
                     /** @description the certificate of your own authority, made on the server of the app; present once a signing request was asked for */
@@ -20081,7 +20268,7 @@ export interface components {
                     route_error?: string;
                     /** @description a wildcard: preview names it serves, each of which needs its own certificate once it is removed */
                     serves_names?: number;
-                    /** @description <project>/<service> the domain belongs to */
+                    /** @description <project>/<service> the domain belongs to; empty for a status page's name */
                     service: string;
                     sha256?: string;
                     /** @description the certificate of your own authority, made on the server of the app; present once a signing request was asked for */
@@ -20574,7 +20761,7 @@ export interface components {
                     route_error?: string;
                     /** @description a wildcard: preview names it serves, each of which needs its own certificate once it is removed */
                     serves_names?: number;
-                    /** @description <project>/<service> the domain belongs to */
+                    /** @description <project>/<service> the domain belongs to; empty for a status page's name */
                     service: string;
                     sha256?: string;
                     /** @description the certificate of your own authority, made on the server of the app; present once a signing request was asked for */
@@ -21048,7 +21235,7 @@ export interface components {
                     route_error?: string;
                     /** @description a wildcard: preview names it serves, each of which needs its own certificate once it is removed */
                     serves_names?: number;
-                    /** @description <project>/<service> the domain belongs to */
+                    /** @description <project>/<service> the domain belongs to; empty for a status page's name */
                     service: string;
                     sha256?: string;
                     /** @description the certificate of your own authority, made on the server of the app; present once a signing request was asked for */
@@ -21496,7 +21683,7 @@ export interface components {
                     route_error?: string;
                     /** @description a wildcard: preview names it serves, each of which needs its own certificate once it is removed */
                     serves_names?: number;
-                    /** @description <project>/<service> the domain belongs to */
+                    /** @description <project>/<service> the domain belongs to; empty for a status page's name */
                     service: string;
                     sha256?: string;
                     /** @description the certificate of your own authority, made on the server of the app; present once a signing request was asked for */
@@ -21946,7 +22133,7 @@ export interface components {
                     route_error?: string;
                     /** @description a wildcard: preview names it serves, each of which needs its own certificate once it is removed */
                     serves_names?: number;
-                    /** @description <project>/<service> the domain belongs to */
+                    /** @description <project>/<service> the domain belongs to; empty for a status page's name */
                     service: string;
                     sha256?: string;
                     /** @description the certificate of your own authority, made on the server of the app; present once a signing request was asked for */
@@ -22404,7 +22591,7 @@ export interface components {
                     route_error?: string;
                     /** @description a wildcard: preview names it serves, each of which needs its own certificate once it is removed */
                     serves_names?: number;
-                    /** @description <project>/<service> the domain belongs to */
+                    /** @description <project>/<service> the domain belongs to; empty for a status page's name */
                     service: string;
                     sha256?: string;
                     /** @description the certificate of your own authority, made on the server of the app; present once a signing request was asked for */
@@ -22895,7 +23082,7 @@ export interface components {
                     route_error?: string;
                     /** @description a wildcard: preview names it serves, each of which needs its own certificate once it is removed */
                     serves_names?: number;
-                    /** @description <project>/<service> the domain belongs to */
+                    /** @description <project>/<service> the domain belongs to; empty for a status page's name */
                     service: string;
                     sha256?: string;
                     /** @description the certificate of your own authority, made on the server of the app; present once a signing request was asked for */
@@ -23235,6 +23422,203 @@ export interface components {
         StateSetPassphraseOutput: {
             set: boolean;
             warnings: string[];
+        };
+        StatusPagesGetInput: {
+            id: number;
+        };
+        StatusPagesGetOutput: {
+            checks: {
+                /** @description scheme, host and port only */
+                address?: string;
+                /** @description the check's name */
+                check: string;
+                /** @description at most 60 characters */
+                group?: string;
+                /** @description the name visitors read, 1 to 60 characters */
+                name: string;
+                /** @description visitors see the scheme, host and port of the address */
+                show_address?: boolean;
+                /** @description up, down or unknown */
+                state: string;
+            }[];
+            domain?: string;
+            id: number;
+            incidents?: {
+                checks: string[];
+                id: number;
+                title: string;
+                /** @description oldest first */
+                updates: {
+                    at: string;
+                    body: string;
+                    stage: string;
+                }[];
+            }[];
+            indexable: boolean;
+            intro?: string;
+            maintenance?: {
+                checks: string[];
+                end: string;
+                id: number;
+                start: string;
+                title: string;
+            }[];
+            public: string[];
+            published: boolean;
+            title: string;
+            zone: string;
+        };
+        StatusPagesIncidentAddInput: {
+            /** @description plain text, at most 2000 characters */
+            body: string;
+            checks?: string[];
+            page: number;
+            /** @description investigating, identified, monitoring or resolved */
+            stage: string;
+            title: string;
+        };
+        StatusPagesIncidentAddOutput: {
+            id: number;
+            note?: string;
+        };
+        StatusPagesIncidentRemoveInput: {
+            id: number;
+        };
+        StatusPagesIncidentRemoveOutput: {
+            id: number;
+            note?: string;
+        };
+        StatusPagesIncidentUpdateInput: {
+            body: string;
+            id: number;
+            stage: string;
+        };
+        StatusPagesIncidentUpdateOutput: {
+            id: number;
+            note?: string;
+        };
+        StatusPagesListInput: Record<string, never>;
+        StatusPagesListOutput: {
+            checks: {
+                /** @description scheme, host and port only: what a page would show */
+                address?: string;
+                name: string;
+            }[];
+            pages: {
+                checks: {
+                    /** @description scheme, host and port only */
+                    address?: string;
+                    /** @description the check's name */
+                    check: string;
+                    /** @description at most 60 characters */
+                    group?: string;
+                    /** @description the name visitors read, 1 to 60 characters */
+                    name: string;
+                    /** @description visitors see the scheme, host and port of the address */
+                    show_address?: boolean;
+                    /** @description up, down or unknown */
+                    state: string;
+                }[];
+                domain?: string;
+                id: number;
+                incidents?: {
+                    checks: string[];
+                    id: number;
+                    title: string;
+                    /** @description oldest first */
+                    updates: {
+                        at: string;
+                        body: string;
+                        stage: string;
+                    }[];
+                }[];
+                indexable: boolean;
+                intro?: string;
+                maintenance?: {
+                    checks: string[];
+                    end: string;
+                    id: number;
+                    start: string;
+                    title: string;
+                }[];
+                public: string[];
+                published: boolean;
+                title: string;
+                zone: string;
+            }[];
+        };
+        StatusPagesMaintenanceAddInput: {
+            checks: string[];
+            /** @description RFC 3339, after start, at most 7 days later */
+            end: string;
+            page: number;
+            /** @description RFC 3339 */
+            start: string;
+            title: string;
+        };
+        StatusPagesMaintenanceAddOutput: {
+            id: number;
+            note?: string;
+        };
+        StatusPagesMaintenanceRemoveInput: {
+            id: number;
+        };
+        StatusPagesMaintenanceRemoveOutput: {
+            id: number;
+            note?: string;
+        };
+        StatusPagesPreviewInput: {
+            id: number;
+        };
+        StatusPagesPreviewOutput: {
+            html: string;
+        };
+        StatusPagesPublishInput: {
+            id: number;
+            /** @description to publish: everything a visitor will see, as the page's public list gives it */
+            public?: string[];
+            published: boolean;
+        };
+        StatusPagesPublishOutput: {
+            id: number;
+            note?: string;
+        };
+        StatusPagesRemoveInput: {
+            id: number;
+            /** @description the page's title, as confirmation */
+            title: string;
+        };
+        StatusPagesRemoveOutput: {
+            id: number;
+            note?: string;
+        };
+        StatusPagesSaveInput: {
+            checks: {
+                /** @description the check's name */
+                check: string;
+                /** @description at most 60 characters */
+                group?: string;
+                /** @description the name visitors read, 1 to 60 characters */
+                name: string;
+                /** @description visitors see the scheme, host and port of the address */
+                show_address?: boolean;
+            }[];
+            /** @description the page's own domain; empty: none. It cannot change while the page is published */
+            domain?: string;
+            /** @description 0: a new page */
+            id?: number;
+            /** @description may be found by search engines */
+            indexable?: boolean;
+            intro?: string;
+            /** @description a published page: exactly what this save makes public for the first time */
+            public?: string[];
+            title: string;
+            /** @description the time zone of the page's times, such as Europe/Berlin; empty: UTC */
+            zone?: string;
+        };
+        StatusPagesSaveOutput: {
+            id: number;
+            note?: string;
         };
         SystemChecksInput: Record<string, never>;
         SystemChecksOutput: {
@@ -61109,6 +61493,1295 @@ export interface operations {
                         /** @enum {string} */
                         audit: "recorded" | "unrecorded" | "not_audited";
                         data?: components["schemas"]["StateSetPassphraseOutput"];
+                        plan?: {
+                            steps?: string[];
+                            summary?: string;
+                        };
+                        request_id: string;
+                    };
+                };
+            };
+            /** @description Error (invalid_input). */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (unauthenticated, token_expired, idle_expired, absolute_expired or revoked). */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (denied, mfa_required, confirm, csrf or origin). */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (unknown_action or not_found). */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (conflict or needs_ack). */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (misdirected). */
+            421: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (rate_limited). */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (action_failed). */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (audit_unavailable, busy or unavailable). */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    "status_pages.get": {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description 1: report what the action would do, run nothing (only for actions with a dry run) */
+                "SD-Dry-Run"?: "1";
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["StatusPagesGetInput"];
+            };
+        };
+        responses: {
+            /** @description The action ran (or, with SD-Dry-Run, its plan). */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @enum {string} */
+                        audit: "recorded" | "unrecorded" | "not_audited";
+                        data?: components["schemas"]["StatusPagesGetOutput"];
+                        plan?: {
+                            steps?: string[];
+                            summary?: string;
+                        };
+                        request_id: string;
+                    };
+                };
+            };
+            /** @description Error (invalid_input). */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (unauthenticated, token_expired, idle_expired, absolute_expired or revoked). */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (denied, mfa_required, confirm, csrf or origin). */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (unknown_action or not_found). */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (conflict or needs_ack). */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (misdirected). */
+            421: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (rate_limited). */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (action_failed). */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (audit_unavailable, busy or unavailable). */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    "status_pages.incident_add": {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description 1: report what the action would do, run nothing (only for actions with a dry run) */
+                "SD-Dry-Run"?: "1";
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["StatusPagesIncidentAddInput"];
+            };
+        };
+        responses: {
+            /** @description The action ran (or, with SD-Dry-Run, its plan). */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @enum {string} */
+                        audit: "recorded" | "unrecorded" | "not_audited";
+                        data?: components["schemas"]["StatusPagesIncidentAddOutput"];
+                        plan?: {
+                            steps?: string[];
+                            summary?: string;
+                        };
+                        request_id: string;
+                    };
+                };
+            };
+            /** @description Error (invalid_input). */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (unauthenticated, token_expired, idle_expired, absolute_expired or revoked). */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (denied, mfa_required, confirm, csrf or origin). */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (unknown_action or not_found). */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (conflict or needs_ack). */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (misdirected). */
+            421: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (rate_limited). */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (action_failed). */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (audit_unavailable, busy or unavailable). */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    "status_pages.incident_remove": {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description 1: report what the action would do, run nothing (only for actions with a dry run) */
+                "SD-Dry-Run"?: "1";
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["StatusPagesIncidentRemoveInput"];
+            };
+        };
+        responses: {
+            /** @description The action ran (or, with SD-Dry-Run, its plan). */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @enum {string} */
+                        audit: "recorded" | "unrecorded" | "not_audited";
+                        data?: components["schemas"]["StatusPagesIncidentRemoveOutput"];
+                        plan?: {
+                            steps?: string[];
+                            summary?: string;
+                        };
+                        request_id: string;
+                    };
+                };
+            };
+            /** @description Error (invalid_input). */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (unauthenticated, token_expired, idle_expired, absolute_expired or revoked). */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (denied, mfa_required, confirm, csrf or origin). */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (unknown_action or not_found). */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (conflict or needs_ack). */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (misdirected). */
+            421: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (rate_limited). */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (action_failed). */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (audit_unavailable, busy or unavailable). */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    "status_pages.incident_update": {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description 1: report what the action would do, run nothing (only for actions with a dry run) */
+                "SD-Dry-Run"?: "1";
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["StatusPagesIncidentUpdateInput"];
+            };
+        };
+        responses: {
+            /** @description The action ran (or, with SD-Dry-Run, its plan). */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @enum {string} */
+                        audit: "recorded" | "unrecorded" | "not_audited";
+                        data?: components["schemas"]["StatusPagesIncidentUpdateOutput"];
+                        plan?: {
+                            steps?: string[];
+                            summary?: string;
+                        };
+                        request_id: string;
+                    };
+                };
+            };
+            /** @description Error (invalid_input). */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (unauthenticated, token_expired, idle_expired, absolute_expired or revoked). */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (denied, mfa_required, confirm, csrf or origin). */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (unknown_action or not_found). */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (conflict or needs_ack). */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (misdirected). */
+            421: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (rate_limited). */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (action_failed). */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (audit_unavailable, busy or unavailable). */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    "status_pages.list": {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description 1: report what the action would do, run nothing (only for actions with a dry run) */
+                "SD-Dry-Run"?: "1";
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["StatusPagesListInput"];
+            };
+        };
+        responses: {
+            /** @description The action ran (or, with SD-Dry-Run, its plan). */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @enum {string} */
+                        audit: "recorded" | "unrecorded" | "not_audited";
+                        data?: components["schemas"]["StatusPagesListOutput"];
+                        plan?: {
+                            steps?: string[];
+                            summary?: string;
+                        };
+                        request_id: string;
+                    };
+                };
+            };
+            /** @description Error (invalid_input). */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (unauthenticated, token_expired, idle_expired, absolute_expired or revoked). */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (denied, mfa_required, confirm, csrf or origin). */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (unknown_action or not_found). */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (conflict or needs_ack). */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (misdirected). */
+            421: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (rate_limited). */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (action_failed). */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (audit_unavailable, busy or unavailable). */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    "status_pages.maintenance_add": {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description 1: report what the action would do, run nothing (only for actions with a dry run) */
+                "SD-Dry-Run"?: "1";
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["StatusPagesMaintenanceAddInput"];
+            };
+        };
+        responses: {
+            /** @description The action ran (or, with SD-Dry-Run, its plan). */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @enum {string} */
+                        audit: "recorded" | "unrecorded" | "not_audited";
+                        data?: components["schemas"]["StatusPagesMaintenanceAddOutput"];
+                        plan?: {
+                            steps?: string[];
+                            summary?: string;
+                        };
+                        request_id: string;
+                    };
+                };
+            };
+            /** @description Error (invalid_input). */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (unauthenticated, token_expired, idle_expired, absolute_expired or revoked). */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (denied, mfa_required, confirm, csrf or origin). */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (unknown_action or not_found). */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (conflict or needs_ack). */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (misdirected). */
+            421: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (rate_limited). */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (action_failed). */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (audit_unavailable, busy or unavailable). */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    "status_pages.maintenance_remove": {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description 1: report what the action would do, run nothing (only for actions with a dry run) */
+                "SD-Dry-Run"?: "1";
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["StatusPagesMaintenanceRemoveInput"];
+            };
+        };
+        responses: {
+            /** @description The action ran (or, with SD-Dry-Run, its plan). */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @enum {string} */
+                        audit: "recorded" | "unrecorded" | "not_audited";
+                        data?: components["schemas"]["StatusPagesMaintenanceRemoveOutput"];
+                        plan?: {
+                            steps?: string[];
+                            summary?: string;
+                        };
+                        request_id: string;
+                    };
+                };
+            };
+            /** @description Error (invalid_input). */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (unauthenticated, token_expired, idle_expired, absolute_expired or revoked). */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (denied, mfa_required, confirm, csrf or origin). */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (unknown_action or not_found). */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (conflict or needs_ack). */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (misdirected). */
+            421: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (rate_limited). */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (action_failed). */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (audit_unavailable, busy or unavailable). */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    "status_pages.preview": {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description 1: report what the action would do, run nothing (only for actions with a dry run) */
+                "SD-Dry-Run"?: "1";
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["StatusPagesPreviewInput"];
+            };
+        };
+        responses: {
+            /** @description The action ran (or, with SD-Dry-Run, its plan). */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @enum {string} */
+                        audit: "recorded" | "unrecorded" | "not_audited";
+                        data?: components["schemas"]["StatusPagesPreviewOutput"];
+                        plan?: {
+                            steps?: string[];
+                            summary?: string;
+                        };
+                        request_id: string;
+                    };
+                };
+            };
+            /** @description Error (invalid_input). */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (unauthenticated, token_expired, idle_expired, absolute_expired or revoked). */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (denied, mfa_required, confirm, csrf or origin). */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (unknown_action or not_found). */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (conflict or needs_ack). */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (misdirected). */
+            421: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (rate_limited). */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (action_failed). */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (audit_unavailable, busy or unavailable). */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    "status_pages.publish": {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description 1: report what the action would do, run nothing (only for actions with a dry run) */
+                "SD-Dry-Run"?: "1";
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["StatusPagesPublishInput"];
+            };
+        };
+        responses: {
+            /** @description The action ran (or, with SD-Dry-Run, its plan). */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @enum {string} */
+                        audit: "recorded" | "unrecorded" | "not_audited";
+                        data?: components["schemas"]["StatusPagesPublishOutput"];
+                        plan?: {
+                            steps?: string[];
+                            summary?: string;
+                        };
+                        request_id: string;
+                    };
+                };
+            };
+            /** @description Error (invalid_input). */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (unauthenticated, token_expired, idle_expired, absolute_expired or revoked). */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (denied, mfa_required, confirm, csrf or origin). */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (unknown_action or not_found). */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (conflict or needs_ack). */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (misdirected). */
+            421: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (rate_limited). */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (action_failed). */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (audit_unavailable, busy or unavailable). */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    "status_pages.remove": {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description 1: report what the action would do, run nothing (only for actions with a dry run) */
+                "SD-Dry-Run"?: "1";
+                /** @description the exact target of the action */
+                "SD-Confirm": string;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["StatusPagesRemoveInput"];
+            };
+        };
+        responses: {
+            /** @description The action ran (or, with SD-Dry-Run, its plan). */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @enum {string} */
+                        audit: "recorded" | "unrecorded" | "not_audited";
+                        data?: components["schemas"]["StatusPagesRemoveOutput"];
+                        plan?: {
+                            steps?: string[];
+                            summary?: string;
+                        };
+                        request_id: string;
+                    };
+                };
+            };
+            /** @description Error (invalid_input). */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (unauthenticated, token_expired, idle_expired, absolute_expired or revoked). */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (denied, mfa_required, confirm, csrf or origin). */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (unknown_action or not_found). */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (conflict or needs_ack). */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (misdirected). */
+            421: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (rate_limited). */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (action_failed). */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (audit_unavailable, busy or unavailable). */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    "status_pages.save": {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description 1: report what the action would do, run nothing (only for actions with a dry run) */
+                "SD-Dry-Run"?: "1";
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["StatusPagesSaveInput"];
+            };
+        };
+        responses: {
+            /** @description The action ran (or, with SD-Dry-Run, its plan). */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @enum {string} */
+                        audit: "recorded" | "unrecorded" | "not_audited";
+                        data?: components["schemas"]["StatusPagesSaveOutput"];
                         plan?: {
                             steps?: string[];
                             summary?: string;

@@ -33,6 +33,7 @@ const CHECKS = [
 	check('API', 'https://api.example.com/health', { ms: 96, certificate_days: 12 }),
 	check('Database port', 'db1.example.com:5432', { kind: 'tcp', state: 'unknown', reason: 'address_refused', reason_text: 'This address is not checked: it is not allowed, or it needs the tick for private networks', ms: null, certificate_days: undefined, certificate_ends: undefined, bars: bars([]), uptime_90d: null, expected: undefined })
 ];
+const STATUS_PAGE = { id: 1, title: 'Example shop status', intro: 'How our shop is doing.', zone: 'Europe/Berlin', published: true, indexable: false, domain: 'status.example.com', checks: [{ check: 'Shop', name: 'Web shop', group: 'Shop', show_address: true, address: 'https://shop.example.com', state: 'up' }], public: ['Web shop', 'Web shop: https://shop.example.com'] };
 const SLOTS = Array.from({ length: 48 }, (_, i) => ({ at: ago((48 - i) * 30), good: 30, failed: 0, ms_avg: i === 20 ? null : Math.round(180 + 30 * Math.sin(i)), ms_max: 320 }));
 
 const DOMAINS = [
@@ -155,6 +156,9 @@ const READS = {
 	'backups.list': (b) => ({ service: b.service, engine: b.service === 'blog/cache' ? 'redis' : 'postgres', keep: 7, schedule: '0 3 * * *', next_run: ahead(0.6), timezone: 'UTC', target: true, backups: [backup(12, 400), backup(11, 400 + DAY), backup(10, 400 + 2 * DAY)], restores: [] }),
 	'backups.target_get': () => ({ configured: true, endpoint: 'https://s3.example.com', bucket: 'serverdock-backups', region: 'eu-central-1', prefix: 'demo', access_key: 'DEMO', has_secret: true, allow_http: false, allow_private: false, path_style: false, updated_at: ago(30 * DAY) }),
 	'uptime.list': () => ({ checks: CHECKS, servers_failing: [] }),
+	'status_pages.list': () => ({ pages: [STATUS_PAGE], checks: CHECKS.map((c) => ({ name: c.name, address: c.kind === 'tcp' ? c.address : new URL(c.address).origin })) }),
+	'status_pages.get': () => ({ ...STATUS_PAGE, incidents: [{ id: 1, title: 'Slow checkout', checks: ['Shop'], updates: [{ stage: 'resolved', body: 'A full disk was cleared.', at: ago(9 * DAY - 40) }] }], maintenance: [{ id: 1, title: 'Database upgrade', start: ahead(3).slice(0, 10) + 'T22:00:00Z', end: ahead(3).slice(0, 10) + 'T23:00:00Z', checks: ['Shop'] }] }),
+	'status_pages.preview': () => ({ html: '<!doctype html><html lang="en"><title>Example shop status</title><main><h1>Example shop status</h1><p>All systems work</p></main></html>' }),
 	'uptime.get': (i) => ({ check: CHECKS.find((c) => c.name === i.name) ?? CHECKS[0], days: [], slots: SLOTS, outages: [{ started: ago(9 * DAY), ended: ago(9 * DAY - 14), seconds: 840, reason_text: 'No answer in 10 seconds' }] }),
 	'servers.list': () => ({ enabled: true, servers: SERVERS }),
 	'servers.get': (b) => ({ ...(SERVERS.find((s) => s.name === (b.name ?? b.server)) ?? SERVERS[0]), apps: b.name === 'web1' ? [] : SERVICES.map((s) => ({ service: s.service })), caps: [], docker_root_free_bytes: 97 * GIB, docker_version: '29.7.2' }),

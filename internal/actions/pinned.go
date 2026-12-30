@@ -31,6 +31,11 @@ var pinnedReads = map[string]pinned{
 	// administrator's session, scheme and host to tokens, nothing to AI clients.
 	"uptime.list": {scope: ScopeRead},
 	"uptime.get":  {scope: ScopeRead},
+	// The pages of D8: no address for an AI client, scheme and host for the rest. The preview
+	// is the page's HTML, for a signed-in person only.
+	"status_pages.list":    {scope: ScopeRead},
+	"status_pages.get":     {scope: ScopeRead},
+	"status_pages.preview": {scope: ScopeRead, sessionOnly: true},
 }
 
 // pinnedChanges is the same for the actions of plan 0047 that change something.
@@ -55,6 +60,15 @@ var pinnedChanges = map[string]pinned{
 	"uptime.resume": {risk: RiskMutate, scope: ScopeAdmin, sessionOnly: true},
 	"uptime.remove": {risk: RiskDestructive, scope: ScopeAdmin, sessionOnly: true},
 	"uptime.test":   {risk: RiskMutate, scope: ScopeAdmin, sessionOnly: true},
+	// Plan 0063, D8: what they change can be read by everyone once a page is published.
+	"status_pages.save":               {risk: RiskMutate, scope: ScopeAdmin, sessionOnly: true},
+	"status_pages.publish":            {risk: RiskMutate, scope: ScopeAdmin, sessionOnly: true},
+	"status_pages.remove":             {risk: RiskDestructive, scope: ScopeAdmin, sessionOnly: true},
+	"status_pages.incident_add":       {risk: RiskMutate, scope: ScopeAdmin, sessionOnly: true},
+	"status_pages.incident_update":    {risk: RiskMutate, scope: ScopeAdmin, sessionOnly: true},
+	"status_pages.incident_remove":    {risk: RiskMutate, scope: ScopeAdmin, sessionOnly: true},
+	"status_pages.maintenance_add":    {risk: RiskMutate, scope: ScopeAdmin, sessionOnly: true},
+	"status_pages.maintenance_remove": {risk: RiskMutate, scope: ScopeAdmin, sessionOnly: true},
 }
 
 type pinned struct {

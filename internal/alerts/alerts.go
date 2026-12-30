@@ -113,6 +113,8 @@ const (
 	KindUptimeBack        = "uptime_back"
 	KindUptimeChecker     = "uptime_checker"
 	KindUptimeCertificate = "uptime_certificate"
+	// KindStatusPage: the file of a status page could not be written (plan 0063, D7).
+	KindStatusPage = "status_page"
 )
 
 // Thresholds (plan 0011 decisions D9, D10).

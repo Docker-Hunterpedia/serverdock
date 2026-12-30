@@ -48,6 +48,7 @@ import (
 	"github.com/Docker-Hunterpedia/serverdock/internal/servers"
 	"github.com/Docker-Hunterpedia/serverdock/internal/shield"
 	"github.com/Docker-Hunterpedia/serverdock/internal/sources/github"
+	"github.com/Docker-Hunterpedia/serverdock/internal/statuspage"
 	"github.com/Docker-Hunterpedia/serverdock/internal/store"
 	"github.com/Docker-Hunterpedia/serverdock/internal/templates"
 	"github.com/Docker-Hunterpedia/serverdock/internal/terminal"
@@ -271,6 +272,7 @@ func registerM8Actions(reg *actions.Registry, st *store.Store) {
 	deploy.RegisterRequestActions(reg, &deploy.GuardDeps{DB: st})
 	cfanalytics.Register(reg, cfanalytics.Deps{DB: st})
 	uptime.Register(reg, uptime.Deps{Checker: uptime.New(uptime.Config{DB: st, Box: box})})
+	statuspage.Register(reg, statuspage.New(statuspage.Config{DB: st, Checks: func(context.Context) (map[int64]uptime.Public, error) { return nil, nil }}))
 }
 
 // ---- helpers --------------------------------------------------------------------------------
@@ -398,6 +400,20 @@ func validInput(name string) string {
 		return `{"name":"site","kind":"http","address":"https://site.example.com","interval_s":60}`
 	case "uptime.update":
 		return `{"check":"site","name":"site","kind":"http","address":"https://site.example.com","interval_s":60}`
+	case "status_pages.get", "status_pages.preview", "status_pages.incident_remove", "status_pages.maintenance_remove":
+		return `{"id":1}`
+	case "status_pages.save":
+		return `{"title":"Shop","checks":[]}`
+	case "status_pages.publish":
+		return `{"id":1,"published":false}`
+	case "status_pages.remove":
+		return `{"id":1,"title":"Shop"}`
+	case "status_pages.incident_add":
+		return `{"page":1,"title":"Slow","stage":"investigating","body":"We look."}`
+	case "status_pages.incident_update":
+		return `{"id":1,"stage":"resolved","body":"Fixed."}`
+	case "status_pages.maintenance_add":
+		return `{"page":1,"title":"Move","start":"2027-01-01T00:00:00Z","end":"2027-01-01T01:00:00Z","checks":["site"]}`
 	case "terminal.open":
 		return `{"service":"p/x"}`
 	case "terminal.open_host":

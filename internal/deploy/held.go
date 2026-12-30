@@ -116,6 +116,10 @@ var heldRules = map[string]heldRef{
 	"tokens.create": heldNone, "tokens.revoke": heldNone,
 	// A check asks an address from outside; it changes no app (plan 0063).
 	"uptime.create": heldNone, "uptime.pause": heldNone, "uptime.remove": heldNone, "uptime.resume": heldNone, "uptime.test": heldNone, "uptime.update": heldNone,
+	// A status page shows checks; it changes no app.
+	"status_pages.save": heldNone, "status_pages.publish": heldNone, "status_pages.remove": heldNone,
+	"status_pages.incident_add": heldNone, "status_pages.incident_update": heldNone, "status_pages.incident_remove": heldNone,
+	"status_pages.maintenance_add": heldNone, "status_pages.maintenance_remove": heldNone,
 	"tunnel.create": heldNone, "tunnel.remove": heldNone, "tunnel.retry": heldNone,
 	// Only the scheduler runs these, for a job that was judged when it was queued and picked.
 	"backups.run_scheduled": heldNone, "backups.run_scheduled_test": heldNone, "volumes.run_scheduled": heldNone, "autoupdate.run": heldNone,

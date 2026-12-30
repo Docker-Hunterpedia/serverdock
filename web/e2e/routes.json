@@ -23,6 +23,7 @@
 	"(shell)/projects/[project]": {"group": "apps", "at": "/projects/shop"},
 	"(shell)/servers": {"group": "server", "at": "/servers"},
 	"(shell)/uptime": {"group": "server", "at": "/uptime"},
+	"(shell)/status-pages": {"group": "server", "at": "/status-pages"},
 	"(shell)/servers/[name]": {"group": "server", "at": "/servers/local"},
 	"(shell)/servers/[name]/check": {"group": "server", "at": "/servers/local/check"},
 	"(shell)/servers/[name]/disk": {"group": "server", "at": "/servers/local/disk"},

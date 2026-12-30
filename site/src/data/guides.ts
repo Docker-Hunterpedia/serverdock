@@ -40,6 +40,7 @@ const list: [title: string, guides: [slug: string, label: string, text: string][
 	]],
 	['Logs and alerts', [
 		['uptime-checks', 'Uptime checks', 'Be told when a site or port stops answering, and see its history.'],
+		['status-page', 'Status page', 'Publish a page that tells your visitors what works, with incidents and planned work.'],
 		['request-logs', 'Search request logs', 'See every request to an app and follow one by its ID.'],
 		['terminal', 'Open a terminal in an app', 'Get a shell inside an app’s container, in the browser.'],
 		['phone-app', 'Get alerts on your phone', 'Receive urgent alerts as notifications on a phone or computer.'],

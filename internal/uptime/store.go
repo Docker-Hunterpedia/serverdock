@@ -260,6 +260,7 @@ func (k *Checker) all() []check {
 // save writes the settings of a new check (id 0) or of an existing one and takes them into
 // the schedule. A change of what is asked starts the state again.
 func (k *Checker) save(ctx context.Context, id int64, s Settings, project string) (int64, error) {
+	defer k.changed() // the status pages show it
 	if err := k.room(id, s); err != nil {
 		return 0, err
 	}
@@ -390,6 +391,7 @@ func (k *Checker) resolveCheck(id int64) {
 
 // remove deletes a check and its history.
 func (k *Checker) remove(ctx context.Context, id int64) error {
+	defer k.changed() // the status pages show it
 	k.mu.Lock()
 	delete(k.checks, id)
 	k.mu.Unlock()

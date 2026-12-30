@@ -3,12 +3,18 @@ package main
 import (
 	"context"
 	"errors"
+	"log/slog"
+	"path/filepath"
 
 	"github.com/Docker-Hunterpedia/serverdock/internal/agent"
 	"github.com/Docker-Hunterpedia/serverdock/internal/agentops"
+	"github.com/Docker-Hunterpedia/serverdock/internal/alerts"
 	"github.com/Docker-Hunterpedia/serverdock/internal/deploy"
+	"github.com/Docker-Hunterpedia/serverdock/internal/domainstore"
 	"github.com/Docker-Hunterpedia/serverdock/internal/metrics"
 	"github.com/Docker-Hunterpedia/serverdock/internal/probe"
+	"github.com/Docker-Hunterpedia/serverdock/internal/statuspage"
+	"github.com/Docker-Hunterpedia/serverdock/internal/store"
 	"github.com/Docker-Hunterpedia/serverdock/internal/uptime"
 )
 
@@ -34,6 +40,17 @@ func uptimeProbe(local *agentops.Client, resolver *deploy.Resolver) uptime.Probe
 		}
 		return res, ""
 	}
+}
+
+// newStatusPages wires the status pages (plan 0063, D7). Without the embedded proxy they can
+// be made and previewed, and not published.
+func newStatusPages(cfg serverConfig, st *store.Store, checker *uptime.Checker, routes *deploy.Routes, domains *domainstore.Store, al *alerts.Engine, log *slog.Logger) *statuspage.Service {
+	c := statuspage.Config{DB: st, Dir: filepath.Join(cfg.Data, "status"), Checks: checker.Public,
+		PanelHosts: func() []string { return cfg.PanelHosts }, Raise: al.Raise, Resolve: al.Resolve, Log: log}
+	if routes.Domains() {
+		c.Domains, c.Apply = domains, routes.ApplyRoutes
+	}
+	return statuspage.New(c)
 }
 
 // withUptimeRollup adds the checks' 10-minute write to the hook. It is one short write,

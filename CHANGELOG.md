@@ -16,6 +16,7 @@ All notable changes are listed here. Each release has an honest **Breaking chang
 - A state is **Unknown**, never up or down, when the address could not be asked. ServerDock cannot tell you when its own server is down.
 - An address may hold a token: it is stored sealed, and tokens, alerts and members see less of it.
 - New guide: [Uptime checks](docs/guides/uptime-checks.md).
+- **Infrastructure › Status pages:** a public page at its own domain, made from your checks, with incidents and planned work. Private until you publish it. New guide: [Status page](docs/guides/status-page.md).
 
 ### Your server without SSH
 - **The page of a server has tabs:** Overview, Services, Logs, Updates, Disk, Terminal and Settings, with a **Server** and a **Free space** menu. Restart a service, read the system's logs, free space, set the time zone, make a swap file, set automatic security updates, allow a backup folder, and add or remove SSH keys with buttons. For the server ServerDock runs on; other servers follow.

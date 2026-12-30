@@ -322,6 +322,7 @@
 					<p class="note">No answers to draw{c.paused ? ': this check is paused.' : ' yet.'}</p>
 				{/if}
 				<h3>Outages</h3>
+				{#if isAdmin() && detail.outages?.length}<p><a href="/status-pages?incident={encodeURIComponent(c.name)}">Write an incident about {c.name}</a></p>{/if}
 				{#if detail.outages?.length}
 					<ul class="inc" role="list">
 						{#each detail.outages as o (o.started)}

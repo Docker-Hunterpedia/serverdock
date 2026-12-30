@@ -69,6 +69,7 @@ import (
 	"github.com/Docker-Hunterpedia/serverdock/internal/shield"
 	"github.com/Docker-Hunterpedia/serverdock/internal/sources/github"
 	"github.com/Docker-Hunterpedia/serverdock/internal/statebackup"
+	"github.com/Docker-Hunterpedia/serverdock/internal/statuspage"
 	"github.com/Docker-Hunterpedia/serverdock/internal/store"
 	"github.com/Docker-Hunterpedia/serverdock/internal/templates"
 	"github.com/Docker-Hunterpedia/serverdock/internal/terminal"
@@ -1127,7 +1128,9 @@ func runServer(ctx context.Context, cfg serverConfig, log *slog.Logger, ready fu
 	defer alertEngine.Close()
 	// Plan 0063: uptime checks. No clock of its own: the metrics collector's tick asks
 	// what is due, its rollup writes what was seen.
-	checker := uptime.New(uptime.Config{DB: st, Box: box, Probe: uptimeProbe(opsClient, resolver), Alerts: alertEngine, Log: log})
+	var statusPages *statuspage.Service // below; the checker tells it of changes
+	checker := uptime.New(uptime.Config{DB: st, Box: box, Probe: uptimeProbe(opsClient, resolver), Alerts: alertEngine, Log: log,
+		Changed: func() { statusPages.Poke() }})
 	if err := checker.Load(ctx); err != nil {
 		return fmt.Errorf("reading the uptime checks: %w", err)
 	}
@@ -1136,7 +1139,12 @@ func runServer(ctx context.Context, cfg serverConfig, log *slog.Logger, ready fu
 		defer cancel()
 		checker.Close(cctx)
 	}()
-	uptime.Register(reg, uptime.Deps{Checker: checker})
+	statusPages = newStatusPages(cfg, st, checker, routes, domStore, alertEngine, log)
+	checker.SetHeld(statusPages.Held)
+	statusPages.Start(ctx)
+	defer statusPages.Close()
+	uptime.Register(reg, uptime.Deps{Checker: checker, HostChanged: statusPages.HostChanged})
+	statuspage.Register(reg, statusPages)
 	// Auto-update (plan 0021): one hub for the policy actions, the daily check, the job
 	// and the outcome recorder: where they send alerts and write system audit rows.
 	autoHub := &autoupdate.Hub{Audit: auditLog, Log: log, Notify: autoUpdateNotifier(alertEngine)}

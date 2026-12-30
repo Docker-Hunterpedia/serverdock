@@ -86,6 +86,8 @@ const SHOTS = [
 	['safe-server-updates-card', '/servers/local/updates', null, main],
 	['uptime-checks-list', '/uptime', null, panel('Checks')],
 	['uptime-checks-detail', '/uptime', null, panel('Shop')],
+	['status-page-editor', '/status-pages', (p) => p.getByRole('button', { name: 'Example shop status' }).click(), panel('What the page shows')],
+	['status-page-public', '/status-pages', async (p) => { await p.getByRole('button', { name: 'Example shop status' }).click(); await p.getByRole('button', { name: 'Preview' }).click(); }, panel('Preview')],
 	['server-shell-card', '/servers/local/terminal', null, panel('Terminal on the server')],
 	['your-server-overview', '/servers/local', null, main, 760],
 	['your-server-services', '/servers/local/services', null, main],

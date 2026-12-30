@@ -63,6 +63,8 @@ func text(kind string) (sentence, lead string, ok bool) {
 		return "All checks of a server fail", "", true
 	case alerts.KindUptimeCertificate:
 		return "A certificate that a check sees ends soon", "", true
+	case alerts.KindStatusPage:
+		return "A status page was not written", "", true
 	case alerts.KindServerAccess:
 		return "Access to the server changed", "", true
 	case alerts.KindPersonJoined:

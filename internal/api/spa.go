@@ -13,6 +13,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/Docker-Hunterpedia/serverdock/internal/proxyspec"
 )
 
 // spaHandler serves files from spa; paths without a file extension that do not
@@ -137,6 +139,9 @@ func cspFor(spa fs.FS) func() string {
 	})
 }
 
+// The one style hash is the status page's sheet: its preview is a sandboxed srcdoc frame, which
+// takes the panel's policy (plan 0063, D8).
+//
 // CSP builds the policy for the given inline-script hashes ('sha256-...'). form-action allows only the two
 // GitHub addresses of the GitHub App manifest flow (Settings > Builds posts the app manifest to
 // /settings/apps/new, or to /organizations/<org>/settings/apps/new; plan 0007), not all of github.com (L4).
@@ -145,7 +150,7 @@ func CSP(scriptHashes []string) string {
 	for _, h := range scriptHashes {
 		script += " '" + h + "'"
 	}
-	return "default-src 'none'; script-src " + script + "; style-src 'self'; img-src 'self' data:; font-src 'self'; connect-src 'self'; manifest-src 'self'; worker-src 'self'; base-uri 'none'; form-action 'self' https://github.com/settings/apps/new https://github.com/organizations/; frame-ancestors 'none'"
+	return "default-src 'none'; script-src " + script + "; style-src 'self' " + proxyspec.StatusStyleHash + "; img-src 'self' data:; font-src 'self'; connect-src 'self'; manifest-src 'self'; worker-src 'self'; base-uri 'none'; form-action 'self' https://github.com/settings/apps/new https://github.com/organizations/; frame-ancestors 'none'"
 }
 
 // inlineScriptHashes finds the <script> elements without a src attribute and

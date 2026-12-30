@@ -36,7 +36,8 @@ const AREAS: Area[] = [
 			{ href: '/shield', label: 'ShieldDock', icon: 'shield', words: 'Host checks, app protection, bans' },
 			{ href: '/servers', label: 'Servers', icon: 'servers', also: ['/settings/servers'] },
 			{ href: '/moves', label: 'Moves', icon: 'refresh', words: 'Move an app to another server' },
-			{ href: '/uptime', label: 'Uptime', icon: 'clock', words: 'Is each site there? Alerts and history' }
+			{ href: '/uptime', label: 'Uptime', icon: 'clock', words: 'Is each site there? Alerts and history' },
+			{ href: '/status-pages', label: 'Status pages', icon: 'globe', words: 'A public page that says what works' }
 		]
 	},
 	{ id: 'settings', title: 'Settings', href: '/settings', items: SETTINGS }
@@ -55,7 +56,7 @@ export function currentItem(items: NavItem[], path: string): NavItem | undefined
 }
 
 export function areaOf(path: string): string {
-	if (['/infrastructure', '/docker', '/adopt', '/shield', '/servers', '/moves', '/uptime', '/settings/servers'].some((b) => under(path, b))) return 'infra';
+	if (['/infrastructure', '/docker', '/adopt', '/shield', '/servers', '/moves', '/uptime', '/status-pages', '/settings/servers'].some((b) => under(path, b))) return 'infra';
 	return under(path, '/settings') ? 'settings' : 'projects';
 }
 
