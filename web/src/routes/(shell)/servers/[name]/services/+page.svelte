@@ -67,7 +67,9 @@
 		const f = new URLSearchParams(location.search).get('show');
 		if (f === 'failed' || f === 'all') show = f;
 	});
+	let gone = false;
 	onDestroy(() => {
+		gone = true;
 		ctrl?.abort();
 		clearTimeout(count);
 	});
@@ -112,7 +114,7 @@
 			steps: [{ label: `${verb} it and check its state`, go: () => runAction<{ job: number }>(u.important ? 'host.service_control_important' : 'host.service_control', { unit: u.name, op }) }],
 			done: op === 'stop' ? `${n} is stopped.` : `${n} is running.`,
 			failed: `Its log may say why.`,
-			onend: () => void load()
+			onend: () => void (gone || load())
 		});
 	}
 	const menu = (u: HostService): MenuEntry[] => {

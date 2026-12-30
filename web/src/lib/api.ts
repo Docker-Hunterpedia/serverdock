@@ -251,7 +251,7 @@ export const resetBegin = (token: string) => call<Enrollment & { username: strin
 
 export async function resetComplete(body: { token: string; enrollment_id: string; password: string; code: string }) {
 	const r = await call<SignedIn>('POST', '/api/v1/reset/complete', { body });
-	csrf = r.csrf;
+	setCsrf(r.csrf);
 	return r;
 }
 

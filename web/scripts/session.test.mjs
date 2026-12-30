@@ -1,0 +1,54 @@
+// Who is signed in (src/lib/api.ts): every way of getting another session tells whoever listens, so that what one
+// person asked for is never carried on in another's session.
+import assert from 'node:assert/strict';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { stripTypeScriptTypes } from 'node:module';
+import { join } from 'node:path';
+import test from 'node:test';
+import { pathToFileURL } from 'node:url';
+
+const cache = new URL('../node_modules/.cache/', import.meta.url).pathname;
+mkdirSync(cache, { recursive: true });
+const dir = mkdtempSync(join(cache, 'session-'));
+test.after(() => rmSync(dir, { recursive: true, force: true }));
+const source = readFileSync(new URL('../src/lib/api.ts', import.meta.url), 'utf8');
+writeFileSync(join(dir, 'api.mjs'), stripTypeScriptTypes(source, { mode: 'transform' }));
+const api = await import(pathToFileURL(join(dir, 'api.mjs')));
+
+let token = 0;
+let status = 200;
+globalThis.fetch = async () => new Response(JSON.stringify(status === 200 ? { csrf: `token-${++token}` } : { error: { code: 'revoked', message: 'ended' } }), { status });
+let ends = 0;
+api.onSessionEnd(() => ends++);
+
+const signIns = {
+	setupComplete: () => api.setupComplete({}),
+	twoFactor: () => api.twoFactor({ code: '1' }),
+	joinComplete: () => api.joinComplete({}),
+	resetComplete: () => api.resetComplete({}),
+	passkeyLogin: () => api.passkeyLogin({}),
+	getSession: () => api.getSession()
+};
+
+for (const [name, signIn] of Object.entries(signIns)) {
+	test(`${name} with a session before it ends that session`, async () => {
+		status = 200;
+		await api.getSession();
+		ends = 0;
+		await signIn();
+		assert.equal(ends, 1);
+	});
+}
+
+test('signing out and a 401 end the session', async () => {
+	status = 200;
+	await api.getSession();
+	ends = 0;
+	await api.logout();
+	assert.equal(ends, 1);
+	await api.getSession();
+	ends = 0;
+	status = 401;
+	await assert.rejects(api.systemInfo());
+	assert.equal(ends, 1);
+});

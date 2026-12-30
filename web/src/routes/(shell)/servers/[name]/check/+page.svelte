@@ -36,7 +36,11 @@
 	let checking = $state(false);
 	let run: HostRun | undefined = $state();
 	let ctrl: AbortController | undefined;
-	onDestroy(() => ctrl?.abort());
+	let left = false;
+	onDestroy(() => {
+		left = true;
+		ctrl?.abort();
+	});
 
 	const states = ['ok', 'warning', 'problem', 'unknown'];
 	const fromServer = (l: CheckLine): Line => {
@@ -152,11 +156,13 @@
 			out = h.value;
 			at = h.value.at;
 		}
-		const failed = [h, mine].find((x) => x.status === 'rejected');
-		if (failed) error = (await loadErrorMessage(failed.reason)) ?? '';
+		// What could not be read is said, and of each part what is shown in its place.
+		const why = async (e: unknown) => (e instanceof ApiError ? ((await loadErrorMessage(e)) ?? '') : 'Could not be read.');
+		if (h.status === 'rejected') error = `${await why(h.reason)} ${out ? 'What you see of the server is from the check before.' : 'The server could not be checked: below is only what ServerDock knows itself.'}`;
+		if (mine.status === 'rejected') error = `${error || (await why(mine.reason))} ServerDock’s own lines could not be read: ${own.length ? 'they are from the check before.' : 'they are missing.'}`;
 		if (c === ctrl) checking = false;
 	}
-	const again = () => void check();
+	const again = () => void (left || check());
 	const on = $derived(srv.jobs?.state === 'on');
 	let first = true;
 	$effect(() => {
@@ -183,7 +189,7 @@
 		</div>
 		<button type="button" class="primary" onclick={check} aria-disabled={checking ? 'true' : undefined}>Check again</button>
 	</div>
-	<div role="alert">{#if error}<p><StatusIcon name="error" /> {error}{out ? ' What you see of the server is from the check before.' : ' The server could not be checked: below is only what ServerDock knows itself.'}</p>{/if}</div>
+	<div role="alert">{#if error}<p><StatusIcon name="error" /> {error}</p>{/if}</div>
 
 	<dl class="strip" data-testid="check-counts">
 		<div><dt>Problems</dt><dd><span class={['fig', { bad: lines.some((l) => l.state === 'problem') }]}>{count('problem')}</span></dd></div>

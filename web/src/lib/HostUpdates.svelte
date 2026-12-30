@@ -11,7 +11,7 @@
 	import HostRun, { type Run, type Went } from './host/HostRun.svelte';
 	import { readSettings } from './host/jobs';
 	import { repairPackages } from './host/repair';
-	import { readOwn, srv } from './host/current.svelte';
+	import { onServerPages, readOwn, srv } from './host/current.svelte';
 	import { setUpdates } from './host/switches';
 	import StatusIcon from './StatusIcon.svelte';
 	import { ApiError } from './api';
@@ -87,6 +87,7 @@
 		return h;
 	}
 	async function poll() {
+		if (gone) return; // a change that ends after the page was left reads nothing for it
 		ctrl?.abort();
 		const c = (ctrl = new AbortController());
 		try {
@@ -265,7 +266,7 @@
 			() => hostReboot(host)
 		);
 	};
-	const again = () => void Promise.all([poll(), readOwn()]);
+	const again = () => void Promise.all([poll(), onServerPages() && readOwn()]);
 	const repair = () => dialog?.ask(repairPackages(again));
 	const turnOn = () =>
 		dialog?.ask(

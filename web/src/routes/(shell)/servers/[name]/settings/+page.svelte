@@ -13,7 +13,7 @@
 	import JobsGate from '../../../../../lib/host/JobsGate.svelte';
 	import TerminalSwitch from '../../../../../lib/host/TerminalSwitch.svelte';
 	import { DAYS, hourText, readKeys, readSettings, sizeOf, type HostKeys, type HostSettings } from '../../../../../lib/host/jobs';
-	import { readOwn, srv } from '../../../../../lib/host/current.svelte';
+	import { onServerPages, readOwn, srv } from '../../../../../lib/host/current.svelte';
 	import { setUpdates } from '../../../../../lib/host/switches';
 	import { loadErrorMessage } from '../../../../../lib/services';
 	import { absolute } from '../../../../../lib/time';
@@ -25,7 +25,9 @@
 	let run: HostRun | undefined = $state();
 	let addDialog: Dialog | undefined = $state();
 	let ctrl: AbortController | undefined;
+	let gone = false;
 	onDestroy(() => {
+		gone = true;
 		ctrl?.abort();
 		keyText = ''; // what was pasted does not outlive the page
 	});
@@ -78,7 +80,7 @@
 		first = false;
 		void load();
 	});
-	const ended = () => void Promise.all([load(), readOwn()]);
+	const ended = () => void Promise.all([gone || load(), onServerPages() && readOwn()]);
 
 	/** One job, asked and followed; the settings are read again when it ended. */
 	const change = <N extends ActionName>(r: Omit<Run, 'steps'>, step: string, action: N, input: ActionInput<N> | ((code: string) => ActionInput<N>)) =>

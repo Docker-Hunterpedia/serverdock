@@ -7,7 +7,7 @@
 	import { runAction } from '../api';
 	import HostRun from './HostRun.svelte';
 	import { followEnable, JOBS_OFF } from './jobs';
-	import { readOwn, srv } from './current.svelte';
+	import { onServerPages, readOwn, srv } from './current.svelte';
 
 	let { children }: { children: Snippet } = $props();
 	let run: HostRun | undefined = $state();
@@ -24,7 +24,7 @@
 			steps: [{ label: 'Setting them up on the server', go: async () => ({ follow: followEnable((await runAction<{ job: number }>('host.jobs_enable')).job) }) }],
 			done: 'The server buttons are on.',
 			failed: 'The server buttons are not on.',
-			onend: () => void readOwn()
+			onend: () => void (onServerPages() && readOwn())
 		});
 </script>
 

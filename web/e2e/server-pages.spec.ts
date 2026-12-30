@@ -640,6 +640,48 @@ test.describe('The pages of the server: a change that goes on belongs to who ask
 		await expect(end(page)).toContainText('This server: Making the swap file:');
 	});
 
+	for (const [what, from, read, start] of [
+		['Services', '/services', 'host.services', async (page: Page) => {
+			await page.getByRole('button', { name: /^All/ }).click();
+			await page.getByRole('button', { name: 'Actions for cron' }).click();
+			await page.getByRole('button', { name: 'Restart', exact: true }).click();
+			await page.getByRole('dialog').getByRole('button', { name: 'Restart cron' }).click();
+		}],
+		['Settings', '/settings', 'host.ssh_keys', (page: Page) => page.getByRole('button', { name: 'Make swap file' }).click().then(() => page.getByRole('dialog').getByRole('button', { name: 'Make swap file' }).click())],
+		['Check everything', '/check', 'host.check', (page: Page) => page.getByRole('button', { name: 'Fix nightly-report.service' }).click().then(() => page.getByRole('dialog').getByRole('button', { name: 'Fix nightly-report.service' }).click())]
+	] as const) {
+		test(`${what}: a change that ends after the tab was left reads nothing for that tab`, async ({ page, server, admin, allow5xx }) => {
+			allow5xx();
+			const h = await fake(page, { 'host.service_control': queued, 'host.swap_make': queued });
+			h.job = { ...DONE, state: 'running', outcome: 'running' };
+			await signIn(page, server, admin);
+			await page.goto(local(server, from));
+			await start(page);
+			await expect(page.getByTestId('run-steps')).toBeVisible();
+			await page.keyboard.press('Escape');
+			await tabs(page).getByRole('link', { name: 'Logs' }).click();
+			const reads = bodies(h, read).length;
+			h.job = DONE;
+			await expect(end(page)).toContainText('Done.', { timeout: 15_000 });
+			await page.waitForTimeout(500);
+			expect(bodies(h, read)).toHaveLength(reads);
+		});
+	}
+
+	test('Check: when ServerDock\'s own part cannot be read, the alert does not call the new server lines old', async ({ page, server, admin, allow5xx }) => {
+		allow5xx();
+		await fake(page);
+		await signIn(page, server, admin);
+		await page.goto(local(server, '/check'));
+		await expect(page.locator('li[data-state]').filter({ hasText: 'DNS records' })).toBeVisible();
+		await page.route('**/api/v1/actions/domains.list', (r) => r.fulfill({ contentType: 'application/json', body: JSON.stringify({ audit: 'not_audited', data: {} }) }));
+		await page.getByRole('button', { name: 'Check again' }).click();
+		const alert = page.getByRole('alert').filter({ hasText: 'could not be read' });
+		await expect(alert).toContainText('ServerDock’s own lines could not be read: they are from the check before.');
+		await expect(alert).not.toContainText('of the server');
+		await expect(page.getByRole('button', { name: 'Check again' })).not.toHaveAttribute('aria-disabled', 'true');
+	});
+
 	test('The key field is emptied on Cancel and on refusal, keeps a second key being typed, and empties the one the server added', async ({ page, server, admin }) => {
 		const h = await fake(page, { 'host.ssh_key_add': queued });
 		h.job = { ...DONE, state: 'running', outcome: 'running' };
