@@ -50,6 +50,12 @@
 {/if}
 
 <style>
+	/* Looks off, as it did with "disabled", and stays reachable so that its reason is heard. */
+	select[aria-disabled='true'] {
+		color: var(--muted);
+		border-style: dashed;
+		cursor: not-allowed;
+	}
 	.field {
 		max-width: 18rem;
 	}

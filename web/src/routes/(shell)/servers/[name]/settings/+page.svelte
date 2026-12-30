@@ -2,6 +2,7 @@
 	// What can be turned on and set on the server (plan 0049 S4 and S6). Every change is a job on the server; the page reads
 	// the settings again when it ended, so what shows is what the server says.
 	import { afterRunning } from '../../../../../lib/host/run.svelte';
+	import { beforeNavigate } from '$app/navigation';
 	import { onDestroy, tick } from 'svelte';
 	import Badge from '../../../../../lib/Badge.svelte';
 	import Card from '../../../../../lib/Card.svelte';
@@ -30,7 +31,13 @@
 	onDestroy(() => {
 		gone = true;
 		ctrl?.abort();
-		keyText = ''; // what was pasted does not outlive the page
+	});
+
+	// What was pasted does not outlive the page: the field itself is emptied too, before the page is taken away.
+	beforeNavigate(({ from, to }) => {
+		if (from?.url.pathname === to?.url.pathname) return;
+		keyText = '';
+		if (keyEl) keyEl.value = '';
 	});
 
 	let zone = $state('');
@@ -169,7 +176,7 @@
 		const root = keys?.accounts.find((a) => a.name === who)?.can_become_root;
 		change({ title: `Add an SSH key for ${who} on this server?`, happens: `Whoever holds its private half can sign in as ${who}${root ? ', who can do anything on this server' : ''}.`, confirm: 'Add key', code: 'own', doing: 'Adding the SSH key', done: `The key${label ? ` “${label}”` : ''} is added for ${who}.`, onend: (ok) => ok && keyText === pasted && (keyName = keyText = '') }, 'Add the key and check it', 'host.ssh_key_add', (code) => ({ account: who, key: line, code }));
 	}
-	const removeKey = (r: Row) => change({ title: `Remove the SSH key “${nameOf(r.key)}” of ${r.account} from this server?`, happens: 'It can no longer be used to sign in.', lines: [`Fingerprint: ${r.key.fingerprint}`], keeps: 'Sessions that are open stay open. When it is the last way in, the server refuses.', confirm: 'Remove key', danger: true, code: 'recent', doing: 'Removing the SSH key', done: 'The key is removed.' }, 'Check that another way in is left, then remove it', 'host.ssh_key_remove', { account: r.account, fingerprint: r.key.fingerprint });
+	const removeKey = (r: Row) => change({ title: `Remove the SSH key “${nameOf(r.key)}” of ${r.account} from this server?`, happens: 'It can no longer be used to sign in.', lines: which(r) ? [`Fingerprint: ${r.key.fingerprint}`] : [], keeps: 'Sessions that are open stay open. When it is the last way in, the server refuses.', confirm: 'Remove key', danger: true, code: 'recent', doing: 'Removing the SSH key', done: 'The key is removed.' }, 'Check that another way in is left, then remove it', 'host.ssh_key_remove', { account: r.account, fingerprint: r.key.fingerprint });
 	const UNSURE = 'Who can sign in cannot be said for sure on this server: its SSH settings have rules ServerDock does not read. Keep an open session when you remove a key.';
 	// A change that was still going when this page opened is read again as it ends.
 	onDestroy(afterRunning(ended));
@@ -308,7 +315,7 @@
 	{:else if !error}<p class="note">Reading the settings…</p>{/if}
 </JobsGate>
 
-<Dialog bind:this={addDialog} title="Add an SSH key" onclose={() => !sentOn && (keyText = '')}>
+<Dialog bind:this={addDialog} title="Add an SSH key" onclose={() => !sentOn && (keyName = keyText = '')}>
 	<form onsubmit={addKey} novalidate>
 		<div class="field"><label for="key-account">Linux user it signs in as</label><select id="key-account" bind:value={account}>{#each keys?.accounts ?? [] as a (a.name)}<option>{a.name}</option>{/each}</select></div>
 		<Field id="key-name" label="Name (optional)" bind:value={keyName} hint="It is written after the key. Left empty, the key keeps its own." />

@@ -365,6 +365,17 @@ test.describe('The pages of the server: focus, announcements and a change that g
 		await expect(dlg.getByLabel('Public key')).toHaveValue(line);
 	});
 
+	test('A key whose name is its own is removed by that name, without a line about its fingerprint', async ({ page, server, admin }) => {
+		const keys = SERVER_READS['host.ssh_keys']();
+		keys.accounts[0].keys = [{ fingerprint: `SHA256:${'a'.repeat(43)}`, name: 'laptop', type: 'ssh-ed25519', removable: true }];
+		await fake(page, { 'host.ssh_keys': () => keys });
+		await signIn(page, server, admin);
+		await page.goto(local(server, '/settings'));
+		await page.getByRole('button', { name: 'Remove laptop of deploy' }).click();
+		await expect(page.getByRole('dialog')).toContainText('It can no longer be used to sign in.');
+		await expect(page.getByRole('dialog')).not.toContainText('Fingerprint');
+	});
+
 	test('Terminal under Settings says why no user can be chosen', async ({ page, server, admin, allow5xx }) => {
 		allow5xx();
 		await fake(page, { 'host.ssh_keys': () => ({ refuse: [503, 'unavailable', 'The keys could not be read.'] }) });
@@ -374,6 +385,7 @@ test.describe('The pages of the server: focus, announcements and a change that g
 		await expect(card.getByText('The Linux users could not be read, so the terminal cannot be turned on here now.')).toBeVisible();
 		await expect(card.getByRole('button', { name: /^Turn on/ })).toBeDisabled();
 		await expect(card.getByLabel('Linux user it runs as')).toHaveAccessibleDescription(/could not be read/);
+		await expect(card.getByLabel('Linux user it runs as')).toHaveCSS('cursor', 'not-allowed');
 		// Off, and still reached with the keyboard, so that the reason is heard there.
 		await card.getByRole('button', { name: /^Turn on/ }).focus();
 		await expect(card.getByRole('button', { name: /^Turn on/ })).toBeFocused();
@@ -743,9 +755,11 @@ test.describe('The pages of the server: a change that goes on belongs to who ask
 			await expect(dlg.getByRole('alert')).toContainText(/public/i);
 			await expect(field).toHaveValue('');
 			await field.fill(text);
+			await dlg.getByLabel('Name (optional)').fill('mine');
 			await dlg.getByRole('button', { name: 'Cancel' }).click();
 			await add();
 			await expect(field).toHaveValue('');
+			await expect(dlg.getByLabel('Name (optional)')).toHaveValue('');
 			await page.keyboard.press('Escape');
 		}
 		const key = (c: string) => `ssh-ed25519 ${c.repeat(40)} me@laptop`;
