@@ -228,10 +228,10 @@ test.describe('focus and "Status unknown"', () => {
 		await page.goto(url(server.baseURL));
 		await expect(page.getByTestId('status-unknown')).toBeVisible();
 		await page.getByTestId('check-again').click();
-		await expect(page.getByRole('status')).toHaveText('Still could not reach the server.');
+		await expect(page.getByRole('status').and(page.locator(':not(.copied)'))).toHaveText('Still could not reach the server.');
 		up = true;
 		await page.getByTestId('check-again').click();
-		await expect(page.getByRole('status')).toHaveText('Status updated.');
+		await expect(page.getByRole('status').and(page.locator(':not(.copied)'))).toHaveText('Status updated.');
 		await expect(page.getByTestId('status-unknown')).toHaveCount(0);
 		await expect(page.getByRole('heading', { level: 1 })).toBeFocused();
 		const a = await said(page);
