@@ -42,9 +42,13 @@ type AppVerdict struct {
 
 // HostVerdict is one host name with what is known about its sign-in.
 type HostVerdict struct {
-	Name   string `json:"name"`
-	App    string `json:"app,omitempty"`
-	SignIn SignIn `json:"sign_in"`
+	Name string `json:"name"`
+	// Apps are all the apps the name leads to, by any of its paths.
+	Apps []string `json:"apps,omitempty"`
+	// Unmatched says that a rule of the name leads to no app that is known. Such a name
+	// gets its own line, and unless nothing shows a sign-in no app moves by itself.
+	Unmatched bool   `json:"unmatched,omitempty"`
+	SignIn    SignIn `json:"sign_in"`
 	// ForwardAuth says that moving the host without the rule is refused until another
 	// protection is set.
 	ForwardAuth bool `json:"forward_auth,omitempty"`
@@ -63,6 +67,10 @@ type HostFacts struct {
 // SignIns puts the rules of all sources together for each host name. One source that shows a
 // rule is enough; nothing that cannot be told is read as "no sign-in".
 func SignIns(r Report, f HostFacts) []HostVerdict {
+	known := map[string]bool{}
+	for _, a := range r.Apps {
+		known[a.ID] = true
+	}
 	type seen struct {
 		v                               HostVerdict
 		proxy, records, locked, unclear bool
@@ -82,8 +90,11 @@ func SignIns(r Report, f HostFacts) []HostVerdict {
 		} else {
 			s.proxy = true
 		}
-		if s.v.App == "" {
-			s.v.App = h.App
+		switch {
+		case !known[h.App]:
+			s.v.Unmatched = true
+		case !slices.Contains(s.v.Apps, h.App):
+			s.v.Apps = append(s.v.Apps, h.App)
 		}
 		s.unclear = s.unclear || h.OtherLock
 		for _, l := range h.Locks {
@@ -117,7 +128,7 @@ func SignIns(r Report, f HostFacts) []HostVerdict {
 			s.v.SignIn = SignInRequired
 		case s.unclear, !r.ProxyRead,
 			f.Records != nil && s.proxy != s.records, // a rule in one place and not in the other
-			!asked, !a.Answered, refused:
+			!asked, !a.Answered, refused, a.Status == 407, a.Status >= 500:
 			s.v.SignIn = SignInUnknown
 		default:
 			s.v.SignIn = SignInNone
@@ -187,7 +198,10 @@ func Verdicts(r Report, records map[string]Record, f HostFacts) []AppVerdict {
 			}
 		}
 		for _, h := range hosts {
-			if h.App != a.ID {
+			if !slices.Contains(h.Apps, a.ID) {
+				if h.Unmatched && h.SignIn != SignInNone {
+					add(NeedsYou, "unmatched_host", "A host name with a sign-in, or where that is not known, cannot be matched to an app. Check which app it leads to.")
+				}
 				continue
 			}
 			switch {
@@ -199,7 +213,7 @@ func Verdicts(r Report, records map[string]Record, f HostFacts) []AppVerdict {
 				add(NeedsYou, "set_login", "Whether a host name asks for a sign-in is not known. Set a login.")
 			}
 		}
-		for _, h := range r.Hosts {
+		for _, h := range slices.Concat(r.Hosts, f.Records) {
 			if h.App == a.ID && slices.ContainsFunc(h.Locks, noEqual) {
 				add(NeedsYou, "proxy_rule", "A rule of the old proxy has no equal here. Move without it, or leave the app.")
 			}

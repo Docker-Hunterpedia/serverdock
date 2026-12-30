@@ -1,7 +1,9 @@
 package movein
 
 import (
+	"bytes"
 	"errors"
+	"io"
 	"maps"
 	"net"
 	"slices"
@@ -13,7 +15,8 @@ import (
 // The rules of the old proxy (D5): its labels, the *.yml files of its dynamic folder and its
 // static file. For each host name only the paths and the kinds of the locks come out: no
 // value, user name, hash or middleware name. What cannot be read or understood makes the
-// result incomplete, never open.
+// result incomplete, never open: the keys that are understood are listed, and every other
+// one counts as unknown. Traefik is taken to read keys without regard to case.
 
 // Bounds on the old proxy's files.
 const (
@@ -25,6 +28,7 @@ const (
 	maxRoutes  = 2000
 	maxPathLen = 200
 	chainDepth = 8
+	maxRefs    = 64 // middleware references followed for one router
 )
 
 // LabelSet is the labels of one app, or of one container that is no app.
@@ -65,6 +69,7 @@ type router struct {
 	tlsOptions  string
 	app         string
 	source      string
+	api         bool // it leads to the proxy's own API
 }
 
 type entryPoint struct {
@@ -77,6 +82,7 @@ type proxyRead struct {
 	routers     []router
 	middlewares map[string]middleware
 	clientAuth  map[string]bool // TLS options that ask for a client certificate
+	options     map[string]bool // TLS options that are defined
 	entryPoints map[string]entryPoint
 	complete    bool
 	api         Fact
@@ -84,7 +90,7 @@ type proxyRead struct {
 
 // ReadRules reads the settings.
 func ReadRules(p Proxy) Rules {
-	r := &proxyRead{middlewares: map[string]middleware{}, clientAuth: map[string]bool{}, entryPoints: map[string]entryPoint{}, complete: !p.Unread}
+	r := &proxyRead{middlewares: map[string]middleware{}, clientAuth: map[string]bool{}, options: map[string]bool{"default": true}, entryPoints: map[string]entryPoint{}, complete: !p.Unread}
 	if err := r.static(p.Static); err != nil {
 		r.complete = false
 	}
@@ -103,15 +109,20 @@ func ReadRules(p Proxy) Rules {
 	for _, set := range p.Labels {
 		r.labels(set)
 	}
-	out := Rules{APIOpen: r.api}
+	var out Rules
 	for _, rt := range r.routers {
-		out.Hosts = append(out.Hosts, r.hosts(rt)...)
+		hosts := r.hosts(rt, maxRoutes+1-len(out.Hosts))
+		// A route to the API without a lock opens it too.
+		if rt.api && slices.ContainsFunc(hosts, func(h Host) bool { return len(h.Locks) == 0 && !h.OtherLock }) {
+			r.api = Yes
+		}
+		out.Hosts = append(out.Hosts, hosts...)
 		if len(out.Hosts) > maxRoutes {
 			out.Hosts, r.complete = out.Hosts[:maxRoutes], false
 			break
 		}
 	}
-	out.Complete = r.complete
+	out.Complete, out.APIOpen = r.complete, r.api
 	return out
 }
 
@@ -131,12 +142,20 @@ func (r *proxyRead) static(b []byte) error {
 			HTTP    struct {
 				Middlewares []string `yaml:"middlewares"`
 				TLS         struct {
-					Options string `yaml:"options"`
+					Options      string         `yaml:"options"`
+					CertResolver any            `yaml:"certresolver"`
+					Domains      any            `yaml:"domains"`
+					Rest         map[string]any `yaml:",inline"`
 				} `yaml:"tls"`
+				Redirections         any            `yaml:"redirections"`
+				EncodeQuerySemicolon any            `yaml:"encodequerysemicolons"`
+				SanitizePath         any            `yaml:"sanitizepath"`
+				Rest                 map[string]any `yaml:",inline"`
 			} `yaml:"http"`
-		} `yaml:"entryPoints"`
+		} `yaml:"entrypoints"`
+		Providers map[string]yaml.Node `yaml:"providers"`
 	}
-	if err := yaml.Unmarshal(b, &s); err != nil {
+	if err := decode(b, &s); err != nil {
 		return err
 	}
 	r.api = No
@@ -144,10 +163,73 @@ func (r *proxyRead) static(b []byte) error {
 		r.api = Yes
 	}
 	for name, e := range s.EntryPoints {
-		r.entryPoints[strings.ToLower(name)] = entryPoint{public: publicAddress(e.Address), middlewares: e.HTTP.Middlewares, tlsOptions: e.HTTP.TLS.Options}
+		h := e.HTTP
+		if len(h.Rest) > 0 || len(h.TLS.Rest) > 0 {
+			r.complete = false
+		}
+		r.entryPoints[strings.ToLower(name)] = entryPoint{public: publicAddress(e.Address), middlewares: h.Middlewares, tlsOptions: h.TLS.Options}
+	}
+	// Rules may come from a place that is not read.
+	for name, n := range s.Providers {
+		var file map[string]any
+		switch name {
+		case "docker", "swarm", "providersthrottleduration":
+		case "file":
+			if err := n.Decode(&file); err != nil {
+				return err
+			}
+			for k := range file {
+				r.complete = r.complete && (k == "directory" || k == "watch")
+			}
+		default:
+			r.complete = false
+		}
 	}
 	if len(r.entryPoints) == 0 {
 		return errors.New("movein: no entry point")
+	}
+	return nil
+}
+
+// decode reads one YAML document with its keys in lower case, so that out's tags match
+// them in any spelling. Two keys that differ only in case, and a second document, are
+// errors: what Traefik would take is not known.
+func decode(b []byte, out any) error {
+	d := yaml.NewDecoder(bytes.NewReader(b))
+	var doc, more yaml.Node
+	if err := d.Decode(&doc); err != nil {
+		if err == io.EOF {
+			return nil
+		}
+		return err
+	}
+	if err := d.Decode(&more); err != io.EOF {
+		return errors.New("movein: more than one document")
+	}
+	if err := foldKeys(&doc); err != nil {
+		return err
+	}
+	return doc.Decode(out)
+}
+
+// foldKeys lowers every key. An alias is not followed: what it names is visited where it
+// stands.
+func foldKeys(n *yaml.Node) error {
+	seen := map[string]bool{}
+	for i, c := range n.Content {
+		if n.Kind == yaml.MappingNode && i%2 == 0 {
+			if c.Kind != yaml.ScalarNode {
+				return errors.New("movein: a key that is no text")
+			}
+			c.Value = strings.ToLower(c.Value)
+			if seen[c.Value] {
+				return errors.New("movein: one key twice")
+			}
+			seen[c.Value] = true
+		}
+		if err := foldKeys(c); err != nil {
+			return err
+		}
 	}
 	return nil
 }
@@ -165,15 +247,30 @@ func publicAddress(a string) bool {
 
 type yamlRouter struct {
 	Rule        string   `yaml:"rule"`
-	EntryPoints []string `yaml:"entryPoints"`
+	EntryPoints []string `yaml:"entrypoints"`
 	Middlewares []string `yaml:"middlewares"`
 	Service     string   `yaml:"service"`
+	Priority    any      `yaml:"priority"`
 	TLS         *struct {
-		Options string `yaml:"options"`
+		Options      string         `yaml:"options"`
+		CertResolver any            `yaml:"certresolver"`
+		Domains      any            `yaml:"domains"`
+		Rest         map[string]any `yaml:",inline"`
 	} `yaml:"tls"`
+	// Anything else, such as parentRefs, may carry a lock.
+	Rest map[string]any `yaml:",inline"`
 }
 
+// The settings of a TLS option that are known to ask for nothing from a visitor.
+var tlsOptionKeys = map[string]bool{"clientauth": true, "minversion": true, "maxversion": true, "ciphersuites": true,
+	"curvepreferences": true, "snistrict": true, "alpnprotocols": true, "preferserverciphersuites": true,
+	"disablesessiontickets": true}
+
 func (r *proxyRead) file(b []byte) error {
+	// Traefik runs a file through Go templates first: what comes out cannot be told.
+	if bytes.Contains(b, []byte("{{")) {
+		return errors.New("movein: a template")
+	}
 	var f struct {
 		HTTP struct {
 			Routers     map[string]yamlRouter           `yaml:"routers"`
@@ -183,53 +280,76 @@ func (r *proxyRead) file(b []byte) error {
 					Servers []struct {
 						URL string `yaml:"url"`
 					} `yaml:"servers"`
-				} `yaml:"loadBalancer"`
+				} `yaml:"loadbalancer"`
 			} `yaml:"services"`
+			ServersTransports any            `yaml:"serverstransports"`
+			Rest              map[string]any `yaml:",inline"`
 		} `yaml:"http"`
 		TLS struct {
-			Options map[string]struct {
-				ClientAuth *yaml.Node `yaml:"clientAuth"`
-			} `yaml:"options"`
+			Options      map[string]map[string]any `yaml:"options"`
+			Certificates any                       `yaml:"certificates"`
+			Stores       any                       `yaml:"stores"`
+			Rest         map[string]any            `yaml:",inline"`
 		} `yaml:"tls"`
+		// tcp and udp routes are not looked at.
+		Rest map[string]any `yaml:",inline"`
 	}
-	if err := yaml.Unmarshal(b, &f); err != nil {
+	if err := decode(b, &f); err != nil {
 		return err
+	}
+	if len(f.Rest) > 0 || len(f.HTTP.Rest) > 0 || len(f.TLS.Rest) > 0 {
+		r.complete = false
 	}
 	for name, m := range f.HTTP.Middlewares {
 		kinds := slices.Collect(maps.Keys(m))
 		mw := middleware{kind: LockOther}
 		if len(kinds) == 1 {
 			mw.kind = lockKind(kinds[0])
-			if strings.EqualFold(kinds[0], "chain") {
+			if kinds[0] == "chain" {
 				var c struct {
-					Middlewares []string `yaml:"middlewares"`
+					Middlewares []string       `yaml:"middlewares"`
+					Rest        map[string]any `yaml:",inline"`
 				}
 				n := m[kinds[0]]
 				if err := n.Decode(&c); err != nil {
 					return err
 				}
-				mw = middleware{chain: c.Middlewares}
+				if len(c.Rest) == 0 {
+					mw = middleware{chain: c.Middlewares}
+				}
 			}
 		}
 		r.define(name, mw)
 	}
 	for name, o := range f.TLS.Options {
-		if o.ClientAuth != nil {
-			r.clientAuth[plainName(name)] = true
+		r.option(name)
+		for k := range o {
+			if k == "clientauth" {
+				r.clientAuth[plainName(name)] = true
+			}
+			r.complete = r.complete && tlsOptionKeys[k]
 		}
 	}
 	for _, rt := range f.HTTP.Routers {
 		x := router{rule: rt.Rule, entryPoints: rt.EntryPoints, middlewares: rt.Middlewares, source: SourceFiles}
+		if len(rt.Rest) > 0 {
+			r.complete = false
+		}
 		if rt.TLS != nil {
 			x.tlsOptions = rt.TLS.Options
+			r.complete = r.complete && len(rt.TLS.Rest) == 0
 		}
-		if s, ok := f.HTTP.Services[plainName(rt.Service)]; ok && len(s.LoadBalancer.Servers) > 0 {
+		x.api = strings.EqualFold(rt.Service, "api@internal")
+		if s, ok := f.HTTP.Services[strings.ToLower(plainRef(rt.Service))]; ok && len(s.LoadBalancer.Servers) > 0 {
 			x.app = urlHost(s.LoadBalancer.Servers[0].URL)
 		}
 		r.routers = append(r.routers, x)
 	}
 	return nil
 }
+
+// option notes a TLS option that is defined.
+func (r *proxyRead) option(name string) { r.options[plainName(name)] = true }
 
 // define keeps a middleware. A name defined twice with another meaning is "other".
 func (r *proxyRead) define(name string, m middleware) {
@@ -259,7 +379,7 @@ func lockKind(t string) string {
 
 func (r *proxyRead) labels(set LabelSet) {
 	routers := map[string]*router{}
-	chains := map[string]bool{}
+	chains := map[string][]string{}
 	mws := map[string]middleware{}
 	// Traefik reads the keys without regard to case.
 	for _, k := range slices.Sorted(maps.Keys(set.Labels)) {
@@ -275,34 +395,51 @@ func (r *proxyRead) labels(set LabelSet) {
 				rt = &router{app: set.App, source: SourceLabels}
 				routers[p[3]] = rt
 			}
-			switch strings.Join(p[4:], ".") {
-			case "rule":
+			switch key := strings.Join(p[4:], "."); {
+			case key == "rule":
 				rt.rule = v
-			case "entrypoints":
+			case key == "entrypoints":
 				rt.entryPoints = list(v)
-			case "middlewares":
+			case key == "middlewares":
 				rt.middlewares = list(v)
-			case "tls.options":
+			case key == "tls.options":
 				rt.tlsOptions = v
+			case key == "service":
+				rt.api = strings.EqualFold(v, "api@internal")
+			case key == "tls", key == "tls.certresolver", strings.HasPrefix(key, "tls.domains["), key == "priority":
+			default:
+				r.complete = false
 			}
 		case p[1] == "http" && p[2] == "middlewares" && len(p) >= 5:
+			// Two kinds on one name, a chain among them, are "other".
+			m := middleware{kind: lockKind(p[4])}
 			if p[4] == "chain" {
-				chains[p[3]] = true
-				mws[p[3]] = middleware{chain: list(v)}
-			} else if !chains[p[3]] {
-				kind := lockKind(p[4])
-				if old, ok := mws[p[3]]; ok && old.kind != kind {
-					kind = LockOther
+				m = middleware{}
+				chains[p[3]] = list(v)
+				if len(p) != 6 || p[5] != "middlewares" {
+					m.kind = LockOther
 				}
-				mws[p[3]] = middleware{kind: kind}
 			}
-		case p[1] == "tls" && p[2] == "options" && len(p) >= 5 && p[4] == "clientauth":
-			r.clientAuth[p[3]] = true
-		case p[1] == "tcp" || p[1] == "udp":
-			r.complete = false // routes that are not looked at
+			if old, ok := mws[p[3]]; ok && old.kind != m.kind {
+				m.kind = LockOther
+			}
+			mws[p[3]] = m
+		case p[1] == "http" && (p[2] == "services" || p[2] == "serverstransports"):
+		case p[1] == "tls" && p[2] == "options" && len(p) >= 5:
+			r.option(p[3])
+			if p[4] == "clientauth" {
+				r.clientAuth[p[3]] = true
+			}
+			r.complete = r.complete && tlsOptionKeys[p[4]]
+		case p[1] == "tls" && p[2] == "stores":
+		default:
+			r.complete = false // tcp, udp and whatever else is not looked at
 		}
 	}
 	for name, m := range mws {
+		if m.kind == "" {
+			m.chain = chains[name]
+		}
 		r.define(name, m)
 	}
 	for _, name := range slices.Sorted(maps.Keys(routers)) {
@@ -324,11 +461,14 @@ func list(v string) []string {
 	return out
 }
 
-// plainName takes the provider off a reference ("name@file").
-func plainName(s string) string {
+// plainRef takes the provider off a reference ("name@file").
+func plainRef(s string) string {
 	s, _, _ = strings.Cut(s, "@")
-	return strings.ToLower(s)
+	return s
 }
+
+// plainName is a reference as it is compared.
+func plainName(s string) string { return strings.ToLower(plainRef(s)) }
 
 func urlHost(u string) string {
 	_, rest, ok := strings.Cut(u, "://")
@@ -348,8 +488,8 @@ func urlHost(u string) string {
 // hostLike is a plain name; a Swarm service's name may hold an underscore.
 func hostLike(s string) bool { return PlainHost(strings.ReplaceAll(s, "_", "-")) }
 
-// hosts are the host rules of one router.
-func (r *proxyRead) hosts(rt router) []Host {
+// hosts are the host rules of one router, at most limit of them.
+func (r *proxyRead) hosts(rt router, limit int) []Host {
 	names, paths, other, ok := parseRule(rt.rule)
 	if !ok || len(names) == 0 {
 		// A rule that names no host, or one that cannot be parsed: a lock may stand on a
@@ -360,17 +500,31 @@ func (r *proxyRead) hosts(rt router) []Host {
 		other = true
 	}
 	locks := map[string]bool{}
+	// Each middleware is followed once. One that leads back to itself is "other", as is
+	// what lies beyond the bounds.
+	const onPath, done = 1, 2
+	visited, refsLeft := map[string]int{}, maxRefs
 	var walk func(refs []string, depth int)
 	walk = func(refs []string, depth int) {
 		for _, ref := range refs {
-			m, known := r.middlewares[plainName(ref)]
-			switch {
-			case !known || depth > chainDepth:
+			if refsLeft == 0 {
 				locks[LockOther] = true
+				return
+			}
+			refsLeft--
+			name := plainName(ref)
+			m, known := r.middlewares[name]
+			switch {
+			case !known || depth > chainDepth || visited[name] == onPath:
+				locks[LockOther] = true
+			case visited[name] == done:
 			case m.kind == "":
+				visited[name] = onPath
 				walk(m.chain, depth+1)
+				visited[name] = done
 			default:
 				locks[m.kind] = true
+				visited[name] = done
 			}
 		}
 	}
@@ -401,7 +555,8 @@ func (r *proxyRead) hosts(rt router) []Host {
 	}
 	other = other || !public
 	for _, o := range options {
-		other = other || r.clientAuth[plainName(o)]
+		o = plainName(o)
+		other = other || r.clientAuth[o] || !r.options[o]
 	}
 
 	var out []Host
@@ -410,6 +565,9 @@ func (r *proxyRead) hosts(rt router) []Host {
 	}
 	for _, n := range names {
 		for _, p := range paths {
+			if len(out) >= limit {
+				return out
+			}
 			out = append(out, Host{Name: n, Path: p, App: rt.app, Source: rt.source, Locks: slices.Sorted(maps.Keys(locks)), OtherLock: other})
 		}
 	}

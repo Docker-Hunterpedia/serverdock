@@ -137,6 +137,48 @@ func TestVerdicts(t *testing.T) {
 	})
 }
 
+// Routes by path are normal: each app of a name gets that name's verdict, and a locked
+// name that cannot be matched keeps every app from moving by itself (security review R2).
+func TestEveryAppOfANameGetsItsVerdict(t *testing.T) {
+	at := func(app, path string, locks ...string) Host {
+		return Host{Name: host, Path: path, App: app, Source: SourceFiles, Locks: locks}
+	}
+	apps := []App{image("a"), image("b"), image("c")}
+	check := func(name string, r Report, f HostFacts, want map[string][]string) {
+		t.Helper()
+		r.Apps, r.ProxyRead, f.Answers = apps, true, answered
+		for _, v := range Verdicts(r, nil, f) {
+			var codes []string
+			for _, x := range v.Reasons {
+				codes = append(codes, x.Code)
+			}
+			if !slices.Equal(codes, want[v.ID]) {
+				t.Errorf("%s, app %s: %v", name, v.ID, codes)
+			}
+		}
+	}
+	check("a lock on one path", Report{Hosts: []Host{at("a", "/"), at("b", "/admin", LockForwardAuth)}}, HostFacts{},
+		map[string][]string{"a": {"forward_auth"}, "b": {"forward_auth"}})
+	all := []string{"unmatched_host"}
+	for _, app := range []string{"", "a-service-nobody-has"} {
+		check("a locked name of no app", Report{Hosts: []Host{at(app, "", LockBasicAuth)}}, HostFacts{},
+			map[string][]string{"a": all, "b": all, "c": all})
+	}
+	check("an open name of no app", Report{Hosts: []Host{at("", "")}}, HostFacts{}, nil)
+	check("the records count too", Report{}, HostFacts{Records: []Host{at("c", "", LockStripPrefix)}},
+		map[string][]string{"c": {"set_login", "proxy_rule"}})
+	got := SignIns(Report{Apps: apps, ProxyRead: true, Hosts: []Host{at("a", "/"), at("b", "/x"), at("", "/y")}}, HostFacts{Answers: answered})
+	if len(got) != 1 || !slices.Equal(got[0].Apps, []string{"a", "b"}) || !got[0].Unmatched {
+		t.Errorf("%+v", got)
+	}
+	for _, status := range []int{407, 500, 502} {
+		got = SignIns(Report{ProxyRead: true, Hosts: []Host{at("a", "")}}, HostFacts{Answers: map[string]Answer{host: {Answered: true, Status: status}}})
+		if got[0].SignIn != SignInUnknown {
+			t.Errorf("%d: %+v", status, got)
+		}
+	}
+}
+
 func TestGroups(t *testing.T) {
 	apps := []App{
 		{ID: "1", Name: "web", Uses: []string{"db"}},
