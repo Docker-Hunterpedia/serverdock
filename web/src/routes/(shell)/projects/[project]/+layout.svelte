@@ -9,6 +9,7 @@
 	import GuideLink from '../../../../lib/GuideLink.svelte';
 	import MenuButton, { type MenuEntry } from '../../../../lib/MenuButton.svelte';
 	import PageHeading from '../../../../lib/PageHeading.svelte';
+	import ProjectDialog, { type Shown } from '../../../../lib/ProjectDialog.svelte';
 	import PopMenu from '../../../../lib/PopMenu.svelte';
 	import RestoreHold from '../../../../lib/RestoreHold.svelte';
 	import { ApiError, runAction } from '../../../../lib/api';
@@ -28,6 +29,8 @@
 	let alerts: Alerts | undefined = $state();
 	let confirmDialog: ConfirmDialog | undefined = $state();
 	let busy = false;
+	let over: ProjectDialog | undefined = $state();
+	const show = (what: Shown) => void over?.open(what);
 
 	onMount(() => {
 		ctx.focusAlert = () => void tick().then(() => alerts?.focus());
@@ -50,7 +53,7 @@
 		['settings', 'Settings']
 	];
 	const create: MenuEntry[] = [
-		...createEntries(project),
+		...createEntries(project, show),
 		'separator',
 		{ label: 'Copy project', icon: 'archive', href: `/services/clone?project=${encodeURIComponent(project)}` }
 	];
@@ -103,9 +106,11 @@
 				await runAction('services.restart', { service: ref });
 				return `Restart queued.${after}`;
 			});
-		}
+		},
+		show: (kind, s: Service) => show({ kind, name: s.name })
 	};
 	ctx.menu = (s) => serviceEntries(s, todo);
+	ctx.create = () => (isAdmin() ? createEntries(project, show) : []);
 
 	async function heldDone(message: string) {
 		await ctx.load();
@@ -157,6 +162,8 @@
 {#if !onPreviews}<Alerts error={ctx.error} status={ctx.status} bind:this={alerts} />{/if}
 <ConfirmDialog bind:this={confirmDialog} />
 <PopMenu />
+<!-- Read again on close: a dialog may have changed what the services are. -->
+<ProjectDialog bind:this={over} {project} onclose={() => void ctx.load()} />
 
 {#if ctx.error && !ctx.services}
 	<p class="note"><span aria-hidden="true">◌</span> Status unknown: could not load the project. Use Refresh to try again.</p>

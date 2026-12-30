@@ -2,7 +2,6 @@
 	// The Canvas tab of a project. A project that is new has no service yet, and is saved nowhere until it has one.
 	import Canvas from '../../../../lib/Canvas.svelte';
 	import NewKinds from '../../../../lib/NewKinds.svelte';
-	import { createEntries } from '../../../../lib/projectcreate';
 	import { isAdmin } from '../../../../lib/me.svelte';
 	import { getProject } from '../../../../lib/project.svelte';
 
@@ -21,7 +20,7 @@
 {:else if !ctx.positions}
 	<p class="note">Loading the canvas…</p>
 {:else}
-	<Canvas {ctx} create={isAdmin() ? createEntries(ctx.project) : []} />
+	<Canvas {ctx} create={ctx.create()} />
 {/if}
 
 <style>

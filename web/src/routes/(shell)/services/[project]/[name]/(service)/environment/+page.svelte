@@ -75,6 +75,8 @@
 	const base = $derived(env?.version ?? 0);
 	const changes = $derived(changeCount(rows, loadedRows));
 	const dirty = $derived(text !== loadedText || changes.changed > 0);
+	/** Asked by a dialog around this page before it closes. */
+	export const unsaved = () => dirty;
 	/** Saved secrets that the text still keeps: these can be shown. */
 	const secrets = $derived(rows.filter(isKept).map((r) => r.name));
 

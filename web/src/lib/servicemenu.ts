@@ -7,6 +7,8 @@ export type ServiceDo = {
 	admin: boolean;
 	deploy: (s: Service) => void;
 	restart: (s: Service) => void;
+	/** Logs, variables and terminal over the project's page (plan 0051 D14). */
+	show: (kind: 'logs' | 'environment' | 'terminal', s: Service) => void;
 };
 
 /** The address people open the app at, if it has one: its primary domain over HTTPS. */
@@ -15,7 +17,7 @@ export function websiteOf(s: Service): string {
 	return d ? `https://${d.name}` : '';
 }
 
-export const settingsHref = (s: Service, part: string) => `${servicePath(s)}/settings?part=${part}`;
+export const settingsHref = (s: Service, part: string) => `${servicePath(s)}#part-${part}`;
 
 export function serviceEntries(s: Service, on: ServiceDo): MenuEntry[] {
 	const out: MenuEntry[] = [];
@@ -25,9 +27,9 @@ export function serviceEntries(s: Service, on: ServiceDo): MenuEntry[] {
 		out.push({ label: 'Deploy', icon: 'download', onpick: () => on.deploy(s) });
 		if (s.state === 'running' || s.state === 'restarting' || s.state === 'exited') out.push({ label: 'Restart', icon: 'refresh', onpick: () => on.restart(s) });
 	}
-	if (!kept && !s.static) out.push({ label: 'View logs', icon: 'list', href: `${at}/logs` });
-	if (!kept) out.push({ label: 'Variables', icon: 'key', href: `${at}/environment` });
-	if (!kept && !s.static && on.admin) out.push({ label: 'Terminal', icon: 'monitor', href: `${at}/terminal` });
+	if (!kept && !s.static) out.push({ label: 'View logs', icon: 'list', onpick: () => on.show('logs', s) });
+	if (!kept) out.push({ label: 'Variables', icon: 'key', onpick: () => on.show('environment', s) });
+	if (!kept && !s.static && on.admin) out.push({ label: 'Terminal', icon: 'monitor', onpick: () => on.show('terminal', s) });
 	const site = websiteOf(s);
 	if (site && !kept) out.push({ label: 'Open website', icon: 'globe', href: site });
 	out.push({ label: 'Open', icon: 'services', href: at });

@@ -154,7 +154,7 @@ test.describe('Settings: Network, Storage and Strategy', () => {
 		await expect(page.getByTestId('storage-unsaved')).toHaveCount(0);
 		await expect(dialog(page, 'Confirm it is you')).toHaveCount(0);
 		const settings = page.getByRole('navigation', { name: 'Settings of api' });
-		await settings.getByRole('link', { name: 'General' }).click();
+		await settings.getByRole('link', { name: 'Deploy' }).click();
 		// Strategy: blue-green is aria-disabled with its reason; a click or an arrow key that checks it is undone.
 		const bg = page.getByRole('radio', { name: 'Blue-green' });
 		const sf = page.getByRole('radio', { name: 'Stop-first' });
@@ -169,7 +169,7 @@ test.describe('Settings: Network, Storage and Strategy', () => {
 		await expect(sf).toBeChecked();
 		await expect(bg).not.toBeChecked();
 		await expectNoAxeViolations(page, 'settings, strategy forced');
-		await settings.getByRole('link', { name: 'Storage and backups' }).click();
+		await settings.getByRole('link', { name: 'Volumes and backups' }).click();
 		// Removing the volume: "Removed, not saved", undone, and a saved removal leaves it detached with its data kept.
 		await r.getByRole('button', { name: 'Remove data' }).click();
 		await expect(r).toContainText('Removed, not saved');
@@ -182,9 +182,9 @@ test.describe('Settings: Network, Storage and Strategy', () => {
 		await page.getByRole('button', { name: /Save storage/ }).click();
 		await expect(r).toContainText('⊘ Detached, data kept');
 		await expect(r.getByRole('button', { name: 'Reattach data' })).toBeVisible();
-		await settings.getByRole('link', { name: 'General' }).click();
+		await settings.getByRole('link', { name: 'Deploy' }).click();
 		await expect(page.getByRole('radio', { name: 'Blue-green' })).not.toHaveAttribute('aria-disabled', 'true');
-		await settings.getByRole('link', { name: 'Storage and backups' }).click();
+		await settings.getByRole('link', { name: 'Volumes and backups' }).click();
 		await expectNoAxeViolations(page, 'settings, storage detached');
 	});
 

@@ -7,6 +7,8 @@ All notable changes are listed here. Each release has an honest **Breaking chang
 ### Projects
 - **A project is one page** with **Canvas**, **Grid**, **Previews**, **Variables** and **Settings** tabs. [Guide](docs/guides/project-page.md).
 - On the canvas the cards can be dragged, or moved with the arrow keys or their menu, and keep their place for everyone who sees the project. Each card has a menu to deploy, restart and open the service. `/services/previews?project=` leads to the Previews tab.
+- **Create, logs, variables and the terminal open over the project's page**, each with a link to its full page.
+- **A service has five tabs** (General, Deploys, Logs, Monitoring, Environment). General holds everything that is set up, with a filter. Old Settings links still work. Terminal is a button.
 - **Shared variables** for a project or an environment, used as `${{project.NAME}}` and `${{environment.NAME}}`. Values are encrypted and hidden. Only a signed-in administrator connects a service to one. [Guide](docs/guides/shared-variables.md).
 - **A project has a title and a description.** You can add an empty environment, and delete a whole project with its name typed. [Guide](docs/guides/project-settings.md).
 

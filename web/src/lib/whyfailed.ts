@@ -250,7 +250,7 @@ function sentenceFor(i: DeployInput): string | undefined {
 
 /** Why the limit cannot be raised with a button, or undefined when it can. */
 function raiseNo(i: DeployInput, s: ServiceFacts, call: Again | undefined, toMB: number): string | undefined {
-	const settings = 'Change the limit in Settings › Resources.';
+	const settings = 'Change the limit under Resources on the app’s page.';
 	if (!call) return settings;
 	if (serverName(s.server) !== 'local') return `This app runs on another server. ${settings}`;
 	if ((s.replicas ?? 1) > 1 || s.processes?.length) return `This app runs more than one container. ${settings}`;
@@ -317,11 +317,11 @@ export function whyFailed(i: DeployInput): Why {
 				break;
 			}
 			out.note = no;
-			link(`${app}/settings#h-resources`, 'Open Settings › Resources');
+			link(`${app}#h-resources`, 'Open Resources');
 			break;
 		}
 		case 'health_timeout':
-			link(`${app}/settings#h-fields`, 'Open the health check');
+			link(`${app}#h-fields`, 'Open the health check');
 			if (!i.admin) out.note = 'An administrator can change the health check.';
 			break;
 		case 'pull_failed':

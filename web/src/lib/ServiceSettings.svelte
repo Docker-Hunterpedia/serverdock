@@ -1,33 +1,34 @@
 <script lang="ts">
-	import { previewNumber } from '../../../../../../../lib/previews';
-	import StatusIcon from '../../../../../../../lib/StatusIcon.svelte';
+	import { previewNumber } from './previews';
+	import StatusIcon from './StatusIcon.svelte';
 	import { goto } from '$app/navigation';
 	import { onMount, tick } from 'svelte';
-	import { ApiError, changedSince, runAction } from '../../../../../../../lib/api';
-	import Alerts from '../../../../../../../lib/Alerts.svelte';
-	import AutoUpdateSection from '../../../../../../../lib/AutoUpdateSection.svelte';
-	import ConfigFileForm from '../../../../../../../lib/ConfigFileForm.svelte';
-	import { getConfigFile, mark, type ConfigFile } from '../../../../../../../lib/configfile';
-	import ConfirmDialog from '../../../../../../../lib/ConfirmDialog.svelte';
-	import Field from '../../../../../../../lib/Field.svelte';
-	import FormDialog from '../../../../../../../lib/FormDialog.svelte';
-	import PortsSection from '../../../../../../../lib/PortsSection.svelte';
-	import StaticSiteForm from '../../../../../../../lib/StaticSiteForm.svelte';
-	import ProcessesForm from '../../../../../../../lib/ProcessesForm.svelte';
-	import ResourcesForm from '../../../../../../../lib/ResourcesForm.svelte';
-	import VolumeBackups from '../../../../../../../lib/VolumeBackups.svelte';
-	import StorageForm from '../../../../../../../lib/StorageForm.svelte';
-	import { deletionRecords } from '../../../../../../../lib/dns';
-	import { listNotice } from '../../../../../../../lib/flow.svelte';
-	import { builtHere } from '../../../../../../../lib/versions';
-	import { lastServiceLines } from '../../../../../../../lib/sharedvars';
-	import type { components } from '../../../../../../../lib/api-types';
-	import { useService } from '../../../../../../../lib/servicectx.svelte';
-	import MoveSection from '../../../../../../../lib/MoveSection.svelte';
+	import { ApiError, changedSince, runAction } from './api';
+	import Alerts from './Alerts.svelte';
+	import AutoUpdateSection from './AutoUpdateSection.svelte';
+	import ConfigFileForm from './ConfigFileForm.svelte';
+	import { getConfigFile, mark, type ConfigFile } from './configfile';
+	import ConfirmDialog from './ConfirmDialog.svelte';
+	import Field from './Field.svelte';
+	import FormDialog from './FormDialog.svelte';
+	import PortsSection from './PortsSection.svelte';
+	import StaticSiteForm from './StaticSiteForm.svelte';
+	import ProcessesForm from './ProcessesForm.svelte';
+	import ResourcesForm from './ResourcesForm.svelte';
+	import VolumeBackups from './VolumeBackups.svelte';
+	import StorageForm from './StorageForm.svelte';
+	import { deletionRecords } from './dns';
+	import { listNotice } from './flow.svelte';
+	import { builtHere } from './versions';
+	import { lastServiceLines } from './sharedvars';
+	import type { components } from './api-types';
+	import { useService } from './servicectx.svelte';
+	import MoveSection from './MoveSection.svelte';
 	import {
 		isKept,
 		getDocker,
 		getService,
+		servicePath,
 		stopFirstReason,
 		SEC6_DOCS_URL,
 		appAddress,
@@ -40,10 +41,10 @@
 		type DockerInfo,
 		type ServiceChange,
 		type UpdateInput
-	} from '../../../../../../../lib/services';
+	} from './services';
 
-	import { page } from '$app/state';
-	import { partOf, partsOf } from '../../../../../../../lib/servicesettings';
+	import DomainState from './DomainState.svelte';
+	import { filterSettings } from './settingsfilter';
 
 	type SharedSets = components['schemas']['ProjectsVariablesOutput'];
 
@@ -61,7 +62,9 @@
 	let config: ConfigFile | undefined = $state();
 	let configFailed = $state(false);
 	const from = (key: string) => mark(config, key);
-	const part = $derived(partOf(page.url, partsOf(ctx.service)));
+	let root: HTMLElement | undefined = $state();
+	let query = $state('');
+	let matches = $state(0);
 	/** Only kept: Delete is all there is to set. */
 	const kept = $derived(isKept(ctx.service));
 	onMount(() => {
@@ -74,10 +77,26 @@
 			(d) => (docker = d),
 			() => undefined
 		);
-		// "Open Settings to try again" lands on the port section.
-		if (location.hash === '#port') document.getElementById('h-port')?.focus();
-		// The links of a failed deploy land on the settings that hold the fix.
-		if (['#h-fields', '#h-resources'].includes(location.hash)) void tick().then(() => document.getElementById(location.hash.slice(1))?.focus());
+		// A link to one setting (a failed deploy, "Try again", an old Settings address) lands on it.
+		if (location.hash)
+			void tick().then(() => {
+				const at = document.getElementById(location.hash.slice(1));
+				const heading = at?.matches('[data-part]') ? at.querySelector('h2') : at;
+				if (!heading) return;
+				heading.tabIndex = -1;
+				heading.scrollIntoView({ block: 'start' });
+				heading.focus({ preventScroll: true });
+			});
+	});
+	// Sections load their own rows, so the filter runs again when they arrive.
+	$effect(() => {
+		const el = root;
+		const q = query;
+		if (!el) return;
+		matches = filterSettings(el, q);
+		const seen = new MutationObserver(() => (matches = filterSettings(el, q)));
+		seen.observe(el, { childList: true, subtree: true });
+		return () => seen.disconnect();
 	});
 
 	// ---- the service's settings (services.update) -------------------------------
@@ -520,10 +539,93 @@
 <ConfirmDialog bind:this={confirmDialog} />
 <FormDialog bind:this={formDialog} />
 
-<!-- One part is shown at a time (servicesettings.ts); the others stay in the page, hidden, so nothing typed is lost. -->
-<div class="settings">
+<!-- Every section is shown; the filter hides what does not match, so nothing typed is lost. -->
+<div class="settings" bind:this={root}>
 	{#if !kept}
-	<div data-part="general" hidden={part !== 'general'}>
+	<div class="field">
+		<label for="settings-filter">Filter settings</label>
+		<input id="settings-filter" type="search" bind:value={query} autocomplete="off" />
+	</div>
+	<p class="sr" role="status">{query.trim() ? `${matches} ${matches === 1 ? 'section matches' : 'sections match'}.` : ''}</p>
+	{#if query.trim() && !matches}<p class="note">No setting has those words.</p>{/if}
+
+	<div data-part="source" data-title="Source and updates" id="part-source">
+		<section aria-labelledby="h-source">
+			<h2 id="h-source">Image repository</h2>
+			<p class="note">Where the image comes from. To deploy another tag or digest of the same repository, use Deploy instead.</p>
+			<Alerts error={iSummary} status={iStatus} bind:this={iAlerts} />
+			<form novalidate onsubmit={saveSource} data-hold={iBusy} oninput={() => { iError = ''; iSummary = null; }}>
+				<Field id="s-image" label="Image" bind:value={image} error={iError} hint="{builtHere(svc.image_ref) ? 'Empty, because this app is built here. ' : ''}Any repository or registry. It is used by the next deploy; nothing changes until you deploy." />
+				<div class="actions"><button type="submit" aria-disabled={iBusy ? 'true' : undefined}>{iBusy ? 'Saving…' : 'Change image repository'}</button><span class="inline" aria-hidden="true">{iStatus}</span></div>
+			</form>
+		</section>
+		<AutoUpdateSection {ctx} />
+		{#if !ctx.service?.database && !svc.static}<ConfigFileForm {ctx} bind:info={config} failed={configFailed} />{/if}
+	</div>
+
+	<div data-part="network" data-title="Networking" id="part-network">
+		<section aria-labelledby="h-domains">
+			<h2 id="h-domains" tabindex="-1">Domains</h2>
+			{#if svc.domains?.length}
+				<ul role="list">
+					{#each svc.domains as dom (dom.name)}<li>{dom.unicode || dom.name} <DomainState domain={dom} /></li>{/each}
+				</ul>
+			{:else}
+				<p class="note">No domain yet.</p>
+			{/if}
+			<p><a href="{servicePath(svc)}/domains">Domains and DNS check</a>{#if !svc.database}{' · '}<a href="{servicePath(svc)}/protection">Protection</a>{/if}</p>
+		</section>
+		<section aria-labelledby="h-port" id="port">
+			<h2 id="h-port" tabindex="-1">Public port</h2>
+			<p class="note">{svc.public_port ? `Exposed at ${appAddress(svc.public_port)} (plain HTTP).` : 'Not exposed: the app is private.'} A change here is applied at once, after you confirm.</p>
+			{#if svc.route_error}
+				<p class="banner" data-testid="port-route-error"><StatusIcon name="error" /> Route problem: {svc.route_error}</p>
+			{/if}
+			{#if svc.public_port && !svc.routes_ready}
+				<p class="note"><span aria-hidden="true">◌</span> Routes are not served yet: ServerDock is still reading the container list.</p>
+			{/if}
+			<div data-testid={pNotice ? 'port-notice' : undefined}><Alerts error={pSummary} status={pStatus} bind:this={pAlerts} /></div>
+			<form novalidate onsubmit={savePort} oninput={() => { pError = ''; pSummary = null; }}>
+				<Field
+					id="s-publicPort"
+					label="Public port"
+					bind:value={publicPort}
+					inputmode="numeric"
+					error={pError}
+					describedby="port-sec6"
+					hint={typedPort
+						? `Exposes the app on the internet at http://${panelHost()}:${typedPort}, unless your host's firewall blocks the port.`
+						: "A public port exposes the app on the internet at this server's address, unless your host's firewall blocks the port. 1024 to 65535, not 80 or 443."}
+				/>
+				<p id="port-sec6" class="hint sec6">
+					<StatusIcon name="warn" />
+					{sharesPanelDraft(typedPort)}
+					<a href={SEC6_DOCS_URL} target="_blank" rel="noopener noreferrer">Read about this (opens GitHub)</a>
+				</p>
+				<div class="actions">
+					{#if !ctx.changeRefusal}<button type="submit" class="primary" aria-disabled={ctx.busy ? 'true' : undefined}>{svc.public_port ? 'Change public port' : 'Expose on this port'}</button>{/if}
+					{#if svc.public_port}<button type="button" onclick={clearPort} aria-disabled={ctx.busy ? 'true' : undefined}>Stop exposing</button>{/if}
+					{#if canRetry}<button type="button" onclick={tryAgain} aria-disabled={ctx.busy ? 'true' : undefined}>Try again</button>{/if}
+					<span class="inline" aria-hidden="true">{pStatus}</span>
+				</div>
+				{#if ctx.changeRefusal}<p class="hint" data-testid="moved-reason">{ctx.changeRefusal}</p>{/if}
+			</form>
+		</section>
+		{#if ctx.service?.database}
+			<section aria-label="Access from outside"><p class="note">To reach this database from outside, use <a href="/databases/{ctx.ref}#access">Access from outside</a> on its page.</p></section>
+		{:else if !svc.static && (!svc.server || svc.server === 'local')}
+			<PortsSection {ctx} />
+		{/if}
+		{#if !svc.static}
+			<section aria-labelledby="h-network">
+				<h2 id="h-network" tabindex="-1">Network</h2>
+				<p data-testid="network-text">Other services in project {ctx.project} reach this service at <code>{svc.dns_name ?? ctx.name}</code>. During a blue-green deploy, the name also answers from the new version until the old one stops.</p>
+				<p class="hint">Services in other projects cannot reach it. Its public port, if any, is set under Public port.</p>
+			</section>
+		{/if}
+	</div>
+
+	<div data-part="general" data-title="Deploy" id="part-general">
 		{#if svc.static}
 			<StaticSiteForm {ctx} {config} />
 		{:else}
@@ -574,85 +676,29 @@
 		{/if}
 	</div>
 
-	<div data-part="source" hidden={part !== 'source'}>
-		<section aria-labelledby="h-source">
-			<h2 id="h-source">Image repository</h2>
-			<p class="note">Where the image comes from. To deploy another tag or digest of the same repository, use Deploy instead.</p>
-			<Alerts error={iSummary} status={iStatus} bind:this={iAlerts} />
-			<form novalidate onsubmit={saveSource} data-hold={iBusy} oninput={() => { iError = ''; iSummary = null; }}>
-				<Field id="s-image" label="Image" bind:value={image} error={iError} hint="{builtHere(svc.image_ref) ? 'Empty, because this app is built here. ' : ''}Any repository or registry. It is used by the next deploy; nothing changes until you deploy." />
-				<div class="actions"><button type="submit" aria-disabled={iBusy ? 'true' : undefined}>{iBusy ? 'Saving…' : 'Change image repository'}</button><span class="inline" aria-hidden="true">{iStatus}</span></div>
-			</form>
-		</section>
-		<AutoUpdateSection {ctx} />
-		{#if !ctx.service?.database && !svc.static}<ConfigFileForm {ctx} bind:info={config} failed={configFailed} />{/if}
-	</div>
-
 	{#if !svc.static}
-		<div data-part="resources" hidden={part !== 'resources'}>
+		<div data-part="resources" data-title="Resources and copies" id="part-resources">
 			<ResourcesForm {ctx} {docker} {from} />
 			{#if !ctx.service?.database}<ProcessesForm {ctx} {docker} {from} />{/if}
 		</div>
 
-		<div data-part="storage" hidden={part !== 'storage'}>
+		<div data-part="storage" data-title="Volumes and backups" id="part-storage">
 			<StorageForm {ctx} {docker} />
 			<VolumeBackups {ctx} />
 		</div>
 	{/if}
 
-	<div data-part="network" hidden={part !== 'network'}>
-		<section aria-labelledby="h-port" id="port">
-			<h2 id="h-port" tabindex="-1">Public port</h2>
-			<p class="note">{svc.public_port ? `Exposed at ${appAddress(svc.public_port)} (plain HTTP).` : 'Not exposed: the app is private.'} A change here is applied at once, after you confirm.</p>
-			{#if svc.route_error}
-				<p class="banner" data-testid="port-route-error"><StatusIcon name="error" /> Route problem: {svc.route_error}</p>
-			{/if}
-			{#if svc.public_port && !svc.routes_ready}
-				<p class="note"><span aria-hidden="true">◌</span> Routes are not served yet: ServerDock is still reading the container list.</p>
-			{/if}
-			<div data-testid={pNotice ? 'port-notice' : undefined}><Alerts error={pSummary} status={pStatus} bind:this={pAlerts} /></div>
-			<form novalidate onsubmit={savePort} oninput={() => { pError = ''; pSummary = null; }}>
-				<Field
-					id="s-publicPort"
-					label="Public port"
-					bind:value={publicPort}
-					inputmode="numeric"
-					error={pError}
-					describedby="port-sec6"
-					hint={typedPort
-						? `Exposes the app on the internet at http://${panelHost()}:${typedPort}, unless your host's firewall blocks the port.`
-						: "A public port exposes the app on the internet at this server's address, unless your host's firewall blocks the port. 1024 to 65535, not 80 or 443."}
-				/>
-				<p id="port-sec6" class="hint sec6">
-					<StatusIcon name="warn" />
-					{sharesPanelDraft(typedPort)}
-					<a href={SEC6_DOCS_URL} target="_blank" rel="noopener noreferrer">Read about this (opens GitHub)</a>
-				</p>
-				<div class="actions">
-					{#if !ctx.changeRefusal}<button type="submit" class="primary" aria-disabled={ctx.busy ? 'true' : undefined}>{svc.public_port ? 'Change public port' : 'Expose on this port'}</button>{/if}
-					{#if svc.public_port}<button type="button" onclick={clearPort} aria-disabled={ctx.busy ? 'true' : undefined}>Stop exposing</button>{/if}
-					{#if canRetry}<button type="button" onclick={tryAgain} aria-disabled={ctx.busy ? 'true' : undefined}>Try again</button>{/if}
-					<span class="inline" aria-hidden="true">{pStatus}</span>
-				</div>
-				{#if ctx.changeRefusal}<p class="hint" data-testid="moved-reason">{ctx.changeRefusal}</p>{/if}
-			</form>
+	{#if !svc.static || svc.static.dir.startsWith('/')}
+	<div data-part="schedules" data-title="Schedules" id="part-schedules">
+		<section aria-labelledby="h-schedules">
+			<h2 id="h-schedules" tabindex="-1">Schedules</h2>
+			<p>Run a command now or on a schedule: <a href="{servicePath(svc)}/jobs">Jobs and commands</a>.</p>
 		</section>
-		{#if ctx.service?.database}
-			<section aria-label="Access from outside"><p class="note">To reach this database from outside, use <a href="/databases/{ctx.ref}#access">Access from outside</a> on its page.</p></section>
-		{:else if !svc.static && (!svc.server || svc.server === 'local')}
-			<PortsSection {ctx} />
-		{/if}
-		{#if !svc.static}
-			<section aria-labelledby="h-network">
-				<h2 id="h-network" tabindex="-1">Network</h2>
-				<p data-testid="network-text">Other services in project {ctx.project} reach this service at <code>{svc.dns_name ?? ctx.name}</code>. During a blue-green deploy, the name also answers from the new version until the old one stops.</p>
-				<p class="hint">Services in other projects cannot reach it. Its public port, if any, is set under Public port.</p>
-			</section>
-		{/if}
 	</div>
 	{/if}
+	{/if}
 
-	<div data-part="delete" hidden={!kept && part !== 'delete'}>
+	<div data-part="delete" data-title="Danger zone" id="part-delete">
 		{#if !kept && !ctx.service?.database}
 			<MoveSection project={ctx.project} name={ctx.name} server={svc.server ?? ''} />
 		{/if}
@@ -667,6 +713,12 @@
 </div>
 
 <style>
+	.settings :global([hidden]) {
+		display: none !important;
+	}
+	[data-part] {
+		scroll-margin-top: 5rem;
+	}
 	/* the public port's address has no spaces to wrap at (320 px with 200 % text) */
 	#port {
 		overflow-wrap: anywhere;

@@ -10,7 +10,7 @@ The page of a failed deploy says why in plain words, under **Why it failed**. Wh
 |---|---|
 | The app reached its memory limit | **Raise the limit** to double, or find out why the app uses so much memory |
 | The server ran out of memory while the app started | Open the server's page and see what uses the memory |
-| It did not answer its health check in time | Open the health check in the app's **Settings** |
+| It did not answer its health check in time | Open the health check on the app's page, under **Deploy** |
 | The app stopped by itself | Read the log of the deploy |
 | The image could not be downloaded | Check the image's name and the registry's sign-in, then **Deploy again** |
 | The download stopped, it took too long, or ServerDock stopped | **Deploy again** |

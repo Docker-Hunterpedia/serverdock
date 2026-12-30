@@ -124,7 +124,7 @@ test('a moved app has its history and Delete; the address of another page leads 
 	await signIn(page, server, admin);
 	await page.goto(`${server.baseURL}/services/shop/old`);
 	const card = page.getByTestId('card-kept');
-	await expect(tabs(page)).toHaveText(['General', 'Deploys', 'Settings']);
+	await expect(tabs(page)).toHaveText(['General', 'Deploys']);
 	await expect(page.getByTestId('kept-where')).toContainText('Move #7 moved it to this server, where it is shop-2/api.');
 	await expect(card).toContainText('web-1 still holds its variables, files and data.');
 	await expect(card.getByRole('listitem')).toHaveCount(2);

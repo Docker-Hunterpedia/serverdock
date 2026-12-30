@@ -1,4 +1,4 @@
-# The page of a project: canvas, grid and previews
+# The page of a project and of a service
 
 Open a project on **Projects**. Its services are on three tabs.
 
@@ -16,6 +16,16 @@ Each service is a card with its state in words. A line between two cards means t
 ## The menu of a service
 
 Open it with the **⋯** button of a card, with a right click, or with the Menu key or Shift+F10. It deploys, restarts, opens logs, variables and the terminal, opens the website, and deletes. What it offers depends on what you may do.
+
+Logs, variables and the terminal open over the canvas. **Open full page** leads to the page itself. Closing asks first when a terminal is running or a change is not saved.
+
+## Add to a project
+
+**Create** adds an application, a database or a Compose stack in a window over the project. A template always makes a project of its own.
+
+## The page of a service
+
+It has five tabs: **General**, **Deploys**, **Logs**, **Monitoring** and **Environment**. **General** shows what runs, then everything that is set up. Type in **Filter settings** to show only the settings with those words.
 
 ## Grid
 

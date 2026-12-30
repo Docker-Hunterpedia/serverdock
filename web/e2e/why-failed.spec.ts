@@ -118,9 +118,9 @@ test('A file that sets the limit after all: nothing is deployed, and the old lim
 });
 
 const NOT_OFFERED: [string, Partial<App>, string | RegExp][] = [
-	['a newer deploy', { newer: true }, 'Change the limit in Settings › Resources.'],
-	['a rollback', { deploy: failed('oom', { kind: 'rollback' }) }, 'Change the limit in Settings › Resources.'],
-	['an unknown kind', { deploy: failed('oom', { kind: 'later_kind' }) }, 'Change the limit in Settings › Resources.'],
+	['a newer deploy', { newer: true }, 'Change the limit under Resources on the app’s page.'],
+	['a rollback', { deploy: failed('oom', { kind: 'rollback' }) }, 'Change the limit under Resources on the app’s page.'],
+	['an unknown kind', { deploy: failed('oom', { kind: 'later_kind' }) }, 'Change the limit under Resources on the app’s page.'],
 	['the file sets the limit', { configFile: { keys: ['app.memory'] } }, 'The limit comes from serverdock.toml: change it there.'],
 	['another server', { service: { server: 'eu-1' } }, /runs on another server/],
 	['copies', { service: { replicas: 2 } }, /more than one container/],
@@ -289,7 +289,7 @@ test('Ask your AI copies the question by keyboard, says so, and shows it; it hol
 	});
 	await fake(page, { service: {}, deploy: failed('health_timeout') });
 	await open(page, server, admin);
-	await expect(card(page).getByRole('link', { name: 'Open the health check' })).toHaveAttribute('href', '/services/shop/api/settings#h-fields');
+	await expect(card(page).getByRole('link', { name: 'Open the health check' })).toHaveAttribute('href', '/services/shop/api#h-fields');
 	await page.getByTestId('ask-ai').focus();
 	await page.keyboard.press('Enter');
 	await expect(card(page).getByRole('status').filter({ hasText: 'Copied. Paste it into your AI.' })).toBeVisible();

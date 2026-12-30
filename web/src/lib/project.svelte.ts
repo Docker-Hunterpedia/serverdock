@@ -35,6 +35,8 @@ export class ProjectCtx {
 	focusAlert: (() => void) | undefined;
 	/** Set by the layout: the menu of one service. */
 	menu: ((s: Service) => MenuEntry[]) | undefined;
+	/** Set by the layout: what can be created in this project; nothing for a member. */
+	create: () => MenuEntry[] = () => [];
 	private ctrl: AbortController | undefined;
 	private timer: ReturnType<typeof setTimeout> | undefined;
 
