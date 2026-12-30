@@ -12,6 +12,8 @@ For an app you switch on, the **names and versions** of its dependencies go to *
 - Your code, variables and logs are not sent.
 - What was sent cannot be taken back.
 
+In the same dialog you can keep names at home: **Never send names that begin with**, for example `@acme/` or `git.acme.test/`. Those packages are not stored and not sent, only counted as "not checked". To change the list, turn the check off and on again.
+
 ## 2. Turn it on
 
 Open **ShieldDock › App dependencies**, find the app, click **Turn on**, and confirm with **Turn on and send names**. Only an administrator can do this. Members can look and press **Check now**.
@@ -28,7 +30,7 @@ ServerDock looks in the app's folder first, then at the root of the repository. 
 
 A package is checked only when ServerDock can read where it comes from and that is the public registry. Everything else is left out and counted as "not checked": folders of your repository, Git addresses, other registries, npm and classic Yarn entries without an address, and lines it does not understand. A `requirements.txt` that names another package source sends nothing. For Go, your own modules and modules of the same owner are not sent.
 
-Some files do not always name the source: pnpm, Yarn 2 and later, `requirements.txt`, Poetry and `go.mod`. A private package in them that looks like a public one is sent. So are private packages on the public npm registry.
+Some files do not always name the source: pnpm, Yarn 2 and later, `requirements.txt`, Poetry and `go.mod`. A private package in them that looks like a public one is sent. So are private packages on the public npm registry. If this app uses private packages in such a file and their names must stay secret, leave the check off, or name their beginnings in **Never send names that begin with**.
 
 ## 4. Read the result
 

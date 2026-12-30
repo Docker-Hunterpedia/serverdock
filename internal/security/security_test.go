@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -370,22 +371,44 @@ func (r *rig) daily(t *testing.T) {
 }
 
 // A high problem with a published fix alerts without anybody having pressed "check for
-// updates", and stays open while the problem is there.
+// updates", and stays open while the problem is there. One that needs Ubuntu Pro does not.
 func TestTheAlertNeedsNoUpdateCheck(t *testing.T) {
-	r := newRig(t)
-	r.d.Updates = func() (*checks.HostUpdates, error) { return &checks.HostUpdates{}, nil }
+	// Nothing here is on CISA's list, which alerts by itself.
+	quiet := func(t *testing.T, packages string) *rig {
+		r := newRig(t)
+		r.d.Updates = func() (*checks.HostUpdates, error) { return &checks.HostUpdates{}, nil }
+		r.files["/cisa"] = []byte(`{"dateReleased":"2026-12-28T18:50:00.000Z","vulnerabilities":[{"cveID":"CVE-2000-0001","vulnerabilityName":"x"}]}`)
+		r.d.Kernel = func() string { return "6.8.0-45-generic" }
+		if err := os.WriteFile(r.d.Paths.Status, []byte(packages+"Package: linux-image-6.8.0-45-generic\nStatus: install ok installed\nVersion: 6.8.0-45.45\nSource: linux-signed\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		return r
+	}
+	r := quiet(t, "Package: libssl3t64\nStatus: install ok installed\nVersion: 3.0.13-0ubuntu3.4\nSource: openssl\n\n")
 	r.on(t)
 	v := r.run(t, true)
-	if v.State != StateOK || r.episodes(SourceVuln) == 0 {
-		t.Fatalf("%+v, %d episodes", v, r.episodes(SourceVuln))
+	if v.State != StateOK || v.Counts.High == 0 || r.episodes(SourceVuln) != 1 {
+		t.Fatalf("%+v %+v, %d episodes", v, v.Counts, r.episodes(SourceVuln))
 	}
-	open := r.episodes(SourceVuln)
 	for range 3 {
 		r.clock = r.clock.Add(24 * time.Hour)
 		r.run(t, true)
 	}
-	if r.episodes(SourceVuln) != open {
+	if r.episodes(SourceVuln) != 1 {
 		t.Fatal("it closed by itself")
+	}
+
+	r = quiet(t, "Package: dmitry\nStatus: install ok installed\nVersion: 1.3a-3ubuntu0\n\n")
+	cmd := exec.Command("sh", "-c", `bzip2 -dc ../vuln/testdata/noble.xml.bz2 | sed 's/<severity>Medium</<severity>High</' | bzip2 -c`)
+	list, err := cmd.Output()
+	if err != nil {
+		t.Skip("no bzip2 program: ", err)
+	}
+	r.files["/noble"] = list
+	r.on(t)
+	v = r.run(t, true)
+	if v.State != StateOK || v.Counts.High != 1 || r.episodes(SourceVuln) != 0 {
+		t.Fatalf("%+v %+v, %d episodes", v, v.Counts, r.episodes(SourceVuln))
 	}
 }
 

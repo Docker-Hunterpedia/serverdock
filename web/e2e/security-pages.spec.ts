@@ -61,6 +61,10 @@ test.describe('The security pages', () => {
 		const dlg = page.getByRole('dialog');
 		await expect(dlg).toContainText('OSV.dev, a public database run by Google');
 		await expect(dlg).toContainText('the one at the root of the repository is used');
+		await expect(dlg).toContainText('Poetry');
+		await expect(dlg).toContainText('their names must stay secret, leave this off');
+		await expect(dlg.getByRole('textbox', { name: /^Never send names that begin with/ })).toBeVisible();
+		await expectNoAxeViolations(page, 'turn on the dependency check');
 		await page.keyboard.press('Escape');
 		await expect(dlg).toBeHidden();
 		expect(sent).toHaveLength(0);
@@ -92,5 +96,17 @@ test.describe('The security pages', () => {
 		await expect(dlg).toContainText('commit the new lock file and deploy');
 		await expect(dlg).toContainText('Remove this package now.');
 		await expectNoAxeViolations(page, 'dependency details');
+	});
+
+	test('The names that stay here are sent with the switch', async ({ page, server, admin }) => {
+		await fake(page, ANSWERS);
+		await signIn(page, server, admin);
+		await page.goto(`${server.baseURL}/shield/dependencies`);
+		await page.getByRole('button', { name: /^Turn on/ }).click();
+		const dlg = page.getByRole('dialog');
+		await dlg.getByRole('textbox').fill('@acme/, git.acme.test/');
+		const request = page.waitForRequest(/dependencies\.set/);
+		await dlg.getByRole('button', { name: 'Turn on and send names' }).click();
+		expect((await request).postDataJSON()).toMatchObject({ on: true, never_send: ['@acme/', 'git.acme.test/'] });
 	});
 });

@@ -1645,7 +1645,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Switch an app's dependency check on or off. On sends the names and versions of its dependencies to OSV.dev, a public database run by Google, now, after each deploy and once a day. If the app's folder has no lock file, the one at the root of the repository is used; it can hold the packages of other apps, and those are sent too. Off deletes what was found. Needs a signed-in administrator. */
+        /** Switch an app's dependency check on or off. On sends the names and versions of its dependencies to OSV.dev, a public database run by Google, now, after each deploy and once a day. If the app's folder has no lock file, the one at the root of the repository is used; it can hold the packages of other apps, and those are sent too. Some files (pnpm, Yarn 2 and later, requirements.txt, Poetry, go.mod) do not always say where a package comes from: if the app uses private packages in such a file and their names must stay secret, leave it off, or name their beginnings in never_send. Off deletes what was found. Needs a signed-in administrator. */
         post: operations["dependencies.set"];
         delete?: never;
         options?: never;
@@ -9310,6 +9310,7 @@ export interface components {
                 file?: string;
                 /** @description packages that were not checked */
                 left_out: number;
+                never_send?: string[];
                 on: boolean;
                 packages?: number;
                 reason?: string;
@@ -9342,6 +9343,8 @@ export interface components {
             more: number;
         };
         DependenciesSetInput: {
+            /** @description packages whose name begins with one of these are never sent, only counted as not checked; left out: as before */
+            never_send?: string[];
             on: boolean;
             /** @description <project>/<service> */
             service: string;
@@ -9368,6 +9371,7 @@ export interface components {
                 file?: string;
                 /** @description packages that were not checked */
                 left_out: number;
+                never_send?: string[];
                 on: boolean;
                 packages?: number;
                 reason?: string;

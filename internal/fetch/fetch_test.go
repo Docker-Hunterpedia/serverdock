@@ -65,3 +65,18 @@ func TestToTemp(t *testing.T) {
 		t.Fatalf("%d files left", len(left))
 	}
 }
+
+// The disk keeps its reserve: the download ends and leaves nothing.
+func TestToTempLeavesTheReserve(t *testing.T) {
+	defer func(f func(string) (uint64, bool)) { free = f }(free)
+	free = func(string) (uint64, bool) { return 10 << 20, true }
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { _, _ = io.WriteString(w, "hello") }))
+	defer srv.Close()
+	dir := t.TempDir()
+	if _, _, err := ToTemp(context.Background(), srv.Client(), Request{URL: srv.URL}, dir, 100); err != errFull {
+		t.Fatal(err)
+	}
+	if left, _ := os.ReadDir(dir); len(left) != 0 {
+		t.Fatal(left)
+	}
+}

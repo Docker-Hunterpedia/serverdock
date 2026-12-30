@@ -61,20 +61,25 @@
 			(from.isConnected ? from : (row?.querySelector('button') ?? document.getElementById('apps-title')))?.focus();
 		}
 	}
-	async function turnOn(a: DepApp, from: HTMLElement) {
+	// The dialog that switches a check on: what is sent, and what stays here.
+	let consent: Dialog | undefined = $state();
+	let asking: DepApp | undefined = $state();
+	let asker: HTMLElement | undefined;
+	let never = $state('');
+
+	function turnOn(a: DepApp, from: HTMLElement) {
 		if (busy) return;
-		const ok = await dialog?.ask({
-			title: `Check the dependencies of ${a.service}?`,
-			lines: [
-				'The names and versions of this app’s dependencies are sent to OSV.dev, a public database run by Google: now, after each deploy and once a day.',
-				'If the app’s folder has no lock file, the one at the root of the repository is used. It can hold the packages of other apps in the repository, and those are sent too.',
-				'This includes names of private packages if they are in the lock file. Google also sees this server’s address. Your code, variables and logs are not sent.',
-				'pnpm, Yarn 2 and later, requirements.txt and go.mod files do not always say where a package comes from, so private names in them can be sent. For a Go app, private modules on other hosts or owners are sent.',
-				'What was sent cannot be taken back.'
-			],
-			confirm: 'Turn on and send names'
-		});
-		if (ok) await run(() => depSet(a.service, true), `${a.service}: the check is on. The first check was queued.`, from);
+		asking = a;
+		asker = from;
+		never = (a.never_send ?? []).join(' ');
+		consent?.open();
+	}
+	async function confirmOn(e: SubmitEvent) {
+		e.preventDefault();
+		const a = asking!;
+		const names = never.split(/[\s,]+/).filter(Boolean);
+		consent?.close();
+		await run(() => depSet(a.service, true, names), `${a.service}: the check is on. The first check was queued.`, asker!);
 	}
 	async function turnOff(a: DepApp, from: HTMLElement) {
 		if (busy) return;
@@ -101,6 +106,27 @@
 <svelte:head><title>App dependencies · ShieldDock · ServerDock</title></svelte:head>
 
 <ConfirmDialog bind:this={dialog} />
+
+<Dialog bind:this={consent} title={asking ? `Check the dependencies of ${asking.service}?` : ''} headingFirst onclose={() => (asking = undefined)}>
+	{#if asking}
+		<form onsubmit={confirmOn}>
+			<p>The names and versions of this app’s dependencies are sent to OSV.dev, a public database run by Google: now, after each deploy and once a day.</p>
+			<p>If the app’s folder has no lock file, the one at the root of the repository is used. It can hold the packages of other apps in the repository, and those are sent too.</p>
+			<p>This includes names of private packages if they are in the lock file. Google also sees this server’s address. Your code, variables and logs are not sent.</p>
+			<p>pnpm, Yarn 2 and later, requirements.txt, Poetry and go.mod files do not always say where a package comes from, so private names in them can be sent. For a Go app, private modules on other hosts or owners are sent. <b>If this app uses private packages in such a file and their names must stay secret, leave this off.</b></p>
+			<div class="field">
+				<label for="never-send">Never send names that begin with (optional)</label>
+				<input id="never-send" type="text" autocomplete="off" autocapitalize="off" spellcheck="false" bind:value={never} aria-describedby="never-send-h" />
+				<p class="hint" id="never-send-h">For example <code>@acme/</code> or <code>git.acme.test/</code>. Separate several with spaces. These packages are counted as not checked.</p>
+			</div>
+			<p>What was sent cannot be taken back.</p>
+			<div class="actions end">
+				<button type="button" onclick={() => consent?.close()}>Cancel</button>
+				<button type="submit" class="primary">Turn on and send names</button>
+			</div>
+		</form>
+	{/if}
+</Dialog>
 
 <GuardShell bind:this={shell} title="App dependencies" sub="Known security problems in the packages your apps use." guide={{ href: docUrl('guides/app-dependencies/'), about: 'app dependencies' }} onrefresh={() => load(true)}>
 	<Card id="about" title="How this works" landmark={false}>
@@ -139,7 +165,8 @@
 								{#if a.state === 'ok' && a.asked_at}{' '}<span class="small">Asked {absolute(a.asked_at)}</span>{/if}
 							</span>
 						{:else if key === 'found'}{a.on ? depProblems(a) : 'Unknown'}
-						{:else if a.state === 'unavailable'}<span class="small">–</span>
+						{:else if a.state === 'unavailable'}
+							{#if admin && a.on}<button type="button" aria-disabled={busy} onclick={(e) => turnOff(a, e.currentTarget)}>Turn off<span class="sr"> for {a.service}</span></button>{:else}<span class="small">–</span>{/if}
 						{:else}
 							<span class="btns">
 								{#if a.counts?.total}<button type="button" onclick={() => show(a)}>Details<span class="sr"> of {a.service}</span></button>{/if}

@@ -57,7 +57,7 @@ export type DepFinding = DepFindings['items'][number];
 
 export const depStatus = (signal?: AbortSignal) => runAction<DepApps>('dependencies.status', {}, signal);
 export const depFindings = (service: string, signal?: AbortSignal) => runAction<DepFindings>('dependencies.findings', { service }, signal);
-export const depSet = (service: string, on: boolean) => runAction<{ queued: boolean }>('dependencies.set', { service, on });
+export const depSet = (service: string, on: boolean, never_send?: string[]) => runAction<{ queued: boolean }>('dependencies.set', { service, on, never_send });
 export const depCheck = (service: string) => runAction<{ queued: boolean }>('dependencies.check', { service });
 
 export const DEP_WORDS: Record<DepApp['state'], string> = {

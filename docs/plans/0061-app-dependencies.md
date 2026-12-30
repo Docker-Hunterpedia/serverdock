@@ -254,3 +254,16 @@ Plan 0059 S2 (shared `fetch`) and S3 (child, limits, unit check) come first. CIS
 | 6: one text threw the answer away | findings and `asked_at` are written first, each text as it arrives, one that fails is skipped, reading stops 30 s before the job's limit, the alert is looked at after; `deps.TestTextsStopBeforeTheJobsLimit`, `TestOneTextThatCannotBeReadHidesNothing` |
 | 7: priority | `low_priority = 1` |
 | 9: alert tests | `deps.TestSwitchingOffClosesTheAlert` and the alert assertions beside it |
+
+## Second review (security, 2026-12-30)
+
+| Point | Where solved |
+|---|---|
+| 1: `requirements.txt` leaked with a BOM, a last line ending in `\`, a comment ending in `\` | `lockfile/lines.go`: the BOM is cut, the held line is read at the end, a comment is never continued, and every line is also looked at by itself; `TestReaders` |
+| 2: a saved folder counted as what runs | the folder of the build that made the running image (`builds.source_dir`), else the saved one; `deps.TestAFolderThatIsNotDeployedDoesNotCount` |
+| 3: two tests proved nothing | `security.TestTheAlertNeedsNoUpdateCheck` (nothing on CISA's list, and a Pro fix); `deps.TestNothingCheckedIsNeverNoProblems` looks on three days |
+| 4: Ubuntu's list could change form silently | the parts must point at each other, and one vulnerability with a CVE must lead to a test of the file; `vuln.TestAListOfAnotherFormIsRefused`. The five releases' real lists were accepted |
+| dialog | one sentence more, Poetry named |
+| recommended: names that are never sent | `dependencies.set` takes `never_send` (at most 20 beginnings), stored in `dependency_checks`, applied before the list is stored, counted as not checked, kept through a restore and a new repository; `deps.TestNamesThatStayHereAreNeverSent` |
+| should | an app that no longer builds from Git closes its alert and can be switched off; tests for the disk reserve, old `read-*` folders, an unread file, unfinished dpkg states and `CISARead`; a pnpm proof ends with its entry |
+

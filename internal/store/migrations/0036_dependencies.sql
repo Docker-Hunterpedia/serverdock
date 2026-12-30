@@ -5,6 +5,7 @@ CREATE TABLE dependency_checks (
 	enabled_by    TEXT NOT NULL,
 	enabled_at    TEXT NOT NULL,
 	repo_url      TEXT NOT NULL,              -- the decision is about this repository
+	never_send    TEXT NOT NULL DEFAULT '',   -- beginnings of names that stay here, space separated
 	waiting       TEXT NOT NULL DEFAULT '' CHECK (waiting IN ('', 'restored')),
 	commit_sha    TEXT NOT NULL DEFAULT '',   -- the commit the stored list was read at
 	folder        TEXT NOT NULL DEFAULT '',   -- and the folder of the repository

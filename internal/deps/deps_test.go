@@ -314,6 +314,14 @@ func TestNothingCheckedIsNeverNoProblems(t *testing.T) {
 		}
 		r.file, r.lock = file, body
 		r.run(true)
+		// Closing takes two looks an hour apart: look on three days.
+		for range 3 {
+			r.clock = r.clock.Add(24 * time.Hour)
+			if _, err := r.d.Task(context.Background()); err != nil {
+				t.Fatal(err)
+			}
+			r.run(true)
+		}
 		if s := r.status(); s.State != StateIncomplete || s.Reason != "None of the 2 packages could be checked." || s.LeftOut != 2 {
 			t.Errorf("%s: %+v", file, s)
 		}
@@ -441,5 +449,114 @@ func TestSwitchingOffClosesTheAlert(t *testing.T) {
 	}
 	if n := len(r.d.Episodes.Open()); n != 0 {
 		t.Fatal(n)
+	}
+}
+
+// A folder that is saved and not deployed is not what runs: its lock file says nothing of
+// the app, and closes no alert.
+func TestAFolderThatIsNotDeployedDoesNotCount(t *testing.T) {
+	r := newRig(t)
+	r.exec(`UPDATE git_sources SET context_dir = 'a'`)
+	r.exec(`UPDATE deploys SET image_id = 'sha256:1' WHERE id = 1`)
+	r.exec(`INSERT INTO builds(service_id, number, status, trigger, ref, image_id, source_dir, actor_kind, actor_id, created_at)
+		VALUES (1, 1, 'succeeded', 'user', 'main', 'sha256:1', 'a', 'user', '1', 'x')`)
+	r.on()
+	r.run(true)
+	r.exec(`UPDATE git_sources SET context_dir = 'b'`)
+	r.lock = `{"lockfileVersion":3,"packages":{"node_modules/clean":{"version":"1.0.0","resolved":"https://registry.npmjs.org/clean/-/c.tgz"}}}`
+	for range 3 {
+		r.clock = r.clock.Add(24 * time.Hour)
+		if _, err := r.d.Task(context.Background()); err != nil {
+			t.Fatal(err)
+		}
+		r.run(true)
+		if got := r.folders[len(r.folders)-1]; got != "a" {
+			t.Fatalf("read the folder %q", got)
+		}
+		r.lock = `{"lockfileVersion":3,"packages":{"node_modules/lodash":{"version":"4.17.20","resolved":"https://registry.npmjs.org/lodash/-/l.tgz"}}}`
+	}
+	if len(r.d.Episodes.Open()) != 1 {
+		t.Fatal("the alert of the running folder was closed")
+	}
+}
+
+func TestNamesThatStayHereAreNeverSent(t *testing.T) {
+	r := newRig(t)
+	r.lock = `{"lockfileVersion":3,"packages":{"node_modules/@Acme/secret":{"version":"1.0.0","resolved":"https://registry.npmjs.org/x.tgz"},
+		"node_modules/lodash":{"version":"4.17.20","resolved":"https://registry.npmjs.org/lodash/-/l.tgz"}}}`
+	set := func(never []string) {
+		t.Helper()
+		if _, err := r.d.set(context.Background(), actions.Call{Actor: actions.Actor{}}, SetIn{Service: "shop/web", On: true, NeverSend: never}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	set([]string{"@acme/"})
+	r.run(true)
+	sent := strings.Join(r.sent, "\n")
+	if strings.Contains(strings.ToLower(sent), "acme/secret") || !strings.Contains(sent, "lodash") {
+		t.Fatal(sent)
+	}
+	if s := r.status(); s.Packages != 1 || s.LeftOut != 1 || len(s.NeverSend) != 1 {
+		t.Fatalf("%+v", s)
+	}
+	// "On" again without the list keeps it; a restore keeps it too.
+	r.exec(`UPDATE dependency_checks SET waiting = 'restored'`)
+	set(nil)
+	r.sent = nil
+	r.run(true)
+	if strings.Contains(strings.Join(r.sent, ""), "secret") || len(r.status().NeverSend) != 1 {
+		t.Fatal(r.sent)
+	}
+	// Another list reads the file again before the next question.
+	set([]string{"LODASH"})
+	r.sent = nil
+	r.run(false)
+	if sent := strings.Join(r.sent, ""); strings.Contains(sent, "lodash") || !strings.Contains(sent, "secret") {
+		t.Fatal(sent)
+	}
+	if got := withhold([]lockfile.Package{{Ecosystem: lockfile.PyPI, Name: "acme-tool", Version: "1"}}, []string{"Acme_"}); len(got) != 0 {
+		t.Fatal(got)
+	}
+	for _, bad := range [][]string{{""}, {"a b"}, {strings.Repeat("a", 101)}, make([]string, 21)} {
+		if err := (SetIn{Service: "shop/web", On: true, NeverSend: bad}).Validate(); err == nil {
+			t.Errorf("accepted %q", bad)
+		}
+	}
+}
+
+func TestAnAppThatNoLongerBuildsFromGitClosesItsAlert(t *testing.T) {
+	r := newRig(t)
+	r.on()
+	r.run(true)
+	r.exec(`DELETE FROM git_sources`)
+	for range 3 {
+		r.clock = r.clock.Add(24 * time.Hour)
+		if _, err := r.d.Task(context.Background()); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if n := len(r.d.Episodes.Open()); n != 0 {
+		t.Fatal(n)
+	}
+}
+
+func TestLeftOverReadFoldersAreRemovedAndAnUnreadFileIsIncomplete(t *testing.T) {
+	r := newRig(t)
+	old := filepath.Join(r.d.Data, "deps", "read-crashed")
+	if err := os.MkdirAll(old, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	files := r.d.Files
+	r.d.Files = func(ctx context.Context, service int64, commit, folder, dir string) ([]lockfile.File, error) {
+		l, err := files(ctx, service, commit, folder, dir)
+		return append(l, lockfile.File{Name: "go.mod", Why: "too large"}), err
+	}
+	r.on()
+	r.run(true)
+	if _, err := os.Stat(old); !os.IsNotExist(err) {
+		t.Error("the old folder is still there")
+	}
+	if s := r.status(); s.State != StateIncomplete || !strings.Contains(s.Reason, "go.mod: too large") {
+		t.Fatalf("%+v", s)
 	}
 }

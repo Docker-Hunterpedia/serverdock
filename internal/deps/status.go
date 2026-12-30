@@ -37,18 +37,20 @@ type Counts struct {
 
 // AppStatus is one app.
 type AppStatus struct {
-	Service      string  `json:"service"`
-	On           bool    `json:"on"`
-	State        string  `json:"state" enum:"unavailable,off,waiting,checking,unchecked,outdated,unknown,incomplete,ok"`
-	Reason       string  `json:"reason,omitempty"`
-	Deploy       int     `json:"deploy,omitempty" doc:"the deploy that runs"`
-	ResultDeploy int     `json:"result_deploy,omitempty" doc:"the deploy the findings are for"`
-	File         string  `json:"file,omitempty"`
-	WholeRepo    bool    `json:"whole_repo,omitempty" doc:"the file is at the root and covers the whole repository"`
-	Packages     int     `json:"packages,omitempty"`
-	LeftOut      int     `json:"left_out" doc:"packages that were not checked"`
-	AskedAt      string  `json:"asked_at,omitempty"`
-	Counts       *Counts `json:"counts,omitempty" doc:"only when there are results"`
+	Service      string `json:"service"`
+	On           bool   `json:"on"`
+	State        string `json:"state" enum:"unavailable,off,waiting,checking,unchecked,outdated,unknown,incomplete,ok"`
+	Reason       string `json:"reason,omitempty"`
+	Deploy       int    `json:"deploy,omitempty" doc:"the deploy that runs"`
+	ResultDeploy int    `json:"result_deploy,omitempty" doc:"the deploy the findings are for"`
+	File         string `json:"file,omitempty"`
+	WholeRepo    bool   `json:"whole_repo,omitempty" doc:"the file is at the root and covers the whole repository"`
+	Packages     int    `json:"packages,omitempty"`
+	LeftOut      int    `json:"left_out" doc:"packages that were not checked"`
+	AskedAt      string `json:"asked_at,omitempty"`
+	// NeverSend are the beginnings of names that are never sent.
+	NeverSend []string `json:"never_send,omitempty"`
+	Counts    *Counts  `json:"counts,omitempty" doc:"only when there are results"`
 }
 
 // Finding is one known problem of one package.
@@ -186,6 +188,7 @@ func (d *Deps) status(ctx context.Context, a app) (AppStatus, []Finding, error) 
 		return s, nil, err
 	}
 	s.On = on
+	s.NeverSend = strings.Fields(r.never)
 	switch {
 	case a.repo == "":
 		s.State, s.Reason = StateUnavailable, "This app is not built from a Git repository, so its lock file cannot be read."
@@ -328,7 +331,8 @@ func (d *Deps) closeAlert(ctx context.Context, key string) {
 	}
 }
 
-// closeGone closes the episodes of apps that are not checked any more.
+// closeGone closes the episodes of apps that are not checked any more: switched off, gone,
+// or not built from a Git repository now.
 func (d *Deps) closeGone(ctx context.Context) {
 	if d.Episodes == nil {
 		return
@@ -341,7 +345,16 @@ func (d *Deps) closeGone(ctx context.Context) {
 		if err != nil {
 			continue
 		}
-		if _, on, err := d.load(ctx, id); err == nil && !on {
+		_, on, err := d.load(ctx, id)
+		if err == nil && on {
+			var a app
+			if a, err = d.app(ctx, ` AND s.id = ?`, id); err == nil {
+				on = a.repo != ""
+			} else if errors.Is(err, errNoApp) {
+				on, err = false, nil
+			}
+		}
+		if err == nil && !on {
 			d.closeAlert(ctx, e.Key)
 		} else if err != nil && !errors.Is(err, context.Canceled) {
 			d.log().Warn("dependencies: an alert could not be looked at", "err", err.Error())

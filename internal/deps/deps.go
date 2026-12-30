@@ -93,10 +93,12 @@ type app struct {
 
 func (a app) ref() string { return a.project + "/" + a.name }
 
-// commitOf: the commit of the active deploy is that of its snapshot, else that of the build
-// that made its image.
+// The commit of the active deploy is that of its snapshot, else that of the build that made
+// its image. The folder is that build's too: one that is saved and not deployed does not
+// count as what runs.
 const appQuery = `SELECT s.id, p.name, s.name, COALESCE(g.repo_url, ''), 
-	COALESCE(NULLIF(CASE WHEN g.static_folder THEN json_extract(s.static_json, '$.dir') END, ''), g.context_dir, ''), COALESCE(d.number, 0),
+	COALESCE((SELECT b.source_dir FROM builds b WHERE b.service_id = s.id AND b.image_id = d.image_id AND b.source_dir IS NOT NULL AND b.source <> 'upload' ORDER BY b.id DESC LIMIT 1),
+		NULLIF(CASE WHEN g.static_folder THEN json_extract(s.static_json, '$.dir') END, ''), g.context_dir, ''), COALESCE(d.number, 0),
 	COALESCE(NULLIF(json_extract(d.snapshot_json, '$.commit'), ''),
 		(SELECT b.commit_sha FROM builds b WHERE b.service_id = s.id AND b.image_id = d.image_id AND b.commit_sha IS NOT NULL AND b.source <> 'upload' ORDER BY b.id DESC LIMIT 1), '')
 	FROM services s JOIN projects p ON p.id = s.project_id
@@ -139,7 +141,7 @@ func (d *Deps) app(ctx context.Context, where string, args ...any) (app, error) 
 type row struct {
 	repo, waiting, commit, folder, file      string
 	problem, problemSHA, problemFolder       string
-	incomplete                               string
+	incomplete, never                        string
 	deploy, leftOut                          int
 	wholeRepo                                bool
 	resultDeploy, resultCount, resultLeftOut int
@@ -152,10 +154,10 @@ type row struct {
 // load reports on false when the check is off for the service.
 func (d *Deps) load(ctx context.Context, service int64) (r row, on bool, err error) {
 	err = d.DB.R.QueryRowContext(ctx, `SELECT repo_url, waiting, commit_sha, folder, file, problem, problem_sha, problem_folder, incomplete, deploy_number, left_out, whole_repo,
-		result_deploy, result_count, result_left_out, result_commit, result_folder, result_file, result_incomplete, COALESCE(asked_at, ''), result_whole, partial, packages
+		result_deploy, result_count, result_left_out, result_commit, result_folder, result_file, result_incomplete, COALESCE(asked_at, ''), result_whole, partial, packages, never_send
 		FROM dependency_checks WHERE service_id = ?`, service).
 		Scan(&r.repo, &r.waiting, &r.commit, &r.folder, &r.file, &r.problem, &r.problemSHA, &r.problemFolder, &r.incomplete, &r.deploy, &r.leftOut, &r.wholeRepo,
-			&r.resultDeploy, &r.resultCount, &r.resultLeftOut, &r.resultCommit, &r.resultFolder, &r.resultFile, &r.resultIncomplete, &r.askedAt, &r.resultWhole, &r.partial, &r.packages)
+			&r.resultDeploy, &r.resultCount, &r.resultLeftOut, &r.resultCommit, &r.resultFolder, &r.resultFile, &r.resultIncomplete, &r.askedAt, &r.resultWhole, &r.partial, &r.packages, &r.never)
 	if errors.Is(err, sql.ErrNoRows) {
 		return r, false, nil
 	}
@@ -173,11 +175,12 @@ func (r row) failedOn(a app) bool {
 // errOff ends a run whose check was switched off.
 var errOff = errors.New("deps: the check was switched off")
 
-// still is asked before every request.
-func (d *Deps) still(service int64) func(context.Context) error {
+// still is asked before every request: the check is on, and the names that stay here are
+// the ones the list was made with.
+func (d *Deps) still(service int64, never string) func(context.Context) error {
 	return func(ctx context.Context) error {
 		var n int
-		if err := d.DB.R.QueryRowContext(ctx, `SELECT count(*) FROM dependency_checks WHERE service_id = ? AND waiting = ''`, service).Scan(&n); err != nil {
+		if err := d.DB.R.QueryRowContext(ctx, `SELECT count(*) FROM dependency_checks WHERE service_id = ? AND waiting = '' AND never_send = ?`, service, never).Scan(&n); err != nil {
 			return err
 		}
 		if n == 0 {
@@ -232,7 +235,7 @@ func (d *Deps) check(ctx context.Context, service int64, read bool) error {
 		if a.commit == "" {
 			return problem("nocommit", "")
 		}
-		if err := d.read(ctx, a); err != nil {
+		if err := d.read(ctx, a, r.never); err != nil {
 			var rf readFailed
 			if errors.As(err, &rf) {
 				if rf.forever {
@@ -257,7 +260,7 @@ type readFailed struct {
 func (e readFailed) Error() string { return e.why }
 
 // read reads the lock file at the app's commit and stores the list.
-func (d *Deps) read(ctx context.Context, a app) error {
+func (d *Deps) read(ctx context.Context, a app, never string) error {
 	if d.MayRead != nil {
 		if err := d.MayRead(ctx); err != nil {
 			return readFailed{why: err.Error()}
@@ -278,7 +281,7 @@ func (d *Deps) read(ctx context.Context, a app) error {
 		return readFailed{why: "disk"}
 	}
 	defer os.RemoveAll(dir)
-	if err := d.still(a.id)(ctx); err != nil {
+	if err := d.still(a.id, never)(ctx); err != nil {
 		return err
 	}
 	files, err := d.Files(ctx, a.id, a.commit, a.dir, dir)
@@ -320,6 +323,10 @@ func (d *Deps) read(ctx context.Context, a app) error {
 		}
 		return readFailed{why: strings.Join(bad, "; "), forever: true}
 	}
+	// Before the list is stored: what stays here is never in it.
+	kept := withhold(ans.Packages, strings.Fields(never))
+	ans.LeftOut += len(ans.Packages) - len(kept)
+	ans.Packages = kept
 	var buf bytes.Buffer
 	z := gzip.NewWriter(&buf)
 	if err := json.NewEncoder(z).Encode(ans.Packages); err != nil {
@@ -329,8 +336,24 @@ func (d *Deps) read(ctx context.Context, a app) error {
 		return err
 	}
 	return d.exec(ctx, `UPDATE dependency_checks SET commit_sha = ?, folder = ?, deploy_number = ?, file = ?, whole_repo = ?, packages = ?, package_count = ?, left_out = ?,
-		read_at = ?, incomplete = ?, problem = '', problem_sha = '', problem_folder = '' WHERE service_id = ?`,
-		a.commit, a.dir, a.deploy, strings.Join(used, ", "), ans.WholeRepo, buf.Bytes(), len(ans.Packages), ans.LeftOut, jobs.FormatTime(d.now()), strings.Join(bad, "; "), a.id)
+		read_at = ?, incomplete = ?, problem = '', problem_sha = '', problem_folder = '' WHERE service_id = ? AND never_send = ?`,
+		a.commit, a.dir, a.deploy, strings.Join(used, ", "), ans.WholeRepo, buf.Bytes(), len(ans.Packages), ans.LeftOut, jobs.FormatTime(d.now()), strings.Join(bad, "; "), a.id, never)
+}
+
+// withhold is list without the names that begin with one of the prefixes. Case does not
+// count, and for PyPI "_", "." and "-" are one letter, as PyPI has it.
+func withhold(list []lockfile.Package, prefixes []string) []lockfile.Package {
+	if len(prefixes) == 0 {
+		return list
+	}
+	return slices.DeleteFunc(list, func(p lockfile.Package) bool {
+		form := strings.ToLower
+		if p.Ecosystem == lockfile.PyPI {
+			form = func(s string) string { return strings.NewReplacer("_", "-", ".", "-").Replace(strings.ToLower(s)) }
+		}
+		name := form(p.Name)
+		return slices.ContainsFunc(prefixes, func(x string) bool { return strings.HasPrefix(name, form(x)) })
+	})
 }
 
 func fileProblem(name, why string) string {
@@ -385,7 +408,7 @@ func (d *Deps) ask(ctx context.Context, a app, r row) error {
 	for i, p := range list {
 		keys[i] = Key{p.Ecosystem, p.Name, p.Version}
 	}
-	before := d.still(a.id)
+	before := d.still(a.id, r.never)
 	refs, complete, err := d.OSV.Query(ctx, keys, before)
 	if err != nil {
 		return fail(err)
