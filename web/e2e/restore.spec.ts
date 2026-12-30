@@ -63,7 +63,7 @@ async function fake(page: Page, over: Record<string, unknown> = {}) {
 		}
 		if (name === 'state.restore_sources') data = { storage: [], server: [copy('20261228T031500.000Z'), copy('20261227T031500.000Z')], server_dir: '/var/lib/serverdock/backups/state' };
 		if (name === 'state.restore_try') {
-			server.status.try = { id: 't'.repeat(32), source: 'server', name: 'x', state: 'ok', created: AT, comparison };
+			server.status.try = { id: 't'.repeat(32), source: body.source, name: body.name, state: 'ok', created: AT, comparison };
 			data = { id: 't'.repeat(32) };
 		}
 		if (name === 'state.upload_begin') data = { id: 'u'.repeat(32) };
@@ -76,6 +76,8 @@ async function fake(page: Page, over: Record<string, unknown> = {}) {
 	return { sent, server };
 }
 const copy = (stamp: string) => ({ name: `state-${stamp}.sdstate`, size: 1843200, at: `${stamp.slice(0, 4)}-${stamp.slice(4, 6)}-${stamp.slice(6, 8)}T03:15:00.000Z` });
+/** The console lines of a server that was cut off on purpose are not problems. */
+const forgetCutOff = (problems: string[]) => problems.splice(0, problems.length, ...problems.filter((p) => !p.includes('/healthz)')));
 const noScroll = async (page: Page) => expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBeLessThanOrEqual(0);
 
 test.describe('Restore ServerDock', () => {
@@ -152,7 +154,7 @@ test.describe('Restore ServerDock', () => {
 	}
 	const confirmIn = (dialog: ReturnType<Page['getByRole']>) => dialog.getByRole('button', { name: 'Restore ServerDock' }).click();
 
-	test('a restore under way is shown after a reload, and a short loss of the network does not hide it', async ({ page, server, admin, allow5xx }) => {
+	test('a restore under way is shown after a reload, and a short loss of the network does not hide it', async ({ page, server, admin, allow5xx, problems }) => {
 		allow5xx();
 		const f = await fake(page, { job: running('wait') });
 		await signIn(page, server, admin);
@@ -173,9 +175,10 @@ test.describe('Restore ServerDock', () => {
 		await expect(stopped).toBeVisible();
 		await expect(stopped.locator('..')).toBeFocused();
 		await expect(page.getByRole('button', { name: 'Try it first' })).toBeVisible();
+		forgetCutOff(problems);
 	});
 
-	test('while there is no answer, no step is claimed to have happened', async ({ page, server, admin, allow5xx }) => {
+	test('while there is no answer, no step is claimed to have happened', async ({ page, server, admin, allow5xx, problems }) => {
 		allow5xx();
 		const f = await fake(page, { job: running('wait') });
 		await signIn(page, server, admin);
@@ -183,15 +186,16 @@ test.describe('Restore ServerDock', () => {
 		await expect(step(page, 'Waiting for running jobs')).toContainText('in progress');
 		f.server.down = true;
 		await expect(page.getByTestId('run-note')).toContainText('The restore may be running.');
-		await expect(step(page, 'Checking the passphrase')).toContainText(', done');
+		await expect(step(page, 'Checking the backup')).toContainText(', done');
 		await expect(step(page, 'Waiting for running jobs')).toContainText('in progress');
 		await expect(step(page, 'Restarting ServerDock')).toContainText('unknown');
 		await expect(page.getByText('Waiting for ServerDock to start again.')).toHaveCount(0);
 		for (const line of three.split('\n')) await expect(page.locator('pre')).toContainText(line);
 		await expect(page.locator('pre')).toHaveText(three);
+		forgetCutOff(problems);
 	});
 
-	test('focus and announcements: the running card, ServerDock back, and Sign in', async ({ page, server, admin, allow5xx }) => {
+	test('focus and announcements: the running card, ServerDock back, and Sign in', async ({ page, server, admin, allow5xx, problems }) => {
 		allow5xx();
 		const f = await fake(page);
 		f.server.restore = { job: 7 };
@@ -209,6 +213,7 @@ test.describe('Restore ServerDock', () => {
 		const link = page.getByRole('main').getByRole('link', { name: 'Sign in' });
 		await expect(link).toBeFocused();
 		await expect(page.getByRole('status').filter({ hasText: 'ServerDock is back. Sign in to see the result.' })).toHaveCount(1);
+		forgetCutOff(problems);
 	});
 
 	test('the dialog says what is lost, shows the whole way back, and cannot be cancelled once sent', async ({ page, server, admin, allow5xx }) => {
@@ -284,8 +289,8 @@ test.describe('Restore ServerDock', () => {
 		await page.route(/\/api\/v1\/state-archive\//, () => {}); // never answered
 		await signIn(page, server, admin);
 		await page.goto(`${server.baseURL}${PAGE}`);
-		await page.getByRole('radio', { name: /A file from this computer/ }).check();
-		await page.getByLabel('Backup file', { exact: false }).setInputFiles({ name: 'a.sdstate', mimeType: 'application/octet-stream', buffer: Buffer.alloc(3 << 20) });
+		await page.getByRole('radio', { name: /Upload a file/ }).check();
+		await page.getByLabel('Backup file', { exact: true }).setInputFiles({ name: 'a.sdstate', mimeType: 'application/octet-stream', buffer: Buffer.alloc(3 << 20) });
 		await page.getByLabel('Backup passphrase').fill('correct horse battery staple');
 		await page.getByRole('button', { name: 'Try it first' }).click();
 		await expect(page.getByRole('progressbar', { name: 'Upload' })).toBeVisible();
@@ -303,8 +308,8 @@ test.describe('Restore ServerDock', () => {
 		await page.route(/\/api\/v1\/state-archive\//, (route) => (answer === 'cut' ? route.abort() : route.fulfill({ status: 200, contentType: 'text/html', body: '<title>Sign in to the network</title>' })));
 		await signIn(page, server, admin);
 		await page.goto(`${server.baseURL}${PAGE}`);
-		await page.getByRole('radio', { name: /A file from this computer/ }).check();
-		await page.getByLabel('Backup file', { exact: false }).setInputFiles({ name: 'a.sdstate', mimeType: 'application/octet-stream', buffer: Buffer.alloc(1024) });
+		await page.getByRole('radio', { name: /Upload a file/ }).check();
+		await page.getByLabel('Backup file', { exact: true }).setInputFiles({ name: 'a.sdstate', mimeType: 'application/octet-stream', buffer: Buffer.alloc(1024) });
 		await page.getByLabel('Backup passphrase').fill('correct horse battery staple');
 		for (const [kind, words] of [['page', 'the file did not arrive'], ['cut', 'Not tried']] as const) {
 			answer = kind;
@@ -359,6 +364,7 @@ test.describe('Restore ServerDock', () => {
 		await page.context().clearCookies();
 		const mark = () => page.evaluate(() => sessionStorage.setItem('sd-restore', '2026-12-28 03:15 UTC'));
 		const restored = page.getByText('ServerDock was restored or restarted.');
+		await page.goto(`${server.baseURL}/signed-out?reason=idle`);
 		await mark();
 		await page.goto(`${server.baseURL}/signed-out?reason=idle`);
 		await expect(page.getByRole('heading', { level: 1 })).toBeVisible();
@@ -373,9 +379,9 @@ test.describe('Restore ServerDock', () => {
 		await expect(page.getByTestId('restore-help')).toBeVisible();
 		await page.goto(`${server.baseURL}/signed-out?reason=ended`);
 		await expect(restored).toHaveCount(0);
-		await signIn(page, server, admin);
+		await signIn(page, server, admin, 1); // a recovery code works once
 		await page.goto(`${server.baseURL}/`);
-		await expect(page.getByRole('navigation').first()).toBeVisible();
+		await expect(page.getByRole('heading', { level: 1 })).toBeVisible();
 		expect(await page.evaluate(() => sessionStorage.getItem('sd-restore-help'))).toBeNull();
 	});
 });
