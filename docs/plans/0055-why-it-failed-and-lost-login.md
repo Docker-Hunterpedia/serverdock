@@ -1,6 +1,6 @@
 # Plan 0055 — Why it failed, and a lost login (Phase 3A: A12 and A14)
 
-**Status:** DRAFT, for review. Nothing built. **Author:** AI · **Date:** 2026-12-29
+**Status:** APPROVED WITH REQUIRED CHANGES by the security and systems reviews. Those for Part 1 (security 6, systems R5 to R8) are folded in below. **Author:** AI · **Date:** 2026-12-29
 **Parent:** [plan 0048](0048-phase-3.md), A12 and A14. **Decisions:** [ADR 0053](../decisions/0053-ai-through-mcp-only.md) points 3 and 4, [0010](../decisions/0010-panel-tls-and-auth.md), [0037](../decisions/0037-environments-and-members.md), [0046](../decisions/0046-logs-for-ai-clients.md). **Screen:** `preview/failed-deploy` (A12). A14 has no approved screen; it reuses the join page.
 
 The two parts share no code and can be built side by side.
@@ -26,7 +26,7 @@ The two parts share no code and can be built side by side.
 
 ## Design
 
-**D1. One pure function, no server change.** `web/src/lib/whyfailed.ts`: `whyFailed(deploy, config, service, server, admin)` returns `{ text, fix?, question }`. No new action, column or background work. An unknown code gives the stored `reason` and no fix, so an older panel or a new code is never wrong.
+**D1. One pure function, no server change.** `web/src/lib/whyfailed.ts`: `whyFailed(deploy, config, service, server, admin)` returns `{ text, fix?, question }`. No new action, column or background work. An unknown code gives the stored `reason` and no fix, so an older panel or a new code is never wrong. The question is built by its own function, which is given only names, numbers, the stage, the code and the limit: never `reason`, an image reference or the config.
 
 **D2. The table.** The stored reason stays visible under the plain sentence when it says more.
 
@@ -45,15 +45,19 @@ The two parts share no code and can be built side by side.
 | `server_offline`, `server_disconnected`, `agent_too_old` | names the server | link: Servers |
 | all others | the stored reason | none |
 
+The question has its own fixed table keyed by code. A code without a sentence here, known or unknown, gets fixed words there, never the stored reason. For `server_offline` and the other server codes the question leaves the server's name out.
+
 "The fix as a button" is true only for fixes ServerDock can do itself. A link is styled and worded as a link ("Open the health check"), not as a fix.
 
 **D3. Raise the limit.**
 
 - `services.set_resources` takes the complete set, so the service is **read again on click**, and its CPU limit and `no_new_privileges` are sent back unchanged.
-- Offered only when all are true: administrator; this is the service's newest deploy; the saved limit is still the one that failed; twice the limit fits in this server's memory (`system.docker`, as in `ResourcesForm.svelte`); the app is on this server; it is one container (no extra processes or copies); `app.memory` is not among `config_file.keys`. Otherwise one sentence says why and where to change it: "The limit comes from serverdock.toml: change it there."
+- Offered only when all are true: D4 gives a call for this deploy (not a failed rollback or automatic update; else a link to Settings › Resources; an unknown kind gets no button); administrator; this is the service's newest deploy; the saved limit is still the one that failed; twice the limit fits in this server's memory (`system.docker`, as in `ResourcesForm.svelte`); the app is on this server; it is one container (no extra processes or copies); `app.memory` is not among `config_file.keys`. On a Git app the fix starts a build, not a deploy: the page goes to Builds with "Build N is queued; it deploys when it succeeds", and a partial failure says "The limit is saved, but the build was not started". Otherwise one sentence says why and where to change it: "The limit comes from serverdock.toml: change it there."
 - If the saved limit is already higher, the button is "Deploy again".
 - A dialog says what happens and what keeps running, from `app_safe` and the strategy. No 2FA code (as in Settings today).
-- Two requests, so two outcomes: "The limit is saved, but the deploy was not started", with Deploy again. After success the page goes to the new deploy. It never says "Fixed" before that deploy has succeeded.
+- Two requests, so two outcomes. The limit is saved only after every known reason for a refusal was checked. If the deploy is refused all the same, the old limit is put back and the page says so; if that fails too, or the answer is lost, it says the limit is saved. After success the page goes to the new deploy. It never says "Fixed" before that deploy has succeeded.
+
+**D4a. A button only when it is sure to run the version that failed** (code review; it replaces what the table says where they differ). No button, and a sentence with a link that says where to go: a deploy that changes data (upgrade, restore, volume switch, move; `deploys.get` returns one boolean `changes_data` from the snapshot, a small departure from D1's "no server change"); a preview (except a redeploy); an image that is not the saved one, or an upload that is not the newest (promotions are these, or a Git deploy no build made); a Git app when the commit is unknown or the branch changed; a member on a Git app (this replaces the member row below). A newer build that waits or runs is named in the dialog, with which commit goes live; it is read again after the dialog, and nothing starts when something changed.
 
 **D4. Deploy again runs the version that failed.** `ctx.deployNow()` is wrong here: with a live version it redeploys the **old** one.
 
@@ -61,7 +65,8 @@ The two parts share no code and can be built side by side.
 |---|---|
 | Image | `services.deploy` (the saved reference; the dialog names it) |
 | Uploaded folder | `services.deploy` (its newest build) |
-| Git | `builds.start` with the commit of the build that made this deploy (`builds.list`). No commit known: the branch's newest one, and the dialog says so |
+| Git, administrator | `builds.start` with the commit of the build that made this deploy (`builds.list`). No commit known: the branch's newest one, and the dialog says so |
+| Git, member | `builds.start` without a commit (the server refuses a member's commit on purpose: a fork's code would get the app's secrets). The dialog says it "builds the newest commit of <branch>, which may differ from the one that failed" |
 | Failed redeploy | `services.redeploy` |
 | Failed rollback or automatic update, moved app, not the newest deploy | no button; link to the app |
 
@@ -189,7 +194,7 @@ CREATE TABLE login_resets (
 | What | Administrator | Member | API token, MCP |
 |---|---|---|---|
 | See the reason and copy the question | yes | yes | the reason through `investigate.deploy`, as today |
-| Deploy again | yes | as today | unchanged |
+| Deploy again | yes | as today; no button on a Git app (D4a) | unchanged |
 | Raise the limit | yes | no, "An administrator can raise the limit" | unchanged |
 | `auth.login_reset` | no | no | no; console only |
 | `/reset` with a code | whoever holds the code | | no |
@@ -230,9 +235,9 @@ Idle RAM and CPU: 0. No goroutine, timer or dependency. One query at start. One 
 
 | # | Step | Proof |
 |---|---|---|
-| S1 | `whyfailed.ts` with table and question | Unit test for each code. It reads the `Code…` constants from the Go files and fails on one that is neither in the table nor in the list "stored reason only". A `reason` and an image name with a secret never reach the question |
+| S1 | `whyfailed.ts` with table and question | Unit test for each code. It reads the `Code…` constants from an explicit list of Go files and fails on one that is neither in the table nor in the list "stored reason only" nor in the short list "not a deploy code". Codes written as literals to deploys and builds (`interrupted`, `job_failed`, `image_gone`, `deploy_not_queued`) become constants. A secret in `reason` for every code, build codes too, never reaches the question |
 | S2 | Card on the deploy page: sentence, Ask your AI, links; the old hints go | Playwright: copy, refused clipboard, member and administrator, keyboard and status text |
-| S3 | Raise the limit and Deploy again (D3, D4) | Playwright: CPU limit and switch unchanged; every "not offered" case; second request fails. Integration with real Docker: an app that needs more than its limit fails, the button is used, the new version runs; with an older version live, the **failed** version is the one that runs |
+| S3 | Raise the limit and Deploy again (D3, D4) | Playwright: CPU limit and switch unchanged; every "not offered" case; second request fails; a member on a Git app (no button, D4a). Integration with real Docker: an app that needs more than its limit fails, the button is used, the new version runs; with an older version live, the **failed** version is the one that runs |
 | S4 | The card on the Builds page | Playwright, two codes |
 | S5 | Migration, `auth.ResetLogin`, `ResetBegin`, `ResetComplete`, secretbox entry, the deletes in `AdminReset`, `Remove`, sign out, role change and restore; the applier | Go tests written first and seen to fail: a test for each of the five calls with the reset committed between its check and its write; kill between commit and remove, slow writer, two triggers at once; a newer request is never replaced by an older one. Each row of D8, both columns; the only administrator reset, server started: setup stays closed; twenty completions, one wins; role and `setup_ip` kept; expired code: old and new login both refused; rekey with a waiting seed |
 | S6 | Routes and `/reset` page, sign-in texts | Route matrix, limits, same bytes for known and unknown name; Playwright for the whole flow |

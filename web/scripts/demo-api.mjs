@@ -40,7 +40,7 @@ const SERVICES = [
 	service('shop', 'db', '17', { image_ref: 'postgres:17', container_port: 5432, strategy: 'stop_first', active_deploy: 1, last_deploy: { number: 1, created_at: ago(40 * DAY), finished_at: ago(40 * DAY) } }),
 	service('blog', 'site', '5.2', { domains: own('blog/site'), image_ref: 'ghost:5.2', last_deploy: { number: 4, created_at: ago(3 * DAY), finished_at: ago(3 * DAY) }, active_deploy: 4 }),
 	service('blog', 'cache', '7', { image_ref: 'redis:7', container_port: 6379, active_deploy: 1, last_deploy: { number: 1, created_at: ago(20 * DAY), finished_at: ago(20 * DAY) } }),
-	service('monitoring', 'grafana', '11.4', { domains: own('monitoring/grafana'), image_ref: 'grafana/grafana:11.4', active_deploy: 2, last_deploy: { number: 3, status: 'failed', app_safe: 'yes', reason: 'the new version did not become healthy within 60 s', created_at: ago(2 * DAY), finished_at: ago(2 * DAY) } }),
+	service('monitoring', 'grafana', '11.4', { domains: own('monitoring/grafana'), image_ref: 'grafana/grafana:11.4', active_deploy: 2, server: 'local', memory_mb: 512, last_deploy: { number: 3, status: 'failed', app_safe: 'yes', reason: 'the new version ran out of memory (its memory limit is 512 MB)', created_at: ago(2 * DAY), finished_at: ago(2 * DAY) } }),
 	service('internal', 'admin', '0.3.0', { public_port: 9000, state: 'exited', active_deploy: 3, last_deploy: { number: 3, created_at: ago(9 * DAY), finished_at: ago(9 * DAY) } }),
 	service('internal', 'reports', '0.1.0', { state: 'not_deployed', active_deploy: undefined, last_deploy: null })
 ];
@@ -51,7 +51,7 @@ const deploysOf = (s) => {
 	return Array.from({ length: Math.min(top, 8) }, (_, i) => {
 		const number = top - i;
 		const base = { number, kind: number === 5 ? 'rollback' : 'deploy', status: 'succeeded', stage: 'done', image_ref: s.image_ref.replace(/\d+$/, String(Math.max(0, 9 - i))), strategy: s.strategy, active: number === s.active_deploy, was_live: true, image_removed: false, log_kept: i < 3, triggered_by: i % 3 === 2 ? 'webhook' : 'user', created_at: ago(60 + i * 1900), finished_at: ago(58 + i * 1900) };
-		if (i === 0) Object.assign(base, { status: s.last_deploy.status, was_live: base.active, created_at: s.last_deploy.created_at, finished_at: s.last_deploy.finished_at, reason: s.last_deploy.reason, app_safe: s.last_deploy.app_safe, image_ref: s.image_ref }, s.last_deploy.status === 'running' ? { stage: 'health' } : s.last_deploy.status === 'failed' ? { stage: 'health', reason_code: 'health_timeout' } : {});
+		if (i === 0) Object.assign(base, { status: s.last_deploy.status, was_live: base.active, created_at: s.last_deploy.created_at, finished_at: s.last_deploy.finished_at, reason: s.last_deploy.reason, app_safe: s.last_deploy.app_safe, image_ref: s.image_ref }, s.last_deploy.status === 'running' ? { stage: 'health' } : s.last_deploy.status === 'failed' ? { stage: 'health', reason_code: 'oom' } : {});
 		return base;
 	});
 };
@@ -160,7 +160,7 @@ const READS = {
 		const cmd = !!find(b.service).before_deploy;
 		const list = cmd ? STAGES.toSpliced(4, 0, 'before_deploy') : STAGES;
 		const at = d.status === 'succeeded' ? list.length : 3;
-		return { service: b.service, cancellable: d.status === 'running', deploy: d, commands: cmd ? [taskRun(100, undefined, 42, { kind: 'before_deploy' })] : [], stages: list.map((stage, i) => ({ stage, state: i < at ? 'ok' : i > at ? 'pending' : d.status === 'failed' ? 'failed' : 'running', ...(i <= at ? { started_at: d.created_at } : {}), ...(i < at ? { finished_at: d.created_at } : {}) })) };
+		return { service: b.service, ...(d.reason_code === 'oom' ? { config: { memory_mb: 512 } } : {}), cancellable: d.status === 'running', deploy: d, commands: cmd ? [taskRun(100, undefined, 42, { kind: 'before_deploy' })] : [], stages: list.map((stage, i) => ({ stage, state: i < at ? 'ok' : i > at ? 'pending' : d.status === 'failed' ? 'failed' : 'running', ...(i <= at ? { started_at: d.created_at } : {}), ...(i < at ? { finished_at: d.created_at } : {}) })) };
 	},
 	'deploys.log': (b) => ({ kept: true, number: b.number, service: b.service, text: 'Listening on :8080\nConnected to the database\nReady in 412 ms\n' }),
 	'domains.list': (b) => ({ domains: DOMAINS.filter((d) => !b.service || d.service === b.service) }),

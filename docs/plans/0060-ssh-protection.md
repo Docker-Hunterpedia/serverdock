@@ -1,7 +1,37 @@
 # Plan 0060 — SSH protection by button (Phase 3C: C3, and a word on C5)
 
-**Status:** DRAFT, for review. Nothing built. **Author:** AI · **Date:** 2026-12-29
+**Status:** APPROVED with required changes by `security` and `systems`; all of them are folded in below (revision 2). **Author:** AI · **Date:** 2026-12-29
 **Parent:** [plan 0048](0048-phase-3.md), 3C. **Amends:** [plan 0015](0015-abuse-and-host-protection.md) D14 and D15. **Builds on:** [plan 0049](0049-root-helper-and-server-pages.md) (root helper, SSH keys) and [plan 0050](0050-server-firewall.md) (the way back). **Decisions:** [ADR 0054](../decisions/0054-root-helper-for-buttons.md), [ADR 0019](../decisions/0019-abuse-and-host-protection.md). **Screen:** ShieldDock tab SSH protection of the approved mock.
+
+## Review changes, and where they are solved
+
+`sec N` and `sys N` are the numbered required changes of the two reviews; `S` marks their "should" points.
+
+| Review change | Where solved |
+|---|---|
+| sec 1, sys 1: boot unit makes an ordering cycle | D3 units; test "boot order" |
+| sec 2: SSH dies at the reload and stays dead | D3 steps 2 and 8, "go back" starts what was active |
+| sec 3: an old "password off" comes back | D3: `active.conf` is gone; the way back is a copy of the file as it is now; `reset` removes it |
+| sec 4, sys 2: restore and Keep cross | D3: one command under one lock; Keep under the same lock |
+| sec 5, sys 2: full disk | D3: the old file is written before the timer is armed; going back is a rename; `OnFailure` removes our file |
+| sec 6: "can become root" judged too weakly | D2 `ssh_no_key`, `ssh_root_only`; D4 |
+| sec 7: the reload puts unloaded edits in force | D2 `ssh_unloaded`; D3 "which changes wait" |
+| sec 8, sys 5: `without-password` | D3 step 7; D2; tests on each system |
+| sys 3: a failed reload after a good restore | D3 `restore_failed` |
+| sys 4: removing a limit can add one | D3 "which changes wait" |
+| sys 5: key and one-time code | D2 `ssh_methods` |
+| sec S1: file mode, alert state | D1 (0644); D5 alert asks root |
+| sec S2: options in a full unit file | S1, D2 `ssh_unsure` |
+| sec S3: "the server's own setting" | D6 |
+| sec S4: manual way out | D7 |
+| sec S5: `sshd-auth` | D5 |
+| sys S1: a flood hides the one sign-in | D5 |
+| sys S2: helper killed before the timer | D3 step 3 and "overdue" |
+| sys S3: sign-in that began before the reload | D4 |
+| sys S4: ship the keyboard-interactive fix alone | S1a |
+| sys S5: install lock | D3 |
+
+**Choices made while folding in** (the safest reading): there is no `settings.json`; the drop-in itself is the only saved setting (sys 2 removes `active.conf`, and a second copy could disagree with the file, sec 3). The overdue rule of sys S2 is built for SSH only: the firewall's code is on another branch.
 
 ## Goal
 
@@ -35,7 +65,7 @@ An administrator turns off SSH sign-in by password, limits root's sign-in, and s
 
 ### D1 — One file, two settings
 
-`/etc/ssh/sshd_config.d/00-serverdock.conf`, root, 0600. sshd takes the **first** value it finds, so `00-` wins over `50-cloud-init.conf`. Nothing else in `/etc/ssh` is changed. Only these lines can ever be in it:
+`/etc/ssh/sshd_config.d/00-serverdock.conf`, root, **0644** (it holds no secret, and ServerDock's own check must be able to read it). sshd takes the **first** value it finds, so `00-` wins over `50-cloud-init.conf`. Nothing else in `/etc/ssh` is changed, except the copy `00-serverdock.conf.old` while a change waits (sshd's `Include *.conf` does not read that name). Only these lines can ever be in it:
 
 | Setting | Value | Lines |
 |---|---|---|
@@ -46,87 +76,123 @@ An administrator turns off SSH sign-in by password, limits root's sign-in, and s
 | | `own` | none |
 
 - Values are chosen from this list. No text from the panel reaches the file.
-- `keys` is offered only when root's setting is `yes` now. It never loosens `no`.
-- **ServerDock never writes "yes".** Undoing means taking our line away. If the server's own setting is "off", the page says that ServerDock did not turn it off.
+- A file that is not **byte for byte** one of the files this table can make is not ours.
+- `keys` is offered only when root's setting is `yes` now, or when it is already our choice. It never loosens `no`.
+- **ServerDock never writes "yes".** Undoing means taking our line away.
 
 ### D2 — When a change is refused
 
 | Refusal | When |
 |---|---|
-| `ssh_unsure` | `sshd -T` fails, or any `Unsure*` reason: `Match`, `AllowUsers` and the like, daemon options, forced commands, revoked keys. The page names the reason and shows what to write by hand |
-| `ssh_no_include` | The main file does not include `sshd_config.d` before its own values. Seen by the result (D3, step 4), not guessed |
-| `foreign_file` (exists) | A `00-serverdock.conf` that is not ours, or a link |
-| `ssh_no_key` | Password off, and no account that can sign in has a usable key |
-| `ssh_root_only` | Root off, and no other account has a usable key and is in the `sudo` group |
-| `ssh_methods` | `PubkeyAuthentication no`, or `AuthenticationMethods` that need a password |
+| `ssh_unsure` | `sshd -T` fails, or any `Unsure*` reason: `Match`, `AllowUsers` and the like, daemon options, forced commands, revoked keys. Daemon options are read from drop-ins **and** from what systemd says it runs (`systemctl show -p ExecStart -p Environment -p EnvironmentFiles`) |
+| `ssh_config` (exists) | `sshd -t` fails before anything changes |
+| `ssh_unloaded` | The ports and addresses of `sshd -T` are not the ones that `ssh.socket` or the main sshd really listens on: somebody changed SSH's files and did not load them, and our reload would. The page names both. Also for `own` |
+| `ssh_no_answer` | No SSH banner from SSH's own port before the change: nothing could be checked after it |
+| `ssh_no_include` | After the write, `sshd -T` does not show the wanted value. Seen by the result (D3 step 7), not guessed |
+| `foreign_file` (exists) | A `00-serverdock.conf` or `00-serverdock.conf.old` that is not ours, or a link |
+| `ssh_no_key` | Password off, or root limited, and **no account that can act as root** has a usable key (`usableKeys` > 0, judged with the settings **as they will be**; an account whose `sudo` could not be read counts as none) |
+| `ssh_root_only` | Root off, and no other account with `sudo` has a usable key |
+| `ssh_methods` | Password off and `PubkeyAuthentication no`, or a key alone is not enough (`Alone("publickey")` is false, also `publickey,keyboard-interactive`) |
+| `ssh_changed` | The settings are not the ones the person saw (digest) |
 | `change_waiting` | An SSH or a firewall change waits. Both jobs look at both folders |
 | `ssh_console_off` | The marker of D7 exists |
 
-**A usable key is not a key the person has.** The dialog lists the accounts and key names and asks to check that one of them is on this person's computer. For root off it adds: "ServerDock does not check that this account's `sudo` works."
+`without-password` (what `sshd -T` prints) and `prohibit-password` are **one value** everywhere.
+
+**A usable key is not a key the person has.** The dialog lists the accounts and key names and asks to check that one of them is on this person's computer. For root off it adds: "ServerDock checks the rule that lets this account use `sudo`, not your password for it."
 
 The dialog also names accounts that signed in **with a password** in the journal's last 30 days, because they lose their way in. An empty list says how far back the journal goes.
 
 ### D3 — Apply with a way back
 
-Folder `/var/lib/serverdock-host/ssh/` (root:serverdock, 0750, files 0640), written as plan 0050 D4 does: `active.conf` (the confirmed file; with nothing set it holds only our header, which sshd accepts), `settings.json`, and `pending/` while a change waits. The lock is `/run/serverdock-ssh.lock`, 0600 root.
+Folder `/var/lib/serverdock-host/ssh/` (root:serverdock, 0750, files 0640): `pending/change.json` while a change waits, and `last.json` (the last change: id, outcome, how it was kept, what was running). The lock is `/run/serverdock-ssh.lock`, 0600 root. Apply runs as a host job, so it also holds **the install lock**, as every job does: two host changes cannot pass `HostChangeArmed` at the same moment. The wait is **one constant: 3 minutes**.
 
-1. Refusals of D2. Make `/run/sshd` if missing (0049). `sshd -t` must pass **before** anything changes. Write `active.conf` if there is none, then `pending/`.
-2. Arm the timer, as plan 0050 D5 step 2, with `AccuracySec=100ms`. If it cannot be armed: remove `pending/`, change nothing.
-3. Write the new drop-in (temporary name without `.conf`, then rename).
-4. `sshd -t`, then `sshd -T` must show **exactly** the wanted values. Otherwise put the old file back, stop the timer, and report the refusal. SSH was never reloaded.
-5. `systemctl try-reload-or-restart ssh.service`. It reloads a running SSH and does nothing when SSH is started by its socket and not running. **SSH is never stopped.** Open sessions stay.
-6. Save the load time on `CLOCK_MONOTONIC`. The job ends as "applied and waiting", not "done".
+1. Refusals of D2, under the SSH lock. Make `/run/sshd` if missing (0049).
+2. Note whether `ssh.service` and `ssh.socket` are active.
+3. Write `pending/change.json` **with the deadline** (on `CLOCK_MONOTONIC`, with the boot id), then the present drop-in (or only our header, when there is none) as `00-serverdock.conf.old`, both with fsync. A copy left by an earlier run is replaced.
+4. Stop left-over units, then arm: `systemd-run --collect --unit=serverdock-ssh-timer --on-active=180s --timer-property=AccuracySec=100ms systemctl start serverdock-ssh-undo.service <what step 2 found>`. If it cannot be armed: remove `.old` and `pending/`, change nothing.
+5. Write the new drop-in (temporary name without `.conf`, then rename).
+6. `sshd -t` must pass.
+7. `sshd -T` must show exactly the wanted values (`without-password` = `prohibit-password`), and the key rules of D2 must hold on this answer too. Otherwise put `.old` back, stop the timer, refuse. SSH was never reloaded.
+8. `systemctl try-reload-or-restart ssh.service` (it does nothing to a unit that is not running). **SSH is never stopped.** Then: what was active in step 2 still is, and an SSH banner comes from SSH's own address (loopback for "all addresses"), a few tries within 5 seconds. If not, **go back at once**.
+9. Save the load time and the sshd processes that run now. The job ends as "applied and waiting", not "done".
 
-Removing a limit (`own`) cannot lock anybody out, so it takes effect at once, without a wait. It raises the alert "protection weakened".
+**Which changes wait** is decided by the result, not by the words, comparing `sshd -T` before and after (`yes` > keys only > `no` for root; `yes` > `no` for the two password lines). No wait only when **no value became stricter** and the request does not remove one limit while it sets the other. Then, after step 8 has passed, the change is kept at once. A removed limit raises the alert "protection weakened". Everything is armed first in both cases.
 
-**The way back runs no ServerDock program:**
+**The way back runs no ServerDock program** (full paths, constant text, `…old`, `…conf` and `…pending` are the paths above):
 
 ```
-# serverdock-ssh-restore.service: oneshot, UMask=0077, enabled for boot
-ConditionPathExists=/var/lib/serverdock-host/ssh/pending
-Before=ssh.service ssh.socket
-ExecStart=… flock, cp active.conf to a temporary name
-ExecStart=… flock, mv -T onto 00-serverdock.conf
-ExecStartPost=-… flock, rm -rf pending
+# serverdock-ssh-restore.service
+[Unit]
+DefaultDependencies=no
+RequiresMountsFor=/etc/ssh
+After=local-fs.target
+Before=ssh.service ssh.socket shutdown.target
+Conflicts=shutdown.target
+ConditionPathExists=|…old
+ConditionPathExists=|…pending
+OnFailure=serverdock-ssh-open.service
+StartLimitIntervalSec=0
+[Service]
+Type=oneshot                      # no RemainAfterExit: every start runs it again
+UMask=0077
+ExecStart=/usr/bin/flock -w 30 /run/serverdock-ssh.lock /bin/sh -c 'if [ -e …old ]; then /bin/mv -T …old …conf || exit 1; fi; /bin/rm -rf …pending || true'
+[Install]
+WantedBy=sysinit.target
 
 # serverdock-ssh-undo.service: oneshot, started by the timer
-Requires= and After=serverdock-ssh-restore.service
+Requires=serverdock-ssh-restore.service
+After=serverdock-ssh-restore.service ssh.service
 ExecStart=/usr/bin/systemctl try-reload-or-restart ssh.service
+
+# serverdock-ssh-open.service: oneshot, only when the restore failed
+After=ssh.service
+ExecStart=/bin/rm -f …conf …old
+ExecStart=-/bin/rm -rf …pending
+ExecStart=-/usr/bin/systemctl --no-block try-reload-or-restart ssh.service
 ```
 
-Two units, because a boot unit that runs before SSH must not wait for a job of SSH. The exact text is settled in S3.
+`ConditionPathExists=|` twice means "one of them": the restore also clears a `pending/` that Keep left half. **Going back is a rename**, so a full disk cannot stop it. If it fails all the same, our file is removed: **open, not closed**, as in 0050.
+
+**Go back** (the button) starts the undo unit **and** what was active, stops the timer, and says "went back" only after the check of step 8; else the failure notice.
+
+**Keep**, under the same lock: the id and the session match, `.old` is there (else "it already went back"); write `last.json`; remove `.old` (from here on it is kept); remove `pending/`; stop the timer. A timer that fires later finds no `.old` and changes nothing. A second Keep finishes a Keep that was cut short.
+
+**`restore_failed`** is true when the restore, the undo **or** the open unit is failed: the old file may be back while the running sshd has the new settings. Text: "The old settings are saved, but SSH did not load them", or "The old SSH settings could not be put back", with D7's command. The next good change clears it (`reset-failed`).
+
+**Overdue:** when `pending/` of this boot is more than one minute past its deadline (a helper killed before it armed the timer), the next job or page view starts the undo unit.
 
 | During the wait | Result |
 |---|---|
-| Nobody presses Keep | The timer puts the old file back and reloads |
+| Nobody presses Keep | The timer puts the old file back, starts what was active and reloads |
 | ServerDock crashes, stops or updates | The same; the timer is systemd's |
-| The helper is killed before / after arming | Nothing changed / the timer goes back |
+| The helper is killed before / after arming | Nothing changed, cleared when overdue / the timer goes back |
 | The server restarts | The boot unit puts the old file back before SSH starts |
-| Going back fails (full disk, somebody broke another SSH file) | The unit stays failed. Page and alert: "The old SSH settings could not be put back", with D7's command |
+| Going back fails | Our file is removed, the unit stays failed; page and loud alert |
 
 ### D4 — What Keep proves, and what not
 
-**Does the automatic return work for SSH? Yes, as a return.** Root restores a file and reloads; that needs no browser. What cannot be automatic is the **proof**. The browser reaches the panel whatever SSH does.
+**Does the automatic return work for SSH? Yes, as a return.** Root renames a file and reloads; that needs no browser. What cannot be automatic is the **proof**. The browser reaches the panel whatever SSH does.
 
 So Keep is active only after one of these:
 
-1. **ServerDock saw a new sign-in with a key.** The page looks in the journal (D5) for `Accepted publickey` from sshd itself, in this boot, later than the load time. With root off, it must be an account other than root. The page says: "A sign-in with a key was seen at 14:02, account deploy, from 198.51.100.7. Was that you?" It is a sign, not proof: it may be another person or a backup script.
+1. **ServerDock saw a new sign-in with a key.** The page looks in the journal (D5) for `Accepted publickey` from sshd itself, in this boot, later than the load time, **from a process that did not exist when SSH was reloaded** (a sign-in that began before belongs to the old settings). It counts only for an account that passed the check of D2, and only with a fingerprint found in that account's usable keys. Another account's sign-in is shown, but does not make Keep active. The page says: "A sign-in with a key was seen at 14:02, account deploy, from 198.51.100.7. Was that you?" It is a sign, not proof: it may be another person or a backup script.
 2. **A tick:** "I did not test SSH. If it does not work, I can get in through my provider's console." The activity log keeps which of the two it was.
 
 Always shown: "Your browser cannot prove that SSH still works. Sign in with a key in a **new** window before you press Keep." A second window that shares the first connection (`ControlMaster`) makes no new sign-in, and the guide says so.
 
-Keep is taken only from the session that applied the change; Go back from any administrator; both go to the helper in the request, and Keep twice is harmless (all as plan 0050 D5).
+Keep is taken only from the session that applied the change; Go back from any administrator; both go to the helper in the request, and Keep twice is harmless (as plan 0050 D5).
 
-**The time is 3 minutes, not 60 seconds.** Opening a terminal, unlocking a key and signing in takes longer than a page reload. Nothing else is at risk meanwhile. The countdown reads files; it does not ask root. The journal is read when the page is told "I have signed in", at most every 5 seconds.
+**The time is 3 minutes, not 60 seconds.** Opening a terminal, unlocking a key and signing in takes longer than a page reload. The countdown reads files; it does not ask root. The journal is read at most every 5 seconds while the page waits.
 
 ### D5 — Failed sign-ins
 
-A new read `ssh.signins` in `readTable`. It runs as `serverdock-journal`, **without root**, with `readKeyUses`'s rule: only lines the journal itself marks as root's `sshd` or `sshd-session`. Last 24 hours, at most 20,000 lines, 5 seconds.
+A new read `ssh.signins` in `readTable`. It runs as `serverdock-journal`, **without root**, with `readKeyUses`'s rule: only lines the journal itself marks as root's `sshd`, `sshd-session` or `sshd-auth` (OpenSSH 10; which program writes the failure lines is checked on Ubuntu 26.04 and Debian 13). Last 24 hours, oldest first, **counted while it streams, no line is kept**; bounded by 5 seconds, by the number of addresses (10,000) and of open connections remembered.
 
-- **Counted: connections, not lines.** One attempt writes several lines, so lines are joined by address and port. A connection that ended in `Accepted` is not a failure.
+- **Counted: connections, not lines.** One attempt writes several lines, so lines are joined by address and port. A connection that ended in `Accepted` is not a failure. Loopback is not counted (ServerDock's own banner check).
 - **The name in a line is typed by a stranger** and can contain "from 192.0.2.1 port 22". The address is taken from the fixed **end** of the line. Tested with such names.
 - **Names of failed sign-ins are never shown, stored or sent.** People type passwords there by mistake.
-- The page shows the count and the ten most frequent addresses. Limit reached: "more than …". Journal not readable, or younger than 24 hours: "unknown" or "since …". Never 0.
+- The page shows the count and the ten most frequent addresses. A limit reached: "more than …", and the alert "could not be judged". Journal not readable, or younger than 24 hours: "unknown" or "since …". Never 0.
 - Nothing is stored except the open episode.
 
 **Alerts**, looked at in the daily housekeeping run and at each page view, with no process that watches:
@@ -134,28 +200,31 @@ A new read `ssh.signins` in `readTable`. It runs as `serverdock-journal`, **with
 | Episode | When | Kind |
 |---|---|---|
 | `ssh_guessed` | An address with 10 or more failures then signs in **with a password** | Loud |
-| `ssh_failed` | Password sign-in is on or unknown, and over 500 failed connections in 24 hours | Quiet, with "Turn password sign-in off" |
+| `ssh_failed` | Password sign-in is on or unknown **as root says it** (the daily run asks the root read; the service alone cannot read cloud-init's 0600 file), and over 500 failed connections in 24 hours | Quiet, with "Turn password sign-in off" |
 
-With passwords off there is no alert for failures: every public server gets them, and they lead nowhere. **The page and guide say that this alert can come up to a day late.** The mock promises no instant alert, and none is claimed. An episode closes at a later look, not after an hour.
+With passwords off there is no alert for failures: every public server gets them, and they lead nowhere. **The page and guide say that this alert can come up to a day late.** An episode closes at a later look, not after an hour.
 
 ### D6 — Jobs and actions
 
 | Job | Values | Code from the last 5 minutes | Action |
 |---|---|---|---|
 | `ssh.set`, a `host_job`, recorded | `password`: off/own; `root`: keys/off/own; the digest of the settings seen | **yes** | `host.ssh_set` |
-| `ssh.keep`, `ssh.back` | the change's id; for Keep which of D4's two | no | `host.ssh_keep`, `host.ssh_back` |
+| `ssh.keep`, `ssh.back`, quick: SSH lock only | the change's id; for Keep which of D4's two | no | `host.ssh_keep`, `host.ssh_back` |
 | `ssh.signins` (read helper) | none | no | `host.ssh_signins` |
+| (files only) | none | no | `host.ssh_wait`: the change that waits |
 | `sshkeys.list` (exists) | answers also with D1's settings, waiting state, refusals | no | `host.ssh_keys` |
 
 All: administrator, session only, written to the activity log before they run. **No API token, no MCP, no webhook.** `pinned.go`, the pin tests and `held.go` are extended. No agent message changes and no migration: the state is root's files.
+
+"Use the server's own setting (now: on)" cannot be read from `sshd -T` while our file is in force: it is worked out from the files without ours, or says "unknown".
 
 Steps shown: `saving`, `applying`, `verifying` (0050's words).
 
 ### D7 — The way out
 
-- `sudo serverdock ssh reset`: stop the timer, remove the drop-in and `pending/`, reload, write `/etc/serverdock/ssh.off`. Only `sudo serverdock ssh enable` removes that marker. From the provider's console.
-- Without ServerDock: `sudo rm /etc/ssh/sshd_config.d/00-serverdock.conf && sudo systemctl reload ssh`. The dialog shows it **before** the change, with a copy button.
-- **Uninstall** removes the drop-in, units and folder, reloads, and says "Password sign-in follows the server's own setting again".
+- `sudo serverdock ssh reset`: stop the timer, remove the drop-in, `.old`, `pending/` and `last.json`, reload, start what had been running, write `/etc/serverdock/ssh.off`. Only `sudo serverdock ssh enable` removes that marker. From the provider's console.
+- Without ServerDock: `sudo rm /etc/ssh/sshd_config.d/00-serverdock.conf && sudo systemctl try-reload-or-restart ssh`. The dialog shows it **before** the change, with a copy button, and says that a change that waits must be ended first (`sudo serverdock ssh reset`), or the timer writes the file again.
+- **Uninstall** removes the drop-in, `.old`, units and folder, reloads, and says "Password sign-in follows the server's own setting again".
 - **Upgrade** changes nothing. **Downgrade:** the settings stay as they are, but an older page cannot change them.
 - **`host-jobs disable`** stops the buttons; SSH stays as set. It says so.
 - While a change waits, key changes, server updates, upgrade, self-update and uninstall are refused (`HostChangeArmed`).
@@ -197,26 +266,65 @@ No button, card or package for them is part of v0.5.0. Before either gets a plan
 
 | Step | Content | Proof |
 |---|---|---|
-| **S1** (S) | `kbdinteractiveauthentication` in `ParseSSHD` and `passwordLogin`; `ssh.signins` | "Off" never while PAM asks; names with false addresses; 20,000 lines timed on 1 GB. The first part can ship alone as a fix |
+| **S1a** (S) | Ships alone: `kbdinteractiveauthentication` in `ParseSSHD` and `passwordLogin` ("off" only when both are off; not reported is unknown); daemon options also from full unit files | "Off" never while PAM asks |
+| **S1b** (S) | `ssh.signins` | Names with false addresses; 20,000 lines timed |
 | **S2** (S) | Settings to file, refusals of D2 | Golden files; each refusal from fixtures |
-| **S3** (M) | Apply, Keep, back, units, lock, both folders in `HostChangeArmed` | Every row of D3's table on real systemd, with a kill at each step |
+| **S3** (M) | Apply, Keep, back, units, lock, both folders in `HostChangeArmed`, the four refusals (upgrade, uninstall, self-update, root helper). **After 0050 S3**; the approach is copied from it. The system-container scenario is written first | Every row of D3's table on real systemd, with a kill at each step |
 | **S4** (S) | `ssh reset`, `ssh enable`, marker, uninstall | D7 tested, also with ServerDock stopped |
 | **S5** (S) | Actions, pins, alerts, activity entries | Token, MCP and member refused; one alert per episode |
 | **S6** (M) | The page and Keep bar | Table above; keyboard, 390 px, dark mode; the countdown is announced sparingly |
 | **S7** (S) | Guide with pictures, website, Guide link, `docs/security.md`, ADR (next free number) that amends 0019 point 4 and 0015 D14/D15; sizes | Guide rule met |
 | **S8** (S) | Real servers | The list below |
 
-S3 is the risky one: `security` and `systems` see it before S5 starts.
+S3 is the risky one: `security` and `systems` see it before it is merged, with the units' text and the results of the boot tests.
 
 ## Tests
 
-- **Real sshd, in the existing containers (Ubuntu 22.04, 24.04, 26.04, Debian 12, 13):** before the change a password works; after it, password and keyboard-interactive are refused and a key works; after going back the password works again. SSH started as a service and by its socket. An open session lives through both. **To be proven (S3):** the reload under socket start, and that `/run/sshd` is always there.
+- **Real sshd and systemd, in the existing containers (Ubuntu 22.04, 24.04, 26.04, Debian 12, 13):** before the change a password works; after it, password and keyboard-interactive are refused and a key works; after going back the password works again. SSH started as a service and by its socket. An open session lives through both. After **every** path SSH answers: timer, Go back, Keep, Keep in the last second, a full disk, a restart of the container during the wait, `reset`, a drop-in that breaks SSH.
+- **Boot order:** `systemd-analyze verify` finds no cycle; no "ordering cycle" in the journal of a boot; SSH reachable after a restart with and without a waiting change, service and socket.
+- **`without-password`:** "root with keys only" is accepted on each system.
 - **cloud-init's file** with `PasswordAuthentication yes` loses to ours; a value above the `Include` line is refused before any reload.
-- **Lock-out:** no key; key file with wrong rights; `AuthenticationMethods publickey,password`; root off with root only; broken file of another program before and during the wait; full disk; restart during the wait; the timer against Keep in the last second.
+- **Lock-out:** no key; key file with wrong rights; `AuthenticationMethods publickey,password`; root off with root only; an account with `sudo` and no password; a file of another program broken during the wait; unloaded port change; SSH that dies at the reload.
+- **Old settings never come back:** password off kept, the file removed by hand, another change that goes back.
 - **Together with the firewall:** each change is refused while the other waits.
 - **Fuzz:** `sshd -T`, journal lines, pending files.
 
 **Only a person can test:** a real cloud server with its provider's console; a real sign-in within 3 minutes with a passphrase or hardware key; whether the Keep text is understood.
+
+## As built: choices and differences
+
+- **Way back:** plan 0050's approach is copied (its own timer and boot units, a quick job under its own lock, `HostChangeArmed` over both pending files). Nothing of its packages is used.
+- **No settings file:** the drop-in is the only saved setting. After a change goes back, a drop-in with only its two comment lines stays.
+- **The overdue rule** (a change past its time with no timer) runs for SSH, from the next job or page view.
+- **Keys card:** the page lists accounts and keys and links to the server's settings, where keys are added and removed.
+- **Failure lines** are written by `sshd-session` on Debian 13 and Ubuntu 26.04 (checked in containers); all three program names are read.
+- **`sshd.service`** on Debian and Ubuntu is a link to the packaged `ssh.service`: a link into the packaged unit folders is an alias and does not make the answer unknown.
+
+- **Socket activation (found in the containers):** sshd of Debian 12 and 13 exits on a reload while `ssh.socket` holds the port. With `ssh.socket` active, ServerDock and its units restart `ssh.service` after `sshd -t` instead of reloading it, and health means the socket is active and SSH answers.
+- **Found in the containers:** going back from the job held the lock the restore unit takes, so the open unit ran instead. Fixed; the lock is released first, and SSH is started plainly if it is still down.
+
+## Code review changes, and where they are solved
+
+| Review change | Where |
+|---|---|
+| Security 1, `ssh reset` ends with SSH running or says it is not | `sshprotectunits.go` `reset`/`bringUp`; `TestSSHResetEndsWithSSHRunning` |
+| Security 2 / systems 8, "keys" never loosens | `sshRefusal`; `TestSSHNeverLoosensTheServersOwn` |
+| Security 3, "Off" from sshd alone | `acceptsPasswords`, `SSHInfo.AcceptsPasswords`; `TestSSHAcceptsPasswords` |
+| Security 4, other sshd and grouped options | `otherSSHServer`, `setsOptions`; `TestSSHAnotherServer`, `TestSSHGroupedOptions` |
+| Security 5, a sign-in from here is no proof | `fromhere.go`, `newSignIns`; `TestSSHSignInFromThisServer` |
+| Security 6, the dialog's warnings | `SSHProtection.Provers`, `shield/ssh`; `TestSSHProtectionListsWhoPassed`, the page's spec |
+| Security 7 / systems 1, words when going back fails | `goBack`, reasons `ssh_back_failed`, `ssh_not_restored`; `TestSSHDiedForGood`, `TestSSHBackFailed` |
+| Security 8, address and account | `alerts.go`; `TestSSHGuessedIsNeutralForReadTokens` |
+| Systems 2, the timer stays | `goBack`; `TestSSHBackKeepsTheTimer` |
+| Systems 3, "kept" is read | `SSHKept`, `last.json` written once before arming; `TestSSHKeptIsWhatTheFilesSay`, `TestSSHKeepBeatsBack`, `TestSSHKeepOnAFullDisk` |
+| Systems 4, overdue is reachable | `changeArmed`, `EndOverdue`; `TestSSHOverdueWithoutAPage`, `TestSSHOverdueAskedByThePanel` |
+| Systems 5, `reset` lets the lock go | `reset`; `TestSSHResetWhileTheTimerFires`, `TestSSHSetEndsBeforeTheTimer` |
+| Systems 6, an SSH turned off stays off | `bringUp`; `TestSSHTurnedOffStaysOff` |
+| Systems 7, a failed way back alerts | `judgeNotice`, `CheckSSHWayBack`, `SSHWayFailed`; `TestSSHAlertsTold`, `TestSSHEpisodes` |
+| Systems 9, tests | the played systemd answers as the real one; `TestE2EHostSSH` in the workflow; the restarts are `TestHostSSHBoot*` |
+| Should: marker under the lock, upgrade asks again, unfinished change, `KillMode`, record size, alert per address and "not judged" | done |
+
+The piece shared with the firewall (one gate without exemptions, one overdue rule, `internal/hostpanel`) is built after the firewall is merged.
 
 ## Guide
 

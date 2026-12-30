@@ -2,14 +2,15 @@
 // Overview's needs-attention entries. Pure functions plus the action calls; every server string is shown as text.
 import { runAction, withStepUp } from './api';
 import type { components } from './api-types';
+import type { Maintenance } from './update.svelte';
 import type { IconName } from './mark';
 
 type Schemas = components['schemas'];
-export type Maintenance = Schemas['SystemMaintenanceOutput'];
+export type { Maintenance };
+export { getMaintenance } from './update.svelte';
 export type Attention = Maintenance['attention'][number];
 export type SetPassphraseResult = Schemas['StateSetPassphraseOutput'];
 
-export const getMaintenance = (signal?: AbortSignal) => runAction<Maintenance>('system.maintenance', {}, signal);
 export const setPassphrase = (passphrase: string, acceptWeak: boolean) =>
 	withStepUp(() => runAction<SetPassphraseResult>('state.set_passphrase', acceptWeak ? { passphrase, accept_weak: true } : { passphrase }));
 export const setTask = (task: 'update_check' | 'state_backup' | 'state_backup_upload', on: boolean) => runAction<{ task: string; on: boolean }>('housekeeping.set_task', { task, on });
