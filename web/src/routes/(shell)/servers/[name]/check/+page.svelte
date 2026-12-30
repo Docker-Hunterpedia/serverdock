@@ -1,6 +1,7 @@
 <script lang="ts">
 	// "Check everything" (plan 0049 S5 and S6): what the server found, with what the panel itself knows about its version,
 	// its backup, its apps and its domains, a button where a button helps, and the two repairs.
+	import { afterRunning } from '../../../../../lib/host/run.svelte';
 	import { onDestroy } from 'svelte';
 	import Card from '../../../../../lib/Card.svelte';
 	import StatusIcon from '../../../../../lib/StatusIcon.svelte';
@@ -177,6 +178,8 @@
 	const ORDER: Record<State, number> = { problem: 0, warning: 1, unknown: 2, ok: 3 };
 	const inGroup = (id: string) => lines.filter((l) => l.group === id).sort((a, b) => ORDER[a.state] - ORDER[b.state]);
 	const nothing = $derived(out?.repair.known && out.repair.differs.length === 0);
+	// A change that was still going when this page opened is read again as it ends.
+	onDestroy(afterRunning(again));
 </script>
 
 <svelte:head><title>Check everything · This server · ServerDock</title></svelte:head>

@@ -52,3 +52,25 @@ test('signing out and a 401 end the session', async () => {
 	await assert.rejects(api.systemInfo());
 	assert.equal(ends, 1);
 });
+
+test('a 401 that comes late, for a session that is over, does not end the one after it', async () => {
+	status = 200;
+	await api.getSession();
+	const answer = globalThis.fetch;
+	let late;
+	globalThis.fetch = () => new Promise((r) => (late = r));
+	const old = assert.rejects(api.systemInfo());
+	globalThis.fetch = answer;
+	await api.logout();
+	await api.getSession();
+	ends = 0;
+	late(new Response('{}', { status: 401 }));
+	await old;
+	assert.equal(ends, 0);
+	let sent;
+	globalThis.fetch = async (to, init) => ((sent = init.headers['X-SD-CSRF']), answer(to, init));
+	const mine = `token-${token}`;
+	await api.logout();
+	globalThis.fetch = answer;
+	assert.equal(sent, mine);
+});

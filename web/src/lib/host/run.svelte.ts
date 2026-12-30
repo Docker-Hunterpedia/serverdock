@@ -30,6 +30,7 @@ export const runs = $state({
 
 // Every change of who is signed in ends here: what one session asked for is never carried on, or told, in another.
 onSessionEnd((signedOutHere) => {
+	readers.clear();
 	if (runs.live) runs.live.left = signedOutHere;
 	runs.live = runs.ended = undefined;
 });
@@ -39,11 +40,23 @@ const UNWATCHED = 5000;
 const LIMIT = 15_000; // one look at the server
 const GIVE_UP = 10 * 60_000;
 
+const readers = new Set<() => void>();
+/**
+ * For a page that was opened while a change goes on: its `onend` belongs to an earlier page, so `read` is called when it
+ * ends. Gives back how to stop that, for when the page is left.
+ */
+export function afterRunning(read: () => void): () => void {
+	if (runs.live?.phase !== 'run') return () => {};
+	readers.add(read);
+	return () => void readers.delete(read);
+}
+
 export const busyWith = () => (runs.live?.phase === 'run' ? runs.live.spec.doing : '');
+/** How it ended is said in words first: the icon is not read. */
+export const howItEnded = (ok: boolean, unknown = false) => (unknown ? 'Not known how it ended.' : ok ? 'Done.' : 'Failed.');
 export const say = (spec: Run, ok: boolean, what: string, unknown = false) => {
 	const server = spec.server ?? 'local';
-	// How it ended is said in words first: the icon is not read.
-	const how = unknown ? 'Not known how it ended.' : ok ? 'Done.' : 'Failed.';
+	const how = howItEnded(ok, unknown);
 	runs.ended = { ok, unknown, server, text: `${how} ${server === 'local' ? 'This server' : server}: ${spec.doing}: ${what}` };
 };
 /** Forgotten, or replaced: nothing more is sent or said for it. */
@@ -57,7 +70,9 @@ export function claim(spec: Run): Live {
 }
 /** Nothing is being followed: the server refused, or follows it on a page of its own. */
 export function release(mine: Live) {
-	if (runs.live === mine) runs.live = undefined;
+	if (runs.live !== mine) return;
+	runs.live = undefined;
+	readers.clear();
 }
 
 /** The session ended: the sign-in is asked for again. A person who already left by the sign-out keeps that page's words. */
@@ -68,7 +83,9 @@ export async function signedOut(e: ApiError, stepUp: boolean) {
 }
 
 /** A request for a change that got no answer that can be read: it may have been carried out. */
-export const isLost = (x: unknown) => !(x instanceof ApiError) || x.code === 'network' || x.status === 502 || x.status === 504;
+export const isLost = (x: unknown) =>
+	// A 5xx in somebody else's words, such as a proxy's timeout page, says nothing about what ServerDock did.
+	!(x instanceof ApiError) || x.code === 'network' || x.status === 502 || x.status === 504 || (x.status >= 500 && x.code === 'error');
 
 /** One request to look at the server, given up after its time limit also when it never answers. */
 async function limited<T>(look: (signal: AbortSignal) => Promise<T>): Promise<T> {
@@ -148,7 +165,7 @@ async function watch(mine: Live, at: At, follow: Follow): Promise<(Seen & { stop
 }
 
 /** After a lost answer: the server's jobs are read before anything is said about it. */
-async function lookUp(mine: Live, at: At): Promise<string | undefined> {
+async function lookUp(mine: Live, at: At): Promise<{ text: string; stop: boolean } | undefined> {
 	at.text = 'The answer was lost. Reading the server’s jobs.';
 	const out = await until(mine, async (signal) => {
 		const [jobs, updates] = await Promise.all([jobsStatus(signal), hostStatus(signal).catch(() => undefined)]);
@@ -157,7 +174,8 @@ async function lookUp(mine: Live, at: At): Promise<string | undefined> {
 	if (!out) return undefined;
 	const jobs =
 		!('value' in out) ? 'The server’s jobs cannot be read either.' : out.value ? 'A job is running on the server now, and it may be this one: wait for it to end.' : 'No job is running on the server now: it may not have started, or it has ended already.';
-	return `ServerDock does not know whether it started, because the answer was lost. ${jobs} Look at the result on this page before you try again.`;
+	const stop = 'refusal' in out && out.refusal.status === 403;
+	return { stop, text: `ServerDock does not know whether it started, because the answer was lost. ${jobs} Look at the result on this page before you try again.` };
 }
 
 /** Runs the steps to their end. `failed`: what the first step threw, when its answer was lost. */
@@ -193,10 +211,11 @@ export async function work(mine: Live, first: Went, failed?: unknown) {
 				}
 				if (dropped(mine)) return;
 				if (isLost(x)) {
-					const text = await lookUp(mine, at);
-					if (text === undefined) return;
+					const found = await lookUp(mine, at);
+					if (!found) return;
+					stop = found.stop;
 					at.state = 'unknown';
-					at.text = text;
+					at.text = found.text;
 				} else {
 					const e = x as ApiError;
 					stop = e.status === 403 && !e.needsStepUp;
@@ -226,6 +245,9 @@ export async function work(mine: Live, first: Went, failed?: unknown) {
 		if (!dropped(mine)) {
 			if (!mine.watched) say(r, mine.phase === 'done', mine.result, mine.phase === 'unknown');
 			r.onend?.(mine.phase === 'done');
+			const waiting = [...readers];
+			readers.clear();
+			waiting.forEach((read) => read());
 		}
 	}
 }

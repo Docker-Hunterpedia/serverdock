@@ -50,7 +50,7 @@
 	import { ApiError, reauth, runAction } from '../api';
 	import { closeOnLeave } from '../leave';
 	import { mutationMessage } from '../services';
-	import { busyWith, claim, dropped, isLost, release, runs, say, signedOut, work, type Live } from './run.svelte';
+	import { busyWith, claim, dropped, howItEnded, isLost, release, runs, say, signedOut, work, type Live } from './run.svelte';
 
 	let dialog: Dialog | undefined = $state();
 	let spec: Run | undefined = $state();
@@ -266,7 +266,7 @@
 			</ol>
 			{#if phase === 'run' && shown.away}<p class="note" data-testid="run-away">ServerDock is not answering yet. That is normal while it restarts; this keeps trying.</p>{/if}
 			<div role="status" data-testid="run-result">
-				{#if phase !== 'run'}<p class="res"><StatusIcon name={phase === 'done' ? 'ok' : phase === 'failed' ? 'error' : 'info'} /> <span>{shown.result}</span></p>{/if}
+				{#if phase !== 'run'}<p class="res"><StatusIcon name={phase === 'done' ? 'ok' : phase === 'failed' ? 'error' : 'info'} /> <span>{#if !shown.result.startsWith(howItEnded(phase === 'done', phase === 'unknown'))}<span class="sr">{howItEnded(phase === 'done', phase === 'unknown')} </span>{/if}{shown.result}</span></p>{/if}
 			</div>
 			{#if phase === 'run'}<p class="note">You can close this: the work goes on.{shown.steps.length > 1 ? ' Reloading or closing the browser stops the steps that are still waiting.' : ''}</p>{/if}
 			<div class="actions"><button type="button" onclick={() => dialog?.close()}>Close</button></div>

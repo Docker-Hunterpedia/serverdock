@@ -17,7 +17,7 @@ export const onSessionEnd = () => {};
 export const goto = async (to) => void world.went.push(to);
 export const mutationMessage = (e) => e.message;
 export const followJob = () => async () => ({ state: 'done' });
-export const jobsStatus = async () => ({ state: 'on' });
+export const jobsStatus = async () => (world.jobs ? world.jobs() : { state: 'on' });
 export const hostStatus = async () => ({ state: 'on' });
 export const world = { went: [] };
 `;
@@ -102,4 +102,40 @@ test('words that cannot be made at the end still free the place', { timeout: 10_
 	assert.notEqual(l.phase, 'run');
 	assert.equal(run.busyWith(), '');
 	assert.deepEqual(world.went, []);
+});
+
+test('every 5xx without ServerDock\'s own words is a lost answer, one with them is a refusal', () => {
+	for (const status of [500, 502, 504, 520, 522, 524]) assert.equal(run.isLost(new ApiError(status, 'error', '')), true, `${status}`);
+	assert.equal(run.isLost(new ApiError(500, 'internal', 'It broke.')), false);
+	assert.equal(run.isLost(new ApiError(503, 'unavailable', 'Off.')), false);
+	assert.equal(run.isLost(new ApiError(403, 'error', '')), false);
+});
+
+test('a lost answer and then a 403 at the look: no later step is sent', { timeout: 10_000 }, async () => {
+	world.jobs = () => {
+		throw new ApiError(403, 'csrf', 'Refused.');
+	};
+	let later = 0;
+	const l = run.claim(spec([async () => {}, async () => later++], { apart: true }));
+	await run.work(l, undefined, new ApiError(524, 'error', ''));
+	world.jobs = undefined;
+	assert.deepEqual([later, l.phase], [0, 'unknown']);
+	assert.equal(run.busyWith(), '');
+});
+
+test('a page opened while a change goes on reads again when it ends, once, and not after it was left', { timeout: 10_000 }, async () => {
+	let read = 0;
+	let left = 0;
+	let release;
+	const held = new Promise((r) => (release = r));
+	run.afterRunning(() => read++); // nothing is running: nothing to wait for
+	const l = run.claim(spec([() => held]));
+	const done = run.work(l, follow(async () => (await held, { state: 'done' })));
+	run.afterRunning(() => read++);
+	run.afterRunning(() => left++)();
+	release();
+	await done;
+	assert.deepEqual([read, left], [1, 0]);
+	await chain([async () => {}]);
+	assert.equal(read, 1);
 });

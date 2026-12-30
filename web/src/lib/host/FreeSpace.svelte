@@ -1,5 +1,7 @@
 <script lang="ts">
 	// Freeing space, used by the menu in the server's head and by the Disk tab.
+	import { onDestroy } from 'svelte';
+	import { afterRunning } from './run.svelte';
 	import HostRun from './HostRun.svelte';
 	import { free, freeable, freeSize, freeTotal, readFree, release, type FreeId } from './freespace.svelte';
 	import { sizeOf } from './jobs';
@@ -30,6 +32,8 @@
 			onend: () => void (onServerPages() && readFree())
 		});
 	}
+	// A change that was still going when this page opened is read again as it ends.
+	onDestroy(afterRunning(() => void readFree()));
 </script>
 
 <HostRun bind:this={run} />

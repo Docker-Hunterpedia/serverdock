@@ -1,6 +1,7 @@
 <script lang="ts">
 	// The Terminal tab of the server (plan 0047), and the list of open terminals. The terminal is turned on here or at the
 	// server itself (plan 0049); each shell takes the server's name and a code of its own.
+	import { afterRunning } from '../host/run.svelte';
 	import { onDestroy, onMount, tick } from 'svelte';
 	import Card from '../Card.svelte';
 	import ConfirmDialog from '../ConfirmDialog.svelte';
@@ -118,6 +119,8 @@
 		await load();
 		if (!loadError) said = 'The list is up to date.';
 	}
+	// A change that was still going when this page opened is read again as it ends.
+	onDestroy(afterRunning(turned));
 </script>
 
 <ConfirmDialog bind:this={confirmDialog} />

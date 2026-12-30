@@ -2,6 +2,7 @@
 	// The Updates tab of the server (plans 0030 D10 and 0049 S6). Root does the work in its own unit; this card asks, then
 	// follows the job the server queued (its fixed texts are the outcome) and reads the status file for the details. It never
 	// says "done" before a run has ended, and after a restart it never says "done" until the server answers with a new boot.
+	import { afterRunning } from './host/run.svelte';
 	import { afterNavigate, replaceState } from '$app/navigation';
 	import { onDestroy, onMount, tick } from 'svelte';
 	import Alerts from './Alerts.svelte';
@@ -303,6 +304,8 @@
 		void log?.text;
 		if (stick && logBox) void tick().then(() => logBox && (logBox.scrollTop = logBox.scrollHeight));
 	});
+	// A change that was still going when this page opened is read again as it ends.
+	onDestroy(afterRunning(() => void poll()));
 </script>
 
 <HostRun bind:this={dialog} />

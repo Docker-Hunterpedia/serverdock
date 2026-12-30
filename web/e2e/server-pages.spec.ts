@@ -550,9 +550,54 @@ test.describe('The pages of the server: a change that goes on belongs to who ask
 		const dlg = page.getByRole('dialog');
 		await expect(dlg.getByTestId('run-result')).toContainText('ServerDock does not know whether it started');
 		await expect(dlg.getByTestId('run-steps')).toContainText('Unknown');
+		await expect(dlg.getByTestId('run-result')).toContainText('Not known how it ended.');
 		await expect(dlg.getByRole('button', { name: 'Make swap file' })).toHaveCount(0);
 		await noScroll(page);
 		await expectNoAxeViolations(page, 'a lost answer');
+	});
+
+	test('A proxy\'s timeout page is a lost answer, not a failure', async ({ page, server, admin, allow5xx }) => {
+		allow5xx();
+		await fake(page);
+		await page.route('**/api/v1/actions/host.swap_make', (r) => r.fulfill({ status: 524, contentType: 'text/html', body: '<h1>A timeout occurred</h1>' }));
+		await signIn(page, server, admin);
+		await makeSwap(page, server);
+		await expect(result(page)).toContainText('ServerDock does not know whether it started');
+		await expect(result(page)).not.toContainText('Failed.');
+	});
+
+	test('A page left and opened again while its change goes on is read again when it ends', async ({ page, server, admin }) => {
+		const h = await fake(page, { 'host.swap_make': queued });
+		h.job = { ...DONE, state: 'running', outcome: 'running' };
+		await signIn(page, server, admin);
+		await makeSwap(page, server);
+		await page.keyboard.press('Escape');
+		await tabs(page).getByRole('link', { name: 'Logs' }).click();
+		await tabs(page).getByRole('link', { name: 'Settings' }).click();
+		await expect(page.getByRole('button', { name: 'Make swap file' })).toBeVisible();
+		await page.waitForLoadState('networkidle');
+		const reads = bodies(h, 'host.ssh_keys').length;
+		h.job = DONE;
+		await expect(end(page)).toContainText('Done.', { timeout: 15_000 });
+		await expect.poll(() => bodies(h, 'host.ssh_keys').length).toBe(reads + 1);
+	});
+
+	test('What was pasted into the key field does not outlive the page', async ({ page, server, admin }) => {
+		await fake(page);
+		await signIn(page, server, admin);
+		await page.goto(local(server, '/logs'));
+		await tabs(page).getByRole('link', { name: 'Settings' }).click();
+		await page.getByRole('button', { name: 'Add key' }).click();
+		const field = page.getByRole('dialog').getByLabel('Public key');
+		await field.fill('-----BEGIN OPENSSH PRIVATE KEY-----');
+		// The field itself is held on to: it is emptied, not only taken off the page.
+		const held = (await field.elementHandle())!;
+		await page.goBack();
+		await expect(page).toHaveURL(/\/logs$/);
+		expect(await held.evaluate((e) => (e as HTMLTextAreaElement).value)).toBe('');
+		await tabs(page).getByRole('link', { name: 'Settings' }).click();
+		await page.getByRole('button', { name: 'Add key' }).click();
+		await expect(field).toHaveValue('');
 	});
 
 	test('One answer that cannot be read while following is a failed look, not the end', async ({ page, server, admin }) => {

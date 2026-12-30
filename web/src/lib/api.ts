@@ -111,6 +111,7 @@ async function call<T>(method: string, path: string, opts: Options = {}): Promis
 		if (opts.dryRun) headers['SD-Dry-Run'] = '1';
 	}
 	let res: Response;
+	const mine = csrf; // whose request this is
 	try {
 		res = await fetch(path, {
 			method,
@@ -123,7 +124,8 @@ async function call<T>(method: string, path: string, opts: Options = {}): Promis
 		throw lostAnswer(e, opts.signal);
 	}
 	if (!res.ok) {
-		if (res.status === 401) setCsrf('');
+		// A late 401 of a session that is over says nothing about the one there is now.
+		if (res.status === 401 && csrf === mine) setCsrf('');
 		let code = 'error';
 		let message = res.statusText;
 		let triesLeft: number | undefined;

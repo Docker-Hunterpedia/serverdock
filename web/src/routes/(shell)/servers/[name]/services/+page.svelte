@@ -1,5 +1,6 @@
 <script lang="ts">
 	// The server's system services (plan 0049 S6). Each row offers only what the server says may be done to it.
+	import { afterRunning } from '../../../../../lib/host/run.svelte';
 	import { goto } from '$app/navigation';
 	import { onDestroy, onMount } from 'svelte';
 	import Badge from '../../../../../lib/Badge.svelte';
@@ -125,6 +126,8 @@
 		];
 		return [...acts, ...(acts.length ? (['separator'] as const) : []), { label: 'View log', onpick: () => void goto(`/servers/local/logs?unit=${encodeURIComponent(u.name)}`) }];
 	};
+	// A change that was still going when this page opened is read again as it ends.
+	onDestroy(afterRunning(() => void load()));
 </script>
 
 <svelte:head><title>Services · This server · ServerDock</title></svelte:head>

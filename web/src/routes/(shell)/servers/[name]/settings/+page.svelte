@@ -1,6 +1,7 @@
 <script lang="ts">
 	// What can be turned on and set on the server (plan 0049 S4 and S6). Every change is a job on the server; the page reads
 	// the settings again when it ended, so what shows is what the server says.
+	import { afterRunning } from '../../../../../lib/host/run.svelte';
 	import { onDestroy, tick } from 'svelte';
 	import Badge from '../../../../../lib/Badge.svelte';
 	import Card from '../../../../../lib/Card.svelte';
@@ -170,6 +171,8 @@
 	}
 	const removeKey = (r: Row) => change({ title: `Remove the SSH key “${nameOf(r.key)}” of ${r.account} from this server?`, happens: 'It can no longer be used to sign in.', lines: [`Fingerprint: ${r.key.fingerprint}`], keeps: 'Sessions that are open stay open. When it is the last way in, the server refuses.', confirm: 'Remove key', danger: true, code: 'recent', doing: 'Removing the SSH key', done: 'The key is removed.' }, 'Check that another way in is left, then remove it', 'host.ssh_key_remove', { account: r.account, fingerprint: r.key.fingerprint });
 	const UNSURE = 'Who can sign in cannot be said for sure on this server: its SSH settings have rules ServerDock does not read. Keep an open session when you remove a key.';
+	// A change that was still going when this page opened is read again as it ends.
+	onDestroy(afterRunning(ended));
 </script>
 
 <svelte:head><title>Settings · This server · ServerDock</title></svelte:head>
