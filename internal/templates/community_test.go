@@ -172,7 +172,7 @@ func TestTheRepackedCatalogIsTheImportedOne(t *testing.T) {
 	files["index.json"] = &fstest.MapFile{Data: raw}
 	h := sha256.New()
 	for _, name := range slices.Sorted(maps.Keys(files)) {
-		fmt.Fprintf(h, "%s\x00%d\x00", name, len(files[name].Data))
+		_, _ = fmt.Fprintf(h, "%s\x00%d\x00", name, len(files[name].Data))
 		h.Write(files[name].Data)
 	}
 	const before = "b4676392322e92f353acf706d7cb0a0d5d26a63c3ebedb17d250cd596c0a3fb7"

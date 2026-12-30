@@ -8,7 +8,7 @@ The release program (linux/amd64, `gzip -9`) measured 28.01 MB on `feat/phase-3a
 
 What could be cut instead:
 
-- Repacking the community templates saves about 0.3 MB and loses nothing. It is done anyway.
+- Repacking the community templates saves about 0.3 MB and loses nothing. It is done anyway. Measured 2026-12-30 (linux/amd64, `gzip -9`, local build with the flags of CI): the program went from 28,034,220 to 27,712,093 bytes (322,127 less). Listing the templates, opening one and reading a logo allocate no more than before, and no more memory stays.
 - Building our code without inlining saves up to 1.2 MB, and made the request guard almost three times as slow (1.7 to 4.7 µs).
 - A Caddy of our own without the parts we do not use saves 0.6 MB or more, and we would have to carry its security updates.
 
