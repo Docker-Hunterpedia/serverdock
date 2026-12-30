@@ -125,7 +125,8 @@ case "sign":
     let firstLine = String(decoding: data.prefix(200), as: UTF8.self).split(separator: "\n").first ?? ""
     print("signing \(f["in"]!): \(data.count) bytes, sha256 \(digest)")
     print("first line: \(printable(firstLine))")
-    let key = loadKey(f["key"]!, reason: "sign the ServerDock release manifest (sha256 \(digest.prefix(16)))")
+    let name = printable(URL(fileURLWithPath: f["in"]!).lastPathComponent[...])
+    let key = loadKey(f["key"]!, reason: "sign the ServerDock release file \(name) (sha256 \(digest.prefix(16)))")
     let sig: P256.Signing.ECDSASignature
     do { sig = try key.signature(for: data) } catch { die("signing failed or was cancelled: \(error)") }
     guard key.publicKey.isValidSignature(sig, for: data) else { die("the new signature does not verify; nothing written") }

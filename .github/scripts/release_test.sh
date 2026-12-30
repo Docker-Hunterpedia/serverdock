@@ -20,6 +20,8 @@ fail() {
 
 unset XDG_CONFIG_HOME GIT_DIR GIT_WORK_TREE GPG_TTY
 export GIT_CONFIG_NOSYSTEM=1
+# A maintainer's own git settings (ssh signing, push negotiation) must not change the result.
+export GIT_CONFIG_GLOBAL=/dev/null
 REAL_PATH=$PATH
 FPR=AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA
 
@@ -56,8 +58,20 @@ set -eu
 dir=$2 target=$3 v=${4#VERSION=}
 echo "make $target" >>"$W/calls"
 case $target in
-release-build) artifacts "$dir/dist" "$v" ;;
-release-manifest) if [ -f "$W/news" ]; then cp "$W/news" "$dir/dist/serverdock-news.txt"; fi ;;
+release-build)
+	artifacts "$dir/dist" "$v"
+	mkdir "$dir/dist/pending"
+	mv "$dir/dist/serverdock-release.txt" "$dir/dist/serverdock-agent-release.txt" "$dir/dist/pending/"
+	;;
+release-manifest)
+	# The Makefile's order: the news file, then the manifests.
+	if [ -f "$W/news-fails" ]; then
+		rm "$W/news-fails"
+		exit 1
+	fi
+	if [ -f "$W/news" ]; then cp "$W/news" "$dir/dist/serverdock-news.txt"; fi
+	mv "$dir/dist/pending/"* "$dir/dist/"
+	;;
 release-verify) [ ! -f "$W/verify-fails" ] ;;
 *) exit 2 ;;
 esac
@@ -398,7 +412,7 @@ ALL='0.2.0\npublish 0.2.0\n'
 
 # with_news: the changelog has a "What you get." part, so the build and the draft hold the news file.
 with_news() {
-	printf 'serverdock-release-news 1\nversion %s\nA line of news.\n' "$V" >"$W/news"
+	printf 'serverdock-release-news 1\n%s\nA line of news.\n' "$V" >"$W/news"
 	cp "$W/news" "$W/gh/assets/serverdock-news.txt"
 }
 
@@ -892,6 +906,23 @@ stops "running: templates.yml"
 
 # The news file of the update dialog (plan 0054): signed, uploaded and checked like the manifests.
 part_7() {
+name="the news file is made before the manifests"
+W=$root
+awk '/^release-manifest:/ { in_it = 1; next } /^[^\t#]/ { in_it = 0 }
+	in_it && /reltool|RELTOOL\) news/ && / news / { news = NR }
+	in_it && /release\/mkmanifest/ && !first { first = NR }
+	END { exit !(news && first && news < first) }' "$here/../../Makefile" || fail "release-manifest writes a manifest before the news file"
+
+world "the news step fails once"
+with_news
+touch "$W/news-fails"
+release "$ALL"
+stops "the build failed"
+release "$ALL"
+ok
+calls "make release-build" 2
+calls "gh release edit" 1
+
 world "a release with a news file"
 with_news
 release "$ALL"
@@ -899,7 +930,7 @@ ok
 calls "sesign" 3
 calls "gh release upload serverdock-news.txt.sig" 1
 says "A line of news."
-[ "$(grep -n -F -e 'A line of news.' "$W/out" | head -1 | cut -d: -f1)" -lt "$(grep -n -F -e 'signing serverdock-news.txt' "$W/out" | cut -d: -f1)" ] || fail "the news was not shown before Touch ID"
+[ "$(grep -n -F -e 'A line of news.' "$W/out" | head -1 | cut -d: -f1)" -lt "$(grep -n -F -e 'signing serverdock-release.txt' "$W/out" | cut -d: -f1)" ] || fail "the news was not shown before Touch ID"
 release ""
 ok
 says "The published files are the verified ones"

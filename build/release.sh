@@ -680,6 +680,11 @@ sign_and_upload() {
 	local m what dist="$CLONE/dist" upload=""
 	release_state
 	[ "$RELEASE_STATE" = draft ] || die "$TAG is not a draft any more."
+	# Shown before the first Touch ID, so there is time to read them.
+	if [ -f "$dist/$NEWS" ] && [ ! -f "$dist/$NEWS.sig" ] && [ -z "$(asset_field "$NEWS.sig" name)" ]; then
+		say "These lines are what people read before they update. Your signature of $NEWS says they are right:"
+		clean <"$dist/$NEWS" || die "cannot read $dist/$NEWS."
+	fi
 	for m in $(signed_files); do
 		what=manifest
 		if [ "$m" = "$NEWS" ]; then what="news file"; fi
@@ -700,10 +705,6 @@ sign_and_upload() {
 			signature_is_good "$dist/$m" "$dist/$m.sig" || die "$dist/$m.sig does not verify against your $what. Remove it and run this again."
 			say "Using the signature of $m that is already here"
 		else
-			if [ "$m" = "$NEWS" ]; then
-				say "These lines are what people read before they update. Your signature says they are right:"
-				clean <"$dist/$m" || die "cannot read $dist/$m."
-			fi
 			say "Touch ID: signing $m"
 			"$REPO_DIR/bin/sesign" sign --key "$HOME/.serverdock-release/current.sekey" --in "$dist/$m" --out "$dist/$m.sig" ||
 				die "signing $m failed or was cancelled. Run the same command again."
