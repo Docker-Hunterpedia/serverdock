@@ -1,12 +1,22 @@
 # Handover: known problems and end of support (plans 0059 and 0061)
 
-Branch `wip/vulns`. Ready to merge, but not reviewed again since the second security review.
+Branch `wip/vulns`. Stopped on 2026-12-30: this is v0.5.0, and v0.3.0 comes first. It builds; it is not reviewed again since the second security review.
 
 ## State
 
 - The points of the first security, systems and accessibility reviews and of the second security review ([reviews/vulns-security.md](reviews/vulns-security.md)) are worked in, with its recommended field "Never send names that begin with". What solved each is in the "review" sections of the two plans.
 - Migrations `0035_security.sql` and `0036_dependencies.sql` follow `feat/phase-3a` without a gap. The decision is ADR 0061.
 - Program size: about 200 KB more (gzip), within the 40 MB limit (ADR 0064).
+
+## Tested, on 4c135a70
+
+- `go vet ./...` and `go test ./...`: every package passed except these. `cmd/serverdock` and `internal/deploy` hit the 10 minute limit on a loaded machine (**not finished on this commit**; both passed on earlier commits of the branch, `cmd/serverdock` apart from the 8 tests that fail as root). Those 8 failed again, and `netpolicy` fails without IPv6.
+- All browser tests, desktop, phone and dark, stopped before the end: 3286 passed, 10 failed, 77 skipped, 201 did not run. Most failures are the machine (`ERR_NETWORK_CHANGED`, TLS errors); the others were **not run again**, so they are not explained: `service-detail` (Restart stays disabled), `builds` (no "Git source saved."), `changes` (status text empty), `phone-pass` (two), `push-devices`, `shell` (dark, reflow).
+- `security-pages` alone: 24 of 24. `svelte-check`, web script tests, `check:e2e`: passed.
+
+## Next step
+
+After v0.3.0: merge `feat/phase-3a`, check the migration numbers, run `cmd/serverdock` and `internal/deploy` with `-timeout 30m` and all browser tests again, then a review of the commits after the second security review.
 
 ## The child process under the unit (2026-12-30)
 
