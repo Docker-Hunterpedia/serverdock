@@ -1,6 +1,6 @@
 # Plan 0066 — Missed pushes: show them, later catch up (Phase 3A: A16, and v0.4.0)
 
-**Status:** Part 1 (v0.3.0): split off by the maintainer's decision of 2026-12-30, ready to build after a short look by both reviewers. Part 2 (v0.4.0): design with both reviews worked in; **both reviews again before any code**. **Author:** AI · **Date:** 2026-12-30
+**Status:** Part 1 approved by security and systems (v0.3.0; the changes of their second look are worked in). Part 2 (v0.4.0): design with both reviews worked in; **both reviews again before any code**. **Author:** AI · **Date:** 2026-12-30
 **Parent:** [plan 0048](0048-phase-3.md), A16. **Builds on:** plans 0007, 0038 D, 0045, 0046, [0052](0052-stop-and-start.md), [0054](0054-restore-serverdock-and-update-button.md).
 
 The maintainer decided: *in v0.3.0, after a start, show "a newer commit is there" with a Deploy button and deploy nothing by itself. Check the repository's fixed id wherever it can be read, and say so when it cannot. Automatic catching up moves to v0.4.0.*
@@ -26,13 +26,15 @@ Path filters, triggers on tags, SSH addresses and deploy keys do not exist. A Co
 
 ## Goal
 
-After a start, a person sees which apps have a commit on their branch that was not built here, and deploys it with one button. ServerDock starts nothing by itself.
+After a start, a person sees which apps have a commit on their branch that this ServerDock has no build of, and deploys the branch with one button. ServerDock starts nothing by itself.
 
 **Not in Part 1:** any build without a person; previews (D6); the `[skip ci]` message; a second round; a "check now" button; missed calls of generic webhooks and CI hooks, which nobody can know of.
 
 ## Design
 
 ### D1. Which apps are asked about
+
+The table is applied when the hosts are asked **and** when the page is read: switching automatic builds off hides the line at once.
 
 | App | Asked |
 |---|---|
@@ -44,38 +46,50 @@ After a start, a person sees which apps have a commit on their branch that was n
 
 ### D2. When and how
 
-- A system job `missed_pushes`, queued after the trial of an update or restore has passed. **Each start** sets the one queued row to now + 2 minutes + 0 to 60 seconds at random, or inserts it, in one transaction. A crash loop so runs no check. One round; then nothing until the next start.
+- A system job `missed_pushes`, queued after the trial of an update or restore has passed. **Each start** sets the one queued row to now + 2 minutes + 0 to 60 seconds at random, or inserts it, in one transaction and **before** `sched.Run`, or an overdue row would be picked first. A crash loop so runs no check. One round; then nothing until the next start.
 - **Bounds:** 100 repositories, one after the other, one second apart, 10 seconds a request, 4 minutes in all. Longest not asked first. Each result is written when it is known, and only if repository and branch are still the same.
 - It is a long kind: a running build or backup can delay it by hours. That does no harm.
 
 **The question** is the Git protocol, version 2, over HTTPS, with the credential the build uses: `ls-refs` with one `ref-prefix` per branch. 20 apps of one repository and credential are one question. Only exact names count; without the end mark it is no answer. The systems review ran this against one public repository each of GitHub, GitLab, Gitea and Bitbucket, and it worked.
 
 **Rules for every request:**
-- No redirect is followed (`http.ErrUseLastResponse`), GitHub's included: `netpolicy.HTTPClient` follows up to three. Public addresses only. The address is `Repo.FetchURL()` with `.git` added when missing; if a host refuses that form, the saved one is tried once.
-- The token's host is compared with the address again before each request. A lost, unreadable or refused token never falls back to asking without one.
+- No redirect is followed (`http.ErrUseLastResponse`), GitHub's included: `netpolicy.HTTPClient` follows up to three. Public addresses only. The address is `Repo.FetchURL()` with `.git` added when missing; if a host refuses that form, the saved one is tried once. What a redirect **means** is in D3.
+- The token's host is compared with the address again before each request. The one fixed exception is `bitbucket.org` with its API at `api.bitbucket.org`, as in `commitstatus`. A lost, unreadable or refused token never falls back to asking without one.
 - **A dead host:** the first timeout or connection error, a 429, or a 403 with a wait time ends the asking of that host for the run. The others are asked. A 401, 403 or 404 is about one repository.
 - At most 1 MiB after unpacking, headers and refs together; only 40 lowercase hex; `ERR` and progress lines are dropped unread. Every error becomes one of our codes before it reaches a row or a log.
 
 ### D3. The repository's fixed id
 
-A name is no proof: after a renamed account or an expired domain, a stranger can hold it. So `git_sources.repo_id` keeps the host's own id: `repository.id` (GitHub, Gitea), `project.id` (GitLab), `repository.uuid` (Bitbucket). It is learned **only from a verified push of this repository**, and written only when it changes. It is cleared when the repository is changed, and not copied to a copied app.
+A name is no proof: after a renamed account or an expired domain, a stranger can hold it. So `git_sources.repo_id` keeps the host's own id: `repository.id` (GitHub, Gitea), `project.id` (GitLab), `repository.uuid` (Bitbucket). It is learned **only from a verified push of this repository**, and written only when it changes and the app still has the address the delivery was compared with. It is cleared when the address is changed, and not copied to a copied app.
 
-The check asks for it only when there is a new commit: for GitHub, the repository list in the App token's answer if it is there (*P1 proves it*), else one GET; for the others one GET at the host's API, with the app's status token if it has one, else without a token. Id **and** path must match.
+The check asks for it when there is a new commit or a warning stands: for GitHub, the repository list in the App token's answer if it is there (*P1 proves it*), else one GET; for the others one GET at the host's API, with the app's status token if it has one, else without a token. Id **and** path must match.
 
-| Outcome | What the page says | Deploy button |
+| Outcome | What the page says | Button at the line |
 |---|---|---|
 | Same id | Nothing more | Yes |
 | No id known yet (no push since the update to v0.3.0) | "ServerDock could not check that this is still the same repository: it learns that with the next push. Look at the commit at your Git host first." | Yes |
 | The host did not show the id (a private repository, a token that may only fetch) | The same, with "your Git host did not say" | Yes |
-| **Another id or path** | "The repository at this address is not the one that pushed before. Its name may belong to somebody else now. Check the source before you deploy." The commit is not shown | **No**, and the ordinary Deploy on this page repeats the warning in its question |
+| **Another id or path**, or the id question is answered with a redirect | Warning: "The repository at this address is not the one that pushed before. Its name may belong to somebody else now. Check the source before you deploy." | **No**, and no commit, on the page and in `services.get` |
+| **`ls-refs` is answered with a redirect** (other than one that only adds `.git` to the same path on the same host) | Warning: "The repository has moved. Check the source before you deploy." It is not "no answer" | **No**, as above |
+
+**The warning is kept apart from the commit line** (`repo_warning`, `repo_warning_at`). It survives a restart, a build, and a later "no answer", "did not say" or "not reached": a stranger's host could else clear it by staying silent. It goes only when the repository's address is changed, a verified push of this repository arrives, or a later check finds the right id.
+
+**The question of both Deploy buttons**, the one at the line and the ordinary one, shows the warning or the sentence for "not known" and "did not say", with date and time of the check. It is read when the question opens. It is display only: nobody asks the host again.
+
+**What stays:** the id is as old as the check, so a name taken over after it is not noticed until the next start. That is so for every Deploy today. Whoever takes over a self-hosted server can answer any id. The guide says both.
 
 ### D4. What a person sees
 
-Kept is only the commit of the last check. **Whether it is shown is worked out when the page is read**, so the line goes away by itself: it is shown when the commit is not what is live, no build of it exists, and no Git build of the app was queued after the check.
+Kept is only the result of the last check; each result replaces the whole earlier one, so "no answer" also empties the commit. **Whether the line is shown is worked out when the page is read.** All of these must hold:
 
-So the first start needs no rule: nothing has to be known from before. A failed or cancelled build of that commit has its own line already.
+- the check is **from this start** of ServerDock: an old answer in a restored database, a snapshot or before a restart is never shown;
+- the commit is not what is live, and no build of it exists;
+- no Git build of the app is queued or running, and none was queued after the check. A build by hand has no commit until it ends;
+- D1 still holds.
 
-- **Builds page and the service's header:** "A newer commit is there: `a1b2c3d` on `main`. It was not built here. Checked 10:02." with **Deploy**. The small print says "Not built can also mean that the commit asks for no build, or that the branch was moved back": ServerDock did not look.
+So the first start needs no rule: nothing has to be known from before. A failed build of that commit has its own line already. When a refused push of the same commit is shown, only that line is.
+
+- **Builds page and the service's header:** "A newer commit is there: `a1b2c3d` on `main`. This ServerDock has no build of it. Checked 30 December, 10:02." with **Deploy**. The small print says "Not built can also mean that the commit asks for no build, or that the branch was moved back": ServerDock did not look.
 - **The question before the deploy** always names both: what runs now, and what will run.
 
 | What runs now | Added to the question |
@@ -87,17 +101,11 @@ So the first start needs no rule: nothing has to be known from before. A failed 
 | Held by a restore, or part of a move | Deploy is refused with today's words |
 
 - **Could not be asked:** "ServerDock could not ask github.example about new commits (no answer)." Other codes: the token was refused, the branch is not there (only after a complete answer), not reached in this run.
-- **Overview, administrators only:** "2 apps have a newer commit. 1 app could not be checked." It can be closed with today's notices; the key holds the run, so the next start can show it again. No names, no address. No alert.
+- **Overview, administrators only,** counted by the same rules: "2 apps have a newer commit. 1 app could not be checked." It can be closed with today's notices; the key holds the run, so the next start can show it again. No names, no address, and the run's activity entry has only numbers. No alert.
 
 ### D5. The Deploy button
 
-A new action `builds.start_shown` `{service, commit}`. It needs what `builds.start` needs, members included. No webhook, no MCP, no request of an AI tool.
-
-1. It takes only the commit that is shown now for this app.
-2. It asks the host again, with the rules of D2 and the id check of D3.
-3. The branch is still at that commit: exactly **that commit** is built and deployed, through `BuildEngine.start` with the person as the actor. The server has just seen it as the branch's newest one, so the rule that a member names no commit holds.
-4. The branch is elsewhere: nothing starts. "The branch has moved on to `d4e5f6a`. Look at it and press Deploy again." The page shows the new commit.
-5. No answer, or another repository: nothing starts, and it says why. After "no answer" the ordinary **Deploy** is still there.
+The button is the ordinary Deploy: it calls today's `builds.start` **without a commit**. The question says: "This builds the newest commit of `main`: `a1b2c3d`, or a newer one if there is one." So the text never promises a commit that the branch has left behind, and nobody gets a right they do not have beside it: members, tokens, holds, moves and stopped services are as today. No new action.
 
 ### D6. Previews: Part 2
 
@@ -105,21 +113,21 @@ A missed push could be read cheaply, but there would be nothing to press: Rebuil
 
 ### D7. More than 20 apps of one repository
 
-`Push` builds all apps of a repository and branch, up to 100. With more, the first 100 by id are built, and the answer to GitHub and the server's log say how many were left out. After a restart D4 shows those too.
+The limit stays at 20 in v0.3.0. New is that it is said: the answer to GitHub and the server's log say how many apps were left out, and after the next start D4 shows them. Building up to 100 changes the webhook handler's time and moves to Part 2.
 
 ### D8. Data model and actions
 
-**Migration, next free number:** `git_sources`: `repo_id`, `check_at`, `check_commit`, `check_result` (fixed codes, the id's outcome included). Added columns only, empty after the upgrade. Changing repository or branch clears the `check_` columns. A restore needs no change: the next check overwrites them, and nothing starts by itself.
+**Migration, next free number:** `git_sources`: `repo_id`, `check_at`, `check_commit`, `check_result` (fixed codes, the id's outcome included), `repo_warning`, `repo_warning_at`. Added columns only, empty after the upgrade. Changing repository or branch clears the `check_` columns; the warning follows D3. A restore needs no change: answers from before this start are not shown.
 
-`missed_pushes.run` is a system action declared as `autoupdate.run` is, with a written reason and a row in `docs/security-unattended.md` (`JobOnly` with a system reason makes `actions.Register` panic). `services.get` gives the line's facts. `builds.start_shown` joins `member.go`, its golden file, `held.go` and `previewguard.go` (refused).
+`missed_pushes.run` is a system action declared as `autoupdate.run` is, with a written reason and a row in `docs/security-unattended.md` (`JobOnly` with a system reason makes `actions.Register` panic). `services.get` gives the facts of the line and the warning. No action for people is added or changed.
 
 ## Threats and failures
 
 | What | Answer |
 |---|---|
-| A stranger holds the repository's name | D3. Without a known id a person decides, and is told so |
+| A stranger holds the repository's name | D3: the warning stands until a push, a new address or the right id. Without a known id a person decides, and is told so |
 | The token goes elsewhere, or a hostile answer | Rules of D2, fuzz tests |
-| A made-up commit is sent to the button | Only the shown one, and only while the branch is at it |
+| Deploy, and then an old delivery is sent again: the older commit goes live | As today. The guide says: use Deploy **or** send the deliveries again, not both |
 | Killed in the run | What was judged is written; the next start asks again |
 | An old snapshot or a test copy of the server starts | It shows newer commits. It deploys nothing |
 
@@ -131,15 +139,15 @@ Idle memory and CPU: **0**: one row on the scheduler's timer, gone after the run
 
 | Step | Content | Done when |
 |---|---|---|
-| **P0** (S) | D7, an own small pull request | 21 and 100 apps all build, 101 is said. The time for 100 is measured and stays under GitHub's limit for an answer |
-| **P1** (M) | Package `sources/gitrefs`: newest commits, repository id, the rules of D2. Uses nothing from P2 | A local TLS server gives each case: cut, too long, other refs, redirect, SHA-256, each status, no answer; a marker in the error text and a token appear nowhere. Repository renamed, transferred, same path with another id, moved but served at the old path. A test run by hand reads the four public hosts and a private repository with a read-only token, and records which hosts show the id |
-| **P2** (M) | Migration, `repo_id` from verified pushes, the job, the facts in `services.get` | One test per row of D1, D3 and D4's first paragraph. A ping and a push of another repository teach no id. Push while down, start: shown, and **no build row**. Start, kill, start hours later: waits 2 minutes again. One dead host with 24 repositories does not stop the others |
-| **P3** (M) | `builds.start_shown`, the line, the question, the Overview line; guide "Pushes missed while ServerDock was down" with a picture, website data, Guide link on the Builds page; `git-providers.md` | Each point of D5, also a branch that moves between showing and pressing, and as a member. Rollback, image, stopped, held. Browser and axe tests; a member sees no Overview line; the site builds |
+| **P0** (S) | D7. It holds nothing up | 20 apps: nothing is said. 23 apps: 20 build, and the answer and the log say 3 were left out |
+| **P1** (M) | Package `sources/gitrefs`: newest commits, repository id, the rules of D2. Uses nothing from P2 | A local TLS server gives each case: cut, too long, other refs, a redirect of `ls-refs`, of the id question and one that only adds `.git`, SHA-256, each status, no answer; a marker in the error text and a token appear nowhere. Repository renamed, transferred, same path with another id, moved but served at the old path. A test run by hand reads the four public hosts and a private repository with a read-only token, and records which hosts show the id |
+| **P2** (M) | Migration, `repo_id` from verified pushes, the job, the warning, the facts in `services.get` | One test per row of D1 and D3 and per condition of D4. A ping and a push of another repository teach no id; nor does a push during a change of the source. The warning stays after a build by hand, a restart and a silent host; a verified push, a new address and the right id each clear it. A build queued before the check, still running: no line. A restored database whose check gets no answer: no old commit. Push while down, start: shown, and **no build row**. Start, kill, start hours later: waits 2 minutes again. One dead host with 24 repositories does not stop the others |
+| **P3** (S) | The line, the question of both buttons, the Overview line; guide "Pushes missed while ServerDock was down" with a picture, website data, Guide link on the Builds page; `git-providers.md` | Both buttons show the warning and the "not known" sentence. Rollback, image, stopped, held; as a member. Browser and axe tests; a member sees no Overview line; the site builds |
 
 P0, P1 and P2 can start now; the job of P2 is finished with P1's package. The "stopped" rows need plan 0052 merged.
 
 **Manual, 1 GB VPS:** reboot with a push meanwhile; memory before, during and after. **Only a person can test:** the real GitHub App.
-**Reviews:** `security` (P1, P2's id, P3's action), `systems` (P2), `reviewer`, `accessibility` (P3), `footprint` (P2).
+**Reviews of the code:** `security` (P1, P2's id and warning), `systems` (P2), `reviewer`, `accessibility` (P3), `footprint` (P2).
 **Delay of v0.3.0:** small. If P1 cannot read the id on a host, its apps say so; nothing else depends on it.
 
 ---
@@ -206,7 +214,7 @@ At most 50 open previews a run, one GET of the pull request each: the GitHub App
 |---|---|---|
 | **C1** (M) | `push_proven_at`, `seen_sha`, `commit_named`, `caught_up`; clearing, 24 hours, restore | One test per point of E1 and E2; away 23 and 25 hours and in the future; two quick starts after a long absence; restore, then two starts |
 | **C2** (M) | Message, judge, queuing, E4 twice, E5 | Every row; a rollback while the build waits and while it runs; a build by hand is not stopped; A and B sent again in both orders, and A twice: B is live |
-| **C3** (M) | Second round, low priority, page, guide and ADR | A push missed between the rounds is found |
+| **C3** (M) | Second round, low priority, page, guide and ADR; `Push` builds up to 100 apps of a repository and branch, and says how many were left out | A push missed between the rounds is found. The time for 100 apps is measured and stays under GitHub's limit for an answer |
 | **C4** (M) | Previews, a merge of its own with its own migration | Missed push and close, fork, 404, `locked`, no status token, other id, closed meanwhile, real delivery after ours |
 
 **What stays open for the reviews:** a snapshot younger than a day can deploy; a self-hosted server under a stranger's control can answer any id; plan 3B's deploys on a Git tag must fit E3. The guide says: to stop automatic deploys use the switch, do not only delete the webhook.
@@ -232,4 +240,10 @@ At most 50 open previews a run, one GET of the pull request each: the GitHub App
 | Sys 8 low priority | E3 |
 | Sys 9 previews last and apart | D6, C4 |
 | Sys cuts | Kept cut, but `check_commit` is back: Part 1 has no `seen_sha` to show from |
-| Sys should 1 to 3 | D7; E3 and E7; D2 |
+| Sys should 1 to 3 | D7 and C3; E3 and E7; D2 |
+| **Second look,** Sec P1.1 redirects | D2, D3 |
+| Sec P1.2, P1.3, presses; Sys P1-1 | Fall away: `builds.start_shown` is dropped, D5 |
+| Sec: the warning on both buttons, stored apart | D3, P2, P3 |
+| Sec should: write condition of `repo_id`, Bitbucket's API, no commit with a warning, self-hosted servers | D3, D2 |
+| Sys P1-2 running build; P1-3 only this start | D4 |
+| Sys should: limit stays 20, one line for a refused push, not both Deploy and sending again | D7, D4, threats |
