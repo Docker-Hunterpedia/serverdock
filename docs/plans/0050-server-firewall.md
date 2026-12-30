@@ -302,6 +302,13 @@ Review S1 to S2 together, S3 to S4 together, S5 to S6 together. S3 is the risky 
 
 ## Notes from building
 
+After the reviews (2026-12-30):
+
+- **Keep writes nothing**, it only renames (`pending/settings.json` becomes `next-settings.json`, then the rules and the settings move into place), so a full disk does not send a change back.
+- **nftables is installed before the lock**, so `firewall off`, Keep and Go back never wait for apt; apt waits up to 300 s for dpkg's lock, within the job's 10 minutes.
+- `install` looks for a waiting change again after it has the install lock, so an upgrade whose download took minutes does not restart ServerDock under one.
+- `settings.json` remembers that this firewall turned ufw off (`ufw_off`): the turn-off dialog, `firewall off` and uninstall say that ufw is off too.
+
 **The FORWARD policy after `ufw disable` (D9), measured on 2026-12-29** in containers (Ubuntu 24.04 with Docker 29.1 and Debian 13 with Docker 26.1): where Docker had set `-P FORWARD DROP`, `ufw enable` then `ufw disable` leaves `ACCEPT` for IPv4 and IPv6, and a restart of Docker does not set `DROP` again. So `dropUFW` reads both policies before `ufw disable` and sets `DROP` again where it was. If they cannot be read, ufw is not turned off; if they cannot be set, the page says the commands.
 
 **Differences from the text above.**

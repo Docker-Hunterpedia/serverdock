@@ -40,6 +40,8 @@ Choose **Everybody** or **These addresses only** and give addresses or networks,
 
 A packet must pass ufw and this firewall, so only one of them can be on. **Turn ufw off and use this firewall** reads your ufw rules, shows what would get wider or be lost, and asks you to tick each. ufw stays on while you try the new rules and is turned off only when you press **Keep**. If ufw guards ports that Docker publishes, or has something of its own that cannot be carried over (lines added to its files, a script of its own, a rule limited to the sender's port), ServerDock names it and leaves ufw on.
 
+If you turn this firewall off later, ufw stays off too. To have ufw again, run on the server: `sudo ufw enable`.
+
 ## On the server
 
 ```sh
