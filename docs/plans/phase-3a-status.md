@@ -50,6 +50,8 @@ List the changes to `make release` **separately** (they touch signing, and the m
 
 ## Decided by the maintainer
 
+- 2026-12-30: these screens are approved as they are at `9a34d8f1`: the server pages (overview, services, logs, updates, disk, terminal, settings, check everything), the reason of a failed deploy, and the lost login page. **Only accessibility fixes and real faults may change them.** Anything else on them needs a new question to the maintainer.
+- 2026-12-30: still to be shown with demo data before the pull request, each as soon as it is merged into `feat/phase-3a`: [ ] firewall, [ ] networks, [ ] project page with its service menu, [ ] restore, [ ] Stop and Start.
 - 2026-12-30: the scope of v0.3.0 is closed. Project page, networks and restore first. Missed pushes only shown in v0.3.0; by itself in v0.4.0. "Is this blocked?" for AI clients only when an administrator allows it for that token.
 
 - Every server command becomes a button. Only the first install and a lost login stay commands.
