@@ -26,9 +26,10 @@ import (
 // internal/hostfw.
 
 const (
-	// limitFirewallProg bounds one program; installing nftables may take longer.
+	// limitFirewallProg bounds one program; installing nftables has the whole job's limit,
+	// and waits for dpkg's lock within it.
 	limitFirewallProg    = 40 * time.Second
-	limitFirewallInstall = 5 * time.Minute
+	limitFirewallInstall = 10 * time.Minute
 	maxFirewallOutput    = 1 << 20
 )
 

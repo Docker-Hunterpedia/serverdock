@@ -469,25 +469,42 @@ func (d *Deps) watchChange(id string) {
 		}
 	}
 	d.fw.mu.Lock()
-	defer d.fw.mu.Unlock()
 	if d.fw.stopped || d.fw.waiting == id && d.fw.timer != nil {
+		d.fw.mu.Unlock()
 		return
+	}
+	old := ""
+	if d.fw.timer != nil {
+		d.fw.timer.Stop()
+		old = d.fw.waiting
+	}
+	d.fw.waiting = id
+	d.fw.timer = time.AfterFunc(min(after, 2*time.Minute), func() { d.settleChange(id) })
+	d.fw.mu.Unlock()
+	// A change that a new one replaces before its timer ran: its end is logged now.
+	if old != "" {
+		d.logIfWentBack(old)
+	}
+}
+
+// forgetChange stops following the change id and says whether it was still followed.
+func (d *Deps) forgetChange(id string) bool {
+	d.fw.mu.Lock()
+	defer d.fw.mu.Unlock()
+	if d.fw.waiting != id {
+		return false
 	}
 	if d.fw.timer != nil {
 		d.fw.timer.Stop()
 	}
-	d.fw.waiting = id
-	d.fw.timer = time.AfterFunc(min(after, 2*time.Minute), func() { d.settleChange(id) })
+	d.fw.waiting, d.fw.timer = "", nil
+	return true
 }
 
-func (d *Deps) forgetChange(id string) {
-	d.fw.mu.Lock()
-	defer d.fw.mu.Unlock()
-	if d.fw.waiting == id {
-		if d.fw.timer != nil {
-			d.fw.timer.Stop()
-		}
-		d.fw.waiting, d.fw.timer = "", nil
+// logIfWentBack logs a change that no longer waits and was not kept.
+func (d *Deps) logIfWentBack(id string) {
+	if s, err := d.fwSettings(); err != nil || s.ChangeID != id {
+		d.firewallEvent(FirewallEventIn{Event: EventWentBack})
 	}
 }
 
@@ -515,9 +532,9 @@ func (d *Deps) settleChange(id string) {
 			return
 		}
 	}
-	d.forgetChange(id)
-	if s, err := d.fwSettings(); err != nil || s.ChangeID != id {
-		d.firewallEvent(FirewallEventIn{Event: EventWentBack})
+	// Whoever ends the following of a change logs its end, so it is logged once.
+	if d.forgetChange(id) {
+		d.logIfWentBack(id)
 	}
 	d.SyncFirewall()
 }

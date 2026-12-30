@@ -670,9 +670,6 @@ func (d *Deps) RunJob(ctx context.Context, j jobs.Job) error {
 		// No result: root's record says what happened.
 		return d.end(ctx, j, p, d.follow(ctx, p))
 	case res.State == StateSucceeded:
-		if p.Job == JobFirewallSet {
-			d.watchApplied()
-		}
 		return d.end(ctx, j, p, nil)
 	}
 	text := failureText(p.Job, res.Reason, res.Detail)
@@ -737,6 +734,10 @@ func (d *Deps) end(ctx context.Context, j jobs.Job, p Payload, err error) error 
 		if err.Error() == TextUnknown {
 			state = StateUnknown
 		}
+	}
+	// Also a success that was only found later, in root's record.
+	if state == StateSucceeded && p.Job == JobFirewallSet {
+		d.watchApplied()
 	}
 	d.record(j.ID, p, state)
 	return err

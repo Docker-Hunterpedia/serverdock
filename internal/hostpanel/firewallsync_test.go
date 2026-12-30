@@ -15,6 +15,7 @@ import (
 
 	"github.com/Docker-Hunterpedia/serverdock/internal/hostfw"
 	. "github.com/Docker-Hunterpedia/serverdock/internal/hostjob"
+	"github.com/Docker-Hunterpedia/serverdock/internal/jobs"
 )
 
 // fwSide is a rig whose firewall is on, with a helper that answers from a script.
@@ -193,6 +194,44 @@ func TestSettleChange(t *testing.T) {
 			t.Fatal(got, f.events())
 		}
 	})
+}
+
+// A change that a new one replaces before its timer ran is logged then, and once.
+func TestAReplacedChangeIsLogged(t *testing.T) {
+	const other = "ffffffffffffffffffffffffffffffff"
+	for name, c := range map[string]struct {
+		kept bool
+		want int
+	}{"went back": {false, 1}, "kept": {true, 0}} {
+		t.Run(name, func(t *testing.T) {
+			f := newFWSide(t)
+			f.waits("sess-a", 1000)
+			f.d.StartFirewall(context.Background())
+			if err := os.RemoveAll(filepath.Join(f.root, hostfw.PendingDir)); err != nil {
+				t.Fatal(err)
+			}
+			if c.kept {
+				f.settings(testID)
+			}
+			f.d.watchChange(other)
+			f.d.settleChange(testID)
+			if got := f.events(); len(got) != c.want {
+				t.Fatal(got)
+			}
+		})
+	}
+}
+
+// A job whose success is only found later, in root's record, is followed like any other.
+func TestASuccessFoundLaterIsFollowed(t *testing.T) {
+	f := newFWSide(t)
+	f.d.fw.ready = true
+	if err := f.d.end(context.Background(), jobs.Job{ID: 1}, Payload{Job: JobFirewallSet, Values: map[string]string{"state": On}}, nil); err != nil {
+		t.Fatal(err)
+	}
+	if got := f.done(); !slices.Equal(got, []string{QuickSync}) {
+		t.Fatal(got)
+	}
 }
 
 // A start of ServerDock reads a firewall that should be on, and a job that is refused while

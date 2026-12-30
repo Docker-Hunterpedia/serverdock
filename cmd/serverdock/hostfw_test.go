@@ -40,6 +40,11 @@ func TestUpgradeAndUninstallWaitForTheFirewall(t *testing.T) {
 	if code := runUpgrade(context.Background(), h.env, upgradeOpts{}); code == 0 || !strings.Contains(h.out.String(), textFirewallWaits) {
 		t.Fatalf("upgrade: %d\n%s", code, h.out.String())
 	}
+	// install looks again under its lock: an upgrade's download takes minutes.
+	h.out.Reset()
+	if code := runInstall(context.Background(), h.env, installOpts{}); code == 0 || !strings.Contains(h.out.String(), textFirewallWaits) {
+		t.Fatalf("install: %d\n%s", code, h.out.String())
+	}
 	if h.snapshot() != before {
 		t.Error("something was changed")
 	}

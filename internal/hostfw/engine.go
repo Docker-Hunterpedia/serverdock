@@ -211,10 +211,19 @@ func (h *Host) nft(ctx context.Context) bool {
 	if h.Sys.has("nft") {
 		return true
 	}
-	if _, err := h.Sys.Run(ctx, "apt-get", "install", "-y", "--no-install-recommends", "nftables"); err != nil {
+	if _, err := h.Sys.Run(ctx, "apt-get", "-o", "DPkg::Lock::Timeout=300", "install", "-y", "--no-install-recommends", "nftables"); err != nil {
 		return false
 	}
 	return h.Sys.has("nft")
+}
+
+// otherFirewall refuses turning on beside another firewall.
+func (h *Host) otherFirewall(ctx context.Context, in ApplyInput) string {
+	ufw, err := h.ufwActive(ctx)
+	if err != nil || h.firewalld(ctx) || ufw && !in.ReplaceUFW {
+		return ReasonOther
+	}
+	return ""
 }
 
 // Apply is D5. It returns a reason of a refusal or a failure, "" when the change is made:
@@ -222,6 +231,16 @@ func (h *Host) nft(ctx context.Context) bool {
 func (h *Host) Apply(ctx context.Context, in ApplyInput) string {
 	if h.marker() {
 		return ReasonConsoleOff
+	}
+	// The package is installed before the lock: that takes minutes, and `firewall off`,
+	// Keep and Go back must not wait for it. What refuses anyway is asked first.
+	if in.Rule.On && !h.Sys.has("nft") {
+		if reason := h.otherFirewall(ctx, in); reason != "" {
+			return reason
+		}
+		if !h.nft(ctx) {
+			return ReasonNft
+		}
 	}
 	unlock, err := h.lock(ctx)
 	if err != nil {
@@ -264,11 +283,11 @@ func (h *Host) Apply(ctx context.Context, in ApplyInput) string {
 		return ""
 	}
 
+	if reason := h.otherFirewall(ctx, in); reason != "" {
+		return reason
+	}
 	ufw, err := h.ufwActive(ctx)
 	if err != nil {
-		return ReasonOther
-	}
-	if h.firewalld(ctx) || ufw && !in.ReplaceUFW {
 		return ReasonOther
 	}
 	if ufw {
@@ -277,7 +296,7 @@ func (h *Host) Apply(ctx context.Context, in ApplyInput) string {
 		}
 		next.ReplaceUFW = true
 	}
-	if !h.nft(ctx) {
+	if !h.Sys.has("nft") {
 		return ReasonNft
 	}
 	if dev, err := h.trustedDefaultRoute(ctx); err != nil {
@@ -373,6 +392,11 @@ func (h *Host) Apply(ctx context.Context, in ApplyInput) string {
 // ReasonSession: Keep from another session than the one that applied.
 const ReasonSession = "firewall_session"
 
+func (h *Host) exists(path string) bool {
+	_, err := os.Lstat(h.Sys.P(path))
+	return err == nil
+}
+
 // Keep confirms the change id of the session that applied it.
 func (h *Host) Keep(ctx context.Context, id, session string) string {
 	unlock, err := h.lock(ctx)
@@ -407,12 +431,24 @@ func (h *Host) Keep(ctx context.Context, id, session string) string {
 	case change.Session != session:
 		return ReasonSession
 	}
-	if _, err := os.Lstat(h.Sys.P(PendingDir + "/" + ActiveFile)); err == nil {
+	// Keep only renames: a full disk must not send a change back. The settings move first,
+	// so that a Keep that was cut short finds them in one of the two places.
+	if h.exists(PendingDir + "/" + SettingsFile) {
 		_, next, _, err := h.pending()
-		if err != nil || next.Format != Format {
+		if err != nil || next.Format != Format || next.ChangeID != id {
 			return ReasonCommand
 		}
-		if err := h.writeJSON(Dir, NextSettingsFile, next); err != nil {
+		if err := h.rename(PendingDir+"/"+SettingsFile, Dir+"/"+NextSettingsFile); err != nil {
+			return ReasonCommand
+		}
+		if h.hook("moved-settings") != nil {
+			return ReasonCommand
+		}
+	}
+	next, err := readSettingsFile(h.fsys(), NextSettingsFile, uint32(h.Sys.RootUID), uint32(h.Sys.GID))
+	moved := err == nil && next.ChangeID == id
+	if h.exists(PendingDir + "/" + ActiveFile) {
+		if !moved {
 			return ReasonCommand
 		}
 		if err := h.rename(PendingDir+"/"+ActiveFile, Dir+"/"+ActiveFile); err != nil {
@@ -421,6 +457,8 @@ func (h *Host) Keep(ctx context.Context, id, session string) string {
 		if h.hook("moved-rules") != nil {
 			return ReasonCommand
 		}
+	}
+	if moved {
 		if err := h.rename(Dir+"/"+NextSettingsFile, Dir+"/"+SettingsFile); err != nil {
 			return ReasonCommand
 		}
