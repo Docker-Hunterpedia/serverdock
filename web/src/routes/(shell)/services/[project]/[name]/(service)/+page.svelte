@@ -178,9 +178,9 @@
 			<div class="cardtext">
 				{#if forced}<p class="hint" data-testid="strategy-forced"><span aria-hidden="true">◆</span> A writable mount forces stop-first, whatever the settings say.</p>{/if}
 				{#if svc.route_error}
-					<p class="warn" data-testid="route-error"><StatusIcon name="error" /> Route problem: {svc.route_error} {#if isAdmin()}<a href="{servicePath(svc)}#port">Open Settings to try again</a>.{:else}An administrator can try again.{/if}</p>
+					<p class="warn" data-testid="route-error"><StatusIcon name="error" /> Route problem: {svc.route_error} {#if isAdmin()}<a href="{servicePath(svc)}#port">Try again under Public port</a>.{:else}An administrator can try again.{/if}</p>
 				{:else if svc.public_port && svc.routes_stale}
-					<p class="warn"><StatusIcon name="warn" /> The proxy may not match the saved route. {#if isAdmin()}<a href="{servicePath(svc)}#port">Open Settings to try again</a>.{:else}An administrator can try again.{/if}</p>
+					<p class="warn"><StatusIcon name="warn" /> The proxy may not match the saved route. {#if isAdmin()}<a href="{servicePath(svc)}#port">Try again under Public port</a>.{:else}An administrator can try again.{/if}</p>
 				{:else if svc.public_port && !svc.routes_ready}
 					<p class="hint"><span aria-hidden="true">◌</span> Routes are not served yet: ServerDock is still reading the container list.</p>
 				{/if}
@@ -276,12 +276,12 @@
 {/if}
 
 {#key ctx.ref}<UsageCard service={ctx.ref} />{/key}
+{/if}
 <!-- What is set up, under what runs (plan 0051 D4). -->
 {#if isAdmin()}
 	{#key ctx.ref}<ServiceSettings />{/key}
 {:else if !svc.static || svc.static.dir.startsWith('/')}
 	<p><a href="{servicePath(svc)}/jobs">Jobs and commands</a></p>
-{/if}
 {/if}
 {/if}
 

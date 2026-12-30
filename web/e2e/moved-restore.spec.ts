@@ -145,8 +145,9 @@ test('a moved app has its history and Delete; the address of another page leads 
 	}
 	await noSideways(page);
 
-	await tabs(page).filter({ hasText: 'Settings' }).click();
-	await expect(page.getByRole('heading', { level: 2 })).toHaveText(['Danger zone']);
+	// What is left to set up is on the General page: only Delete.
+	await expect(page.getByRole('heading', { level: 2, name: 'Danger zone' })).toBeVisible();
+	await expect(page.getByLabel('Filter settings')).toHaveCount(0);
 	await expect(page.getByRole('button', { name: 'Delete service' })).toBeVisible();
 	await noSideways(page);
 });

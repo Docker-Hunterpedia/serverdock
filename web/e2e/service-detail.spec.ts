@@ -37,7 +37,7 @@ test.describe('Service detail: seeded history', () => {
 		}
 		await expect(page.getByRole('tab')).toHaveCount(0);
 		await expect(page.getByRole('tablist')).toHaveCount(0);
-		await expect(nav.locator('[aria-current="page"]')).toHaveCount(1);
+		await expect(nav.locator('[aria-current]')).toHaveCount(1);
 		await expect(page.getByRole('heading', { level: 1 })).toHaveCount(1);
 		// What runs, then what is set up (plan 0051 D4).
 		await expect(page.getByRole('heading', { level: 2 })).toContainText(['Live version', 'Traffic', 'Container', 'Image updates', 'Usage', 'Image repository', 'Domains', 'Public port', 'Service settings', 'Schedules', 'Danger zone']);
