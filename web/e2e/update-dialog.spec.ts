@@ -323,3 +323,44 @@ test('in forced colours the steps and the buttons can still be told apart', asyn
 	await expect(step(page, 'Downloading').locator('i')).toHaveCSS('border-top-style', 'solid');
 	await expectNoAxeViolations(page, 'update dialog, forced colours');
 });
+
+// Seen on a real update: the Updates page, and pages in other tabs, went on showing the old version until a reload.
+test('a page that was open over an update reads again when another version answers', async ({ page, server, admin }) => {
+	const is = await server_(page);
+	let version = '0.2.0';
+	await page.route('**/api/v1/actions/system.info', (r) =>
+		r.fulfill({ contentType: 'application/json', body: JSON.stringify({ audit: 'not_audited', data: { version, uptime_seconds: 1, cpu_seconds: 0, goroutines: 1, audit_head: '', audit_rows: 0 } }) })
+	);
+	await page.clock.install();
+	await signIn(page, server, admin);
+	await page.goto(`${server.baseURL}/settings/updates`);
+	await expect(page.getByTestId('current')).toHaveText('ServerDock 0.2.0');
+	await expect(page.getByTestId('self-status')).toHaveAttribute('title', 'ServerDock 0.2.0');
+
+	// Somebody updates in another tab; this one is not touched. First the new version answers in its trial.
+	version = '0.3.0';
+	is.update = { ...OFFER, current: '0.3.0', newer: false, job: { id: 9, state: 'running', step: 'checking' } };
+	await page.clock.fastForward(16_000);
+	await expect(page.getByTestId('current')).toHaveText('ServerDock 0.3.0');
+	await expect(page.getByRole('button', { name: 'Update to 0.3.0' })).toHaveCount(0);
+	await expect(page.getByRole('button', { name: /^Update ServerDock/ })).toHaveCount(0);
+
+	// Then the trial ends, with the same version still answering.
+	is.update = { ...OFFER, current: '0.3.0', newer: false, job: { id: 9, state: 'succeeded' }, last: { from: '0.2.0', to: '0.3.0', outcome: 'updated', at: 1700000000 } };
+	await page.clock.fastForward(16_000);
+	await expect(page.getByTestId('last-update')).toContainText('Updated from 0.2.0 to 0.3.0');
+});
+
+test('the Updates page behind the dialog does not keep the old version', async ({ page, server, admin }) => {
+	const is = await server_(page);
+	await signIn(page, server, admin);
+	await page.goto(`${server.baseURL}/settings/updates`);
+	await page.getByRole('button', { name: 'Update to 0.3.0' }).click();
+	await expect(page.getByRole('button', { name: 'Update now' })).toBeVisible();
+	is.update = running('download');
+	await page.getByRole('button', { name: 'Update now' }).click();
+	await expect(step(page, 'Downloading')).toContainText('Now');
+	is.update = { ...OFFER, current: '0.3.0', newer: false, job: { id: 9, state: 'succeeded' } };
+	await expect(page.getByRole('dialog')).toContainText('ServerDock 0.3.0 is running.');
+	await expect(page.getByTestId('current')).toHaveText('ServerDock 0.3.0');
+});
