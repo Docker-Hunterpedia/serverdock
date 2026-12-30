@@ -154,7 +154,7 @@ export function attentionOf(s: Service): Attention[] {
 	if (s.restore_held) out.push({ icon: 'warn', text: 'Held after a restore: nothing of it starts by itself until an administrator confirms it or deploys it.' });
 	if (l && l.status === 'failed') {
 		const safe = l.app_safe === 'yes' ? 'the previous version kept serving' : l.app_safe === 'no' ? 'the app is not safe' : 'whether the app is safe is unknown';
-		out.push({ icon: 'error', text: s.stop?.at ? `Last deploy #${l.number} failed. The service is still stopped.` : `Last deploy #${l.number} failed (${safe}).` });
+		out.push({ icon: 'error', text: s.stop?.at && s.state !== 'stop_failed' ? `Last deploy #${l.number} failed. The service is still stopped.` : `Last deploy #${l.number} failed (${safe}).` });
 	}
 	if (s.instances?.length) {
 		// Decided from all containers: the state alone is the worst of them.

@@ -123,7 +123,7 @@
 			if (of !== ref) return;
 			folder = !isAdmin() && usesServerFolder(s);
 			noStart = cannotStart(s, isAdmin());
-			stopped = !!s.stop;
+			stopped = !!s.stop && s.state !== 'stop_failed'; // a Stop that failed: it still runs
 		}, () => {});
 	});
 	const unfinished = $derived(d ? isUnfinished(d.status) : false);
