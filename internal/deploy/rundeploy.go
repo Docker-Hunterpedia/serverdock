@@ -2341,8 +2341,7 @@ func (rn *run) recordFinal(ctx context.Context, f *failure) {
 		if status == StatusFailed && !strings.Contains(msg, deployFailedStopped) {
 			// A lookup that fails only leaves the sentence out: the end of the deploy is
 			// recorded whatever else can be read.
-			var stopped bool
-			if err := tx.QueryRowContext(ctx, `SELECT stopped_at IS NOT NULL FROM services WHERE id = ?`, rn.svc.id).Scan(&stopped); err == nil && stopped {
+			if down, err := keptDown(ctx, tx, rn.svc.id); err == nil && down {
 				msg += "; " + deployFailedStopped
 			}
 		}

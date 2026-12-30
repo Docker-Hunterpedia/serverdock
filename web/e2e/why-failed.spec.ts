@@ -369,3 +369,12 @@ test('An administrator stopped the app: a member is offered no button, and is to
 	await expect(page.getByTestId('why-note')).toContainText('An administrator stopped this service; ask one to start it.');
 	await expect(fix(page)).toHaveCount(0);
 });
+
+test('A Stop that failed leaves the app running: the dialog speaks of the running app', async ({ page, server, admin }) => {
+	const app: App = { service: { state: 'stop_failed', stop: { at: AT, reason: 'no answer' } }, deploy: failed('timeout') };
+	await fake(page, app);
+	await open(page, server, admin);
+	await fix(page).click();
+	await expect(dialog(page)).toContainText('the app keeps serving until the new version is healthy');
+	await expect(dialog(page)).not.toContainText('It is stopped');
+});

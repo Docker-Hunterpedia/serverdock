@@ -37,6 +37,7 @@ A **deploy**, redeploy or rollback by a person also starts a stopped service, an
 - After restoring a backup of ServerDock, a service that the backup says was stopped, but which runs, is left running. The page offers both **Start** (keep it running) and **Retry stop**.
 - A static site that the backup says was stopped stays stopped after a restore, also if you had started it since. Press **Start**.
 - A service that was never deployed, a preview, an app that was moved away, and a service while an unfinished deploy left two versions.
+- A static site whose earlier Stop or Start failed can show that failure again when the proxy later refuses a change, although the site already answers as wanted. It ends with the next change the proxy takes.
 - A Stop is refused while a data restore or a scheduled job or command of the service runs.
 - On a server that is offline, or with an agent too old to know Stop, the buttons are refused and the state shows **Unknown**.
 

@@ -183,7 +183,7 @@ func TestTheNewestStopOrStartIsFoundByIndex(t *testing.T) {
 			t.Errorf("the plan:\n%s", all)
 		}
 	}
-	if strings.Count(all, "jobs_lock") < 2 {
+	if !strings.Contains(all, "jobs_power") || !strings.Contains(all, "jobs_lock") {
 		t.Errorf("the plan:\n%s", all)
 	}
 }
