@@ -24439,6 +24439,8 @@ export interface components {
         WebhooksCreateOutput: {
             created_at?: string;
             exists: boolean;
+            /** @description another panel holds ports 80 and 443: a Git host does not accept this panel's certificate, so nothing arrives from one */
+            guest?: boolean;
             last_used_at?: string;
             /** @description POST here (on the panel's address) to build and deploy the service */
             path?: string;
@@ -24455,6 +24457,8 @@ export interface components {
         WebhooksDeleteOutput: {
             created_at?: string;
             exists: boolean;
+            /** @description another panel holds ports 80 and 443: a Git host does not accept this panel's certificate, so nothing arrives from one */
+            guest?: boolean;
             last_used_at?: string;
             /** @description POST here (on the panel's address) to build and deploy the service */
             path?: string;
@@ -24469,6 +24473,8 @@ export interface components {
         WebhooksGetOutput: {
             created_at?: string;
             exists: boolean;
+            /** @description another panel holds ports 80 and 443: a Git host does not accept this panel's certificate, so nothing arrives from one */
+            guest?: boolean;
             last_used_at?: string;
             /** @description POST here (on the panel's address) to build and deploy the service */
             path?: string;

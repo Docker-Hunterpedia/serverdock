@@ -1181,7 +1181,11 @@ func (d *svcDeps) outWith(ctx context.Context, r svcRow, mounts []SnapMount) Ser
 		if o.RouteError == "" && d.Routes.Stale() {
 			o.RouteError = StaleMessage
 		}
-		o.Warnings = append(o.Warnings, Warning{Code: WarnSharesPanelAddress, Message: SharesPanelAddressMessage(port)})
+		msg := SharesPanelAddressMessage(port)
+		if d.guest() {
+			msg += " " + guestPanelAdvice
+		}
+		o.Warnings = append(o.Warnings, Warning{Code: WarnSharesPanelAddress, Message: msg})
 	}
 	return o
 }
@@ -1256,6 +1260,10 @@ func pendingChanges(f frozen, active sql.NullString) []string {
 	}
 	return out
 }
+
+// guestPanelAdvice is added where another panel's apps share this address too (plan 0056 D3).
+const guestPanelAdvice = "Another panel's apps share this address too: reach ServerDock through the SSH tunnel " +
+	"(ssh -L 8443:127.0.0.1:8443 you@your-server, then https://localhost:8443)."
 
 // SharesPanelAddressMessage is the SEC6 wording (plan 0004). The action layer
 // knows no host name (the panel may be reached by IP, name or tunnel), so the

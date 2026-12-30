@@ -1,52 +1,49 @@
-# Handover: moving in (plan 0056), paused
+# Handover: moving in (plan 0056)
 
-Branch `wip/movein`, based on `feat/phase-3a` at 8e0796f. No review of the code yet.
+Branch `wip/movein`, with `feat/phase-3a` merged in.
 
 ## State
 
-It builds. It is not a finished feature: ServerDock can be installed beside another panel, but no app can be moved yet and no page or action for moving exists.
-
-## Done per step
+ServerDock can be installed beside another panel. No app can be moved yet: there is no page and no action for moving.
 
 | Step | State |
 |---|---|
-| S1 guest install | Done, except the two points under "Open points" |
+| S1 guest install | Done, with a guide (its two pictures are missing) |
 | S2 installer | Done |
-| S3 look at the old panel | Part only: the report's types (`internal/movein/report.go`) and the reading of the old proxy's rules from labels and files (`proxyrules.go`) |
+| S3 look at the old panel | Part only: the report's types and the reading of the old proxy's rules (`internal/movein`) |
 | S4 records | Not started |
-| S5 verdicts, groups, room, asking the old route | Done as plain functions. Nothing calls them yet |
-| S6a values of the old apps | Done: the op `old_values` and the judge's option for Swarm. Nothing calls it yet |
-| S6b and later | Not started |
+| S5 verdicts, groups, room, asking the old route | Done as plain functions. Nothing calls them |
+| S6a values of the old apps | Done (`old_values`). Nothing calls it |
+| S6b to S13 | Not started |
 
-## Open points
+## The security review of the code (at 2df988c)
 
-- S1: the page of Git webhooks does not say yet that webhooks do not arrive on a guest.
-- S1: the message about an app that shares the panel's address is unchanged for a guest.
-- S3 missing: the Swarm reads for the look, `old_look`, the `movein` tables (no migration was added) and the action `movein.look`.
-- S3, to decide: the plan reads the proxy's files with a helper container that runs ServerDock's program. There is no image with the program in it. A helper that is never started, read with Docker's archive call, is simpler, but it reads as Docker's daemon (files with mode 600 too). Security has to agree before that.
-- S5: an address list (`ipAllowList`) on a host gives "sign-in not known", so a login has to be set. The plan did not say this; it is the safe side.
-- The agent's own list of reserved ports is read once at start. 8443 is refused for new choices only, so an app that already has 8443 keeps being served after an update, but its port settings cannot be saved again.
-- For plan 0058: the start time of the certificate wait of waiting domains has to be reset at the finish.
-- For S7: ServerDock's own clean-up of Docker can remove stopped containers and images of the other panel.
-- Merging `feat/phase-3a` as it is now gives one conflict, in `CHANGELOG.md`.
-- No guide yet (S11). The rule of this repository is that a feature ships with its guide.
+Approved with four required changes. All four are written, each with a test. Security has not looked at them again.
 
-## Tested
+| Point | What was done | Commit |
+|---|---|---|
+| R1 a lock in the old files could be missed | keys without regard to case, known keys listed, everything else makes the report incomplete; unknown TLS options lock the host | f1b51c58 |
+| R2 an app could be "moves" though its route has a sign-in | a name keeps all its apps; a locked name of no app stops every "moves" | f1b51c58 |
+| R3 one label could hang the server | each middleware once, at most 64 references and 2000 routes | f1b51c58 |
+| R4 `old_values` took a changed service | the service's version is compared; an update or mixed containers: refused | the commit after it |
 
-- `go build ./...`, `go vet`, `gofmt`.
-- `go test` of `internal/deploy`, `domains`, `statebackup`, `agent`, `agent/proxy`, `agent/dockerapi`, `agentops`, `checks`, `front`, `movein`, `adopt`: passed.
-- `go test ./cmd/serverdock`: run in full once. Ten tests failed. Eight are known to fail only when run as root. Two were caused by this work, were fixed, and passed in a filtered run afterwards. The full package was not run again.
-- `npm run check`: passed.
-- `TestE2EInstallBesideAnotherPanel` on Debian 12 in a system container, with a stand-in for Dokploy: passed (refused without `--beside`, installed, upgraded, the other panel unchanged). It ran before `old_values` and before the installer got its step name `front`.
+Of its optional points, 5xx and 407 and the route to `api@internal` are done; the sentence in `checkNeighbours` is not.
+
+Stopped here for v0.3.0 (scope closed). Moving in is v0.4.0.
+
+## Open
+
+- S3: the Swarm reads for the look, `old_look`, the `movein` tables, `movein.look`. The proxy's files may be read with a never-started helper, under the conditions now in D5.
+- For the caller of `ReadRules`: `ProxyRead` is its `Complete`; drop the rules that lead to the old panel itself before `SignIns`, or they count as a host of no app; set `Unread` when the file folder of the static settings is not the one read.
+- For the caller of `Ask`: the address is the old proxy's published port on this machine, never one from a label, file or record. Bound how many hosts are asked.
+- An entry point is public by the port inside the container: hold it against the published addresses.
+- S6b needs plan 0053 (networks), which is not in `feat/phase-3a`. S7 needs 0057. Sealing in S6b and the route file of plan 0058 go back to security.
+- The agent's list of reserved ports is read once at start: an app that already has 8443 keeps being served, but its port settings cannot be saved again.
+- For plan 0058: reset the start time of the certificate wait of waiting domains at the finish.
+- Pictures: `docs/guides/images/beside-another-panel-domain.webp` and `beside-another-panel-webhook.webp`; no shot is defined in `site/scripts/guide-screens.mjs`.
 
 ## Not tested
 
-- A real Dokploy or Coolify, a real machine, other distributions, arm64.
-- `old_values` against a real Docker. Its tests use a fake daemon with invented data, and the cgroup v2 case is made by hand, not recorded.
-- The install scenarios that stop the installer after each step, with the new step `front`.
-- Lint of the new code alone: the run was stopped before it gave a result.
-- Browser tests.
+The last commit (webhook note, warning text, guide) was stopped before its checks ended: `npm run check` on the final card (its only failure before, a warning glyph, is fixed), the full `go test ./internal/deploy` (the guest and webhook tests passed), the site build with the new guide (its two pictures are missing), and `cmd/serverdock` since the merge.
 
-## Next step
-
-Finish S3 (`old_look`, tables, `movein.look`), after the question about the helper. Then S4. Reviews needed for the code: reviewer, security (installer, `old_values`, proxy rules, asking the old route), systems (listeners, installer), footprint.
+A real Dokploy, Coolify, Traefik or machine; `old_values` against a real Docker; the install kill-after-step scenarios with the step `front`; the install end-to-end test since `old_values`; browser tests.

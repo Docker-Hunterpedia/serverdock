@@ -53,6 +53,7 @@ const list: [title: string, guides: [slug: string, label: string, text: string][
 		['your-server', 'Manage your server from the dashboard', 'Restart services, read logs, free space, change settings and repair ServerDock with buttons.'],
 		['update-serverdock', 'Update ServerDock', 'Update from the dashboard, see each step and know what happened if it fails.'],
 		['add-a-server', 'Add a server', 'Manage another server from the panel without opening a port on it.'],
+		['beside-another-panel', 'Install beside Dokploy or Coolify', 'Run ServerDock next to another panel without changing it, and know what waits until later.'],
 		['moving-apps', 'Move an app to another server', 'Move an app, its volumes and its domains, and keep the old copy to go back.'],
 		['safe-server-updates', 'Update the server safely', 'Install Linux updates from the panel or over SSH, without surprises.'],
 	]],

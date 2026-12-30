@@ -7,7 +7,9 @@
 	import { webhookUrl, type WebhookCreated, type WebhookInfo } from './builds';
 	import Card from './Card.svelte';
 	import ConfirmDialog from './ConfirmDialog.svelte';
+	import GuideLink from './GuideLink.svelte';
 	import { copyText } from './copy';
+	import { docUrl } from './site';
 	import { holdWhile } from './leave';
 	import { loadErrorMessage } from './services';
 	import type { ServiceCtx } from './servicectx.svelte';
@@ -136,6 +138,10 @@
 	{:else if !info}
 		<p class="note">Loading the webhook…</p>
 	{:else}
+		{#if info.guest}
+			<p class="note" data-testid="webhook-guest"><StatusIcon name="warn" /> Git hosts cannot reach this panel yet. Another panel holds ports 80 and 443, and a Git host does not accept this panel's self-made certificate. Start deploys by hand until the move is finished.</p>
+			<p><GuideLink href={docUrl('guides/beside-another-panel/')} about="installing beside another panel" /></p>
+		{/if}
 		{#if info.exists && info.path}
 			<dl class="kv wide">
 				<dt>Status</dt>

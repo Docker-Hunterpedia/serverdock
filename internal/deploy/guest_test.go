@@ -84,3 +84,34 @@ func TestAGuestDoesNotPretendToCheckDNS(t *testing.T) {
 		t.Errorf("%+v", out)
 	}
 }
+
+// The warning about the shared address names the SSH tunnel on a guest (plan 0056 D3).
+func TestAGuestsSharedAddressNamesTheTunnel(t *testing.T) {
+	for _, guest := range []bool{false, true} {
+		g := newDomRigCfg(t, func(c *DomainConfig) { c.Guest = guest })
+		g.must(domAdmin, "services.create", map[string]any{"project": "p", "name": "pub", "image_ref": "nginx", "container_port": 80, "public_port": 9000})
+		out := g.must(domAdmin, "services.get", map[string]any{"service": "p/pub"}).(ServiceOut)
+		var msg string
+		for _, w := range out.Warnings {
+			if w.Code == WarnSharesPanelAddress {
+				msg = w.Message
+			}
+		}
+		if strings.Contains(msg, "ssh -L 8443") != guest || msg == "" {
+			t.Errorf("guest %v: %q", guest, msg)
+		}
+	}
+}
+
+// Git hosts do not accept a guest's certificate: the webhook card is told so.
+func TestAGuestsWebhookSaysSo(t *testing.T) {
+	var routes *Routes
+	g := newBuildRig(t, func(d *ServiceDeps) { routes = d.Routes })
+	g.createGit("web", nil)
+	for _, guest := range []bool{false, true} {
+		routes.dom = &domainRoutes{cfg: DomainConfig{Guest: guest}}
+		if hook := must[WebhookOut](g.svcRig, "webhooks.get", m{"service": "p/web"}); hook.Guest != guest {
+			t.Errorf("guest %v: webhook says %v", guest, hook.Guest)
+		}
+	}
+}

@@ -55342,6 +55342,10 @@
           "exists": {
             "type": "boolean"
           },
+          "guest": {
+            "description": "another panel holds ports 80 and 443: a Git host does not accept this panel's certificate, so nothing arrives from one",
+            "type": "boolean"
+          },
           "last_used_at": {
             "type": "string"
           },
@@ -55390,6 +55394,10 @@
           "exists": {
             "type": "boolean"
           },
+          "guest": {
+            "description": "another panel holds ports 80 and 443: a Git host does not accept this panel's certificate, so nothing arrives from one",
+            "type": "boolean"
+          },
           "last_used_at": {
             "type": "string"
           },
@@ -55431,6 +55439,10 @@
             "type": "string"
           },
           "exists": {
+            "type": "boolean"
+          },
+          "guest": {
+            "description": "another panel holds ports 80 and 443: a Git host does not accept this panel's certificate, so nothing arrives from one",
             "type": "boolean"
           },
           "last_used_at": {

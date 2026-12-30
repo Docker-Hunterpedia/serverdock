@@ -10,7 +10,7 @@ All notable changes are listed here. Each release has an honest **Breaking chang
 
 ### Beside another panel (a first part)
 
-- ServerDock can be installed beside Dokploy, Coolify or other containers that hold ports 80 and 443, without changing them. The panel is then on port 8443 and no certificate is asked for. Added domains show "Waits for ports 80 and 443". Moving apps over is not built yet.
+- ServerDock can be installed beside Dokploy, Coolify or other containers that hold ports 80 and 443, without changing them. The panel is then on port 8443 and no certificate is asked for. Added domains show "Waits for ports 80 and 443". Moving apps over is not built yet. [The guide](docs/guides/beside-another-panel.md).
 
 ### Breaking changes
 - **Security: two-factor at sign-in now counts for the whole session** (up to 7 days, or 12 hours without use). Deploys, domains, DNS, secrets, app terminals, deletes, new API tokens and invitations no longer ask for a code again. Changing how you sign in (password, authenticator, passkeys, recovery codes), making a person an administrator or a member, changing the panel's domain, setting the backup passphrase and opening a shell on the server still do. Somebody with your open session can now do all the rest, so sign out on shared computers and check Settings › Security. API tokens, AI clients and webhooks can do no more than before, and deleting still asks for the name. A queued job now runs while the sign-in that queued it counts, not only for 5 minutes. A session ended by the 5th wrong code, by the 20-session limit or by a change of the panel's name now cancels its jobs. [Decision](docs/decisions/0052-two-factor-at-sign-in-counts-for-the-session.md).

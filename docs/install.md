@@ -75,7 +75,7 @@ curl -fsSL --proto '=https' https://serverdock.oday-bakkour.com/install.sh | sud
 - A program on the host (not a container) on port 80 or 443 is refused as before.
 - `sudo serverdock doctor` shows who holds the ports and which other containers publish ports.
 
-Moving apps over is not built yet.
+Moving apps over is not built yet. The guide: [Install ServerDock beside Dokploy or Coolify](guides/beside-another-panel.md).
 
 ## Install the agent on another server
 

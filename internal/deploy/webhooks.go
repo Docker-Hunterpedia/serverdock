@@ -24,6 +24,7 @@ type WebhookOut struct {
 	Path       string `json:"path,omitempty" doc:"POST here (on the panel's address) to build and deploy the service"`
 	CreatedAt  string `json:"created_at,omitempty"`
 	LastUsedAt string `json:"last_used_at,omitempty"`
+	Guest      bool   `json:"guest,omitempty" doc:"another panel holds ports 80 and 443: a Git host does not accept this panel's certificate, so nothing arrives from one"`
 }
 
 // WebhookCreateIn is the input of webhooks.create.
@@ -57,7 +58,7 @@ func (e *BuildEngine) webhookGet(ctx context.Context, d *svcDeps, in ServiceRefI
 	if err != nil {
 		return WebhookOut{}, err
 	}
-	out := WebhookOut{Service: r.project + "/" + r.name}
+	out := WebhookOut{Service: r.project + "/" + r.name, Guest: d.guest()}
 	var pub string
 	var last sql.NullString
 	err = d.DB.R.QueryRowContext(ctx, `SELECT public_id, provider, created_at, last_used_at FROM webhooks WHERE service_id = ?`, r.id).Scan(&pub, &out.Provider, &out.CreatedAt, &last)
