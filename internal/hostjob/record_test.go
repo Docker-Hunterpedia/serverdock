@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"syscall"
 	"testing"
@@ -219,5 +220,41 @@ func TestReadRecordRefuses(t *testing.T) {
 	}
 	if _, err := load(w); err == nil {
 		t.Error("a link accepted")
+	}
+}
+
+func TestRecordOfARepair(t *testing.T) {
+	w := writer(t)
+	e := entry(1)
+	e.State = StateRunning
+	if err := w.Begin(e); err != nil {
+		t.Fatal(err)
+	}
+	if err := w.Found(id(1), []string{PartFloor, PartUnit}); err != nil {
+		t.Fatal(err)
+	}
+	if err := w.Found(id(2), nil); err == nil {
+		t.Error("a job that is not there")
+	}
+	rec, err := load(w)
+	if err != nil || !slices.Equal(rec.Jobs[0].Found, []string{PartFloor, PartUnit}) || rec.Jobs[0].State != StateRunning {
+		t.Fatalf("%+v %v", rec, err)
+	}
+	rec.Jobs[0].Found = []string{"<b>"}
+	if rec.valid() == nil {
+		t.Error("not a name")
+	}
+	// What a later version wrote is read after going back to this one.
+	b, err := os.ReadFile(filepath.Join(w.Dir, RecordFile))
+	if err != nil {
+		t.Fatal(err)
+	}
+	later := strings.Replace(string(b), `"state":"running"`, `"state":"failed","reason":"a_later_reason","later":{"a":1}`, 1)
+	if err := os.WriteFile(filepath.Join(w.Dir, RecordFile), []byte(strings.Replace(later, `"floor"`, `"later-part"`, 1)), 0o640); err != nil {
+		t.Fatal(err)
+	}
+	rec, err = load(w)
+	if err != nil || rec.Jobs[0].State != StateFailed || len(namedParts(rec.Jobs[0].Found)) != 1 {
+		t.Fatalf("%+v %v", rec, err)
 	}
 }

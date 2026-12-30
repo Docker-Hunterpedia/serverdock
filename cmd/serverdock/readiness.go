@@ -15,6 +15,7 @@ import (
 	"github.com/Docker-Hunterpedia/serverdock/internal/actions"
 	"github.com/Docker-Hunterpedia/serverdock/internal/pki"
 	"github.com/Docker-Hunterpedia/serverdock/internal/sdnotify"
+	"github.com/Docker-Hunterpedia/serverdock/internal/update"
 )
 
 // Start-up timing (plan 0009 D7, D8). The unit sets TimeoutStartSec=120s.
@@ -36,11 +37,20 @@ const (
 	healthDeadline = 30 * time.Second
 	healthPause    = 100 * time.Millisecond
 	healthTimeout  = 5 * time.Second
+	// diskRetry is how long a start waits for space on a full disk before it exits, and
+	// diskPause the wait between two tries. It is longer than the window of the unit's start
+	// limit (StartLimitIntervalSec), so the start after a wait begins a new window, however
+	// many quick starts came before.
+	diskRetry = 10*time.Minute + 10*time.Second
+	diskPause = 5 * time.Second
+	// diskFull is the free space below which a start that failed counts as failed for the
+	// full disk, whatever the error says (SQLite reports it as an I/O error of its own).
+	diskFull = 1 << 20
 )
 
 // startTuning holds the start-up durations; tests shorten them.
 type startTuning struct {
-	MigrationCap, Interval, Window, Tail, HealthDeadline time.Duration
+	MigrationCap, Interval, Window, Tail, HealthDeadline, DiskRetry, DiskPause time.Duration
 }
 
 func (t startTuning) withDefaults() startTuning {
@@ -54,6 +64,8 @@ func (t startTuning) withDefaults() startTuning {
 	def(&t.Window, heartbeatWindow)
 	def(&t.Tail, heartbeatTail)
 	def(&t.HealthDeadline, healthDeadline)
+	def(&t.DiskRetry, diskRetry)
+	def(&t.DiskPause, diskPause)
 	return t
 }
 
@@ -67,6 +79,8 @@ type startHooks struct {
 	// Trial is told the M7b trial's steps: "trial-ready", "scheduler-start",
 	// "buildkit-sweep", "reconciler-start" (the last three also outside a trial).
 	Trial func(string)
+	// MarkDone replaces update.MarkDone (a write of update.json that fails).
+	MarkDone func(string, *update.State) error
 	// Registry is handed the action registry once it is built (tests).
 	Registry func(*actions.Registry)
 }

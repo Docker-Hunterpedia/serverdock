@@ -54,3 +54,12 @@ export function takeDbCreated(service: string): string {
 	delete dbCreated.notice;
 	return m;
 }
+
+/** A build that a button of another page queued: the Builds page says it once and opens it. */
+export const buildQueued = $state<{ service?: string; build?: number }>({});
+export function takeBuildQueued(service: string): number | undefined {
+	const n = buildQueued.service === service ? buildQueued.build : undefined;
+	delete buildQueued.service;
+	delete buildQueued.build;
+	return n;
+}

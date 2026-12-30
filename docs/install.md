@@ -177,9 +177,9 @@ What it protects: a copy of the old key file taken **without** the database no l
 
 ## Lost password or authenticator
 
-On the server: `sudo systemctl stop serverdock`, then `sudo -u serverdock serverdock admin reset`, then start the service. A new setup token is written to `/var/lib/serverdock/setup-token`.
+First use a recovery code or ask an administrator. Otherwise, on the server: `sudo -u serverdock serverdock admin reset-login <name>`. It gives that person a code for a new password and authenticator; nobody else is touched and nothing needs to stop. See [Lost login](guides/lost-login.md).
 
-`admin reset` removes **every** account, members included. It names them before it asks, and you invite them again afterwards. If only one person lost their authenticator, do not reset: see [People](guides/people.md#lost-access).
+Last resort: `sudo systemctl stop serverdock`, then `sudo -u serverdock serverdock admin reset`, then start the service. `admin reset` removes **every** account, members included. It names them before it asks, and you invite them again afterwards. A new setup token is written to `/var/lib/serverdock/setup-token`.
 
 ## Uninstall
 

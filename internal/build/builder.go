@@ -173,6 +173,8 @@ const (
 	CodeCancelled      = "cancelled"
 	CodeTokenLost      = "token_lost" // the git token was lost with the master key
 	CodeSourceGone     = "source_gone"
+	// CodeDeployNotQueued: the image was built, and its deploy could not be queued.
+	CodeDeployNotQueued = "deploy_not_queued"
 )
 
 // Untag removes a name a build of this server left in Docker, by name and unforced; a name

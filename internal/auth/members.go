@@ -381,6 +381,10 @@ func (s *Store) personTx(ctx context.Context, uid int64, publicID string, id int
 		if _, _, err := s.revokeAllTx(ctx, tx, id, false); err != nil {
 			return err
 		}
+		// A reset code that is still open ends too (plan 0055). The row stays spent.
+		if _, err := tx.ExecContext(ctx, `UPDATE login_resets SET used_at = ?, enrollment_hash = NULL, pending_seed = NULL WHERE user_id = ? AND used_at IS NULL`, s.now().Unix(), id); err != nil {
+			return err
+		}
 		return change(tx, p)
 	})
 	if err != nil {
@@ -464,6 +468,7 @@ func (s *Store) Remove(ctx context.Context, uid int64, publicID string, id int64
 			`DELETE FROM recovery_codes WHERE user_id = ?`,
 			`DELETE FROM auth_known_ips WHERE user_id = ?`,
 			`DELETE FROM member_invites WHERE invited_by = ?`,
+			`DELETE FROM login_resets WHERE user_id = ?`,
 		} {
 			if _, err := tx.ExecContext(ctx, q, id); err != nil {
 				return err

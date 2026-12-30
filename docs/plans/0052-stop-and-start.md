@@ -33,8 +33,10 @@ maintenance mean other things and are not reused.
 
 - Both jobs take `service:<id>`, so they never run beside a deploy, restart, backup hold, restore or
   delete.
-- The stop transaction **cancels every queued deploy, build, restart and scheduled run** and asks a
-  running build or deploy to cancel. A deploy past its switch finishes; the stop job runs after it.
+- The stop transaction **cancels every queued deploy, build and restart** and asks a
+  running build or deploy to cancel. The waiting next scheduled backup is **not** cancelled: only a
+  run queues its successor, so a due run is recorded as skipped and queues the next (corrected
+  after the systems review, R2). A deploy past its switch finishes; the stop job runs after it.
 - **Stop is refused while a data deploy, restore or volume restore is queued or running.**
 - A build holds the same lock and queues its deploy as it ends (`buildrun.go`). That transaction
   checks again: **a build queued before Stop never leads to a deploy that starts the app**; the
@@ -96,7 +98,8 @@ adds a test that fails when a new caller does not pass the check.
 - **Older agent**: if its version predates this plan, the state shows "Unknown" and Stop is refused
   with "upgrade the agent". An agent downgraded while a service is stopped still accepts the route
   apply (D6).
-- **Containers gone** (removed by hand or pruned): Start redeploys the live version.
+- **Containers gone** (removed by hand or pruned): Start redeploys the live version on the panel's
+  own server; on a remote server it does not (see the last section).
 - Start checks health as after a restart. A failure shows "Failed to start"; wanted stays running,
   so the resync tries again.
 
@@ -133,7 +136,7 @@ only when the flag is set **and** no container of the service runs.
 | Terminal sessions | end when the container stops; no new one |
 | Running cron or one-off command | Stop refused: "wait for it, or stop it" |
 | Poolers and database users | the confirm names the services that use it (`projects.links`), pooler included |
-| Database dumps and restore tests | recorded as skipped, never as success; "backup is old" alerts still fire |
+| Database dumps and restore tests | recorded as skipped, never as success (there is no "backup is old" alert) |
 | Previews | no Stop on a preview; stopping production leaves them; seeding from a stopped database is refused |
 | State restore | stopped stays stopped |
 | Delete | works as today |
@@ -161,7 +164,7 @@ announced. Cards follow while stopping or starting, as for a deploy.
 
 ### D9. Downgrade
 
-v0.2.0 refuses the migrated database. After restoring the pre-migration backup, the old program
+v0.2.1 and older refuse the migrated database. After restoring the pre-migration backup, the old program
 **starts stopped services again**. The guide and release notes say so.
 
 ## Security notes
@@ -202,3 +205,24 @@ accessibility, footprint).
 
 Reviewer (plan and each group), systems (D1 to D7, D9), security (D4, D6, D8), accessibility (S6),
 footprint. No questions for the maintainer.
+
+## Built differently, or read one way
+
+- **Going back a move** of a stopped app is refused ("start it first"), instead of coming back
+  stopped: the safest reading.
+- **"Moved or copied"** (D7, Moves) is read as a move. Copying a project's settings to a new
+  environment starts nothing and is not refused.
+- **A skipped scheduled database dump** is a backup row marked failed with "skipped: the database is
+  stopped" (the table has no skipped state), and raises no `backup_failed` alert. Restore tests read
+  dumps already made and run as before.
+- **The Services list** does not follow a Stop or Start by itself, as it follows no deploy: it says
+  to use Refresh. The service's page follows it.
+- **A container that exits** in a service of several containers, all of them down, now reads
+  "Exited" (it read "Stopped"), which now means stopped on purpose.
+- **Containers gone on a remote server:** Start does not redeploy there. The Start is queued, the
+  stop is cleared, and the job fails with "use Redeploy"; the person presses Redeploy.
+- **No alert about old backups.** ServerDock has no "backup is old" alert, so nothing reminds
+  anybody of a database that stays stopped and therefore has no new backups. The question before a
+  Stop says that backups are skipped; nothing may rely on an alert.
+- **A Stop that came with a restored state** (systems review R3) stops nothing and closes no domain
+  while the restore hold is on: if the app runs, the page offers Start and Retry stop.

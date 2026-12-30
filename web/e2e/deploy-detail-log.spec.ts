@@ -69,7 +69,7 @@ test.describe('Deploy detail: the log is text', () => {
 		expect(shown, 'no control, bidi-override or isolate characters reach the page').not.toMatch(/[\x00-\x08\x0b-\x1f\x7f-\x9f\u200b-\u200f\u2028-\u202e\u2066-\u2069]/);
 		// No element injection: the log box holds one text node, and nothing outside it grew.
 		expect(await tail.locator('*').count()).toBe(0);
-		await expect(page.locator('main script, main img, main svg:not(.status-icon), #injected')).toHaveCount(0);
+		await expect(page.locator('main script, main img, main svg:not(.status-icon):not(.icon), #injected')).toHaveCount(0);
 		await expect(page.getByRole('heading', { level: 1 })).toHaveCount(1);
 		await expect(page.getByRole('link', { name: 'click me' })).toHaveCount(0);
 		expect(await page.evaluate(() => (window as unknown as { __pwned?: number }).__pwned), 'no injected script ran').toBeUndefined();
@@ -148,7 +148,7 @@ test.describe('Deploy detail: reading the log', () => {
 		await expect(page.getByTestId('log-tail')).not.toContainText('line 1\n');
 		await button.click();
 		await expect(button).toHaveText('Show last 40 lines only');
-		await expect(page.getByRole('status')).toHaveText('Full log shown.');
+		await expect(page.getByRole('status').and(page.locator(':not(.copied)'))).toHaveText('Full log shown.');
 		await expect(button, 'focus stays on the button').toBeFocused();
 		const full = page.getByTestId('log-full');
 		await expect(full).toHaveAccessibleName('Printed by the container');
@@ -165,7 +165,7 @@ test.describe('Deploy detail: reading the log', () => {
 		await expectNoAxeViolations(page, 'deploy page with the full log');
 		await button.click();
 		await expect(button).toHaveText('Show full log');
-		await expect(page.getByRole('status')).toHaveText('Last 40 lines shown.');
+		await expect(page.getByRole('status').and(page.locator(':not(.copied)'))).toHaveText('Last 40 lines shown.');
 		await expect(page.getByTestId('log-full')).toHaveCount(0);
 		await expect(page.getByTestId('log-header')).toHaveCount(0);
 		await expect(page.getByTestId('log-tail')).toBeVisible();

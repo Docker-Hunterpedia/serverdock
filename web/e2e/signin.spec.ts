@@ -63,7 +63,8 @@ test.describe('sign-in card', () => {
 		const help = page.locator('details.help');
 		await expect(help).not.toHaveAttribute('open', '');
 		await help.getByText("Can't sign in?").click();
-		await expect(help.locator('code')).toHaveText('serverdock admin reset');
+		await expect(help.locator('code')).toHaveText('sudo -u serverdock serverdock admin reset-login <your username>');
+		await expect(help.getByRole('link', { name: 'I have a reset code' })).toHaveAttribute('href', '/reset');
 		for (const c of [page.getByLabel('Username'), page.getByLabel('Password'), page.getByRole('button', { name: 'Sign in', exact: true })]) {
 			expect((await c.boundingBox())!.height).toBeGreaterThanOrEqual(target(page) - 0.5);
 		}
@@ -111,7 +112,7 @@ test.describe('sign-in card', () => {
 		await page.getByLabel('Password').fill('not the password at all');
 		await page.getByRole('button', { name: 'Sign in', exact: true }).click();
 		await expect(alert(page)).toBeFocused();
-		await expect(alert(page)).toContainText("Wrong username or password. Check both and try again. Forgot it? Ask an administrator. If none can help, ask the server's operator to run serverdock admin reset.");
+		await expect(alert(page)).toContainText(`Wrong username or password. Check both and try again. If you cannot get in, open "Can't sign in?" below.`);
 		await expect(alert(page)).not.toContainText('`');
 		await expect(alert(page).locator('[data-icon="error"]')).toHaveCount(1);
 		await expect(alert(page).locator('ul')).toHaveCount(0);

@@ -88,6 +88,8 @@ type AuthDeps struct {
 	SignInFailed func(ctx context.Context)
 	// Joined, when set, hears that an invited person became a member (an alert). It must not block.
 	Joined func(userID int64, username string)
+	// Reset serves the /reset page (plan 0055).
+	Reset LoginResetDeps
 	// PanelDomain is the committed panel domain ("" when none): the passkey RP ID
 	// (plan 0013). Nil means passkeys are never offered.
 	PanelDomain func() string
@@ -118,6 +120,7 @@ func NewAuthHandlers(d AuthDeps) *AuthHandlers {
 		Login: http.HandlerFunc(a.login), TwoFA: http.HandlerFunc(a.twoFA), SessionInfo: http.HandlerFunc(a.sessionInfo),
 		Reauth: http.HandlerFunc(a.reauth), Logout: http.HandlerFunc(a.logout),
 		JoinBegin: http.HandlerFunc(a.joinBegin), JoinComplete: http.HandlerFunc(a.joinComplete),
+		ResetBegin: http.HandlerFunc(a.resetBegin), ResetComplete: http.HandlerFunc(a.resetComplete),
 		PasskeyBegin: http.HandlerFunc(a.passkeyBegin), PasskeyLogin: http.HandlerFunc(a.passkeyLogin), TwoFAPasskeyBegin: http.HandlerFunc(a.twoFAPasskeyBegin),
 	}
 }
@@ -337,8 +340,11 @@ func (a *authAPI) setupError(w http.ResponseWriter, r *http.Request, err error, 
 		busy(w)
 	default:
 		what := "setup"
-		if action == "auth.join" {
+		switch action {
+		case "auth.join":
 			what = "joining"
+		case "auth.login_reset_complete":
+			what = "the new login"
 		}
 		a.Log.Error(what+" failed", "action", action, "err", err.Error())
 		WriteError(w, http.StatusInternalServerError, "internal", what+" failed; nothing was changed")
@@ -525,7 +531,7 @@ func (a *authAPI) login(w http.ResponseWriter, r *http.Request) {
 			name = u.Username
 		}
 		a.denied(ctx, "auth.login_password", name, r, "password")
-		WriteError(w, http.StatusUnauthorized, "invalid_credentials", "Wrong username or password. Check both and try again. Forgot it? Ask an administrator. If none can help, ask the server's operator to run serverdock admin reset.")
+		WriteError(w, http.StatusUnauthorized, "invalid_credentials", "Wrong username or password. Check both and try again. If you cannot get in, open \"Can't sign in?\" below.")
 		return
 	}
 	// Correct password: a pending-2FA token, never a session.
