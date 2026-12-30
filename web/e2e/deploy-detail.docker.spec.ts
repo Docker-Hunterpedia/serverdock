@@ -32,7 +32,7 @@ test('a real deploy is followed live to Live, then Redeploy opens the next deplo
 		await expect(page.getByTestId('stage-health')).toContainText('Done');
 		await expect(page.getByTestId('stage-switch')).toContainText('Done');
 		await expect(page.getByTestId('app-safety')).toContainText('the new version is live');
-		await expect(page.getByRole('status')).toContainText('succeeded');
+		await expect(page.getByRole('status').and(page.locator(':not(.copied)'))).toContainText('succeeded');
 		await expect(page.getByTestId('log-message')).toContainText('kept when a newer deploy replaces it');
 		await expectNoAxeViolations(page, 'Deploy detail, a real live deploy');
 
@@ -115,7 +115,7 @@ test('Cancel works while a real image is pulling from a slow registry, and the p
 		// No reload: the page itself arrives at Cancelled (it may pass through "Cancel requested").
 		await expect(page.getByTestId('deploy-status')).toContainText('Cancelled', { timeout: 90_000 });
 		await expect(page.getByTestId('deploy-reason')).toContainText('It was cancelled');
-		await expect(page.getByRole('status')).toHaveText('Deploy #1 was cancelled.');
+		await expect(page.getByRole('status').and(page.locator(':not(.copied)'))).toHaveText('Deploy #1 was cancelled.');
 		await expect(page.getByTestId('cancel-deploy')).toHaveCount(0);
 		await expect(page.getByTestId('pull-progress')).toHaveCount(0);
 		await expect(page.getByRole('alert')).toHaveText('');

@@ -120,7 +120,7 @@ func ResolveInterrupted(ctx context.Context, st *store.Store, bootID string, now
 							reason = 'finished after a restart: the previous version is stopped at start-up' WHERE id = ? AND status IN ('queued', 'running')`, ts, dep); err != nil {
 							return err
 						}
-					} else if _, err := tx.ExecContext(ctx, `UPDATE deploys SET status = 'failed', finished_at = ?, reason_code = 'interrupted',
+					} else if _, err := tx.ExecContext(ctx, `UPDATE deploys SET status = 'failed', finished_at = ?, reason_code = '`+CodeInterrupted+`',
 						reason = CASE WHEN EXISTS (SELECT 1 FROM spare_volumes v WHERE v.job_id = deploys.job_id AND v.state = 'ready' AND v.reason = 'upgrade') THEN ? || '; '
 							WHEN json_valid(snapshot_json) AND json_extract(snapshot_json, '$.switch.reason') IN ('restore', 'undo')
 							AND EXISTS (SELECT 1 FROM deploy_stages g WHERE g.deploy_id = deploys.id AND g.stage IN ('before_deploy', 'start') AND g.state IN ('running', 'ok', 'failed')) THEN ? || '; '
@@ -147,7 +147,7 @@ func ResolveInterrupted(ctx context.Context, st *store.Store, bootID string, now
 			if j.kind == jobs.KindBuild {
 				// A build cut off by a restart left no image to deploy (or one that nothing
 				// deploys): it ends failed; the user starts it again.
-				if _, err := tx.ExecContext(ctx, `UPDATE builds SET status = 'failed', reason_code = 'interrupted', reason = 'interrupted by restart',
+				if _, err := tx.ExecContext(ctx, `UPDATE builds SET status = 'failed', reason_code = '`+CodeInterrupted+`', reason = 'interrupted by restart',
 					finished_at = ? WHERE job_id = ? AND status IN ('queued', 'running')`, ts, j.id); err != nil {
 					return err
 				}

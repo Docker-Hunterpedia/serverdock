@@ -120,9 +120,9 @@ test.describe('Backups and updates', () => {
 		// The confirmation names what happens before anything starts.
 		await page.getByRole('button', { name: 'Update to 0.2.0' }).click();
 		const dialog = page.getByRole('dialog');
-		await expect(dialog).toContainText('Apps keep running');
+		await expect(dialog).toContainText('Your apps keep running');
 		await expect(dialog).toContainText('puts the current version back by itself');
-		await dialog.getByRole('button', { name: 'Cancel' }).click();
+		await dialog.getByRole('button', { name: 'Later' }).click();
 		await expect(dialog).toBeHidden();
 
 		await mockServices(page, []);

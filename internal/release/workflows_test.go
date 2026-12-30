@@ -113,7 +113,8 @@ func jobBlockRaw(t *testing.T, text, job string) string {
 }
 
 // The release workflows hold the least they can: no default permissions, no secret, write access only where
-// the plan names it, and the jobs that attest or draft run for a pushed tag in the protected environment.
+// the plan names it, the jobs that attest or draft run for a pushed tag only, and the draft follows the one
+// approval of the protected environment (ADR 0058).
 func TestReleaseWorkflowsHoldLeastPrivilege(t *testing.T) {
 	wf := workflowFiles(t)
 	for _, name := range []string{"release.yml", "release-preflight.yml", "release-check.yml"} {
@@ -148,9 +149,21 @@ func TestReleaseWorkflowsHoldLeastPrivilege(t *testing.T) {
 		if !strings.Contains(b, "if: github.event_name == 'push' && github.ref_type == 'tag'") {
 			t.Errorf("job %s must run only for a pushed tag (the dry run stops before it)", job)
 		}
-		if !strings.Contains(b, "environment: release") {
-			t.Errorf("job %s must run in the release environment", job)
-		}
+	}
+	// One approval: attest is in the environment. The draft needs it and adds no status function to its
+	// condition (always(), failure()), so it cannot run when attest was rejected or failed.
+	if !strings.Contains(jobBlock(t, rel, "attest"), "\n    environment: release\n") {
+		t.Error("job attest must run in the release environment")
+	}
+	draft := jobBlock(t, rel, "draft")
+	if !strings.Contains(draft, "\n    needs: [build, attest]\n") || !strings.Contains(draft, "\n    if: github.event_name == 'push' && github.ref_type == 'tag'\n") {
+		t.Error("job draft must need attest and run on success only, for a pushed tag")
+	}
+	if strings.Contains(draft, "environment:") {
+		t.Error("job draft must not ask for a second approval")
+	}
+	if strings.Count(stripComments(rel), "contents: write") != 1 {
+		t.Error("the draft job must be the only job of release.yml with contents: write")
 	}
 	if b := jobBlock(t, rel, "draft"); !strings.Contains(b, "contents: write") || strings.Contains(b, "id-token") {
 		t.Error("the draft job has contents: write and nothing else of that kind")
@@ -590,7 +603,7 @@ func TestReleasingRunbookKeepsTheReviewedPoints(t *testing.T) {
 		"upload `bench.txt` (from the step 16 VPS run) to the draft before publishing",
 		"## CI cost",
 		"estimate, not measured yet",
-		"approval of the `release` environment **twice**",
+		"approval of the `release` environment **once**",
 		"anything that is not Linux amd64",
 		"docs/release-keys/tag-signers",
 		"gpg only",
@@ -617,6 +630,38 @@ func TestReleaseGateCoversBothBinariesAndTheTestHook(t *testing.T) {
 	for _, want := range []string{`dist/serverdock-agent-linux-$ARCH`, `if [ -n "$tags" ]`, "SERVERDOCK_TESTHOOK", "grep -a -q -F"} {
 		if !strings.Contains(slim, want) {
 			t.Errorf("the slim agent's gate lacks %q", want)
+		}
+	}
+}
+
+// build/release.sh reads the job logs of the preflight to tell a leg that ran from one that skipped: the
+// texts it looks for must be the ones the workflow and the agent script print, and its job names the matrix's.
+func TestOneCommandReleaseReadsWhatThePreflightPrints(t *testing.T) {
+	sh := repoFile(t, "build/release.sh")
+	pre := wfText(t, "release-preflight.yml")
+	legs := repoFile(t, ".github/scripts/agent-legs.sh")
+	for _, c := range []struct{ inScript, in, source string }{
+		{"preflight (fresh): serverdock $VERSION from the draft's assets is running on ", `preflight ($LEG): serverdock $version from the draft's assets is running on `, pre},
+		{"no earlier release: upgrade leg skipped", `echo "no earlier release: upgrade leg skipped"`, pre},
+		{"upgrading from v", `echo "upgrading from $prev"`, pre},
+		{"agent-legs: agent upgrade leg skipped:", `say "agent upgrade leg skipped: $1"`, legs},
+		{"agent-legs: upgrade leg ($shape, ", `say "upgrade leg ($SHAPE, $(uname -m)): $PREV_VER -> $VERSION held`, legs},
+		{"agent-legs: ", `say() { printf '%s\n' "agent-legs: $*"; }`, legs},
+		{"install ($runner, fresh)", "leg: [fresh, upgrade]", pre},
+		{"agent ($runner, $shape, upgrade)", "shape: [worker, edge]", pre},
+		// The jobs it expects of release-check.yml.
+		{"install ($runner)", "runner: [ubuntu-24.04, ubuntu-24.04-arm]", jobBlock(t, wfText(t, "release-check.yml"), "install")},
+		{"agent ($runner, ", "shape: [worker, edge]", jobBlock(t, wfText(t, "release-check.yml"), "agent")},
+		// The one failure it offers to run again: a held port 80 or 443.
+		{"x refused  Ports 80 and 443", `return "Ports 80 and 443"`, repoFile(t, "internal/checks/checks.go")},
+		{"is held by ", `"port %d is held by %s (process %d)"`, repoFile(t, "internal/checks/ports.go")},
+		{"the pre-flight checks refused (1). Nothing was installed.", `die "the pre-flight checks refused ($rc). Nothing was installed."`, repoFile(t, "build/install.sh")},
+	} {
+		if !strings.Contains(sh, c.inScript) {
+			t.Errorf("build/release.sh lacks %q", c.inScript)
+		}
+		if !strings.Contains(c.source, c.in) {
+			t.Errorf("the preflight no longer prints %q: change build/release.sh with it", c.in)
 		}
 	}
 }

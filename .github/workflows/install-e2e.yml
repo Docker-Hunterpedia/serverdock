@@ -138,6 +138,9 @@ jobs:
           - TestE2ERestoreForm2ThenInstallShReinstall
           - TestE2ERestoreAtStart
           - TestE2ERestoreFromDashboard
+          # the update button on a full disk (plan 0054)
+          - TestE2EUpdateOnAFullDiskOfABadVersion
+          - TestE2EUpdateOnAFullDiskOfAGoodVersion
           - TestE2EFloorLoweredOnlyByAllowBelowFloor
           - TestE2EMigrationCapReachedExit78
           - TestE2ELostTOTPAdminResetNewSetupToken

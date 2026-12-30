@@ -62,6 +62,31 @@ func TestNotesCommandWritesOnlyWhenTheSectionExists(t *testing.T) {
 	}
 }
 
+func TestNewsCommand(t *testing.T) {
+	dir := t.TempDir()
+	cl := filepath.Join(dir, "CHANGELOG.md")
+	os.WriteFile(cl, []byte("## v0.2.0\n\n**What you get.** One thing. Another.\n\n## v0.1.0-rc.1\n\nA candidate.\n"), 0o644)
+	out := filepath.Join(dir, release.NewsName)
+	os.WriteFile(out+".sig", []byte("of the last release"), 0o644)
+	if code, _, errs := runTool(nil, "news", "--version", "0.2.0", "--changelog", cl, "--out", out); code != 0 {
+		t.Fatalf("%d %s", code, errs)
+	}
+	if _, err := os.Stat(out + ".sig"); err == nil {
+		t.Fatal("an old signature was left")
+	}
+	b, _ := os.ReadFile(out)
+	if v, lines, err := release.ParseNews(b); err != nil || v != "0.2.0" || len(lines) != 2 {
+		t.Fatalf("%q %v", b, err)
+	}
+	// A version without the part has none, and a file left from another build is removed.
+	if code, _, errs := runTool(nil, "news", "--version", "0.1.0-rc.1", "--changelog", cl, "--out", out); code != 0 {
+		t.Fatalf("%d %s", code, errs)
+	}
+	if _, err := os.Stat(out); err == nil {
+		t.Fatal("an old news file was left")
+	}
+}
+
 func TestVerifyCommandSaysOKOnlyAfterEveryCheck(t *testing.T) {
 	dir := t.TempDir()
 	art := t.TempDir()
@@ -133,6 +158,25 @@ func TestVerifyCommandSaysOKOnlyAfterEveryCheck(t *testing.T) {
 	os.WriteFile(filepath.Join(draft, release.AgentManifestName), append(am[:len(am)-2:len(am)-2], 'f', '\n'), 0o644)
 	if code, out, _ := runTool(git, withAgent...); code == 0 || strings.Contains(out, "OK") {
 		t.Fatalf("a different agent manifest passed: %d %q", code, out)
+	}
+	os.WriteFile(filepath.Join(draft, release.AgentManifestName), am, 0o644)
+	// The news file (plan 0054): absent on both sides is fine, else the two must be the same.
+	localNews := filepath.Join(dir, release.NewsName)
+	withNews := append(append([]string{}, withAgent...), "--local-news", localNews)
+	if code, out, errs := runTool(git, withNews...); code != 0 || !strings.Contains(out, "release-verify: OK") {
+		t.Fatalf("no news on either side: %d %q %q", code, out, errs)
+	}
+	os.WriteFile(localNews, []byte("news\n"), 0o644)
+	if code, out, _ := runTool(git, withNews...); code == 0 || strings.Contains(out, "OK") {
+		t.Fatalf("a draft without the news file passed: %d %q", code, out)
+	}
+	os.WriteFile(filepath.Join(draft, release.NewsName), []byte("other\n"), 0o644)
+	if code, out, _ := runTool(git, withNews...); code == 0 || strings.Contains(out, "OK") {
+		t.Fatalf("a different news file passed: %d %q", code, out)
+	}
+	os.WriteFile(filepath.Join(draft, release.NewsName), []byte("news\n"), 0o644)
+	if code, out, errs := runTool(git, withNews...); code != 0 || !strings.Contains(out, "release-verify: OK") {
+		t.Fatalf("%d %q %q", code, out, errs)
 	}
 	bad := func(string, ...string) (string, string, error) { return "", "", errors.New("no") }
 	if code, out, _ := runTool(bad, args...); code == 0 || strings.Contains(out, "OK") {

@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"io"
 	"log/slog"
 	"os"
@@ -169,5 +170,27 @@ func TestConsoleDuringAnUnfinishedRestore(t *testing.T) {
 	}
 	if j := journalOf(t, cfg.Data); !j.Finished() || stateMark(t, cfg.Data) != "" {
 		t.Errorf("journal %+v", j)
+	}
+}
+
+// A failed try of a restore does not wait for space: the next start is what returns the old
+// state, and every wait keeps it away for 10 minutes (plan 0054).
+func TestRestoreTrialOnAFullDiskDoesNotWait(t *testing.T) {
+	cfg := baseCfg(t)
+	_, stop := startServer(t, cfg)
+	if err := stop(); err != nil {
+		t.Fatal(err)
+	}
+	stageCopy(t, cfg.Data, "restored", nil)
+	cfg.hooks.Health = func(context.Context) error { return errors.New("disk I/O error") }
+	cfg.tune.HealthDeadline = 50 * time.Millisecond
+	cfg.tune.DiskPause = 10 * time.Millisecond
+	cfg.tune.DiskRetry = startWait
+	cfg.update.FreeSpace = func(string) (uint64, error) { return 0, nil }
+	ctx, cancel := context.WithTimeout(context.Background(), startWait/2)
+	defer cancel()
+	err := runServer(ctx, cfg, slog.New(slog.NewTextHandler(io.Discard, nil)), func(serverAddrs) { t.Error("ready") })
+	if err == nil || ctx.Err() != nil {
+		t.Fatalf("it waited for space: %v", err)
 	}
 }
