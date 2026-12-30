@@ -15,12 +15,17 @@ import (
 	"github.com/Docker-Hunterpedia/serverdock/internal/backup/stream/s3test"
 )
 
-// Plan 0054 S4 to S7, the whole way with the real systemd and only the API the page uses:
-// try an uploaded file and restore it, ServerDock ends by itself and is started again, sign
-// in, go back, and restore once more from storage.
+// Plan 0054 S4 to S7, the whole way with the real systemd and the API the page uses: two
+// restores that do not start, ten minutes apart, after which the old state and its site are
+// back; then try an uploaded file and restore it, ServerDock ends by itself and is started
+// again, sign in, go back on the page; restore from storage and go back on the console with
+// the lines the page shows.
 func TestE2ERestoreFromDashboard(t *testing.T) {
 	h := newHost(t)
+	h.prepareApp()
 	h.fresh("0.2.0")
+	h.setServerEnv(appFlags)
+	h.restartViaCLI()
 	p, _ := h.firstAdmin()
 	const passphrase = "e2e-restore: nine tall otters mend a quiet lighthouse"
 	h.addSecret("backup passphrase", passphrase)
@@ -61,6 +66,14 @@ func TestE2ERestoreFromDashboard(t *testing.T) {
 		"path_style": true, "allow_http": true, "allow_private": true}, nil)
 	act("state.set_passphrase", map[string]any{"passphrase": passphrase}, nil)
 	project("shop")
+	const sitePort = 18081
+	ref, err := p.createApp("site", sitePort, "/", true)
+	must(err, "creating the site")
+	must(p.waitDeploy(ref, 5*time.Minute), "deploying the site")
+	site := publicPortGet(sitePort)
+	must(site(), "the site before anything")
+	before := apps()
+	must(p.reauth(), "reauth")
 	act("housekeeping.run_now", nil, nil)
 	var copyName string
 	if !h.waitFor("the backup and its copy in storage", 4*time.Minute, 3*time.Second, func() bool {
@@ -84,18 +97,77 @@ func TestE2ERestoreFromDashboard(t *testing.T) {
 	}
 	project("blog") // after the backup: a restore takes it away
 
+	upload := func() tryView {
+		t.Helper()
+		must(p.reauth(), "reauth")
+		var up struct{ ID string }
+		act("state.upload_begin", map[string]any{"size": len(file)}, &up)
+		must(p.put("/api/v1/state-archive/"+up.ID, file), "uploading the backup")
+		return tryBackup(t, p, "upload", up.ID, passphrase)
+	}
+
+	// ---- two restores that do not start ----
+	// Every start of the restored state is killed while it is on trial, as a state that
+	// crashes would end it: two tries, then the start that returns the old state.
+	kill := `last=; while sleep 0.05; do grep -qE '"phase": *"trial"' ` + dataDir + `/restore/journal.json 2>/dev/null || continue; ` +
+		`pid=$(systemctl show -p MainPID --value serverdock); if [ "$pid" != 0 ] && [ "$pid" != "$last" ]; then kill -9 "$pid"; last=$pid; fi; done`
+	failing := func(round string) {
+		t.Helper()
+		view := upload()
+		h.must(h.sudo("systemd-run", "--unit=sd-killer-"+round, "sh", "-c", kill), "starting the killer")
+		restarts, _ := h.status()
+		h.confirmRestore(p, "state.restore", view.ID, passphrase)
+		if !h.waitFor("the old state to be returned", 4*time.Minute, 2*time.Second, func() bool {
+			return strings.Contains(h.readRoot(dataDir+"/restore/journal.json"), `"returned"`)
+		}) {
+			t.Fatalf("the journal says %s", h.readRoot(dataDir+"/restore/journal.json"))
+		}
+		h.must(h.sudo("systemctl", "stop", "sd-killer-"+round), "stopping the killer")
+		h.waitReady(3 * time.Minute)
+		now, _ := h.status()
+		if n := now.Service.NRestarts - restarts.Service.NRestarts; n != 3 {
+			t.Errorf("restore %s: %d restarts, want the two tries and the return", round, n)
+		}
+		h.waitFor("the site to answer again", time.Minute, time.Second, func() bool { return site() == nil })
+		// The state from before is the one running: the session still counts, both projects are there.
+		if got := apps(); !strings.Contains(got, "blog/web") {
+			t.Errorf("restore %s: the apps are %q", round, got)
+		}
+		if st := restoreStatus(t, p); st.Job == nil || st.Job.State != "failed" || !strings.Contains(st.Job.Error, "did not finish") {
+			t.Errorf("restore %s: the job says %+v", round, st.Job)
+		}
+	}
+	failing("one")
+
+	// At once again is refused, with the time from which it works.
+	view := upload()
+	code, err := p.acc.nextCode()
+	must(err, "a code")
+	err = p.confirmed("state.restore", map[string]any{"try": view.ID, "name": restoreStatus(t, p).Name, "code": code, "passphrase": passphrase, "open_apps": true}, nil, restoreStatus(t, p).Name)
+	var refusal *apiError
+	if !errors.As(err, &refusal) || refusal.Status != http.StatusConflict || !strings.Contains(refusal.Error(), "try again at") {
+		t.Fatalf("a restore right after a returned one: %v", err)
+	}
+	var journal struct{ Ended time.Time }
+	must(json.Unmarshal([]byte(h.readRoot(dataDir+"/restore/journal.json")), &journal), "the journal")
+	time.Sleep(time.Until(journal.Ended.Add(11 * time.Minute)))
+	must(p.login(), "signing in again after the wait")
+	failing("two")
+	// Six starts in all, and systemd has not given up.
+	if got := h.active(); got != "active" {
+		t.Fatalf("after two failed restores the service is %q", got)
+	}
+	time.Sleep(time.Until(time.Now().Add(11 * time.Minute)))
+	must(p.login(), "signing in again after the wait")
+
 	// ---- upload, try, restore ----
-	must(p.reauth(), "reauth")
-	var up struct{ ID string }
-	act("state.upload_begin", map[string]any{"size": len(file)}, &up)
-	must(p.put("/api/v1/state-archive/"+up.ID, file), "uploading the backup")
-	view := tryBackup(t, p, "upload", up.ID, passphrase)
+	view = upload()
 	if !slices.Contains(view.Comparison.AddedProjects, "blog") || slices.Contains(view.Comparison.AddedProjects, "shop") {
 		t.Fatalf("the practice run says the new projects are %v", view.Comparison.AddedProjects)
 	}
 	h.restoreAndSignIn(p, "state.restore", view.ID, passphrase)
-	if got := apps(); got != "shop/web" {
-		t.Fatalf("after the restore the apps are %q", got)
+	if got := apps(); got != before {
+		t.Fatalf("after the restore the apps are %q, want %q", got, before)
 	}
 	st := restoreStatus(t, p)
 	if st.Last == nil || st.Last.Kind != "restore" || st.Last.Phase != "done" || st.Last.Source != "upload" || st.Back == nil {
@@ -106,8 +178,9 @@ func TestE2ERestoreFromDashboard(t *testing.T) {
 	must(p.reauth(), "reauth")
 	view = tryBackup(t, p, "kept", st.Back.Name, "")
 	h.restoreAndSignIn(p, "state.restore_back", view.ID, "")
-	if got := apps(); got != "blog/web shop/web" {
-		t.Fatalf("after going back the apps are %q", got)
+	all := apps()
+	if !strings.Contains(all, "blog/web") || !strings.Contains(all, "shop/web") {
+		t.Fatalf("after going back the apps are %q", all)
 	}
 	if st = restoreStatus(t, p); st.Last == nil || st.Last.Kind != "back" || st.Last.Phase != "done" || st.Back != nil {
 		t.Fatalf("after going back: %+v", st)
@@ -117,8 +190,19 @@ func TestE2ERestoreFromDashboard(t *testing.T) {
 	must(p.reauth(), "reauth")
 	view = tryBackup(t, p, "storage", copyName, passphrase)
 	h.restoreAndSignIn(p, "state.restore", view.ID, passphrase)
-	if got := apps(); got != "shop/web" {
+	if got := apps(); got != before {
 		t.Fatalf("after the restore from storage the apps are %q", got)
+	}
+
+	// ---- go back on the console, with the lines the page shows ----
+	h.must(h.sh("sudo systemctl stop serverdock"), "the first line")
+	r := h.runWithPTY("sudo -u serverdock serverdock state back", "back", 5*time.Second)
+	h.must(r, "the second line")
+	h.must(h.sh("sudo systemctl start serverdock"), "the third line")
+	h.waitReady(3 * time.Minute)
+	must(p.login(), "signing in after going back on the console")
+	if got := apps(); got != all {
+		t.Fatalf("after going back on the console the apps are %q, want %q", got, all)
 	}
 }
 
@@ -177,19 +261,8 @@ func tryBackup(t *testing.T, p *panel, source, name, passphrase string) tryView 
 // ServerDock again on the prepared state, sees the old session refused and signs in.
 func (h *host) restoreAndSignIn(p *panel, action, try, passphrase string) {
 	h.t.Helper()
-	st := restoreStatus(h.t, p)
-	code, err := p.acc.nextCode()
-	if err != nil {
-		h.t.Fatal(err)
-	}
-	in := map[string]any{"try": try, "name": st.Name, "code": code}
-	if passphrase != "" {
-		in["passphrase"] = passphrase
-	}
 	before, _ := h.status()
-	if err := p.confirmed(action, in, nil, st.Name); err != nil {
-		h.t.Fatalf("%s: %v", action, err)
-	}
+	h.confirmRestore(p, action, try, passphrase)
 	if !h.waitFor("ServerDock to restart on the prepared state", 4*time.Minute, 2*time.Second, func() bool {
 		now, _ := h.status()
 		return now.Service.ActiveState == "active" && now.Service.MainPID != before.Service.MainPID &&
@@ -209,6 +282,24 @@ func (h *host) restoreAndSignIn(p *panel, action, try, passphrase string) {
 	}
 	if err := p.login(); err != nil {
 		h.t.Fatalf("signing in after the restore: %v", err)
+	}
+}
+
+// confirmRestore confirms with the typed name and a new code.
+func (h *host) confirmRestore(p *panel, action, try, passphrase string) {
+	h.t.Helper()
+	st := restoreStatus(h.t, p)
+	code, err := p.acc.nextCode()
+	if err != nil {
+		h.t.Fatal(err)
+	}
+	in := map[string]any{"try": try, "name": st.Name, "code": code}
+	if passphrase != "" {
+		in["passphrase"] = passphrase
+		in["open_apps"] = true
+	}
+	if err := p.confirmed(action, in, nil, st.Name); err != nil {
+		h.t.Fatalf("%s: %v", action, err)
 	}
 }
 
