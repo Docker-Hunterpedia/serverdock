@@ -28,10 +28,22 @@ const markCards = () => {
 };
 const dialog = (p) => [p.locator('dialog[open]')];
 const main = (p) => [p.locator('main')];
+// The pages before the sign-in: their one card.
+const authCard = (p) => [p.locator('main h1').locator('xpath=ancestor::main[1]')];
 const press = (name, role = 'button') => (p) => p.getByRole(role, { name }).first().click();
 
 /** name (the file), path, what to click first, and what to crop to. A list of targets is cropped as one box. */
+// An update on offer: the demo itself has none, so that no other picture shows the button.
+const offerUpdate = (then) => async (p) => {
+	await p.route('**/api/v1/actions/system.maintenance', (r) => r.fulfill({ contentType: 'application/json', body: JSON.stringify({ audit: 'not_audited', data: { backup: { passphrase_set: true, daily_on: true, local_only: false, directory: '/var/lib/serverdock/backups/state', archives: [], stale: false }, update: { current: '0.2.0', latest: '0.3.0', newer: true, check_on: true, stale_file: false, releases_url: 'https://github.com/Docker-Hunterpedia/serverdock/releases', self_update: true, checked_at: new Date().toISOString(), news: ['Run server tasks with buttons, without SSH.', 'Check the whole server and fix what is wrong.'] }, attention: [] } }) }));
+	await p.reload();
+	await p.getByRole('button', { name: 'Update to 0.3.0' }).waitFor();
+	await then?.(p);
+};
+
 const SHOTS = [
+	['update-serverdock-page', '/settings/updates', offerUpdate(), panel('ServerDock updates')],
+	['update-serverdock-dialog', '/settings/updates', offerUpdate(async (p) => (await press('Update to 0.3.0')(p), await p.getByRole('dialog').getByRole('button', { name: 'Update now' }).waitFor())), dialog],
 	['first-deploy-panel-address', '/settings/panel', null, panel('Panel domain')],
 	['first-deploy-new-service', '/services/new', null, panel('Image and name')],
 	['first-deploy-add-domain', '/services/shop/web/domains/new', null, panel('Add domain to web')],
@@ -42,6 +54,7 @@ const SHOTS = [
 	['vulnerabilities-list', '/shield/vulnerabilities', null, main],
 	['end-of-support-list', '/shield/end-of-support', null, main],
 	['app-dependencies-list', '/shield/dependencies', null, main],
+	['why-a-deploy-failed-card', '/services/monitoring/grafana/deploys/3', press('Ask your AI'), panel('Why it failed')],
 	['builds-elsewhere-builders', '/settings/builds', null, panel('Builder servers')],
 	['cli-create-token', '/settings/security/tokens', press(/Create a token/), dialog],
 	['cloudflare-tunnel-card', '/servers/web1', null, panel('Cloudflare tunnel')],
@@ -60,8 +73,8 @@ const SHOTS = [
 	['migrations-commands', '/services/shop/web/jobs', null, panel('Before and after a deploy')],
 	['moving-apps-form', '/services/shop/web/move', null, panel('Where to')],
 	['moving-apps-moves', '/moves', null, panel('Newest first')],
-	['lost-login-signin', '/login', press(/Can.t sign in/), null],
-	['lost-login-code', '/reset', null, null],
+	['lost-login-signin', '/login', (p) => p.getByText('Can\'t sign in?').click(), authCard],
+	['lost-login-code', '/reset', null, authCard],
 	['people-list', '/settings/people', null, panel('People', 'Open invitations')],
 	['people-invite', '/settings/people', press(/Invite someone/), dialog],
 	['phone-app-devices', '/settings/devices', null, panel('Your devices')],
@@ -116,6 +129,8 @@ async function take(context, encoder, [name, path, act, targets, maxHeight]) {
 	const page = await context.newPage();
 	try {
 		await page.clock.setFixedTime(new Date('2026-12-26T11:00:00Z'));
+		// The sign-in page is only shown to somebody who is signed out.
+		if (path === '/login') await page.route('**/api/v1/auth/session', (r) => r.fulfill({ status: 401, contentType: 'application/json', body: '{"error":{"code":"unauthorized","message":"Sign in first."}}' }));
 		const res = await page.goto(BASE + path, { waitUntil: 'networkidle' });
 		if (!res?.ok()) throw new Error(`${BASE + path} answered ${res?.status()}`);
 		await page.locator('h1').first().waitFor();
@@ -152,7 +167,7 @@ const failed = [];
 try {
 	const encoder = await browser.newPage();
 	// Tall, so that a card is never taken while it is scrolled under the panel's fixed bars.
-	const context = await browser.newContext({ viewport: { width: 1100, height: 2600 }, deviceScaleFactor: 2, colorScheme: 'dark', reducedMotion: 'reduce', permissions: ['notifications'], bypassCSP: true });
+	const context = await browser.newContext({ viewport: { width: 1100, height: 2600 }, deviceScaleFactor: 2, colorScheme: 'dark', reducedMotion: 'reduce', permissions: ['notifications', 'clipboard-read', 'clipboard-write'], bypassCSP: true });
 	const queue = [...SHOTS];
 	await Promise.all(
 		[0, 1, 2, 3].map(async () => {

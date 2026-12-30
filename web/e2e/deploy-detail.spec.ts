@@ -63,7 +63,7 @@ test.describe('Deploy detail: stage grid', () => {
 		for (const s of seen.filter((x) => !/Failed/.test(x.text))) expect(s.width).toBeLessThanOrEqual(1);
 		for (const s of seen.filter((x) => /Skipped/.test(x.text))) expect(s.style).toBe('dashed');
 		await expect(page.getByRole('heading', { level: 1 })).toHaveCount(1);
-		await expect(page.getByRole('heading', { level: 2 })).toHaveText(['What happened', 'This deploy', 'Stages', 'Container log (last 40 lines)']);
+		await expect(page.getByRole('heading', { level: 2 })).toHaveText(['Why it failed', 'What happened', 'This deploy', 'Stages', 'Container log (last 40 lines)']);
 	});
 });
 
@@ -79,7 +79,7 @@ test.describe('Deploy detail: live updates', () => {
 		await mockDeployLog(page, { text: logText(['listening on :8080']) });
 		await signIn(page, server, admin);
 		await page.goto(url(server.baseURL));
-		const status = page.getByRole('status');
+		const status = page.getByRole('status').and(page.locator(':not(.copied)'));
 		const alert = page.getByRole('alert');
 		await expect(page.getByTestId('pull-progress')).toBeVisible();
 		await expect(status).toHaveText('');

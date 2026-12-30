@@ -19,4 +19,10 @@
 
 - A web app that is broken into cannot reach the database when the project says so.
 - More states to show, to check and to clean up.
+
+## Amended while building (plan 0053)
+
+- Point 3: the name in a shared network is `service.project.internal`. A name without `.internal` could resolve on the internet for a service that has left the network.
+- Point 4: a service without internet is moved from the proxy's network to a second bridge of the same size with no way out (`serverdock-<id>-off`, `internal`, no traffic between containers), at the same host number. A service with a domain, a public port or database access from outside cannot be without internet.
+- A database or app is put in a shared network only when it runs without the `NET_RAW` capability.
 - Point 5 comes in two parts. Moving in from an old panel (3B) keeps separating networks. Compose files and adoption keep them in a later release; until then they are refused with the reason, and nothing is merged.

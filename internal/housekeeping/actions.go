@@ -158,6 +158,7 @@ type UpdateStatusOut struct {
 	CheckedAt     *time.Time     `json:"checked_at,omitempty"`
 	LastCheck     *TaskResultOut `json:"last_check,omitempty"`
 	Job           *UpdateJobOut  `json:"job,omitempty"`
+	News          []string       `json:"news,omitempty" doc:"what is new in latest, from its signed news file; plain text"`
 	DeferredSince *time.Time     `json:"deferred_since,omitempty"`
 	BlockedBy     string         `json:"blocked_by,omitempty"`
 	Last          *UpdateLastOut `json:"last,omitempty"`
@@ -171,6 +172,7 @@ type UpdateJobOut struct {
 	ID       int64      `json:"id"`
 	State    string     `json:"state"`
 	Error    string     `json:"error,omitempty"`
+	Step     string     `json:"step,omitempty" doc:"how far a running update is, or where a failed one stopped: signature, download, jobs, backup, restart or checking"`
 	Finished *time.Time `json:"finished_at,omitempty"`
 }
 

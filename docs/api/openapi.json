@@ -9208,6 +9208,10 @@
             "description": "deploys.cancel would take effect now (false inside switch, commit, drain and stop_old, once a cancel was asked, and after the end)",
             "type": "boolean"
           },
+          "changes_data": {
+            "description": "this deploy changes the app's data (upgrade, restore, volume switch or move); services.redeploy does not run it again",
+            "type": "boolean"
+          },
           "commands": {
             "description": "the commands that ran before and after this deploy, oldest first; read what one printed with services.command_output",
             "items": {
@@ -52436,6 +52440,10 @@
                   },
                   "state": {
                     "type": "string"
+                  },
+                  "step": {
+                    "description": "how far a running update is, or where a failed one stopped: signature, download, jobs, backup, restart or checking",
+                    "type": "string"
                   }
                 },
                 "required": [
@@ -52509,6 +52517,13 @@
               },
               "newer": {
                 "type": "boolean"
+              },
+              "news": {
+                "description": "what is new in latest, from its signed news file; plain text",
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
               },
               "releases_url": {
                 "type": "string"
