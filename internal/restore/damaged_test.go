@@ -17,6 +17,7 @@ import (
 	"strings"
 	"testing"
 	"testing/iotest"
+	"time"
 
 	"github.com/Docker-Hunterpedia/serverdock/internal/jobs"
 	"github.com/Docker-Hunterpedia/serverdock/internal/statebackup"
@@ -236,6 +237,30 @@ func TestAnUploadThatFailsIsNotASuccess(t *testing.T) {
 			t.Fatal(name, err)
 		}
 		notRestored(t, g, g.tried("s1", TryIn{Source: SourceUpload, Name: id, Passphrase: pass}), before)
+	}
+	if liveSums(t, g.data) != before {
+		t.Error("the live data changed")
+	}
+}
+
+// The disk may have filled since the practice run: the job looks again and changes nothing.
+func TestTheJobLooksAtTheFreeSpaceAgain(t *testing.T) {
+	g := newWebRig(t)
+	g.queued()
+	job, err := g.confirm(g.ready())
+	if err != nil {
+		t.Fatal(err)
+	}
+	g.web.cfg.FreeSpace = func(string) (uint64, error) { return 1, nil }
+	g.web.cfg.Exit = func() { t.Error("it restarted") }
+	before := liveSums(t, g.data)
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+	if err := g.web.Run(ctx, jobs.Job{ID: job}); err == nil || !strings.Contains(err.Error(), "free space") || !strings.Contains(err.Error(), "Nothing was changed") {
+		t.Errorf("the job says %v", err)
+	}
+	if g.web.step != "check" {
+		t.Error("it went on to wait for the other jobs:", g.web.step)
 	}
 	if liveSums(t, g.data) != before {
 		t.Error("the live data changed")
