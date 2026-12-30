@@ -1,6 +1,6 @@
 # Handover: SSH protection (plan 0060), paused
 
-Branch `wip/sshprotect`, based on `5ab17ab`. Plan: [0060](../0060-ssh-protection.md). Decision: [ADR 0060](../../decisions/0060-ssh-protection-by-button.md). ADR numbers in use beside it: 0057 passkeys, 0058 shared variables, 0059 firewall.
+Branch `wip/sshprotect`, based on `5ab17ab`. Plan: [0060](../0060-ssh-protection.md). Decision: [ADR 0060](../../decisions/0060-ssh-protection-by-button.md). ADR numbers in use beside it: 0057 passkeys, 0065 shared variables, 0059 firewall.
 
 ## State
 

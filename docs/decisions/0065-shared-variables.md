@@ -1,4 +1,4 @@
-# 0058 — Shared variables
+# 0065 — Shared variables
 
 Date: 2026-12-29. Status: accepted (plan 0051 D5 to D9).
 
