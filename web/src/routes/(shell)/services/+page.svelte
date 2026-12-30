@@ -13,6 +13,9 @@
 	import DomainState from '../../../lib/DomainState.svelte';
 	import { splitHeading } from '../../../lib/domains';
 	import StateBadge from '../../../lib/StateBadge.svelte';
+	import MenuButton from '../../../lib/MenuButton.svelte';
+	import PowerDialog from '../../../lib/PowerDialog.svelte';
+	import { powerEntries, type PowerService } from '../../../lib/power';
 	import ViewToggle from '../../../lib/ViewToggle.svelte';
 	import RestoreHold from '../../../lib/RestoreHold.svelte';
 	import { takeListNotice } from '../../../lib/flow.svelte';
@@ -124,6 +127,28 @@
 		ctrl?.abort();
 		clearTimeout(clearTimer);
 	});
+
+	// Stop and Start of a row (plan 0052).
+	let power: PowerDialog | undefined = $state();
+	const rowMenu = (r: Service) => powerEntries(r, isAdmin(), { stop: (s: PowerService) => void power?.stop(s), start: (s: PowerService) => void power?.start(s) });
+	// One request at a time, said while it runs.
+	let sending = false;
+	function powerBegin(label: string) {
+		if (sending) {
+			status = 'Another action is running. Try again when it finishes.';
+			return null;
+		}
+		sending = true;
+		error = null;
+		status = label;
+		return () => (sending = false);
+	}
+	async function powerQueued(message: string) {
+		await load(false);
+		status = `${message} Use Refresh to see how it goes.`;
+		await tick();
+		alerts?.focusStatus();
+	}
 
 	// Apps a state restore held (plan 0046).
 	const held = $derived((services ?? []).filter((s) => s.restore_held).map((s) => s.service));
@@ -245,6 +270,7 @@
 </div>
 
 <Alerts {error} {status} bind:this={alerts} />
+<PowerDialog bind:this={power} queued={powerQueued} failed={heldFailed} begin={powerBegin} say={(message) => (status = message)} />
 
 {#if deleteState === 'done'}
 	<div class="stack">
@@ -322,7 +348,8 @@
 							<a href={servicePath(r)} class={{ 'long-name': r.name.length > 16 }}>{r.name}</a>
 							<span class="sl ell">{#if builtHere(r.image_ref)}{r.git ? 'Built from Git' : 'Uploaded folder'}{:else}<code>{r.image_ref}</code>{/if}</span>
 						{:else if key === 'state'}
-							<StateBadge state={r.state} instances={r.instances} />
+							{const menu = $derived(rowMenu(r))}
+							<span class="stm"><StateBadge state={r.state} instances={r.instances} />{#if menu.length}<MenuButton compact label="Actions for {r.service}" items={menu} />{/if}</span>
 							{#if r.restore_held}<span class="sl oom"><b>Held after a restore</b></span>{/if}
 							{#if r.oom}<span class="sl oom"><b>Out of memory {timeOfDay(r.oom.at)}</b></span>{/if}
 							{#if r.server && r.server !== 'local'}<span class="sl" data-testid="svc-server">on <a href={serverPath(r.server)}>{r.server}</a>{#if r.server_status && r.server_status !== 'connected'}{' · '}<span class="nw">{statusMark(r.server_status).word}</span>: its state may be out of date{/if}</span>{/if}
@@ -516,6 +543,14 @@
 	}
 	.svc :global(tbody th a) {
 		font-weight: 600;
+	}
+	/* The state, and beside it the row's menu (plan 0052). */
+	.stm {
+		display: flex;
+		flex-wrap: wrap;
+		align-items: center;
+		justify-content: space-between;
+		gap: 0.25rem 0.5rem;
 	}
 	.sl {
 		display: block;

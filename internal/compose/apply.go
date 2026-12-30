@@ -669,7 +669,10 @@ func apply(ctx context.Context, d Deps, c actions.Call, in StackIn, from Origin)
 	return out, nil
 }
 
-const noteUpToDate = "already up to date"
+const (
+	noteUpToDate = "already up to date"
+	noteStopped  = "stopped, so it was not deployed: the settings are saved"
+)
 
 // queueDeploys queues the deploy of every applied service that has something to deploy, in the
 // file's order. A service starts only after the deploys of the ones it names in depends_on have
@@ -694,6 +697,15 @@ func queueDeploys(d Deps, s *stepper, out *DeployOut, sp *stackPlan, deploys []i
 			after = append(after, waits[dep]...)
 		}
 		s.ctx = base
+		// Plan 0052: the settings are saved, and a stopped service stays stopped.
+		stopped, err := deploy.IsStopped(s.ctx, d.DB.R, ds.Service)
+		if err != nil {
+			return partial(err, *out, ds.Service, DeployedService{})
+		}
+		if stopped {
+			ds.Note, waits[svc.Name] = noteStopped, after
+			continue
+		}
 		done, err := upToDate(d, s, ds)
 		if err != nil {
 			return partial(err, *out, ds.Service, DeployedService{})

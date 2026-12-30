@@ -578,6 +578,12 @@ func (h *Housekeeping) queueAutoUpdateDeploy(ctx context.Context, p *autoupdate.
 	out, err := h.Queue.EnqueueAutoUpdateDeploy(ctx, jobs.NewAutoUpdateDeploy{
 		ServiceID: cur.id, Snapshot: raw, Settings: snap.Settings(),
 		InTx: func(ctx context.Context, tx *sql.Tx) error {
+			// Plan 0052: an update never starts a stopped service; the policy is left as it is.
+			if stopped, err := loadStop(ctx, tx, cur.id); err != nil {
+				return err
+			} else if stopped.stopped {
+				return fmt.Errorf("%w: %s", errAutoUpdateSkip, stoppedUnattended)
+			}
 			if err := mayRunUnattended(ctx, tx, h.Hooks, cur.id, 0); err != nil {
 				return err
 			}
