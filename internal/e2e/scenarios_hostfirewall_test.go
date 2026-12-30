@@ -67,10 +67,10 @@ const fwSSH = `import os, subprocess, time
 p = subprocess.Popen(["ssh", "-i", "/root/.ssh/fwtest", "-o", "StrictHostKeyChecking=no", "-o", "UserKnownHostsFile=/dev/null",
     "-o", "BatchMode=yes", "root@10.99.0.1", "cat"], stdin=subprocess.PIPE, stdout=subprocess.PIPE)
 def echo(word):
-    p.stdin.write(word + b"\\n")
+    p.stdin.write(word + b"\n")
     p.stdin.flush()
     return p.stdout.readline()
-if echo(b"up") == b"up\\n":
+if echo(b"up") == b"up\n":
     open("/tmp/fw-ssh-up", "w").close()
 while p.poll() is None:
     if os.path.exists("/tmp/fw-say-ssh"):
@@ -84,7 +84,8 @@ const fwFull = `set -e
 d=$1
 rm -rf /tmp/fw-keep-copy
 cp -a "$d" /tmp/fw-keep-copy
-mount -t tmpfs -o size=256k tmpfs "$d"
+# Room for what is there, the cached program too, and a little more.
+mount -t tmpfs -o size=$(($(du -sk "$d" | cut -f1) + 512))k tmpfs "$d"
 cp -a /tmp/fw-keep-copy/. "$d/"
 chown --reference=/tmp/fw-keep-copy "$d"
 chmod --reference=/tmp/fw-keep-copy "$d"
@@ -213,7 +214,9 @@ systemd-run --unit fw-echo python3 /usr/local/lib/fw-echo.py
 		h.must(h.sudo("systemd-run", "--unit", "fw-hold", "ip", "netns", "exec", "out", "python3", "/usr/local/lib/fw-hold.py"), "the open connection")
 		h.waitFor("the open connection", 30*time.Second, time.Second, func() bool { return h.exists("/tmp/fw-hold-up") })
 		h.must(h.sudo("systemd-run", "--unit", "fw-ssh", "ip", "netns", "exec", "out", "python3", "/usr/local/lib/fw-ssh.py"), "the SSH session")
-		h.waitFor("the SSH session", 30*time.Second, time.Second, func() bool { return h.exists("/tmp/fw-ssh-up") })
+		if !h.waitFor("the SSH session", 30*time.Second, time.Second, func() bool { return h.exists("/tmp/fw-ssh-up") }) {
+			h.t.Log(h.rootSh("journalctl --no-pager -u fw-ssh -u ssh -u 'ssh@*' | tail -40").All())
+		}
 	})
 
 	var other string
