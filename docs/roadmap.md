@@ -136,7 +136,7 @@ Set by the maintainer on 2026-12-28, in four parts, each released by itself: [pl
 - [ ] **Shared variables** for a project and for an environment
 - [ ] **Networks** ([ADR 0056](decisions/0056-networks-of-ones-own.md)): the automatic ones shown, own ones in a project, shared ones between projects
 - [ ] **Plain explanations without AI** for common failures, such as "stopped because it reached its 512 MB limit", and **"Ask your AI"**, which copies a ready question for the MCP client a person already uses
-- [ ] **Missed pushes are caught up** after a restart or an update of ServerDock, for apps and open previews (plan 0066)
+- [ ] **Missed pushes are shown** after a restart or an update of ServerDock: "a newer commit is there", with a Deploy button ([plan 0066](plans/0066-missed-pushes.md))
 - [ ] **A backup does not wait for hours on a locked table**, and names it; **a warning when a memory limit is lower than what the app uses**; **a "Deploy started" notification**, off by default (plan 0067)
 - [ ] **Logs by time** ("since" and "until") in the panel and for MCP, and **the seconds passed while a service stops** (plan 0069)
 - [ ] **Restore tests:** a damaged archive or a cut-off download never touches live data and is never called a success; binary MySQL data comes back complete
@@ -150,6 +150,7 @@ Set by the maintainer on 2026-12-28, in four parts, each released by itself: [pl
 - [ ] Load a database dump, and files into a volume
 - [ ] Free space for the upload and for the unpacked data checked before a load, with both numbers ([plan 0057](plans/0057-load-data.md))
 - [ ] **Deploy on a Git tag**, with name patterns for each service, and **a preview of any branch** without a pull request (plan 0070)
+- [ ] **Missed pushes are caught up by themselves**, also for open previews ([plan 0066](plans/0066-missed-pushes.md), part 2)
 - [ ] Project export/import between ServerDock installs
 
 **Exit:** a real Dokploy moved on the same server and to another one, with every domain answering, and one app moved back.

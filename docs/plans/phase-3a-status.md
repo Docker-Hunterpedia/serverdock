@@ -44,7 +44,13 @@ A16 missed pushes (plan 0066); A17 to A19 locked tables, memory limit warning, "
 
 CI does not build the website for a pull request: before each push that touches `docs/` or `site/`, run `npm run check`, `npm run build` and `node scripts/gates.mjs dist` in `site/`.
 
+## For the pull request
+
+List the changes to `make release` **separately** (they touch signing, and the maintainer wants a security review of their own): the signed news file `serverdock-news.txt` in `build/release.sh`, `build/sesign/sesign.swift` (names the file in the Touch ID window; not compiled here), `Makefile` (`release-manifest`), `.github/workflows/release.yml` and `release-preflight.yml`, `.github/scripts/release_test.sh`, `internal/release` (news, reltool) and `RELEASING.md`.
+
 ## Decided by the maintainer
+
+- 2026-12-30: the scope of v0.3.0 is closed. Project page, networks and restore first. Missed pushes only shown in v0.3.0; by itself in v0.4.0. "Is this blocked?" for AI clients only when an administrator allows it for that token.
 
 - Every server command becomes a button. Only the first install and a lost login stay commands.
 - An approved control is delivered unless it cannot be true or is unsafe. "Not built yet" is work, not a reason to drop it.
