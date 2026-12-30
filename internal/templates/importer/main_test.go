@@ -279,3 +279,40 @@ func TestWaitingMakesNoCircle(t *testing.T) {
 		t.Errorf("%d waits:\n%s", n, out)
 	}
 }
+
+// TestAnArchiveThatCannotBeReadIsNoEmptyOne: taken as empty, every template would start at
+// version 1 again, and no server would be offered an update.
+func TestAnArchiveThatCannotBeReadIsNoEmptyOne(t *testing.T) {
+	if fsys, err := readPrevious(filepath.Join(t.TempDir(), "none.zip")); err != nil {
+		t.Fatalf("no archive yet: %v", err)
+	} else if names, _ := fs.Glob(fsys, "*"); len(names) != 0 {
+		t.Fatalf("no archive yet gives %v", names)
+	}
+	var b bytes.Buffer
+	z := zip.NewWriter(&b)
+	// The layout before the texts were packed in parts.
+	for name, data := range map[string]string{"index.json": `{"templates":[{"id":"a"}]}`, "a/template.toml": "version = \"3\"", "a/compose.yaml": "services: {}"} {
+		f, err := z.Create(name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, _ = f.Write([]byte(data))
+	}
+	_ = z.Close()
+	src := t.TempDir()
+	if err := os.Mkdir(filepath.Join(src, "blueprints"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	for what, data := range map[string][]byte{"the old layout": b.Bytes(), "a cut off archive": b.Bytes()[:b.Len()/2]} {
+		path := filepath.Join(t.TempDir(), "community.zip")
+		if err := os.WriteFile(path, data, 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if err := run(src, "", "c", path, "../../../templates", false, &bytes.Buffer{}); err == nil || !strings.Contains(err.Error(), path) {
+			t.Errorf("%s: %v", what, err)
+		}
+		if now, _ := os.ReadFile(path); !bytes.Equal(now, data) {
+			t.Errorf("%s was written over", what)
+		}
+	}
+}

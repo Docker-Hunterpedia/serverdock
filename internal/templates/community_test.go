@@ -235,6 +235,40 @@ func TestADamagedArchiveIsRefused(t *testing.T) {
 	}
 }
 
+// TestAChangedByteInAPartIsRefused: the tar itself is whole, only the checksum of the part tells.
+func TestAChangedByteInAPartIsRefused(t *testing.T) {
+	var part, b bytes.Buffer
+	tw := tar.NewWriter(&part)
+	for _, name := range []string{"a/compose.yaml", "a/template.toml"} {
+		_ = tw.WriteHeader(&tar.Header{Name: name, Mode: 0o644, Size: 9})
+		_, _ = tw.Write([]byte("unchanged"))
+	}
+	_ = tw.Close()
+	w := zip.NewWriter(&b)
+	f, err := w.CreateHeader(&zip.FileHeader{Name: PartName(0), Method: zip.Store})
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, _ = f.Write(part.Bytes())
+	index, _ := w.Create("index.json")
+	_, _ = index.Write([]byte(marshalled(Index{Templates: []Entry{{ID: "a"}}, PartSize: 1})))
+	_ = w.Close()
+	texts := func(data []byte) error {
+		z, err := zip.NewReader(bytes.NewReader(data), int64(len(data)))
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, err = Texts(z)
+		return err
+	}
+	if err := texts(b.Bytes()); err != nil {
+		t.Fatalf("the whole archive: %v", err)
+	}
+	if err := texts(bytes.Replace(b.Bytes(), []byte("unchanged"), []byte("unchanGed"), 1)); err == nil {
+		t.Error("a changed byte is read")
+	}
+}
+
 func marshalled(v any) string {
 	b, _ := json.Marshal(v)
 	return string(b)

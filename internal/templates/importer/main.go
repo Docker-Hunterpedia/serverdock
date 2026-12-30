@@ -108,7 +108,10 @@ func run(src, logos, commit, out, ours string, verbose bool, log io.Writer) erro
 	if err != nil {
 		return err
 	}
-	previous := readPrevious(out)
+	previous, err := readPrevious(out)
+	if err != nil {
+		return err
+	}
 	idx := templates.Index{Commit: commit, Templates: []templates.Entry{}, Logos: []string{}}
 	var files []file
 	why := map[string]int{}
@@ -271,26 +274,30 @@ func write(path string, idx templates.Index, files []file) error {
 	return os.WriteFile(path, buf.Bytes(), 0o644)
 }
 
-// readPrevious is the texts of the archive that is there, for the versions of the templates:
-// nothing of it when there is none.
-func readPrevious(path string) fs.FS {
+// readPrevious is the texts of the archive that is there, for the versions of the templates,
+// and nothing when there is none yet. An archive that is there and cannot be read is an error:
+// taken as none, every template would start at version 1 again and no update would be offered.
+func readPrevious(path string) (fs.FS, error) {
 	out := fstest.MapFS{}
 	data, err := os.ReadFile(path)
+	if errors.Is(err, fs.ErrNotExist) {
+		return out, nil
+	}
 	if err != nil {
-		return out
+		return nil, err
 	}
 	z, err := zip.NewReader(bytes.NewReader(data), int64(len(data)))
 	if err != nil {
-		return out
+		return nil, fmt.Errorf("the archive that is there, %s: %w", path, err)
 	}
 	texts, err := templates.Texts(z)
 	if err != nil {
-		return out
+		return nil, fmt.Errorf("the archive that is there, %s: %w", path, err)
 	}
 	for name, data := range texts {
 		out[name] = &fstest.MapFile{Data: data}
 	}
-	return out
+	return out, nil
 }
 
 // check gives the template its version and reads it as the installer does. The version
