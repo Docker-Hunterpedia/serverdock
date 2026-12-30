@@ -79,7 +79,9 @@ type tracks struct {
 	VolumeSettle func(ctx context.Context, since time.Time)
 	// LoadTarget says whether files can be loaded into a volume, and AnalyzeFiles reads an
 	// uploaded archive for one (plan 0057).
-	LoadTarget   func(ctx context.Context, service int64, volume string) error
+	LoadTarget func(ctx context.Context, service int64, volume string) error
+	// DockerFree is set before wire: the free space of Docker's data folder.
+	DockerFree   func(ctx context.Context) (uint64, error)
 	AnalyzeFiles func(ctx context.Context, l loads.Load, path string) (string, loadfile.Findings, error)
 	// Plan 0047: the terminal's WebSocket (nil: no such route), what runs once at start after
 	// the local agent answers, and what the MCP server is given besides.

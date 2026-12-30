@@ -7,6 +7,7 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"encoding/json"
+	"os"
 	"os/exec"
 	"strconv"
 	"strings"
@@ -128,13 +129,22 @@ func newJobBox(t *testing.T, engine string, extra ...string) jobBox {
 	b := make([]byte, 16)
 	_, _ = rand.Read(b)
 	inst := hex.EncodeToString(b)
-	g := newLoadRig(t, engine)
+	var g *loadRig
+	// A test that kills this process (loadproof) keeps the rig where it finds it again.
+	if dir := os.Getenv("SD_KILL_DIR"); dir != "" {
+		inst, g = os.Getenv("SD_KILL_INST"), newLoadRigIn(t, engine, dir)
+	} else {
+		g = newLoadRig(t, engine)
+	}
 	g.bucketTarget()
 	ops := &itOps{Client: itAgent(t, inst, g.deps.S3Dial), t: t, inst: inst}
 	g.deps.Ops = ops
 	g.run.openKeyFn = nil
 
 	tpl, _ := databases.TemplateFor(engine)
+	if itImage != "" {
+		tpl.Image = itImage
+	}
 	if exec.Command("docker", "image", "inspect", tpl.Image).Run() != nil {
 		itDocker(t, "pull", "-q", tpl.Image)
 	}

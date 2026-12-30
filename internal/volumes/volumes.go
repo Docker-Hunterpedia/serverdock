@@ -67,7 +67,9 @@ type Deps struct {
 	DB *store.Store
 	// Loads are the files of "Load data" (plan 0057); nil: there is none.
 	Loads *loads.Store
-	Box   *secretbox.Box
+	// DockerFree is the free space of this server's Docker data folder; nil: not looked at.
+	DockerFree func(ctx context.Context) (uint64, error)
+	Box        *secretbox.Box
 	// OpenWrapped opens a copy's wrapped data key; nil: Box.Open.
 	OpenWrapped func(aad string, wrapped []byte) ([]byte, error)
 	Ops         Ops

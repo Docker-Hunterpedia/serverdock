@@ -19,6 +19,7 @@ import (
 	"github.com/Docker-Hunterpedia/serverdock/internal/jobs"
 	"github.com/Docker-Hunterpedia/serverdock/internal/loadfile"
 	"github.com/Docker-Hunterpedia/serverdock/internal/loads"
+	"github.com/Docker-Hunterpedia/serverdock/internal/policy"
 )
 
 // Loading an archive of files into a volume (plan 0057, D5): a restore with another source. The
@@ -230,6 +231,18 @@ func (d *Deps) loadInto(ctx context.Context, job int64, p loadJob) (err error) {
 	var sum loadfile.Sum
 	if sum, err = rewriteFile(path, io.Discard, opts); err != nil {
 		return err
+	}
+	// Before anything is written. On another server the agent looks at its own disk.
+	if _, remote := ctx.Value(serverKey{}).(onServer); d.DockerFree != nil && !remote {
+		free, err := d.DockerFree(ctx)
+		if err != nil {
+			return failf("the free disk space cannot be read")
+		}
+		// An entry takes a block of the disk, however small it is.
+		need := uint64(sum.Bytes) + uint64(sum.Entries)*4096 + policy.MinFreeBytes
+		if mb := func(n uint64) uint64 { return (n + 1<<20 - 1) >> 20 }; free < need {
+			return failf("not enough free space on Docker's disk: the files need %d MB free (%d MB unpacked, and 1 GB that stays free) and %d MB are", mb(need), mb(need-policy.MinFreeBytes), mb(free))
+		}
 	}
 	v, err := d.loadable(ctx, p.Service, p.Volume)
 	if err != nil {

@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"sync"
@@ -102,7 +103,11 @@ func person(code bool) actions.Actor {
 }
 
 func newLoadRig(t *testing.T, engine string) *loadRig {
-	g := newRig(t)
+	return newLoadRigIn(t, engine, t.TempDir())
+}
+
+func newLoadRigIn(t *testing.T, engine, dir string) *loadRig {
+	g := newRigIn(t, dir)
 	g.database(engine)
 	// The job store looks that the person's session is there.
 	for _, q := range []string{
@@ -115,13 +120,19 @@ func newLoadRig(t *testing.T, engine string) *loadRig {
 	}
 	f := &loadFake{fakeOps: g.ops, inspect: []agentops.LoadInfo{empty}}
 	g.deps.Ops = f
-	s := loads.New(loads.Config{DB: g.st, Dir: t.TempDir(), Free: func(string) (uint64, error) { return 1 << 40, nil }, Now: func() time.Time { return g.now },
+	s := newLoadStore(g, dir)
+	return &loadRig{rig: g, f: f, store: s}
+}
+
+// newLoadStore is the uploads of a rig, with their files under dir.
+func newLoadStore(g *rig, dir string) *loads.Store {
+	s := loads.New(loads.Config{DB: g.st, Dir: filepath.Join(dir, "loads"), Free: func(string) (uint64, error) { return 1 << 40, nil }, Now: func() time.Time { return g.now },
 		Analyze: func(ctx context.Context, l loads.Load, path string) (string, any, error) {
 			return g.run.Analyze(ctx, l, path)
 		}})
 	s.Register(g.reg, nil)
 	g.deps.Loads = s
-	return &loadRig{rig: g, f: f, store: s}
+	return s
 }
 
 // upload sends a file as the person of person() and returns its id.

@@ -284,3 +284,31 @@ func TestOutsideAccessStaysOff(t *testing.T) {
 		}
 	}
 }
+
+// The unpacked data has to fit on Docker's disk before an app is stopped or a backup taken,
+// and the refusal says both numbers and, when the size is not known, that it is not.
+func TestALoadThatDoesNotFitIsRefused(t *testing.T) {
+	g := newLoadRig(t, databases.MySQL)
+	g.target()
+	g.deps.DockerFree = func(context.Context) (uint64, error) { return 1 << 20, nil }
+	l, _ := g.press(person(true), g.upload(mysqlDump), map[string]any{"no_other_apps": true})
+	if l.State != loads.Failed || len(g.kinds()) != 0 || len(g.ops.runs) != 0 {
+		t.Fatalf("%s %q, jobs %v, backups %d", l.State, l.Error, g.kinds(), len(g.ops.runs))
+	}
+	for _, want := range []string{"needs 1025 MB free", "of the unpacked data", "and 1 MB are", "Nothing was changed"} {
+		if !strings.Contains(l.Error, want) {
+			t.Errorf("%q does not say %q", l.Error, want)
+		}
+	}
+}
+
+func TestNoRoomSaysWhatIsNotKnown(t *testing.T) {
+	s := LoadSource{FileBytes: 100 << 20}
+	if got := noRoom(s, loadRoom(s), 5<<20); !strings.Contains(got, "needs 1524 MB free (its size when unpacked is not known, so five times the 100 MB of the file") || !strings.Contains(got, "and 5 MB are") {
+		t.Error(got)
+	}
+	s.Unpacked = 200 << 20
+	if got := noRoom(s, loadRoom(s), 5<<20); !strings.Contains(got, "needs 1624 MB free (three times the 200 MB of the unpacked data") {
+		t.Error(got)
+	}
+}

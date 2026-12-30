@@ -303,6 +303,16 @@ func loadRoom(s LoadSource) uint64 {
 	return n + 1<<30
 }
 
+// noRoom says what the load needs on Docker's disk, why, and what is free.
+func noRoom(s LoadSource, need, free uint64) string {
+	mb := func(n uint64) uint64 { return (n + 1<<20 - 1) >> 20 }
+	why := fmt.Sprintf("its size when unpacked is not known, so five times the %d MB of the file", mb(uint64(s.FileBytes)))
+	if s.Unpacked > 0 {
+		why = fmt.Sprintf("three times the %d MB of the unpacked data", mb(uint64(s.Unpacked)))
+	}
+	return fmt.Sprintf("Not enough free space on Docker's disk: the load needs %d MB free (%s, and 1 GB that stays free) and %d MB are.", mb(need), why, mb(free))
+}
+
 // outcome is how a load ended.
 type outcome struct {
 	state, message string
@@ -337,13 +347,13 @@ func (r *Runner) LoadInto(ctx context.Context, x *loadRun, src LoadSource, stop 
 			return refused("Set up a backup place first, or make a new database and load into that.")
 		}
 	}
-	if d.FreeDisk != nil { // step 4
-		free, err := d.FreeDisk()
+	if d.DockerFree != nil { // step 4
+		free, err := d.DockerFree(ctx)
 		if err != nil {
 			return refused("The free disk space cannot be read.")
 		}
 		if need := loadRoom(src); free < need {
-			return refused("Not enough free disk space: the load needs %d MB free and %d MB are.", (need+1<<20-1)>>20, free>>20)
+			return refused("%s", noRoom(src, need, free))
 		}
 	}
 

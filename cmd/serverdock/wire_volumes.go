@@ -25,8 +25,9 @@ func wireVolumes(t *tracks, d trackDeps) {
 	v := &volumes.Deps{
 		DB: d.DB, Box: d.Box, OpenWrapped: d.OpenWrapped, Ops: d.Ops, Jobs: d.Jobs, Refresh: d.Refresh,
 		Instance: d.Instance, Log: d.Log, Alert: d.VolumeAlert, Loads: d.Loads,
-		Open:    openVolumeTarget(d),
-		Version: (&backup.Deps{DB: d.DB, Box: d.Box, Ops: d.Ops, Log: d.Log}).VolumeVersion,
+		DockerFree: t.DockerFree,
+		Open:       openVolumeTarget(d),
+		Version:    (&backup.Deps{DB: d.DB, Box: d.Box, Ops: d.Ops, Log: d.Log}).VolumeVersion,
 		Hold: func(ctx context.Context, service int64) (*deploy.AppHold, error) {
 			r, err := runner()
 			if err != nil {

@@ -304,3 +304,64 @@ func TestALongFirstReadingGoesOnWithoutTheRequest(t *testing.T) {
 		}
 	}
 }
+
+// Before a byte is written, a file that does not fit is refused with what is needed and what
+// is free: for the upload, and for the least its load needs on Docker's disk, added up only
+// when both are one disk.
+func TestBeginRefusesWithBothNumbers(t *testing.T) {
+	const size = 100 << 20
+	for _, c := range []struct {
+		name, kind   string
+		upload       uint64
+		docker       uint64
+		same         bool
+		refused      []string
+		noDockerDisk bool
+	}{
+		{name: "one disk", kind: Database, upload: 1400 << 20, docker: 1400 << 20, same: true,
+			refused: []string{"1424 MB are needed", "100 MB for the upload", "at least 300 MB to load it", "1400 MB are free", "one disk"}},
+		{name: "one disk, enough", kind: Database, upload: 1424 << 20, docker: 1424 << 20, same: true},
+		{name: "two disks, the upload folder", kind: Database, upload: 1100 << 20, docker: 100 << 30,
+			refused: []string{"for the upload", "1124 MB free", "1100 MB are"}},
+		{name: "two disks, Docker's", kind: Database, upload: 100 << 30, docker: 1300 << 20,
+			refused: []string{"Docker's disk needs at least 1324 MB", "1300 MB are", "not known yet"}},
+		{name: "two disks, each enough", kind: Database, upload: 1124 << 20, docker: 1324 << 20},
+		{name: "an archive needs its size", kind: Volume, upload: 1224 << 20, docker: 1224 << 20, same: true},
+		{name: "Docker's disk unknown", kind: Database, upload: 1124 << 20, noDockerDisk: true},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			r := newRig(t, 0)
+			r.Store = New(Config{DB: r.st, Dir: r.dir, Free: func(string) (uint64, error) { return c.upload, nil },
+				Docker: func(context.Context) (uint64, bool, error) {
+					if c.noDockerDisk {
+						return 0, false, errors.New("no Docker")
+					}
+					return c.docker, c.same, nil
+				}})
+			volume := ""
+			if c.kind == Volume {
+				volume = "data"
+			}
+			_, err := r.Begin(context.Background(), ann, r.service, c.kind, volume, "a", size)
+			if c.refused == nil {
+				if err != nil {
+					t.Fatal(err)
+				}
+				return
+			}
+			if !errors.Is(err, ErrNoSpace) {
+				t.Fatal(err)
+			}
+			for _, want := range c.refused {
+				if !strings.Contains(err.Error(), want) {
+					t.Errorf("%q does not say %q", err, want)
+				}
+			}
+			if _, err := os.Stat(r.dir); err == nil {
+				if files, _ := os.ReadDir(r.dir); len(files) != 0 {
+					t.Error("something was written")
+				}
+			}
+		})
+	}
+}

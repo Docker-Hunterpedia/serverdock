@@ -122,6 +122,10 @@ type Config struct {
 	Log     *slog.Logger
 	Now     func() time.Time
 	TTL     time.Duration // 0: TTL
+	// Docker is the free space of Docker's data folder, and whether that is on the upload
+	// folder's own disk; nil or an error: only the upload folder is looked at here, and the
+	// load's own check refuses what does not fit.
+	Docker func(ctx context.Context) (free uint64, sameDisk bool, err error)
 	// Wait is how long an upload's answer waits for the first reading; 0: 30 seconds.
 	Wait time.Duration
 }
@@ -230,6 +234,55 @@ func (s *Store) Owned(ctx context.Context, o Owner, id string) (Load, error) {
 
 func (s *Store) now() string { return s.cfg.Now().UTC().Format(timeLayout) }
 
+// noSpace is a refusal for lack of room that says what is needed and what is free.
+type noSpace string
+
+func (e noSpace) Error() string        { return string(e) }
+func (e noSpace) Is(target error) bool { return target == ErrNoSpace }
+
+func mb(n uint64) uint64 { return (n + 1<<20 - 1) >> 20 }
+
+// room refuses, before a byte is written, a file that does not fit: the upload on the disk of
+// the upload folder, and on Docker's disk the least its load needs. The size of the unpacked
+// data is not known before the file is here; a dump needs at least three times its size
+// (backup.loadRoom), an archive at least its size. On one disk the two are added up.
+func (s *Store) room(ctx context.Context, service int64, kind string, size uint64) error {
+	free, err := s.cfg.Free(s.cfg.Dir)
+	if err != nil {
+		return noSpace("the free disk space cannot be read")
+	}
+	upload, least, keep := size, size, uint64(policy.MinFreeBytes)
+	if kind == Database {
+		least = 3 * size
+	}
+	var docker uint64
+	same, known := false, false
+	// The disk of another server is looked at there.
+	var remote bool
+	if err := s.cfg.DB.R.QueryRowContext(ctx, `SELECT p.server_name IS NOT NULL FROM services s JOIN projects p ON p.id = s.project_id WHERE s.id = ?`, service).Scan(&remote); err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return err
+	}
+	if s.cfg.Docker != nil && !remote {
+		var derr error
+		docker, same, derr = s.cfg.Docker(ctx)
+		known = derr == nil
+	}
+	if known && same {
+		if need := upload + least + keep; free < need {
+			return noSpace(fmt.Sprintf("not enough free disk space: %d MB are needed (%d MB for the upload, at least %d MB to load it, as its size when unpacked is not known yet, and %d MB that stay free) and %d MB are free; the upload folder and Docker's data are on one disk",
+				mb(need), mb(upload), mb(least), mb(keep), mb(free)))
+		}
+		return nil
+	}
+	if need := upload + keep; free < need {
+		return noSpace(fmt.Sprintf("not enough free disk space for the upload: its folder needs %d MB free (%d MB for the file and %d MB that stay free) and %d MB are", mb(need), mb(upload), mb(keep), mb(free)))
+	}
+	if need := least + keep; known && docker < need {
+		return noSpace(fmt.Sprintf("not enough free disk space to load this file: Docker's disk needs at least %d MB free (its size when unpacked is not known yet; %d MB that stay free are included) and %d MB are", mb(need), mb(keep), mb(docker)))
+	}
+	return nil
+}
+
 // Begin gives owner an id for a file of bytes bytes.
 func (s *Store) Begin(ctx context.Context, o Owner, service int64, kind, volume, name string, bytes int64) (string, error) {
 	if o.User == "" || o.Session == "" || service <= 0 || (kind != Database && kind != Volume) {
@@ -247,8 +300,8 @@ func (s *Store) Begin(ctx context.Context, o Owner, service int64, kind, volume,
 		s.cfg.Log.Error("the loads folder could not be made", "err", err.Error())
 		return "", ErrDir
 	}
-	if free, err := s.cfg.Free(s.cfg.Dir); err != nil || free < uint64(bytes)+policy.MinFreeBytes {
-		return "", ErrNoSpace
+	if err := s.room(ctx, service, kind, uint64(bytes)); err != nil {
+		return "", err
 	}
 	var b [16]byte
 	if _, err := rand.Read(b[:]); err != nil {

@@ -135,7 +135,13 @@ var admin = func() actions.Actor {
 
 func newRig(t *testing.T) *rig {
 	t.Helper()
-	st := storetest.Open(t)
+	return newRigIn(t, t.TempDir())
+}
+
+// newRigIn is newRig with its database in dir: one that is there is opened as it is.
+func newRigIn(t *testing.T, dir string) *rig {
+	t.Helper()
+	st := storetest.OpenIn(t, dir)
 	log := slog.New(slog.NewTextHandler(io.Discard, nil))
 	al, err := audit.New(st, log)
 	if err != nil {

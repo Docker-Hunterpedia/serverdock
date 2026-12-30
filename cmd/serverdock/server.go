@@ -1187,8 +1187,26 @@ func runServer(ctx context.Context, cfg serverConfig, log *slog.Logger, ready fu
 	var liveLogs *deploy.LiveLogs       // made below; a terminal asks it which container to open
 	// The files of "Load data" (plan 0057). The first reading of a dump asks the database, so
 	// it is the backup runner's.
-	freeForLoads := uploads.LowestFree(agentupgrade.FreeBytes, docker.DataRoot)
-	loadStore := loads.New(loads.Config{DB: st, Dir: filepath.Join(cfg.Data, "loads"), Free: freeForLoads, Log: log,
+	dockerFree := func(ctx context.Context) (uint64, error) {
+		root, err := docker.DataRoot(ctx)
+		if err != nil {
+			return 0, err
+		}
+		return agentupgrade.FreeBytes(root)
+	}
+	loadStore := loads.New(loads.Config{DB: st, Dir: filepath.Join(cfg.Data, "loads"), Free: agentupgrade.FreeBytes, Log: log,
+		Docker: func(ctx context.Context) (uint64, bool, error) {
+			free, err := dockerFree(ctx)
+			if err != nil {
+				return 0, false, err
+			}
+			root, err := docker.DataRoot(ctx)
+			if err != nil {
+				return 0, false, err
+			}
+			same, err := agentupgrade.SameDisk(cfg.Data, root)
+			return free, same, err
+		},
 		Analyze: func(ctx context.Context, l loads.Load, path string) (string, any, error) {
 			if l.Kind == loads.Volume {
 				return tr.AnalyzeFiles(ctx, l, path)
@@ -1205,6 +1223,7 @@ func runServer(ctx context.Context, cfg serverConfig, log *slog.Logger, ready fu
 	routes.SessionsEnded = func(keep string) {
 		terminals.EndFor(terminal.Of{All: true, ExceptSession: keep}, terminal.SignedOut)
 	}
+	tr.DockerFree = dockerFree
 	tr.wire(trackDeps{Stopping: ctx, DB: st, Box: box, Ops: opsClient, Jobs: sched, Reg: reg, Instance: installID, Log: log, S3Dial: s3Dial, Dirs: dirs, Refresh: authStore,
 		OpenWrapped: func(aad string, ct []byte) ([]byte, error) { return secretbox.OpenBackup(cfg.Data, box, aad, ct) },
 		Runner:      func() *deploy.Runner { return runner }, Locks: func() *deploy.ServiceLocks { return trackLocks },
@@ -1305,6 +1324,7 @@ func runServer(ctx context.Context, cfg serverConfig, log *slog.Logger, ready fu
 		return tr.LoadTarget(ctx, service, volume)
 	})
 	backupDeps.Loads = loadStore
+	backupDeps.DockerFree = dockerFree
 	backupDeps.Stopping, backupDeps.CheckSignIn = ctx, routes.CheckSignIn
 	backupRunner = backup.Register(reg, backupDeps)
 	// The one system invoker serves the job runner (it runs each job as the actor that
