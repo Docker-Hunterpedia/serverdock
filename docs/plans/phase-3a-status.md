@@ -1,26 +1,42 @@
-# Phase 3A (v0.3.0): where it stands
+# Phase 3: where it stands (paused)
 
-A handover for whoever continues. State of 2026-12-29, branch `feat/phase-3a`. Read this, then [plan 0048](0048-phase-3.md). Remove this file before the pull request is merged.
+The maintainer paused Phase 3 on 2026-12-29. Branch `feat/phase-3a`. Read this, then [plan 0048](0048-phase-3.md). Remove this file and [handover/](handover/) before the pull request is merged.
 
-## Done
+## In this branch
 
 | Part | Plan | State |
 |---|---|---|
-| Web packages, PostgreSQL 17.11 templates (takes over #91, #92, #93) | 0048 A15 | Built. The full browser tests have not run |
-| Root helper: frame, services, logs, time zone, disk, swap, automatic updates (S1 to S3) | 0049 | Built, reviewed by `security` and `systems`, passes on Ubuntu 22.04, 24.04, 26.04 and Debian 12, 13. The swap file is **not tested yet**: the test machine had its own |
-| SSH keys, terminal switch, backup folder (S4) | 0049 | Built, reviewed, `TestE2EHostAccess` passes on the same five |
-| Check and repair (S5) | 0049 | Built, reviewed by `security` and `systems`, their required changes are in; `TestE2EHostRepair` passes on the same five |
+| Root helper, logs, time zone, disk, swap, updates, SSH keys, terminal switch, backup folder, check and repair | 0049 | Built, reviewed, run on Ubuntu 22.04, 24.04, 26.04 and Debian 12, 13 |
+| Server pages | 0049 S6 | Built. Their accessibility fixes wait in `wip/a11y` |
+| Lost login | 0055 part 2 | Built, reviewed |
+| Why it failed | 0055 part 1 | Built. The fixes of its reviews were not reviewed a second time |
+| Update button for ServerDock | 0054 part B | Built, all three reviews approved. No real update was watched in a browser |
+| Program size limit 40 MB | ADR 0064 | Done |
 
-## Next, in this order
+## Not in this branch
 
-1. S6: the server pages, from the approved screens on the branch `mock/phase-3-screens`: `web/src/routes/(shell)/servers/[name]/` and `web/src/lib/preview/`; the index of all screens is `/preview`. That branch is a model with demo data and is never merged.
-2. [Plan 0050](0050-server-firewall.md): firewall, with the ufw button.
-3. [Plan 0051](0051-project-page-and-shared-variables.md): project page and shared variables; [plan 0052](0052-stop-and-start.md): Stop and Start.
-4. [Plan 0053](0053-networks.md): networks. Its S1 measures first.
-5. Still without a detailed plan: A7 restore ServerDock (needs reviews), A8 update button, A12 why it failed, A14 lost login.
-6. 0049 S7 and A13: guides with pictures, website data, `docs/security.md`, sizes.
+Each part has its own branch on GitHub (`wip/...`, unfinished code, never merged to `main` as it is) and a handover note with the open points. Merge in this order; each needs its migration renumbered (1 to n without a gap; this branch ends at 0034), `make openapi`, `npm run types`, its guide pictures and its tests.
 
-Plans 0050, 0051 and 0053 are approved by `systems` and `security`, 0052 by `security`; all required changes are in them.
+| Order | Branch | Part | Plan | What is missing | Note |
+|---|---|---|---|---|---|
+| 1 | `wip/stopstart` | Stop and Start | 0052 | Nearly done: one browser test on desktop, the picture, a look at the last changes | [stopstart](handover/stopstart.md) |
+| 2 | `wip/a11y` | Server pages, accessibility | 0049 S6 | A short second review, the full browser run | [server-pages](handover/server-pages.md) |
+| 3 | `wip/firewall` | Firewall | 0050 | Second systems review, the system scenario again | [firewall](handover/firewall.md) |
+| 4 | `wip/sshprotect` | SSH protection | 0060 | Waits for the firewall (shared pieces) | [sshprotect](handover/sshprotect.md) |
+| 5 | `wip/networks` | Networks | 0053 | 9 required points of the [systems review](handover/reviews/networks-systems.md), tests with real Docker | [networks](handover/networks.md) |
+| 6 | `wip/project` | Project page, shared variables | 0051 | The project page (S3 to S5), reviews of S10 to S12 | [project](handover/project.md) |
+| 7 | `wip/restore` | Restore from the dashboard | 0054 part A | Half-done fixes; the [security review](handover/reviews/restore-security.md) has 5 required points | [restore](handover/restore.md) |
+| 8 | `wip/vulns` | Known problems, end of support | 0059, 0061 | 4 required points | [vulns](handover/vulns.md) |
+| 9 | `wip/dbhealth` | Database health | 0064 part A | Two short second reviews, two test runs | [dbhealth](handover/dbhealth.md) |
+| 10 | `wip/loaddata` | Load data | 0057 | The security points (two can lose or leave data) and 12 of the [systems review](handover/reviews/loaddata-systems.md) | [loaddata](handover/loaddata.md) |
+| 11 | `wip/movein` | Moving in from Dokploy or Coolify | 0056 | S3 in part, S4, S6b to S13, all code reviews | [movein](handover/movein.md) |
+| 12 | `wip/rollout` | Root program on other servers | 0062 | Security review, the root side moves after the firewall | [rollout](handover/rollout.md) |
+| 13 | `wip/uptime` | Uptime and status page | 0063 | Memory: 3.8 MB where 3 MB is allowed; S6 to S9 | [uptime](handover/uptime.md) |
+| any | `wip/repack` | Smaller template archive | ADR 0064 | Speed and memory not measured | [repack](handover/repack.md) |
+
+Not started: switch and finish of a move (0058), staging with data (0064 part B), "What already runs" (0065; show the maintainer a picture of A3 before it is built), other intrusion tools and protection against tries through MCP (0048 C5, C6).
+
+At the end: the full tests, sizes, `docs/security.md`, the website, a list of what only a person can test, and then the pull request, on the maintainer's word.
 
 ## Decided by the maintainer
 
@@ -49,7 +65,7 @@ Set by the author of the plans and told to the maintainer, who may change them: 
 - Some tests of `cmd/serverdock` (SSH keys, terminal, updates.set) fail when they are run as root; run them as another user.
 - `cmd/serverdock` tests do not compile on macOS (`Ctim` in `hostupdate_test.go`); use Linux.
 - The scenarios `TestE2EHost*` change the whole machine: only in a throwaway system with systemd, as root, with `SERVERDOCK_E2E_SYSTEMD=1` and a release set from `internal/e2e/mkrelease`. They also need `openssh-server`, `openssh-client`, `sudo` and Docker. In CI the label `ci:full` runs them; use it once, at the end.
-- Not tested yet: swap, arm64, a real upgrade from v0.2.0 with the button "Turn on server buttons", a restart of a whole server, `golangci-lint`, the browser tests.
+- Not tested yet: swap, arm64, a real upgrade from v0.2.1 with the button "Turn on server buttons", a restart of a whole server, `golangci-lint`, the full browser tests on the newest commit.
 - `ufw disable` with Docker (FORWARD policy) is measured before the ufw button ships.
 - The nightly runs on `main` of 2026-12-27 and 2026-12-28 failed; the fixes were merged after them. Check that a later one passes before a release.
 

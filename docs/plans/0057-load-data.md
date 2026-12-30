@@ -323,6 +323,8 @@ L1, L2, L2b and L4 can start now. L3 and L3b wait for plan 0052 S1 and S2, then 
 | Redis with `appendonly yes`: 0 keys, no error | D3 steps 8 and 9 | **half there.** It asks before the load and refuses when `appendonly` is on, so this case cannot pass silently. **To change:** remove the refusal (`info.Blocked` in `internal/agentops/loadin.go`) and keep the check for `no` after the start; judge the count, because today 0 keys is "done" too; ask Redis as in step 9 in place of `DBSIZE` |
 | Found by reading, no lab: a crash after a good load could empty the database | D3 step 9, D6 first row | **to change:** `internal/backup/load.go` only logs a warning when `loaded` cannot be written, and starts the apps all the same |
 
+**Found while building:** `mongodump --archive --gzip` compresses the whole archive, so the first reading can look inside it. A gzipped MongoDB archive is therefore judged like any other (collections in the list and none afterwards: failed), not "cannot tell". "Cannot tell" stays for a file whose start has a mark that is not known.
+
 **Not tested anywhere yet:** arm64; cgroup v2, which the lab did not have, so "stopped by its memory limit" is to be tried there (L2); a reboot of a whole machine during a load; MariaDB text into MySQL; the two counters of `INFO persistence` (read in the source of Redis, tried in L3b).
 
 ## Review changes

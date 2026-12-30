@@ -136,6 +136,7 @@ jobs:
           .github/scripts/agent-legs_test.sh
           .github/scripts/split-tests_test.sh
           .github/scripts/busy-port-rerun_test.sh
+          .github/scripts/release_test.sh
       - name: govulncheck, with the narrow accepted list (.github/vuln-accepted.json, maintainer accepted 2026-12-11)
         # JSON mode exits 0 with findings, so the filter decides: it fails on any called finding that is not
         # accepted, on a stale, fixed or expired entry, and on an empty stream; pipefail catches a failed scan.
@@ -469,7 +470,7 @@ jobs:
           echo "$f raw=$raw gzip9=$gz"
           echo "| $f | $raw | $gz |" >> "$GITHUB_STEP_SUMMARY"
       - if: needs.changes.outputs.full == 'true' && matrix.goarch == 'amd64'
-        name: release binary sizes are within their ceilings (ADR 0051, 28 MB gzip -9; the slim agent 4.45 MB)
+        name: release binary sizes are within their ceilings (ADR 0064, 40 MB gzip -9; the slim agent 4.45 MB)
         shell: bash # with pipefail: without it, tee hides the check's result
         env:
           CGO_ENABLED: "0"
