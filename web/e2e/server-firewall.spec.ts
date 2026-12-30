@@ -140,6 +140,8 @@ test.describe('The firewall of the server', () => {
 		await signIn(page, server, admin);
 		await page.goto(`${server.baseURL}/servers/local/firewall`);
 		const card = page.getByTestId('fw-ufw');
+		// Audited once the page is there: a busy machine draws it after the load.
+		await expect(card).toBeVisible();
 		await noScroll(page);
 		await expectNoAxeViolations(page, 'ufw is on');
 		await card.getByRole('button', { name: 'Turn ufw off and use this firewall' }).click();
