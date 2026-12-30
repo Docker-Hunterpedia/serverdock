@@ -6,7 +6,7 @@
 #
 # Dry run: Actions -> release -> Run workflow, with a version such as 0.1.0-rc.1. It builds both binaries
 # and runs the smoke tests, SEC12 and the SBOM, and then STOPS: the attest and draft jobs run only for a
-# pushed tag, and the `release` environment only accepts tags v*. A dry run does not build the manifest
+# pushed tag, and the `release` environment, which the attest job uses, only accepts tags v*. A dry run does not build the manifest
 # (it needs the real public keys, internal/release/keys) and attests nothing; it says so in the log. A
 # pushed tag always builds the manifest, and `make release-manifest` refuses while the keys are
 # placeholders, so a tag fails closed.
@@ -287,12 +287,13 @@ jobs:
   # Only for a pushed tag. The only job with contents: write. It creates a DRAFT: nothing is public until
   # the maintainer has rebuilt, verified, signed and run the preflight (RELEASING.md). There is no step
   # here that publishes, signs or uploads a signature.
+  # It has no environment of its own, so a release asks for one approval: it needs attest, which the
+  # maintainer approves, and it never runs when that job did not succeed (ADR 0058).
   draft:
     if: github.event_name == 'push' && github.ref_type == 'tag'
     needs: [build, attest]
     runs-on: ubuntu-24.04
     timeout-minutes: 10
-    environment: release
     permissions:
       contents: write
     steps:
