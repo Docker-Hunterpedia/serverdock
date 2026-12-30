@@ -11,7 +11,7 @@ import (
 // Plan 0052: a stopped service stays stopped until a person starts or deploys it.
 // services.stopped_at is the wanted state. Everything that starts or recreates a container
 // asks stoppedCheck with what it is about to do; a new caller of ContainerStart,
-// ContainerRestart or ContainerCreate fails TestContainerCallersAskForStop until it does.
+// ContainerRestart or ContainerCreate fails TestEveryStartPathKnowsAboutStoppedServices until it does.
 
 // stopPurpose is what a caller of stoppedCheck is about to do.
 type stopPurpose int
@@ -23,8 +23,6 @@ const (
 	// deploys runs a deploy or a build of the job named: only one queued after the Stop
 	// may bring a stopped service up.
 	deploys
-	// readsSource only reads the service (the source of a promote): always allowed.
-	readsSource
 )
 
 // The words of the refusals.
@@ -36,6 +34,15 @@ const (
 	stoppedUnattended   = "the service is stopped"
 	deployFailedStopped = "The deploy failed. The service is still stopped."
 )
+
+// restoredStop is true of a Stop that came with a restored state and was not asked for since:
+// the backup may be older than a Start, so nothing is stopped and no domain answers 503 on
+// its word alone. HoldRestored forgets who asked (stopped_by_kind), and the next Stop by a
+// person writes it again.
+const restoredStop = `(s.restore_hold = 1 AND s.stopped_by_kind IS NULL)`
+
+// StoppedNeedsStart refuses a deploy of a stopped service by somebody who has to say start: true.
+const StoppedNeedsStart = stoppedNeedsStart
 
 // stopState is the wanted state of one service.
 type stopState struct {
@@ -59,9 +66,6 @@ func loadStop(ctx context.Context, q rowQuerier, service int64) (stopState, erro
 // stoppedCheck is nil when a service's stop does not stand in the way of purpose. job is the
 // job that asks (0: none).
 func stoppedCheck(ctx context.Context, q rowQuerier, service, job int64, purpose stopPurpose) error {
-	if purpose == readsSource {
-		return nil
-	}
 	s, err := loadStop(ctx, q, service)
 	if err != nil || !s.stopped {
 		return err
@@ -112,6 +116,17 @@ func mayStart(ctx context.Context, q rowQuerier, service int64, by actions.Actor
 		return actions.Conflict("%s", stoppedNeedsStart)
 	}
 	return nil
+}
+
+// keptDown is true of a service that must stay down: wanted stopped, and not only by the
+// word of a restored state.
+func keptDown(ctx context.Context, q rowQuerier, service int64) (bool, error) {
+	var down bool
+	err := q.QueryRowContext(ctx, `SELECT s.stopped_at IS NOT NULL AND NOT `+restoredStop+` FROM services s WHERE s.id = ?`, service).Scan(&down)
+	if errors.Is(err, sql.ErrNoRows) {
+		return false, nil
+	}
+	return down, err
 }
 
 // refuseStopped refuses work that needs the service's containers running.

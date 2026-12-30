@@ -31,8 +31,9 @@ export function summary(list: Instance[]) {
 
 /** The word of the badge when the service's own state does not say enough; undefined keeps the usual one. */
 // `short` is for the phone's top bar, where the app's name must stay readable; the full words are beside the h1.
-export function severalMark(list: Instance[] | undefined, short = false): Mark | undefined {
-	if (!list?.length) return;
+export function severalMark(list: Instance[] | undefined, short = false, state = ''): Mark | undefined {
+	// A Start under way or failed says more than how many of the containers run.
+	if (!list?.length || state === 'starting' || state === 'start_failed') return;
 	const s = summary(list);
 	if (s.running === s.of) return;
 	if (!s.running) return { icon: 'error', word: 'Exited' }; // "Stopped" means stopped on purpose (plan 0052)

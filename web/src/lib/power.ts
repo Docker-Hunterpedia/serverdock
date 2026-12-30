@@ -25,6 +25,22 @@ export const wantedStopped = (s: Pick<PowerService, 'stop'> | undefined) => !!s?
 /** What a confirmation of a deploy adds for a stopped service. */
 export const alsoStarts = (s: Pick<PowerService, 'stop'> | undefined) => (wantedStopped(s) ? ['It is stopped: this also starts it.'] : []);
 
+/** A reason as the server gave it, without its full stop: the sentence that quotes it has its own. */
+export const bare = (reason: string | undefined) => (reason ?? '').replace(/[.\s]+$/, '');
+
+/** How a followed Stop or Start ended, only from the state the server says: undefined while it goes on. `word` is
+ *  the state's word, for a state that is neither outcome. */
+export function powerEnd(s: PowerService, word: string): { text: string; failed: boolean } | undefined {
+	if (s.state === 'stopping' || s.state === 'starting') return;
+	const why = s.stop?.reason ? `: ${bare(s.stop.reason)}` : '';
+	if (s.state === 'stopped') return { text: `${s.service} is stopped.`, failed: false };
+	if (s.state === 'stop_failed') return { text: `${s.service} failed to stop${why}. Press Retry stop.`, failed: true };
+	if (s.state === 'start_failed') return { text: `${s.service} failed to start${why}.`, failed: true };
+	if (s.state === 'running' || s.state === 'published') return { text: `${s.service} is running.`, failed: false };
+	if (s.state === 'unknown') return { text: `Status unknown: could not see how the containers of ${s.service} are.`, failed: false };
+	return { text: `${s.service}: ${word}.`, failed: true };
+}
+
 /** A preview, a moved app and a service that was never deployed offer neither. */
 const offers = (s: PowerService) => !!s.active_deploy && s.state !== 'moved' && !s.move_left && !/^pr-\d+$/.test(s.environment ?? '');
 
@@ -39,7 +55,8 @@ export function powerEntries(s: PowerService, admin: boolean, act: { stop: (s: P
 	const out: MenuEntry[] = [];
 	if (canStart(s, admin)) {
 		const refused = !admin && !!s.stop?.by_admin;
-		out.push({ label: 'Start', disabled: refused, hint: refused ? ADMIN_STOPPED : undefined, onpick: () => act.start(s) });
+		// `why` keeps a refused entry reachable by keyboard, with its reason under it.
+		out.push({ label: 'Start', disabled: refused, why: refused ? ADMIN_STOPPED : undefined, onpick: () => act.start(s) });
 	}
 	if (canStop(s, admin)) out.push({ label: stopWord(s), danger: true, onpick: () => act.stop(s) });
 	return out;
@@ -50,7 +67,7 @@ export function stopLines(s: PowerService, users: string[] | undefined): string[
 	const lines = [`${s.service} stops answering until you start it again. Its containers are stopped, not removed, and nothing is deleted.`];
 	const domains = (s.domains ?? []).map((d) => d.unicode || d.name);
 	if (domains.length) lines.push(`These addresses will answer “This service is stopped” (503): ${domains.join(', ')}.`);
-	if (s.public_port) lines.push(s.database ? `Nothing can connect on port ${s.public_port}.` : `Port ${s.public_port} stays reserved and answers the same.`);
+	if (s.public_port) lines.push(s.database ? `Nothing can connect on port ${s.public_port}.` : `Port ${s.public_port} stays reserved and answers “This service is stopped” (503).`);
 	if (s.database) lines.push('Nothing can connect to it, and its scheduled backups are skipped.');
 	if (users === undefined) lines.push('Which services use it could not be read. Those that do may fail.');
 	else if (users.length) lines.push(`These services use it and may fail: ${users.join(', ')}.`);

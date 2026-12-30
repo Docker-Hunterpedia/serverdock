@@ -9,7 +9,7 @@
 	import GuideLink from '../../../../../../lib/GuideLink.svelte';
 	import { docUrl } from '../../../../../../lib/site';
 	import PowerDialog from '../../../../../../lib/PowerDialog.svelte';
-	import { ADMIN_STOPPED, alsoStarts, canStart, canStop, stopWord, wantedStopped } from '../../../../../../lib/power';
+	import { ADMIN_STOPPED, alsoStarts, bare, canStart, canStop, powerEnd, stopWord, wantedStopped } from '../../../../../../lib/power';
 	import ConfirmDialog from '../../../../../../lib/ConfirmDialog.svelte';
 	import { screen } from '../../../../../../lib/screen.svelte';
 	import SideMenu from '../../../../../../lib/SideMenu.svelte';
@@ -41,6 +41,7 @@
 		pendingText,
 		repositoryOf,
 		servicePath,
+		stateInfo,
 		sharesPanelText,
 		strategyConsequence,
 		strategyWord,
@@ -68,11 +69,18 @@
 	ctx.start = () => void (svc && power?.start(svc));
 	async function powerQueued(message: string, ref: string) {
 		if (ctx.ref !== ref) return;
+		const before = ctx.service?.state;
 		await ctx.load(false);
 		if (ctx.ref !== ref) return;
-		ctx.say(message);
-		// Only what the server says is under way is followed.
-		if (ctx.service?.state === 'stopping' || ctx.service?.state === 'starting') ctx.follow({ power: true });
+		// Only what the server says is under way is followed; what has ended already is said as it
+		// is. A state that has not changed since before the question says nothing about its end.
+		const s = ctx.service;
+		const end = s && s.state !== before ? powerEnd(s, stateInfo(s.state).word) : undefined;
+		ctx.say(end?.text ?? message);
+		if (s && !end) ctx.follow({ power: true });
+		// The button that was used may be gone: focus goes to what says the outcome.
+		await tick();
+		if (ctx.ref === ref) alerts?.focusStatus();
 	}
 	// Loaded when another service is opened and by Refresh; it asks again by itself only to follow a deploy or a
 	// restart (servicectx). Moving between Deploys and Settings keeps the same service, so it asks nothing.
@@ -421,7 +429,7 @@
 </svelte:head>
 
 <ConfirmDialog bind:this={confirmDialog} />
-<PowerDialog bind:this={power} queued={powerQueued} failed={(e) => ctx.fail(e)} begin={(label) => ctx.begin(label)} />
+<PowerDialog bind:this={power} queued={powerQueued} failed={(e) => ctx.fail(e)} begin={(label) => ctx.begin(label)} say={(message) => ctx.say(message)} />
 <FormDialog bind:this={formDialog} />
 
 {#if ctx.notFound}
@@ -482,7 +490,7 @@
 	{#if svc && wantedStopped(svc)}
 		<p class="banner" data-testid="stopped"><StatusIcon name="info" />
 			{#if svc.state === 'stopping'}Stopping{svc.stop?.waiting_for ? `: waiting for ${jobWords(svc.stop.waiting_for)} to end. The app still runs.` : '. The app may still run.'}
-			{:else if svc.state === 'stop_failed'}Failed to stop{svc.stop?.reason ? `: ${svc.stop.reason}` : ''}. The app still runs.
+			{:else if svc.state === 'stop_failed'}Failed to stop{svc.stop?.reason ? `: ${bare(svc.stop.reason)}` : ''}. The app still runs.
 			{:else if svc.state === 'starting'}A deploy is under way. It starts the service when it succeeds.
 			{:else if svc.state === 'unknown'}Status unknown (last known: stopped).
 			{:else}This service is stopped.{#if svc.domains?.length}{' '}Its addresses answer “This service is stopped”.{/if}{/if}
@@ -490,7 +498,7 @@
 			{' '}<GuideLink href={docUrl('guides/stop-and-start/')} about="stopping and starting" />
 		</p>
 	{:else if svc?.state === 'start_failed'}
-		<p class="banner" data-testid="start-failed"><StatusIcon name="error" /> Failed to start{svc.stop?.reason ? `: ${svc.stop.reason}` : ''}. Press Start to try again.</p>
+		<p class="banner" data-testid="start-failed"><StatusIcon name="error" /> Failed to start{svc.stop?.reason ? `: ${bare(svc.stop.reason)}` : ''}. Press Start to try again.</p>
 	{/if}
 	{#if svc?.move_left}<p class="banner" data-testid="move-left"><StatusIcon name="info" /> This app is {svc.move_left}.</p>{/if}
 	{#if svc && !live && !ctx.noStart}<p id="no-live" class="hint">{svc.static ? 'Redeploy needs' : 'Redeploy and Restart need'} a live version. {noLive}</p>{/if}

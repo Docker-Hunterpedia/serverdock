@@ -153,6 +153,8 @@ type RunnerConfig struct {
 	// false when the service is wanted stopped and could not be. by is who asked (the actor
 	// kind). It must not block.
 	OnStop func(service int64, ok bool, by string)
+	// OnStarted, if set, is told a Start that succeeded: an alert about a failed Stop is past.
+	OnStarted func(service int64)
 	// TaskRetry is the first pause after a failed look at a running command: 2 s.
 	TaskRetry time.Duration
 }

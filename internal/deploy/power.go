@@ -69,19 +69,23 @@ type StopOut struct {
 // powerState puts the wanted state into o.State (plan 0052). "stopped" is said only when the
 // service is wanted stopped and no container of it runs.
 func (d *svcDeps) powerState(ctx context.Context, o *ServiceOut, r svcRow) {
-	work := strings.SplitN(r.power.String, "\x1f", 3)
-	for len(work) < 3 {
+	work := strings.SplitN(r.power.String, "\x1f", 4)
+	for len(work) < 4 {
 		work = append(work, "")
 	}
-	kind, state, reason := work[0], work[1], work[2]
+	// overtaken: a deploy or restart queued after that job has succeeded since.
+	kind, state, overtaken, reason := work[0], work[1], work[2] == "1", work[3]
+	waits := state == jobs.StateQueued || state == jobs.StateRunning
 	if !r.stoppedAt.Valid {
-		if kind != jobs.KindServiceStart || o.State == ServiceUnknown || o.State == ServiceRunning || o.State == ServicePublished {
+		// A Start is not over before its health check is, whatever the containers do.
+		if kind != jobs.KindServiceStart || o.State == ServiceUnknown {
 			return
 		}
-		switch state {
-		case jobs.StateQueued, jobs.StateRunning:
+		switch {
+		case waits:
 			o.State = ServiceStarting
-		case jobs.StateFailed:
+		// A static site is what the proxy says: once it has the routes, the failure is past.
+		case state == jobs.StateFailed && !overtaken && (!r.static.Valid || d.Routes == nil || d.Routes.Stale()):
 			o.State, o.Stop = ServiceStartFailed, &StopOut{Reason: reason}
 		}
 		return
@@ -103,6 +107,24 @@ func (d *svcDeps) powerState(ctx context.Context, o *ServiceOut, r svcRow) {
 		}
 		return
 	}
+	// A static site has no container: the proxy's answer is its whole stop, so only the Stop
+	// job's own end says it is stopped.
+	if r.static.Valid {
+		switch {
+		case r.startingUp:
+			o.State = ServiceStarting
+		case kind == jobs.KindServiceStop && waits:
+			o.State = ServiceStopping
+			if state == jobs.StateQueued {
+				o.Stop.WaitingFor = r.runningJob.String
+			}
+		case kind == jobs.KindServiceStop && state == jobs.StateFailed && routes.Stale():
+			o.State, o.Stop.Reason = ServiceStopFailed, reason
+		default:
+			o.State = ServiceStopped
+		}
+		return
+	}
 	runs := slices.ContainsFunc(routes.State().snapshot(), func(c Container) bool {
 		return c.Service == r.id && (c.State == StateRunning || c.State == StateRestarting || c.State == "paused")
 	})
@@ -111,8 +133,14 @@ func (d *svcDeps) powerState(ctx context.Context, o *ServiceOut, r svcRow) {
 		o.State = ServiceStarting
 	case !runs:
 		o.State = ServiceStopped
+	case r.restoredStop:
+		// Both are offered: Start keeps it running, Retry stop stops it.
+		o.State, o.Stop.Reason = ServiceStopFailed, stoppedInBackup
 	case kind == jobs.KindServiceStop && state == jobs.StateFailed:
 		o.State, o.Stop.Reason = ServiceStopFailed, reason
+	case kind != jobs.KindServiceStop || !waits:
+		// Nothing is going to stop it: say so, and offer the Stop again.
+		o.State, o.Stop.Reason = ServiceStopFailed, stoppedRunsAgain
 	default:
 		o.State = ServiceStopping
 		if kind == jobs.KindServiceStop && state == jobs.StateQueued {
@@ -134,6 +162,8 @@ const (
 const stopTimeoutSlack = 30
 
 const (
+	stoppedRunsAgain  = "it was stopped and runs again: something outside ServerDock started it; press Retry stop"
+	stoppedInBackup   = "the restored backup says it was stopped, but it runs: press Start to keep it running, or Retry stop to stop it"
 	stopNeverDeployed = "%s was never deployed: there is nothing to stop"
 	stopRunningTask   = "a scheduled job or a one-off command of this service is running: wait for it, or stop it"
 	stopBusyData      = "the service's data is being restored or switched: stop it when that has ended"
@@ -344,19 +374,33 @@ func (r *Runner) serviceName(ctx context.Context, service int64) string {
 
 // applyStoppedRoutes makes the proxy follow the database: the 503 of a stopped service, or
 // the app again. A proxy that is not up yet reads the same from the database when it is.
-func (r *Runner) applyStoppedRoutes(ctx context.Context) {
+func (r *Runner) applyStoppedRoutes(ctx context.Context) error {
 	actx, cancel := context.WithTimeout(context.WithoutCancel(ctx), ApplyBound)
 	defer cancel()
 	routes, ok := r.cfg.Routes.(interface {
 		ApplyRoutes(context.Context, func() error) error
 	})
 	if !ok {
-		return
+		return nil
 	}
-	if err := routes.ApplyRoutes(actx, func() error { return nil }); err != nil && !errors.Is(err, ErrRoutesNotReady) {
+	err := routes.ApplyRoutes(actx, func() error { return nil })
+	if errors.Is(err, ErrRoutesNotReady) {
+		return nil
+	}
+	if err != nil {
 		r.cfg.Log.Warn("the routes could not be applied; the next change does it", "err", err.Error())
 	}
+	return err
 }
+
+func (r *Runner) isStatic(ctx context.Context, service int64) bool {
+	return isStatic(ctx, r.cfg.DB.R, service)
+}
+
+// awayError is that the service's server cannot be used now: nothing was done there.
+type awayError string
+
+func (e awayError) Error() string { return string(e) }
 
 // onServer runs do with the runner of the service's server.
 func (r *Runner) onServer(ctx context.Context, service int64, do func(context.Context, *Runner) (RunPowerOut, error)) (RunPowerOut, error) {
@@ -371,7 +415,7 @@ func (r *Runner) onServer(ctx context.Context, service int64, do func(context.Co
 			// A runner for a server that cannot be used still holds this server's Ops: nothing
 			// may be asked of them, and nothing was done there.
 			if rr.pickErr != nil {
-				return RunPowerOut{}, errors.New(agent.CleanText(rr.pickErr.Error(), 240))
+				return RunPowerOut{}, awayError(agent.CleanText(rr.pickErr.Error(), 240))
 			}
 			out, err := do(rr.leaseCtx(ctx), rr)
 			rr.afterJob(ctx, service)
@@ -379,7 +423,7 @@ func (r *Runner) onServer(ctx context.Context, service int64, do func(context.Co
 		}
 	}
 	if r.pickErr != nil {
-		return RunPowerOut{}, errors.New(agent.CleanText(r.pickErr.Error(), 240))
+		return RunPowerOut{}, awayError(agent.CleanText(r.pickErr.Error(), 240))
 	}
 	return do(ctx, r)
 }
@@ -405,8 +449,11 @@ func (r *Runner) runStop(ctx context.Context, jobID int64) (RunPowerOut, error) 
 			out.Status = "not stopped: it was started again"
 			return out, nil
 		}
-		// The 503 first, so that visitors are not sent to containers that are going away.
-		r.applyStoppedRoutes(ctx)
+		// The 503 first, so that visitors are not sent to containers that are going away. For a
+		// static site it is the whole stop, so a refusal fails the job.
+		if err := r.applyStoppedRoutes(ctx); err != nil && r.isStatic(ctx, service) {
+			return out, jobs.Retryable(errors.New("the proxy did not take the change, so the site is still served: " + agent.CleanText(err.Error(), 160)))
+		}
 		if err := r.stopContainers(ctx, service); err != nil {
 			return out, jobs.Retryable(err)
 		}
@@ -414,7 +461,9 @@ func (r *Runner) runStop(ctx context.Context, jobID int64) (RunPowerOut, error) 
 		return out, nil
 	})
 	final := err == nil || !jobs.IsRetryable(err) || j.Attempt >= j.MaxAttempts
-	if r.cfg.OnStop != nil && final && (err != nil || out.Status == "stopped") {
+	// A job cut off because ServerDock is shutting down has not failed: the next start and the
+	// resync finish it.
+	if r.cfg.OnStop != nil && final && ctx.Err() == nil && (err != nil || out.Status == "stopped") {
 		r.cfg.OnStop(service, err == nil, j.Actor.Kind+":"+j.Actor.ID)
 	}
 	return out, err
@@ -494,7 +543,7 @@ func (r *Runner) runStart(ctx context.Context, jobID int64) (RunPowerOut, error)
 	if err != nil {
 		return RunPowerOut{}, err
 	}
-	return r.onServer(ctx, service, func(ctx context.Context, r *Runner) (RunPowerOut, error) {
+	out, err := r.onServer(ctx, service, func(ctx context.Context, r *Runner) (RunPowerOut, error) {
 		unlock, err := r.cfg.Locks.Lock(ctx, service)
 		if err != nil {
 			return RunPowerOut{}, context.Cause(ctx)
@@ -502,6 +551,16 @@ func (r *Runner) runStart(ctx context.Context, jobID int64) (RunPowerOut, error)
 		defer unlock()
 		return r.startLive(ctx, j, service)
 	})
+	// The stop is cleared already, and the server's resync starts the app when it is back:
+	// the Start waits for that, it did not fail.
+	var away awayError
+	if errors.As(err, &away) {
+		return out, jobs.Deferred(away.Error())
+	}
+	if err == nil && r.cfg.OnStarted != nil {
+		r.cfg.OnStarted(service)
+	}
+	return out, err
 }
 
 func (r *Runner) startLive(ctx context.Context, j jobs.Job, service int64) (RunPowerOut, error) {
@@ -530,7 +589,9 @@ func (r *Runner) startLive(ctx context.Context, j jobs.Job, service int64) (RunP
 		return out, errors.New("the live version's settings could not be read: " + agent.CleanText(err.Error(), 200))
 	}
 	if snap.Static != nil { // no container: the proxy's answer was the whole stop
-		r.applyStoppedRoutes(ctx)
+		if err := r.applyStoppedRoutes(ctx); err != nil {
+			return out, errors.New("the proxy did not take the change, so the site may still answer that it is stopped: " + agent.CleanText(err.Error(), 160))
+		}
 		out.Status = "started"
 		return out, nil
 	}
@@ -551,7 +612,7 @@ func (r *Runner) startLive(ctx context.Context, j jobs.Job, service int64) (RunP
 	rn.old = o
 	// A cancel (a new Stop) ends the health wait; the Stop then runs.
 	reason, unverified, partly := rn.startOld(ctx)
-	r.applyStoppedRoutes(ctx)
+	applied := r.applyStoppedRoutes(ctx)
 	switch {
 	case ctx.Err() != nil:
 		return out, context.Cause(ctx)
@@ -563,5 +624,8 @@ func (r *Runner) startLive(ctx context.Context, j jobs.Job, service int64) (RunP
 		return out, fmt.Errorf("the app was started only in part: %s", partly)
 	}
 	out.Status = "started"
+	if applied != nil {
+		out.Status = "started; the proxy did not confirm the routes, so visitors may get \"This service is stopped\" until the next change"
+	}
 	return out, nil
 }

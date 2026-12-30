@@ -320,7 +320,7 @@ func (r *Runner) backup(ctx context.Context, service int64, kind string, job int
 	}
 	fail := d.failBackup(ctx, id)
 	// Plan 0052: a stopped database is not dumped. It is recorded as skipped, never as a
-	// success, and the "backup is old" alert still counts from the last one that was.
+	// success. There is no alert about old backups: the question before a Stop says so.
 	if jobs.RefuseStopped(ctx, d.DB.R, service) != nil {
 		id, _ = fail(errSkippedStopped.Error())
 		return id, errSkippedStopped

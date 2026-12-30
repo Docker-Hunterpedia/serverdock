@@ -131,6 +131,18 @@
 	// Stop and Start of a row (plan 0052).
 	let power: PowerDialog | undefined = $state();
 	const rowMenu = (r: Service) => powerEntries(r, isAdmin(), { stop: (s: PowerService) => void power?.stop(s), start: (s: PowerService) => void power?.start(s) });
+	// One request at a time, said while it runs.
+	let sending = false;
+	function powerBegin(label: string) {
+		if (sending) {
+			status = 'Another action is running. Try again when it finishes.';
+			return null;
+		}
+		sending = true;
+		error = null;
+		status = label;
+		return () => (sending = false);
+	}
 	async function powerQueued(message: string) {
 		await load(false);
 		status = `${message} Use Refresh to see how it goes.`;
@@ -258,7 +270,7 @@
 </div>
 
 <Alerts {error} {status} bind:this={alerts} />
-<PowerDialog bind:this={power} queued={powerQueued} failed={heldFailed} />
+<PowerDialog bind:this={power} queued={powerQueued} failed={heldFailed} begin={powerBegin} say={(message) => (status = message)} />
 
 {#if deleteState === 'done'}
 	<div class="stack">

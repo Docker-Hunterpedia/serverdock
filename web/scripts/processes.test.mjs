@@ -10,6 +10,7 @@ const webDown = [at('web.1', 'exited'), at('worker.1', 'running')];
 test('the badge: the usual word when all run or there is one container, else a count, and web down is named', () => {
 	assert.equal(severalMark(undefined), undefined);
 	assert.equal(severalMark(all), undefined);
+	for (const state of ['starting', 'start_failed']) assert.equal(severalMark(workerDown, false, state), undefined);
 	assert.equal(severalMark(workerDown).word, '2 of 3 running');
 	assert.equal(severalMark(webDown).word, 'Web is down, worker running');
 	assert.equal(severalMark([at('web.1', 'exited'), at('web.2', 'missing')]).word, 'Exited');

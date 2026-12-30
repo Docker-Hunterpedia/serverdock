@@ -1,4 +1,4 @@
--- 0034: Stop and Start a service (docs/plans/0052). Never edited once merged.
+-- 0035: Stop and Start a service (docs/plans/0052). Never edited once merged.
 
 -- stopped_at is the wanted state: set in the transaction of services.stop, cleared by
 -- services.start or by the commit of a deploy queued after the stop. NULL: it should run.
@@ -12,3 +12,7 @@ ALTER TABLE services ADD COLUMN stopped_by_admin INTEGER NOT NULL DEFAULT 0 CHEC
 -- A push that started nothing because the service was stopped (refused_push_reason has a
 -- CHECK for held and moved only).
 ALTER TABLE services ADD COLUMN refused_push_stopped INTEGER NOT NULL DEFAULT 0 CHECK (refused_push_stopped IN (0, 1));
+
+-- Every read of a service asks for its newest Stop or Start job, and for a deploy or restart
+-- after it; without this the jobs table is walked for each row.
+CREATE INDEX jobs_lock ON jobs(lock_key, id);

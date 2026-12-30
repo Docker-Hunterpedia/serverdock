@@ -74,6 +74,7 @@ type rsvc struct {
 	restoreHold     bool // services.restore_hold (plan 0046)
 	// Plan 0052: the service is wanted stopped, and a Stop for it still waits in the queue.
 	stopped, stopWaits bool
+	restoredStop       bool // the Stop came with a restored state: see restoredStop
 }
 
 // pass is one resync: the list as it was seen and the services' rows.
@@ -160,7 +161,7 @@ func (rc *Reconciler) collect(ctx context.Context, only int64) ([]*rcItem, error
 }
 
 // stopColumns are rsvc's stopped and stopWaits.
-const stopColumns = `s.stopped_at IS NOT NULL, EXISTS (SELECT 1 FROM jobs j WHERE j.lock_key = 'service:' || s.id AND j.kind = 'service_stop' AND j.state = 'queued')`
+const stopColumns = `s.stopped_at IS NOT NULL, EXISTS (SELECT 1 FROM jobs j WHERE j.lock_key = 'service:' || s.id AND j.kind = 'service_stop' AND j.state = 'queued'), ` + restoredStop
 
 func (rc *Reconciler) loadServices(ctx context.Context, only int64) (map[int64]*rsvc, error) {
 	q := `SELECT s.id, COALESCE(s.active_deploy_id, 0), COALESCE(s.needs_attention, ''), ` + liveGrace + `,
@@ -189,7 +190,7 @@ func (rc *Reconciler) loadServices(ctx context.Context, only int64) (map[int64]*
 	for rs.Next() {
 		var s rsvc
 		var raw string
-		if err := rs.Scan(&s.id, &s.active, &s.attention, &s.graceS, &s.activeIP, &s.activeStatus, &s.activeCommitted, &raw, &s.restoreHold, &s.stopped, &s.stopWaits); err != nil {
+		if err := rs.Scan(&s.id, &s.active, &s.attention, &s.graceS, &s.activeIP, &s.activeStatus, &s.activeCommitted, &raw, &s.restoreHold, &s.stopped, &s.stopWaits, &s.restoredStop); err != nil {
 			return nil, err
 		}
 		s.exists = true
@@ -822,15 +823,26 @@ func (p *pass) startStopped(sv *rsvc, mine []*rcItem) {
 // started, and what runs is stopped. While its Stop job still waits (for a backup, say) the
 // app is left running: the job stops it.
 func (p *pass) keepStopped(sv *rsvc, mine []*rcItem) {
-	if sv.stopWaits || sv.attention == AttentionDeleteInterrupted || p.rc.cfg.Routes.State().DeleteFailed(sv.id) {
+	if sv.restoredStop || sv.stopWaits || sv.attention == AttentionDeleteInterrupted || p.rc.cfg.Routes.State().DeleteFailed(sv.id) {
 		return
 	}
 	isUp := func(it *rcItem) bool {
 		return !it.gone && (it.c.State == StateRunning || it.c.State == StateRestarting || it.c.State == "paused")
 	}
+	// Nothing of the service runs: a flag about two versions says nothing any more (a deploy
+	// that was cut off left it, and it would refuse every deploy and Stop from here on).
+	down := func() {
+		if sv.attention == AttentionVersionsKept || sv.attention == AttentionPreviousDown {
+			p.setAttention(sv, "")
+		}
+		if p.rc.cfg.OnStopped != nil {
+			p.rc.cfg.OnStopped(sv.id)
+		}
+	}
 	p.refresh(mine)
 	if !slices.ContainsFunc(mine, isUp) {
 		p.rc.cfg.Routes.State().ClearUnknown(sv.id)
+		down()
 		return
 	}
 	raw, _ := json.Marshal(StopStoppedIn{Service: sv.id})
@@ -841,6 +853,9 @@ func (p *pass) keepStopped(sv *rsvc, mine []*rcItem) {
 		p.rc.cfg.Log.Warn("a stopped app still runs; the next resync tries again", "service", sv.id, "err", agent.CleanText(err.Error(), 200))
 	}
 	p.refresh(mine)
+	if !slices.ContainsFunc(mine, isUp) {
+		down()
+	}
 }
 
 // helperRetryAfter is the first wait before a helper that could not be removed is tried again;

@@ -223,7 +223,11 @@ func (e *BuildEngine) startUpload(ctx context.Context, c actions.Call, store *up
 	if err != nil {
 		return BuildStartOut{}, uploadError(err)
 	}
-	q, err := e.Jobs.EnqueueBuild(ctx, jobs.NewBuild{ServiceID: r.id, Ref: "upload", Trigger: jobs.TriggerUser, Actor: jobs.ActorOf(c.Actor),
+	said := saidStart(ctx)
+	q, err := e.Jobs.EnqueueBuild(ctx, jobs.NewBuild{
+		// Asked again with the write, as for builds.start.
+		InTx:      func(ctx context.Context, tx *sql.Tx) error { return mayStart(ctx, tx, r.id, c.Actor, said) },
+		ServiceID: r.id, Ref: "upload", Trigger: jobs.TriggerUser, Actor: jobs.ActorOf(c.Actor),
 		TimeoutS: BuildJobTimeout(set),
 		Upload:   &jobs.BuildUpload{ID: in.Upload, SHA256: in.SHA256, Bytes: size}})
 	pausePoint("upload_claim:before")

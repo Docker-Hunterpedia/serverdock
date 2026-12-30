@@ -70,6 +70,8 @@ const (
 	// CodeConfigUnreadable: the serverdock.toml of the version is gone or cannot be opened (plan 0044).
 	CodeConfigUnreadable = "config_unreadable"
 	CodeInternal         = "internal"
+	CodeImageGone        = "image_gone"  // the image of an earlier version is no longer on the server
+	CodeInterrupted      = "interrupted" // ServerDock stopped while the deploy or build was running
 	// The reasons a deploy on an enrolled server ends for (plan 0031 D10).
 	CodeServerOffline      = "server_offline"
 	CodeServerRevoked      = "server_revoked"
@@ -1006,17 +1008,17 @@ func (rn *run) pull(ctx context.Context) *failure {
 			return &failure{code: CodeDB, msg: "ServerDock's database could not be read, so the deploy stopped before changing anything"}
 		}
 		if step {
-			return &failure{code: "image_gone", msg: "the image of the old container is no longer on this server"}
+			return &failure{code: CodeImageGone, msg: "the image of the old container is no longer on this server"}
 		}
 		if rn.snap.RepoDigest == "" {
 			if rn.elsewhere() && strings.HasPrefix(rn.snap.ImageRef, build.ImageHost+"/") {
-				return &failure{code: "image_gone", msg: "the image of that build is no longer on " + rn.r.server.String() + ": build this commit again"}
+				return &failure{code: CodeImageGone, msg: "the image of that build is no longer on " + rn.r.server.String() + ": build this commit again"}
 			}
 			where := "this server"
 			if rn.elsewhere() {
 				where = rn.r.server.Name
 			}
-			return &failure{code: "image_gone", msg: "the image of that deploy is no longer on " + where}
+			return &failure{code: CodeImageGone, msg: "the image of that deploy is no longer on " + where}
 		}
 		// By digest: the same registry rules as for the tag, now.
 		if pullRef, err = policy.ValidateImageRef(rn.snap.RepoDigest, rn.r.cfg.Policy); err != nil {
@@ -2333,6 +2335,15 @@ func (rn *run) recordFinal(ctx context.Context, f *failure) {
 			}
 			if ran && status != StatusSucceeded {
 				msg = note + "; " + msg
+			}
+		}
+		// Plan 0052 D3: a failed deploy of a stopped service says that it is still stopped.
+		if status == StatusFailed && !strings.Contains(msg, deployFailedStopped) {
+			// A lookup that fails only leaves the sentence out: the end of the deploy is
+			// recorded whatever else can be read.
+			var stopped bool
+			if err := tx.QueryRowContext(ctx, `SELECT stopped_at IS NOT NULL FROM services WHERE id = ?`, rn.svc.id).Scan(&stopped); err == nil && stopped {
+				msg += "; " + deployFailedStopped
 			}
 		}
 		res, err := tx.ExecContext(ctx, `UPDATE deploys SET status = ?, reason_code = ?, reason = ?, app_safe = ?, superseded_by = COALESCE(?, superseded_by),

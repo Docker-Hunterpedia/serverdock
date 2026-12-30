@@ -1,4 +1,4 @@
-package hostjob
+package hostpanel
 
 import (
 	"context"
@@ -9,6 +9,7 @@ import (
 
 	"github.com/Docker-Hunterpedia/serverdock/internal/actions"
 	"github.com/Docker-Hunterpedia/serverdock/internal/checks"
+	. "github.com/Docker-Hunterpedia/serverdock/internal/hostjob"
 )
 
 // "Check everything" (plan 0049 D12): root's checks and the service's own, in one list, each

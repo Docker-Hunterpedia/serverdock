@@ -1,6 +1,7 @@
 package deploy
 
 import (
+	"context"
 	"strings"
 	"testing"
 
@@ -60,6 +61,42 @@ func TestABuildFromBeforeAStopDoesNotDeploy(t *testing.T) {
 			}
 			if deploys != 0 || queued != 0 || !strings.Contains(reason, want) {
 				t.Fatalf("%d deploys, %d jobs, build %s %q", deploys, queued, status, reason)
+			}
+		})
+	}
+}
+
+// stopsFirst presses Stop between an action's own check and its write.
+type stopsFirst struct {
+	BuildQueue
+	stop func()
+}
+
+func (q stopsFirst) EnqueueBuild(ctx context.Context, n jobs.NewBuild) (jobs.BuildEnqueued, error) {
+	q.stop()
+	return q.BuildQueue.EnqueueBuild(ctx, n)
+}
+
+// A token that did not say start: true queues no build of a stopped service, also when the
+// Stop comes between the action's check and the queueing: such a build would deploy, and
+// start the service, at its end.
+func TestAStopBesideABuildRequestIsNotOvertaken(t *testing.T) {
+	for _, action := range []string{"builds.start", "builds.start_upload"} {
+		t.Run(action, func(t *testing.T) {
+			u := newUploadRig(t)
+			in := m{"service": "p/web"}
+			if action == "builds.start_upload" {
+				id, sum := u.send(adminTok, "p/web")
+				in = m{"service": "p/web", "upload": id, "sha256": sum}
+			}
+			u.e.Jobs = stopsFirst{u.e.Jobs, func() {
+				mustExec(t, u.st, `UPDATE services SET stopped_at = 'x', stop_job_id = 0, stopped_by_kind = 'user', stopped_by_id = '1', stopped_by_admin = 1 WHERE name = 'web'`)
+			}}
+			_, err := callAs[BuildStartOut](u.svcRig, adminTok, action, in)
+			wantRefused(t, err, stoppedNeedsStart)
+			var n int
+			if err := u.st.R.QueryRow(`SELECT COUNT(*) FROM builds`).Scan(&n); err != nil || n != 0 {
+				t.Errorf("%d builds were queued (%v)", n, err)
 			}
 		})
 	}

@@ -9,11 +9,14 @@ All notable changes are listed here. Each release has an honest **Breaking chang
 - **Stop and start a service.** A stopped service keeps its settings, data and domains, answers 503 "This service is stopped", and nothing starts it by itself. An administrator's Stop needs an administrator to start it, and an API token has to say `start: true` to deploy a stopped service. [Guide](https://serverdock.oday-bakkour.com/docs/guides/stop-and-start/).
 
 ### Breaking changes
-- ServerDock 0.2.0 does not open the database after this upgrade. Restoring the backup made before the upgrade also starts services that were stopped since.
-- **Security: two-factor at sign-in now counts for the whole session** (up to 7 days, or 12 hours without use). Deploys, domains, DNS, secrets, app terminals, deletes, new API tokens and invitations no longer ask for a code again. Changing how you sign in (password, authenticator, passkeys, recovery codes), making a person an administrator or a member, changing the panel's domain, setting the backup passphrase and opening a shell on the server still do. Somebody with your open session can now do all the rest, so sign out on shared computers and check Settings › Security. API tokens, AI clients and webhooks can do no more than before, and deleting still asks for the name. A queued job now runs while the sign-in that queued it counts, not only for 5 minutes. A session ended by the 5th wrong code, by the 20-session limit or by a change of the panel's name now cancels its jobs. [Decision](docs/decisions/0052-two-factor-at-sign-in-counts-for-the-session.md).
+- ServerDock 0.2.1 and older do not open the database after this upgrade. Restoring the backup made before the upgrade also starts services that were stopped since.
 
-### Fixed
-- **The first passkey of an account can sign in.** It was always refused ("That passkey was not accepted"), as the only step and as the second factor, because ServerDock stored another user handle than the one it gave the password manager. Passkeys you already have start to work at their next use; you do not need to add them again. A refused passkey as the second factor is no longer called a wrong code, and the activity log says which check refused it. [Decision](docs/decisions/0057-user-handle-of-a-passkey.md).
+### When a deploy fails
+- The page of a failed deploy says why in plain words, with **Raise the limit** or **Deploy again** where that helps, and **Ask your AI**, which copies a question without log text or secrets. A failed build shows the same card.
+- New guide: [When a deploy fails](docs/guides/why-a-deploy-failed.md).
+
+### Lost login
+- `serverdock admin reset-login <name>` gives one person a new password and authenticator, with a code that works once for one hour. Nobody else is touched and no app stops. It ends that person's sessions, passkeys and API tokens. New page `/reset`, and a guide: [Lost login](docs/guides/lost-login.md). `serverdock admin reset`, which removes every account, is now the last resort.
 
 ### Your server without SSH
 - **The page of a server has tabs:** Overview, Services, Logs, Updates, Disk, Terminal and Settings, with a **Server** and a **Free space** menu. Restart a service, read the system's logs, free space, set the time zone, make a swap file, set automatic security updates, allow a backup folder, and add or remove SSH keys with buttons. For the server ServerDock runs on; other servers follow.
@@ -24,7 +27,33 @@ All notable changes are listed here. Each release has an honest **Breaking chang
 - New guide: [Manage your server from the dashboard](docs/guides/your-server.md).
 - The panel stays up when only a helper process of it is stopped for lack of memory (`OOMPolicy=continue`). Installed servers get it with `sudo serverdock upgrade --reinstall`.
 
+### The update button
+- When a newer ServerDock is out, administrators see **Update** in the top bar and in the phone menu. It opens one window with what is new, the steps as the server reports them, and what happened. Settings › Updates uses the same window.
+- A release can carry a small signed list of what is new (`serverdock-news.txt`). Without it the window shows the link to the release notes.
+- API: `system.maintenance` gives `update.news` and `update.job.step`.
+- A full disk during an update is handled: ServerDock sets a little space aside for the way back, waits for free space instead of restarting until systemd gives up (versions before this one do not wait like that), and keeps the new version when it has passed its check. If it cannot record the result of the check, it does not open the new version half-way.
+- New guide: [Update ServerDock](docs/guides/update-serverdock.md).
+
+### Templates
+- Umami and listmonk start with PostgreSQL 17.11 instead of 17.6. Installed ones are offered the update on their project's page.
+
+## v0.2.1 — 2026-12-29
+
+The first passkey of an account can sign in, adding a first domain is easier, and two-factor is asked at sign-in instead of at every step.
+
+**Update if you use passkeys.** In v0.2.0 the first passkey of an account was always refused. Passkeys you already have start to work at their next use; you do not need to add them again.
+
+**Before you update.** Read "Breaking changes" below: a signed-in session can do more than before without a new code. An install of `v0.2.0` updates itself: open Settings › Updates and choose **Update now**. Connected servers keep working with their agents of v0.2.0.
+
+**Known limits.** The passkey fix was tested with the browser's simulated passkeys, not with every password manager.
+
+**Release keys.** `current` `0c1792caeeda08e1` (signs this release) and `next` `abaefd7f0b492a7c` (offline). How to verify: [SECURITY.md](SECURITY.md#release-signing-keys).
+
+### Breaking changes
+- **Security: two-factor at sign-in now counts for the whole session** (up to 7 days, or 12 hours without use). Deploys, domains, DNS, secrets, app terminals, deletes, new API tokens and invitations no longer ask for a code again. Changing how you sign in (password, authenticator, passkeys, recovery codes), making a person an administrator or a member, changing the panel's domain, setting the backup passphrase and opening a shell on the server still do. Somebody with your open session can now do all the rest, so sign out on shared computers and check Settings › Security. API tokens, AI clients and webhooks can do no more than before, and deleting still asks for the name. A queued job now runs while the sign-in that queued it counts, not only for 5 minutes. A session ended by the 5th wrong code, by the 20-session limit or by a change of the panel's name now cancels its jobs. [Decision](docs/decisions/0052-two-factor-at-sign-in-counts-for-the-session.md).
+
 ### Fixes
+- **The first passkey of an account can sign in.** It was always refused ("That passkey was not accepted"), as the only step and as the second factor, because ServerDock stored another user handle than the one it gave the password manager. Passkeys you already have start to work at their next use; you do not need to add them again. A refused passkey as the second factor is no longer called a wrong code, and the activity log says which check refused it. [Decision](docs/decisions/0057-user-handle-of-a-passkey.md).
 - Adding a new subdomain offers **Create record** when its zone is stored.
 - A template can make the domain's DNS record as it installs (`create_dns`).
 - The panel says when the server's public address is missing, instead of leaving out the DNS choice without a word.
@@ -35,9 +64,6 @@ All notable changes are listed here. Each release has an honest **Breaking chang
 - Warnings about pending updates, a needed restart and low disk space have a button to the page that fixes them, on ShieldDock and the Projects page. A command shows only when the button cannot be used, with the reason.
 - API: `shield.status` checks and `system.checks` give the command in a new `command` field; it is no longer part of `detail`.
 - Help links in the panel that opened a guide, the install page or the Compose page on GitHub now open the same page on https://serverdock.oday-bakkour.com.
-
-### Templates
-- Umami and listmonk start with PostgreSQL 17.11 instead of 17.6. Installed ones are offered the update on their project's page.
 
 ## v0.2.0 — 2026-12-26
 

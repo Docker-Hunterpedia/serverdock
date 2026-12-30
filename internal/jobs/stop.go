@@ -25,6 +25,8 @@ const reasonReplaced = "replaced by a newer stop or start"
 // ErrBusyData refuses a Stop while the service's data is being restored or switched.
 var ErrBusyData = errors.New("jobs: the service's data is being restored or switched")
 
+const stopAlreadyWaits = "an administrator already stopped this service and the Stop is waiting to run; there is nothing more to do"
+
 // stopAttempts is how often a Stop is tried before it shows as failed.
 const stopAttempts = 3
 
@@ -100,6 +102,18 @@ func (s *Store) enqueuePower(ctx context.Context, kind string, n PowerJob) (Powe
 			if busy {
 				return ErrBusyData
 			}
+			// A member's Stop never takes the place of an administrator's that still waits:
+			// the job, its audit entry and its notice would name the member.
+			if !n.ByAdmin {
+				var waits bool
+				if err := tx.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM jobs j, services s WHERE j.lock_key = ?1 AND j.kind = 'service_stop'
+					AND j.state = 'queued' AND s.id = ?2 AND s.stopped_by_admin = 1)`, lock, n.ServiceID).Scan(&waits); err != nil {
+					return err
+				}
+				if waits {
+					return actions.Conflict("%s", stopAlreadyWaits)
+				}
+			}
 		}
 		if n.InTx != nil {
 			if err := n.InTx(ctx, tx); err != nil {
@@ -125,7 +139,7 @@ func (s *Store) enqueuePower(ctx context.Context, kind string, n PowerJob) (Powe
 		// A member's Stop never replaces the record of an administrator's.
 		_, err = tx.ExecContext(ctx, `UPDATE services SET
 			stopped_at = COALESCE(stopped_at, ?2), stop_job_id = ?3,
-			stopped_by_kind = CASE WHEN stopped_by_admin = 1 AND ?6 = 0 THEN stopped_by_kind ELSE ?4 END,
+			stopped_by_kind = CASE WHEN stopped_by_admin = 1 AND ?6 = 0 THEN COALESCE(stopped_by_kind, ?4) ELSE ?4 END,
 			stopped_by_id = CASE WHEN stopped_by_admin = 1 AND ?6 = 0 THEN stopped_by_id ELSE ?5 END,
 			stopped_by_admin = max(stopped_by_admin, ?6),
 			needs_attention = CASE WHEN needs_attention = 'previous_version_down' THEN NULL ELSE needs_attention END

@@ -59,6 +59,7 @@ func (s *Service) plan(ctx context.Context, actor actions.Actor, action string, 
 		NoNewPrivileges *bool   `json:"no_new_privileges"`
 		DeleteVolumes   bool    `json:"delete_volumes"`
 		Forget          bool    `json:"forget"`
+		Start           bool    `json:"start"`
 	}
 	if err := json.Unmarshal(raw, &in); err != nil {
 		return 0, Plan{}, err
@@ -103,6 +104,17 @@ func (s *Service) plan(ctx context.Context, actor actions.Actor, action string, 
 		}
 	}
 	add("Live version", live, "")
+	// Plan 0052, D8: these also start a stopped service. The one who asks has to say so, and the
+	// one who approves is told. The lines are in the digest.
+	switch action {
+	case "services.deploy", "services.redeploy", "services.rollback", "builds.start":
+		if sv.Stop != nil && sv.Stop.At != "" {
+			if !in.Start {
+				return 0, Plan{}, actions.Conflict("%s", deploy.StoppedNeedsStart)
+			}
+			add("Also starts it", "stopped", "running")
+		}
+	}
 	var folders []string
 	for _, v := range sv.Volumes {
 		if v.Kind == "bind" {

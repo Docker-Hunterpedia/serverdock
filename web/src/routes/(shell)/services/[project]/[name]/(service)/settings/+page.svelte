@@ -75,6 +75,8 @@
 		);
 		// "Open Settings to try again" lands on the port section.
 		if (location.hash === '#port') document.getElementById('h-port')?.focus();
+		// The links of a failed deploy land on the settings that hold the fix.
+		if (['#h-fields', '#h-resources'].includes(location.hash)) void tick().then(() => document.getElementById(location.hash.slice(1))?.focus());
 	});
 
 	// ---- the service's settings (services.update) -------------------------------

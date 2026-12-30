@@ -1,0 +1,129 @@
+package backup
+
+import (
+	"context"
+	"encoding/json"
+	"os"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/Docker-Hunterpedia/serverdock/internal/agent"
+	"github.com/Docker-Hunterpedia/serverdock/internal/agentops"
+	"github.com/Docker-Hunterpedia/serverdock/internal/databases"
+	"github.com/Docker-Hunterpedia/serverdock/internal/loads"
+)
+
+type sysFake struct {
+	*loadFake
+	errs map[string]error
+	down bool
+}
+
+func (f *sysFake) DatabaseLoad(ctx context.Context, a agentops.LoadArgs) (agentops.LoadInfo, error) {
+	out, err := f.loadFake.DatabaseLoad(ctx, a)
+	if e := f.errs[a.Step]; e != nil {
+		return agentops.LoadInfo{}, e
+	}
+	return out, err
+}
+func (f *sysFake) ContainerInspect(ctx context.Context, id string) (agentops.ContainerState, error) {
+	s, err := f.loadFake.ContainerInspect(ctx, id)
+	s.Running = !f.down
+	return s, err
+}
+
+func sysSettle(t *testing.T, engine, stage string, wasEmpty bool, at agentops.LoadInfo) {
+	g := newLoadRig(t, databases.Postgres)
+	id := g.upload(loadedDump)
+	g.st.W.Exec(`UPDATE databases SET engine = ? WHERE service_id = 1`, engine)
+	if _, err := g.st.W.Exec(`UPDATE loads SET state='running', stage=?, was_empty=? WHERE id=?`, stage, wasEmpty, id); err != nil {
+		t.Fatal(err)
+	}
+	g.f.state = at
+	n := len(g.f.did())
+	s, err := g.run.SettleLoads(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, c := context.WithTimeout(context.Background(), 3*time.Second)
+	defer c()
+	s(ctx)
+	l, _ := g.store.Get(context.Background(), id)
+	t.Logf("%s stage=%s empty=%v at=%+v => state=%s msg=%q steps=%v", engine, stage, wasEmpty, at, l.State, l.Error, g.f.did()[n:])
+}
+
+func TestSysSettle(t *testing.T) {
+	I := agentops.LoadInfo{}
+	sysSettle(t, databases.Redis, stageLoading, true, I)
+	three := agentops.LoadInfo{Has: true, HasNew: true, HasOld: true}
+	sysSettle(t, databases.Postgres, stagePreparing, false, three)
+	sysSettle(t, databases.Postgres, stageLoading, false, three)
+	sysSettle(t, databases.Postgres, stageExchanging, false, agentops.LoadInfo{Has: true})
+}
+
+func TestSysExchangeCommittedButFailed(t *testing.T) {
+	for _, step := range []string{agentops.LoadExchange, agentops.LoadEnd} {
+		g := newLoadRig(t, databases.Postgres)
+		g.target()
+		g.f.inspect = []agentops.LoadInfo{full}
+		id := g.upload(loadedDump)
+		g.deps.Ops = &sysFake{loadFake: g.f, errs: map[string]error{step: &agent.OpError{Code: agent.CodeCancelled, Msg: "stopped"}}}
+		if step == agentops.LoadEnd {
+			g.f.result.Code = 2 // the server went through a recovery
+		}
+		l, err := g.press(person(true), id, nil)
+		var att string
+		g.st.R.QueryRow(`SELECT COALESCE(needs_attention,'') FROM services WHERE id=1`).Scan(&att)
+		t.Logf("%s fails: state=%s attention=%q msg=%q err=%v steps=%v", step, l.State, att, l.Error, err != nil, g.f.did())
+	}
+}
+
+func TestSysRestoreOfAStoppedRedis(t *testing.T) {
+	g := newLoadRig(t, databases.Redis)
+	g.target()
+	id, err := g.run.backup(context.Background(), 1, "pre_restore", 0)
+	t.Logf("while it runs: %d %v", id, err)
+	g.deps.Ops = &sysFake{loadFake: g.f, down: true}
+	out, err := g.call(person(true), "backups.restore", map[string]any{"service": "shop/db", "backup": id}, "shop/db")
+	t.Logf("queue: %+v %v", out, err)
+	if err != nil {
+		return
+	}
+	b, _ := json.Marshal(out)
+	var q struct{ Job int64 }
+	_ = json.Unmarshal(b, &q)
+	g.st.W.Exec(`UPDATE jobs SET state='running' WHERE id=?`, q.Job)
+	t.Logf("restore of the stopped Redis: %v; restores done: %d", g.runJob(q.Job), len(g.ops.restores))
+}
+
+func TestSysCancelledInTheQueueKeepsTheFile(t *testing.T) {
+	g := newLoadRig(t, databases.Postgres)
+	id := g.upload(loadedDump)
+	out, err := g.call(person(false), "databases.load", map[string]any{"service": "shop/db", "upload": id}, "shop/db")
+	if err != nil {
+		t.Fatal(err)
+	}
+	g.st.W.Exec(`UPDATE jobs SET state='cancelled' WHERE id=?`, out.(QueuedOut).Job)
+	p, _ := g.store.Path(id)
+	_, serr := os.Stat(p)
+	l, _ := g.store.Get(context.Background(), id)
+	t.Logf("file still there: %v, row %s, timer armed: %v", serr == nil, l.State, g.store.Armed())
+}
+
+func TestSysAppWritesBetweenBackupAndStop(t *testing.T) {
+	g := newLoadRig(t, databases.MySQL)
+	g.app()
+	g.target()
+	g.f.inspect = []agentops.LoadInfo{full}
+	g.f.result.Code = 1
+	g.ops.during = func() {
+		var up bool
+		g.st.R.QueryRow(`SELECT stopped_at IS NULL FROM services WHERE id=2`).Scan(&up)
+		t.Logf("during the backup the app is up: %v", up)
+	}
+	defer g.powerJobs()()
+	l, _ := g.press(person(true), g.upload(mysqlDump), map[string]any{"stop": []string{"shop/web"}})
+	t.Log(l.State, strings.TrimSpace(l.Error))
+	_ = loads.Done
+}

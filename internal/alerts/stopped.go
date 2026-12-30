@@ -48,6 +48,15 @@ func (e *Engine) StopEnded(service int64, ok bool, kind, id string) {
 	})
 }
 
+// Stopped is the reconciler's hook: nothing of a service that is wanted stopped runs, however
+// it came to stop, so a Stop that had failed says nothing any more.
+func (e *Engine) Stopped(service int64) {
+	if e == nil || service < 1 {
+		return
+	}
+	e.enqueue(func(ctx context.Context) { e.resolve(ctx, stopFailedKey(service)) })
+}
+
 // resolveDown ends the alerts that say a service is down or not healthy.
 func (e *Engine) resolveDown(ctx context.Context, service int64) {
 	e.resolve(ctx, fmt.Sprintf("%s:%d", KindUnhealthy, service))

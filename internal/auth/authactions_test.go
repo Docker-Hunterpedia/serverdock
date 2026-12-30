@@ -658,7 +658,11 @@ func TestReenrolmentKeepTokensReplacedAndTries(t *testing.T) {
 	if _, err := a.s.VerifyToken(ctx, tok.Token); err != nil {
 		t.Errorf("keep_tokens did not keep the token: %v", err)
 	}
-	// Expiry: ten minutes.
+	// Expiry: ten minutes. The confirmation ended every session; sign the actor in again.
+	if _, err := a.st.W.Exec(`INSERT INTO sessions (id_hash, public_id, user_id, created_at, last_seen_at, idle_expires_at, abs_expires_at, mfa_fresh_until, ip_key, user_agent)
+		VALUES (randomblob(32), ?, ?, 1, 1, 9999999999, 9999999999, 0, 'ip', 'ua')`, a.public, a.uid); err != nil {
+		t.Fatal(err)
+	}
 	fourth := a.mustInv(actions.UserSessionActor(strconv.FormatInt(a.uid, 10), a.public, actions.RoleAdmin, actions.ScopeAdmin, a.clk.Now().Add(time.Hour)).WithCode(a.clk.Now().Add(time.Hour)), "auth.totp_reenroll_begin", "").Out.(ReenrollBeginOut)
 	seed4, _ := b32().DecodeString(fourth.Secret)
 	a.clk.Add(11 * time.Minute)

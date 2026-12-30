@@ -16,6 +16,9 @@
 	import Badge from '../../../../../../../lib/Badge.svelte';
 	import Card from '../../../../../../../lib/Card.svelte';
 	import ConfirmDialog from '../../../../../../../lib/ConfirmDialog.svelte';
+	import FailedDeploy from '../../../../../../../lib/FailedDeploy.svelte';
+	import GuideLink from '../../../../../../../lib/GuideLink.svelte';
+	import { docUrl } from '../../../../../../../lib/site';
 	import RunOutput from '../../../../../../../lib/RunOutput.svelte';
 	import PageHeading from '../../../../../../../lib/PageHeading.svelte';
 	import { ApiError, changedSince, runAction, signedOutReason } from '../../../../../../../lib/api';
@@ -112,13 +115,15 @@
 	// that was moved, or is held after a restore, is not started from here.
 	let folder = $state(false);
 	let noStart = $state(false);
+	let stopped = $state(false);
 	$effect(() => {
 		const of = ref;
-		folder = noStart = false;
+		folder = noStart = stopped = false;
 		getService(of).then((s) => {
 			if (of !== ref) return;
 			folder = !isAdmin() && usesServerFolder(s);
 			noStart = cannotStart(s, isAdmin());
+			stopped = !!s.stop;
 		}, () => {});
 	});
 	const unfinished = $derived(d ? isUnfinished(d.status) : false);
@@ -127,7 +132,7 @@
 	const staleWhy = 'The status is unknown right now: this page could not reach the server. Use Check again.';
 	const stage = $derived(watch.data ? currentStage(watch.data) : '');
 	const pulling = $derived(!!watch.data && unfinished && d?.stage === 'pull' && watch.data.stages.find((s) => s.stage === 'pull')?.state === 'running');
-	const safety = $derived(d && watch.data ? appSafetyText(d, watch.previous, hasStarted(watch.data)) : undefined);
+	const safety = $derived(d && watch.data ? appSafetyText(d, watch.previous, hasStarted(watch.data), stopped) : undefined);
 	/** What is shown may be out of date: nothing on the page can be acted on until the server answers again. */
 	const stale = $derived(watch.unknown || !!watch.refused);
 	const retrying = $derived(watch.data?.stages.find((s) => isRetrying(s)));
@@ -292,6 +297,7 @@
 			</PageHeading>
 			{#if d}<p class="sub">{KIND_WORDS[d.kind] ?? d.kind} · {strategyWord(strategy)} · created {absolute(d.created_at)}</p>{/if}
 		</div>
+		{#if d?.status === 'failed'}<div class="actions"><GuideLink href={docUrl('guides/why-a-deploy-failed/')} about="why a deploy failed" /></div>{/if}
 	</div>
 
 	{#if just}
@@ -327,6 +333,9 @@
 	{/if}
 
 	{#if d && watch.data && safety}
+		{#if d.status === 'failed'}
+			{#key `${ref}#${d.number}`}<FailedDeploy data={watch.data} {project} {name} {stale} {staleWhy} announce={(t) => watch.announce(t)} {say} />{/key}
+		{/if}
 		<div class="row">
 		<Card id="what" title="What happened" testid="what-happened">
 			<dl class="kv">
@@ -339,21 +348,15 @@
 				{#if d.status === 'superseded'}
 					<dt>Reason</dt>
 					<dd data-testid="deploy-reason">{supersededText(watch.data)}</dd>
-				{:else if d.status === 'failed' || (d.reason && d.status !== 'cancelled')}
+				{:else if d.status !== 'failed' && d.reason && d.status !== 'cancelled'}
 					<dt>Reason</dt>
-					<dd data-testid="deploy-reason">{d.reason ? sentence(d.reason) : 'No reason was recorded.'}{#if d.reason_code === 'oom'}{' '}<span data-testid="oom-hint">{#if isAdmin()}Raise the limit under <a href="{servicePath({ project, name })}/settings">Settings › Resources</a>, or find out why the app uses so much memory.{:else}An administrator can raise the limit; or find out why the app uses so much memory.{/if}</span>{/if}</dd>
+					<dd data-testid="deploy-reason">{sentence(d.reason)}</dd>
 				{:else if d.status === 'cancelled'}
 					<dt>Reason</dt>
 					<dd data-testid="deploy-reason">It was cancelled.</dd>
 				{/if}
 			</dl>
 			<div class="cardtext">
-			{#if d.reason_code === 'disk_full'}
-				<p class="warn" data-testid="disk-full"><StatusIcon name="error" /> The server's disk is full. Free some space on the server (for example remove unused images and stopped containers), then deploy again. The app was not changed by running out of space.</p>
-			{/if}
-			{#if d.reason_code === 'interrupted'}
-				<p class="warn" data-testid="interrupted"><span aria-hidden="true">◌</span> ServerDock stopped while this deploy was running, so it cannot say how far it got. Check the service, then deploy again if needed.</p>
-			{/if}
 			{#if retrying && unfinished}
 				<p class="warn" data-testid="waiting-retry"><span aria-hidden="true">○</span> {stageLabel(retrying.stage)} did not succeed and is waiting to retry. The reason is in the stage list below.</p>
 			{/if}
