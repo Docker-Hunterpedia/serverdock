@@ -40,7 +40,7 @@ At the end: the full tests, sizes, `docs/security.md`, the website, a list of wh
 
 ## Added on 2026-12-30
 
-A16 missed pushes (plan 0066); A17 to A19 locked tables, memory limit warning, "Deploy started" (plan 0067); C7 "Is this blocked, and why?", planned only (plan 0068). A passkey in Bitwarden works on a real server with v0.2.1 (tested by the maintainer). Before v0.3.0, one real update has to be watched in a browser.
+A16 missed pushes (plan 0066); A17 to A19 locked tables, memory limit warning, "Deploy started" ([plan 0067](0067-locks-limits-and-deploy-started.md)); C7 "Is this blocked, and why?", planned only ([plan 0068](0068-is-this-blocked.md)). A passkey in Bitwarden works on a real server with v0.2.1 (tested by the maintainer). Before v0.3.0, one real update has to be watched in a browser.
 
 CI does not build the website for a pull request: before each push that touches `docs/` or `site/`, run `npm run check`, `npm run build` and `node scripts/gates.mjs dist` in `site/`.
 
