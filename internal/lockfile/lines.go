@@ -45,11 +45,13 @@ func pnpmLock(r io.Reader, out *found) error {
 	var cur *Package
 	proved, other, open := false, false, false // open: in a "resolution:" of several lines
 	flush := func() error {
-		if cur == nil {
+		// The marks end with their entry, also with one whose key was not read.
+		p0, public := cur, proved && !other
+		cur, proved, other, open = nil, false, false, false
+		if p0 == nil {
 			return nil
 		}
-		p, public := *cur, proved && !other
-		cur, proved, other, open = nil, false, false, false
+		p := *p0
 		if !public {
 			out.leftOut++
 			return nil
@@ -352,24 +354,25 @@ func otherSource(line string) bool {
 	return false
 }
 
+// comment cuts what follows a "#" after a space, as pip does.
+func comment(line string) string {
+	for i := 1; i < len(line); i++ {
+		if line[i] == '#' && (line[i-1] == ' ' || line[i-1] == '\t') {
+			return line[:i]
+		}
+	}
+	return line
+}
+
 // requirements is not a lock file: only the lines with "==" count. With another package
 // source in it, nothing is sent at all, and the address is never kept: it may hold a
-// password.
+// password. Where pip's joining of lines could be read two ways, every line is also looked
+// at by itself.
 func requirements(r io.Reader, out *found) error {
 	logical := ""
-	other := false
-	err := eachLine(r, func(line string) error {
-		if v, ok := strings.CutSuffix(line, `\`); ok {
-			if len(logical)+len(v) > maxLine {
-				return ErrForm
-			}
-			logical += v + " "
-			return nil
-		}
-		line, logical = strings.TrimSpace(logical+line), ""
-		if i := strings.Index(line, " #"); i >= 0 {
-			line = strings.TrimSpace(line[:i])
-		}
+	first, other := true, false
+	one := func(line string) error {
+		line = strings.TrimSpace(comment(line))
 		if line == "" || line[0] == '#' {
 			return nil
 		}
@@ -386,7 +389,32 @@ func requirements(r io.Reader, out *found) error {
 			return nil
 		}
 		return out.add(Package{Ecosystem: PyPI, Name: PyPIName(m[1]), Version: m[3]})
+	}
+	err := eachLine(r, func(line string) error {
+		if first {
+			line, first = strings.TrimPrefix(line, "\ufeff"), false // Windows editors write it
+		}
+		// A comment is never continued, and ends the line before it.
+		isComment := strings.HasPrefix(strings.TrimSpace(line), "#")
+		if !isComment && otherSource(strings.TrimSuffix(strings.TrimSpace(comment(line)), `\`)) {
+			other = true
+		}
+		if v, ok := strings.CutSuffix(line, `\`); ok && !isComment {
+			if len(logical)+len(v) > maxLine {
+				return ErrForm
+			}
+			logical += v + " "
+			return nil
+		}
+		if isComment {
+			line = ""
+		}
+		line, logical = logical+line, ""
+		return one(line)
 	})
+	if err == nil && logical != "" {
+		err = one(logical) // the file ends in a continued line
+	}
 	if err == nil && other {
 		out.list = nil
 		err = ErrOtherSource

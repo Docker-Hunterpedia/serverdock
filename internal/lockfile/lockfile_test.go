@@ -74,6 +74,15 @@ func TestReaders(t *testing.T) {
 		{"requirements.txt", "acme-secret==1.0\n-ihttps://pypi.acme.test/simple\n", "", 0, ErrOtherSource},
 		{"requirements.txt", "acme-secret==1.0 --hash=sha256:aa --index-url=https://pypi.acme.test/simple\n", "", 0, ErrOtherSource},
 		{"requirements.txt", "a==1\n--index-url=https://pypi.org/simple/\n--editable ./x\n-e .\n-c c.txt\n", "a 1", 3, nil},
+		{"requirements.txt", "\ufeff--extra-index-url https://pypi.acme.test/simple\nacme-secret==1.0\n", "", 0, ErrOtherSource},
+		{"requirements.txt", "acme-secret==1.0\n--extra-index-url https://pypi.acme.test/simple \\\n", "", 0, ErrOtherSource},
+		{"requirements.txt", "acme-secret==1.0\n# see the index \\\n--extra-index-url https://pypi.acme.test/simple\n", "", 0, ErrOtherSource},
+		{"requirements.txt", "a==1\nb==2 \\\n", "a 1; b 2", 0, nil},
+		{"requirements.txt", "a==1 \\\n# c\nb==2\n", "a 1; b 2", 0, nil},
+		{"requirements.txt", "a==1\n-f https://files.acme.test/\n", "", 0, ErrOtherSource},
+		{"requirements.txt", "a==1\n--find-links=https://files.acme.test/\n", "", 0, ErrOtherSource},
+		// An entry with a key that is not read gives its proof to nobody.
+		{"pnpm-lock.yaml", "lockfileVersion: '9.0'\n\npackages:\n\n  nokey:\n    resolution: {integrity: sha512-x}\n  b@1.0.0:\n    engines: {node: '>=1'}\n", "", 2, nil},
 		{"go.mod", "module git.acme.test/team/app\n\nrequire a.test/b v1.0.0\n", "a.test/b 1.0.0", 0, nil},
 	} {
 		got, left, err := parse(t, c.file, c.body)
