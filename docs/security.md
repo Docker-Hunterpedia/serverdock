@@ -455,7 +455,10 @@ Plan 0054, [decision 0063](decisions/0063-restore-from-the-dashboard.md). A sign
 | The passphrase leaks | Kept in memory only; never in a job, journal, activity row, log or error | It is in the server's memory for the practice run and until the restore starts |
 | Guessing the passphrase | argon2id; five wrong ones in 15 minutes, counted for the whole server, stop further tries | |
 | A file that fills memory or disk | Key setting capped at 64 MiB; 512 MiB and free-space checks; one upload and one practice run at a time | |
-| A prepared database in the archive | Authenticated whole before use, integrity check, opened read only, migrated on a copy | Whoever knows the passphrase can put anything in it. Restore only a backup you made |
+| A prepared database in the archive | Authenticated whole before use, integrity check, opened read only, migrated on a copy. Its tables, indexes, triggers and views must be exactly what the migrations of its version make, or it is refused and the part is named; this is checked before anything writes to it | Whoever knows the passphrase can put any rows in it. Restore only a backup you made |
+| The person who asked is removed or signed out while the job waits | Checked again before writes close; the restore stops and nothing changes | After that the restore goes on |
+| The restored log gives the act to another person with the same id | The row holds the name; the id is used only for the same account, otherwise the actor is `system` | |
+| A restore on top of an adoption, a move, a load or an unfinished update | Refused when confirmed and again before writes close; also for 10 minutes after one was taken back | |
 | Removed people, old passwords and old limits come back | Named in the practice run; a tick of its own for apps that open to more people; everyone signs in again | A person removed since can sign in until removed again |
 | Old keys stay on the disk | The replaced folder is 0700 and deleted after 7 days; its activity log is written to a file first | The replaced master keys stay in `DATA/keys/retired` |
 | Path tricks | Backup names come from the server's own lists, uploads get an id, no input is a path | |

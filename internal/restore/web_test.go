@@ -291,7 +291,7 @@ func TestSettleAfterAReturn(t *testing.T) {
 	g.web.cfg.Jobs = jobs.NewStore(g.st, nil)
 	exec(t, g.st, `INSERT INTO jobs(id, kind, lock_key, state, actor_kind, actor_id, actor_blob, enqueued_at, payload_json, run_after, timeout_s, boot_id, created_at)
 		VALUES (9, 'state_restore', 'install:state_restore', 'running', 'system', 'system', '{}', 'x', '{}', 'x', 1, 'the-boot-before', 'x')`)
-	if err := statebackup.WriteJournal(g.data, &statebackup.Journal{Format: statebackup.JournalFormat, ID: "0123456789abcdef", Kind: statebackup.KindRestore,
+	if err := statebackup.WriteJournal(g.data, &statebackup.Journal{Format: statebackup.JournalFormat, ID: "0123456789abcdef", Kind: statebackup.KindRestore, Job: 9,
 		Phase: statebackup.PhaseReturned, Source: SourceServer, Kept: "pre-restore-20260101T000000.000Z", Error: "it did not start", Started: time.Now()}); err != nil {
 		t.Fatal(err)
 	}

@@ -6,7 +6,9 @@ import (
 	"io"
 
 	"github.com/Docker-Hunterpedia/serverdock/internal/alerts"
+	"github.com/Docker-Hunterpedia/serverdock/internal/auth"
 	"github.com/Docker-Hunterpedia/serverdock/internal/restore"
+	"github.com/Docker-Hunterpedia/serverdock/internal/store"
 )
 
 // What the dashboard's restore takes from the server (plan 0054).
@@ -71,5 +73,23 @@ func restoreAlert(e *alerts.Engine) func(context.Context, int64, string, string)
 		case <-sent:
 		case <-ctx.Done():
 		}
+	}
+}
+
+// stillAdmin says whether a session still stands and its person is still an administrator.
+func stillAdmin(a *auth.Store, st *store.Store) func(context.Context, string) error {
+	return func(ctx context.Context, session string) error {
+		sess, err := a.PeekSession(ctx, session)
+		if err != nil {
+			return err
+		}
+		var yes bool
+		if err := st.R.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM users WHERE id = ? AND scope = 'admin' AND removed_at IS NULL)`, sess.UserID).Scan(&yes); err != nil {
+			return err
+		}
+		if !yes {
+			return errors.New("not an administrator any more")
+		}
+		return nil
 	}
 }

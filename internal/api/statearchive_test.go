@@ -32,10 +32,12 @@ func TestTheStateArchiveRoute(t *testing.T) {
 	srv := httptest.NewTLSServer(New(cfg).Handler())
 	t.Cleanup(srv.Close)
 	session := f.login()
+	member := f.loginMember(f.addMember("write"))
 	for _, c := range []struct {
 		name, id, csrf, token string
 		size, want            int
 	}{
+		{"a member", "the-id", CSRFToken(member), "", 8, http.StatusForbidden},
 		{"no CSRF", "the-id", "", "", 8, http.StatusForbidden},
 		{"an API token", "the-id", "", "Bearer " + f.tokens["admin"], 8, http.StatusBadRequest},
 		{"another id", "other", CSRFToken(session), "", 8, http.StatusNotFound},
@@ -49,7 +51,11 @@ func TestTheStateArchiveRoute(t *testing.T) {
 		if c.token != "" {
 			req.Header.Set("Authorization", c.token)
 		} else {
-			req.AddCookie(&http.Cookie{Name: SessionCookie, Value: session})
+			v := session
+			if c.name == "a member" {
+				v = member
+			}
+			req.AddCookie(&http.Cookie{Name: SessionCookie, Value: v})
 			req.Header.Set("Origin", srv.URL)
 			req.Header.Set(CSRFHeader, c.csrf)
 		}

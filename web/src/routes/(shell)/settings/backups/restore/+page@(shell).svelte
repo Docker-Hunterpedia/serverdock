@@ -453,7 +453,8 @@
 			{#if source === 'upload'}
 				<div class="field">
 					<label for="file">Backup file</label>
-					<input id="file" type="file" bind:files onchange={changed} />
+					<input id="file" type="file" bind:files onchange={changed} aria-describedby="file-note" />
+					<p class="note" id="file-note">Restore only a backup that you made. Whoever made it decides who can sign in.</p>
 				</div>
 			{:else if copies.length === 0}
 				<p class="note">There is no backup here.</p>

@@ -19,6 +19,7 @@ import (
 	"path/filepath"
 	"runtime/debug"
 	"slices"
+	"strings"
 	"sync"
 	"time"
 
@@ -121,6 +122,8 @@ type Config struct {
 	Audit   audit.Appender
 	// Exit asks the server to stop cleanly; the service manager starts it again.
 	Exit func()
+	// StillAllowed says whether session is still a signed-in administrator's.
+	StillAllowed func(ctx context.Context, session string) error
 	// SystemUpdate says that an update of the operating system has not ended, whether or not
 	// its job has.
 	SystemUpdate func() (bool, error)
@@ -161,6 +164,7 @@ type try struct {
 
 type pending struct {
 	job        int64
+	session    string
 	passphrase string
 	by         string
 	try        TryView
@@ -552,9 +556,12 @@ func refuse(format string, a ...any) error { return &userError{fmt.Sprintf(forma
 // reason is what the page says of a failed run: known words, never a path or Docker's text.
 func reason(err error) string {
 	var u *userError
+	var parts *store.SchemaError
 	switch {
 	case errors.As(err, &u):
 		return u.msg
+	case errors.As(err, &parts):
+		return "This backup's database is not what ServerDock makes (" + strings.TrimPrefix(parts.Error(), "store: the database is not as ServerDock makes it: ") + "). It is not restored."
 	case errors.Is(err, statebackup.ErrWrongPassphrase):
 		return "The passphrase is wrong for this backup."
 	case errors.Is(err, statebackup.ErrCorrupt), errors.Is(err, statebackup.ErrNotAuthentic):
@@ -821,7 +828,7 @@ func (w *Web) Restore(ctx context.Context, session, by string, in RestoreIn, bac
 		}
 		return 0, err
 	}
-	w.pending = &pending{job: job, passphrase: in.Passphrase, by: by, try: view, path: path, sha: sha}
+	w.pending = &pending{job: job, session: session, passphrase: in.Passphrase, by: by, try: view, path: path, sha: sha}
 	w.step = "queued"
 	return job, nil
 }
@@ -948,6 +955,13 @@ func (w *Web) restore(ctx context.Context, job int64, p *pending) (err error) {
 	// Asked again: nothing starts from here on, and what started since the confirmation counts.
 	if err := w.blocked(ctx); err != nil {
 		return refuse("%s.", capital(err.Error()))
+	}
+	// Who asked may have been removed, or signed out, since: the alert is there to be acted on.
+	if w.cfg.StillAllowed != nil {
+		if err := w.cfg.StillAllowed(ctx, p.session); err != nil {
+			w.cfg.Log.Warn("restore: who asked for it may not any more", "err", err.Error())
+			return refuse("Who asked for it is not signed in as an administrator any more.")
+		}
 	}
 	w.cfg.Gate.Close()
 	closed = true
@@ -1180,6 +1194,7 @@ func when(t time.Time) *time.Time {
 func (w *Web) Status(ctx context.Context, session string, outside bool) (Status, error) {
 	out := Status{Supervised: w.cfg.Supervised, Name: w.cfg.Name(ctx), Outside: []Outside{}, Unasked: []string{}}
 	w.mu.Lock()
+	w.aboutToStart(ctx) // forgets a cancelled restore, with its passphrase
 	if t := w.try; t != nil && t.session == session && (t.State == "running" || w.cfg.Now().Sub(t.at) < tryKept) {
 		v := t.TryView
 		out.Try = &v

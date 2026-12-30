@@ -18,7 +18,11 @@ You need the **backup passphrase** that was set when the backup was made. Server
 
 ServerDock waits for running jobs, prepares the restored data and restarts. It is away for usually under a minute, and everyone signs in again. If anything fails before the restart, nothing is changed. If ServerDock cannot start on the restored data twice, it goes back by itself.
 
-Restore only a backup that you made yourself.
+Restore only a backup that you made yourself: whoever made it decides who can sign in afterwards. ServerDock refuses a backup whose database has parts it did not make itself.
+
+While ServerDock restarts, keep the page open. If the page says that ServerDock does not answer, the restore may still be running: wait, or look on the server with `sudo systemctl status serverdock`.
+
+A restore does not start while an app is being moved or adopted, data is being loaded, or an update is not finished. After a restore or an update that was taken back, wait the time the message names.
 
 ## After the restore
 
@@ -39,13 +43,15 @@ Sign in with the account as it was when the backup was made. Then open **Check y
 
 For 7 days the restore page offers **go back** to how ServerDock was before the restore. It shows what will change, and asks for the name and a new code. It is not exact: everyone signs in again, API tokens stay ended, and what you changed since the restore is lost.
 
-If you cannot sign in after a restore (an old password, or an old dashboard address), run this on the server:
+If you cannot sign in after a restore (an old password, or an old dashboard address), run these on the server:
 
 ```
+sudo systemctl stop serverdock
 sudo -u serverdock serverdock state back
+sudo systemctl start serverdock
 ```
 
-ServerDock has to be stopped for it: run `sudo systemctl stop serverdock` first, and `sudo systemctl start serverdock` afterwards.
+The second command asks you to type `back`.
 
 ## Restore on the console
 

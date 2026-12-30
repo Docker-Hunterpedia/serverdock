@@ -38,6 +38,7 @@ type Comparison struct {
 	DeletedSince  []string `json:"deleted_since" doc:"come back, stopped"`
 	SignIn        []Named  `json:"sign_in" doc:"who can sign in afterwards, with the role"`
 	ComeBack      []string `json:"come_back" doc:"people removed since who can sign in again"`
+	Lost          []string `json:"lost_sign_in" doc:"people who can sign in now and cannot afterwards"`
 	RoleChanges   []Named  `json:"role_changes"`
 	Credentials   []string `json:"credentials" doc:"people whose password, authenticator, passkeys or recovery codes differ"`
 	Revoked       []string `json:"revoked_servers"`
@@ -58,10 +59,15 @@ func pairs(ctx context.Context, db *sql.DB, query string) (map[string]string, er
 	}
 	defer func() { _ = rows.Close() }()
 	all := map[string][]string{}
+	read := 0
 	for rows.Next() {
 		var k, v string
 		if err := rows.Scan(&k, &v); err != nil {
 			return nil, err
+		}
+		// A prepared file must not be able to fill the server's memory with names.
+		if read += len(k) + len(v); read > maxCompared {
+			return nil, errTooMuch
 		}
 		all[k] = append(all[k], v)
 	}
@@ -72,6 +78,11 @@ func pairs(ctx context.Context, db *sql.DB, query string) (map[string]string, er
 	}
 	return out, rows.Err()
 }
+
+// maxCompared is how much one query of the comparison reads: far more than any install has.
+const maxCompared = 16 << 20
+
+var errTooMuch = errors.New("restore: the backup holds more names than a server can have")
 
 type both struct {
 	ctx        context.Context
@@ -104,7 +115,7 @@ func onlyIn(a, b map[string]string) []string {
 // Compare reads both databases; back is the backup as a restore would leave it.
 func Compare(ctx context.Context, live, back *sql.DB) (Comparison, error) {
 	b := &both{ctx: ctx, live: live, back: back}
-	c := Comparison{SignIn: []Named{}, RoleChanges: []Named{}, Opens: []Named{}, Panel: []string{}, ComeBack: []string{}, Credentials: []string{}}
+	c := Comparison{SignIn: []Named{}, RoleChanges: []Named{}, Opens: []Named{}, Panel: []string{}, ComeBack: []string{}, Credentials: []string{}, Lost: []string{}}
 
 	nowID, thenID := b.pairs(`SELECT key, value FROM meta WHERE key = 'install_id'`)
 	c.OtherInstall = b.err == nil && nowID["install_id"] != thenID["install_id"]
@@ -147,6 +158,12 @@ func Compare(ctx context.Context, live, back *sql.DB) (Comparison, error) {
 			c.RoleChanges = append(c.RoleChanges, Named{name, before + " now, " + role + " after"})
 		}
 	}
+	for name := range nowSign {
+		if _, ok := thenSign[name]; !ok {
+			c.Lost = append(c.Lost, name)
+		}
+	}
+	slices.Sort(c.Lost)
 	byName := func(x, y Named) int { return strings.Compare(x.Name, y.Name) }
 	slices.SortFunc(c.SignIn, byName)
 	slices.SortFunc(c.RoleChanges, byName)
@@ -222,8 +239,26 @@ func (c *Comparison) opens(b *both, nowApps, thenApps map[string]string) {
 	}
 	logins, oldLogins := b.pairs(`SELECT ` + appKey + `, lower(l.username) FROM site_logins l JOIN services s ON s.id = l.service_id`)
 	cf, oldCF := b.pairs(`SELECT ` + appKey + `, 'on' FROM app_guard g JOIN services s ON s.id = g.service_id WHERE g.enabled = 1 AND g.cloudflare_only = 1`)
-	only, oldOnly := b.pairs(`SELECT ` + appKey + `, r.match_json FROM guard_rules r JOIN services s ON s.id = r.service_id WHERE r.action = 'only' AND r.state = 'on'`)
-	allow, oldAllow := b.pairs(`SELECT ` + appKey + `, r.match_json FROM guard_rules r JOIN services s ON s.id = r.service_id WHERE r.action = 'allow' AND r.state = 'on'`)
+	// A rule counts where it is in force: the app's protection is on and it has not ended. The
+	// rules for all apps have no app of their own.
+	const inForce = ` FROM guard_rules r LEFT JOIN services s ON s.id = r.service_id LEFT JOIN app_guard x ON x.service_id = r.service_id
+		WHERE r.state = 'on' AND (r.until IS NULL OR r.until > unixepoch()) AND (r.service_id IS NULL OR ifnull(x.enabled, 1) = 1) AND r.action = `
+	const ruleKey = `SELECT CASE WHEN r.service_id IS NULL THEN '' ELSE ` + appKey + ` END, r.match_json`
+	only, oldOnly := b.pairs(ruleKey + inForce + `'only'`)
+	allow, oldAllow := b.pairs(ruleKey + inForce + `'allow'`)
+	// A site login whose password was changed: the old one works again.
+	passwords, oldPasswords := b.pairs(`SELECT ` + appKey + ` || ' ' || lower(l.username), l.password_hash FROM site_logins l JOIN services s ON s.id = l.service_id`)
+	rules := func(k, name string) {
+		if only[k] != "" && only[k] != oldOnly[k] {
+			add(name, "who may reach it (\"only these\") changes")
+		}
+		for _, m := range strings.Split(oldAllow[k], "\x00") {
+			if m != "" && !slices.Contains(strings.Split(allow[k], "\x00"), m) {
+				add(name, "an allow rule that was removed applies again")
+			}
+		}
+	}
+	rules("", "all apps")
 	shared(func(k, name string) {
 		if logins[k] != "" {
 			if oldLogins[k] == "" {
@@ -239,14 +274,12 @@ func (c *Comparison) opens(b *both, nowApps, thenApps map[string]string) {
 		if cf[k] != "" && oldCF[k] == "" {
 			add(name, "is no longer only through Cloudflare")
 		}
-		if only[k] != "" && only[k] != oldOnly[k] {
-			add(name, "who may reach it (\"only these\") changes")
-		}
-		for _, m := range strings.Split(oldAllow[k], "\x00") {
-			if m != "" && !slices.Contains(strings.Split(allow[k], "\x00"), m) {
-				add(name, "an allow rule that was removed applies again")
+		for _, u := range strings.Split(logins[k], "\x00") {
+			if key := k + " " + u; u != "" && oldPasswords[key] != "" && passwords[key] != oldPasswords[key] {
+				add(name, "an earlier site login password works again")
 			}
 		}
+		rules(k, name)
 	})
 	for app, reasons := range why {
 		slices.Sort(reasons)

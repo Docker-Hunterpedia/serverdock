@@ -357,6 +357,10 @@ func examine(ctx context.Context, cfg RehearseConfig, work string, facts Facts) 
 		ro.Close()
 		return rep, err
 	}
+	if err := store.CheckSchema(ctx, ro.DB); err != nil {
+		ro.Close()
+		return rep, err
+	}
 	vr, err := audit.Verify(ctx, ro.DB)
 	ro.Close()
 	if err != nil {
@@ -423,6 +427,16 @@ func copyFile(src, dst string) error {
 	}
 	// Synced here: syncTree syncs folders only, and a kept state is copied with this.
 	return errors.Join(out.Sync(), out.Close())
+}
+
+// checkSchema refuses the database in dir when it has parts that ServerDock did not make.
+func checkSchema(ctx context.Context, dir string) error {
+	ro, err := store.OpenReadOnly(dir, store.ReadOnlyOptions{Immutable: true})
+	if err != nil {
+		return fmt.Errorf("statebackup: the database could not be opened: %w", err)
+	}
+	defer func() { _ = ro.Close() }()
+	return store.CheckSchema(ctx, ro.DB)
 }
 
 // ErrNewerSchema is returned by Restore for an archive whose schema is newer than
@@ -680,6 +694,10 @@ func prepareStaged(ctx context.Context, cfg RestoreConfig, src string, created t
 	}
 	var revoked, unchecked []RevokedServer
 	db := filepath.Join(src, dbName)
+	// Before anything writes to it: a trigger of the file would run with the first change.
+	if err := checkSchema(ctx, src); err != nil {
+		return Restored{}, err
+	}
 	ended, raised, err := prepareRestored(ctx, db, now, created, func(tx *sql.Tx) (err error) {
 		named, err := checkServers(ctx, tx, current, checked, now)
 		if checked {
@@ -739,6 +757,9 @@ type restoreRecord struct {
 	// Why servers are revoked afterwards, or why none was.
 	ServersChecked bool     `json:"server_certs_checked"`
 	ServersRevoked []string `json:"servers_revoked,omitempty"`
+	// Who asked for it from the dashboard, by the replaced database: the restored one may
+	// give the same id to somebody else.
+	By string `json:"by,omitempty"`
 }
 
 // ActionRecorded is the audit row's action.
@@ -753,9 +774,18 @@ func recordRestore(ctx context.Context, st *store.Store, cfg RestoreConfig, r Re
 	for _, s := range r.Revoked {
 		rec.ServersRevoked = append(rec.ServersRevoked, s.Name)
 	}
+	same := false
 	if ro, err := store.OpenReadOnly(cfg.Data, store.ReadOnlyOptions{}); err == nil {
 		if head, err := audit.ReadHead(ctx, ro.DB); err == nil {
 			rec.ReplacedHead, rec.ReplacedRows = head.HashHex(), head.Count
+		}
+		if cfg.By != "" {
+			const q = `SELECT username, created_at FROM users WHERE id = ?`
+			var name, made, thenName, thenMade string
+			if err := ro.DB.QueryRowContext(ctx, q, cfg.By).Scan(&name, &made); err == nil {
+				rec.By = name
+				same = st.R.QueryRowContext(ctx, q, cfg.By).Scan(&thenName, &thenMade) == nil && thenName == name && thenMade == made
+			}
 		}
 		_ = ro.Close()
 	}
@@ -768,7 +798,7 @@ func recordRestore(ctx context.Context, st *store.Store, cfg RestoreConfig, r Re
 		return 0, err
 	}
 	kind, actor := "system", "system"
-	if cfg.By != "" {
+	if same {
 		kind, actor = "user", cfg.By
 	}
 	e := audit.Entry{ActorKind: kind, ActorID: actor, Action: ActionRecorded, Target: "state archive " + name,
