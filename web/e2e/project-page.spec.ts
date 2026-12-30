@@ -69,6 +69,32 @@ test.describe('The page of a project', () => {
 		await expect(dots).toBeFocused();
 	});
 
+	test('canvas: a card stops a running service after its question, and starts a stopped one', async ({ page, server, admin }) => {
+		await fake(page, [svc('api', { active_deploy: 1 }), svc('worker', { active_deploy: 1, state: 'stopped', stop: { at: '2026-12-01T00:00:00Z' } })], []);
+		const sent: string[] = [];
+		await page.route(/\/api\/v1\/actions\/services\.(stop|start)$/, (r) => {
+			sent.push(`${new URL(r.request().url()).pathname.split('/').pop()} ${r.request().postDataJSON().service}`);
+			return r.fulfill({ contentType: 'application/json', body: JSON.stringify({ audit: 'recorded', data: { status: 'queued' } }) });
+		});
+		await signIn(page, server, admin);
+		await page.goto(`${server.baseURL}/projects/shop`);
+		const menu = (name: string) => page.getByRole('menu', { name: `Actions for ${name}` });
+		await card(page, 'api').getByRole('button', { name: 'Actions for api' }).click();
+		await expect(menu('api').getByRole('menuitem', { name: 'Start' })).toHaveCount(0);
+		await menu('api').getByRole('menuitem', { name: 'Stop' }).click();
+		const dlg = page.getByRole('dialog', { name: 'Stop shop/api?' });
+		await expect(dlg).toBeVisible();
+		expect(sent).toEqual([]);
+		await dlg.getByRole('button', { name: 'Stop', exact: true }).click();
+		await expect(page.getByRole('status').filter({ hasText: 'Stop queued for shop/api.' })).toBeVisible();
+
+		await card(page, 'worker').getByRole('button', { name: 'Actions for worker' }).click();
+		await expect(menu('worker').getByRole('menuitem', { name: 'Restart' })).toHaveCount(0);
+		await menu('worker').getByRole('menuitem', { name: 'Start' }).click();
+		await expect(page.getByRole('status').filter({ hasText: 'Start queued for shop/worker.' })).toBeVisible();
+		expect(sent).toEqual(['services.stop shop/api', 'services.start shop/worker']);
+	});
+
 	test('canvas: a drag moves a card and does not open it', async ({ page, server, admin, isMobile }) => {
 		test.skip(isMobile, 'a mouse drag');
 		const sent = await fake(page);
