@@ -13,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/Docker-Hunterpedia/serverdock/internal/actions"
 	"github.com/Docker-Hunterpedia/serverdock/internal/hostfw"
 	. "github.com/Docker-Hunterpedia/serverdock/internal/hostjob"
 	"github.com/Docker-Hunterpedia/serverdock/internal/jobs"
@@ -26,13 +27,19 @@ type fwSide struct {
 	answers []string // reasons, the last one repeats
 	alerts  []string
 	now     int64
+	data    any // what a read answers
+	texts   []string
 }
 
 func newFWSide(t *testing.T, answers ...string) *fwSide {
 	f := &fwSide{rig: newRig(t), answers: answers, now: 1000}
 	f.d.Mono = func() int64 { f.mu.Lock(); defer f.mu.Unlock(); return f.now }
 	f.d.Sleep = func(ctx context.Context, _ time.Duration) error { return context.Cause(ctx) }
-	f.d.FirewallPortsAlert = func(title, _ string) { f.mu.Lock(); f.alerts = append(f.alerts, title); f.mu.Unlock() }
+	f.d.FirewallPortsAlert = func(title, text string) {
+		f.mu.Lock()
+		f.alerts, f.texts = append(f.alerts, title), append(f.texts, text)
+		f.mu.Unlock()
+	}
 	f.settings("on")
 	f.helper(func(req Request, c net.Conn) {
 		f.mu.Lock()
@@ -44,12 +51,16 @@ func newFWSide(t *testing.T, answers ...string) *fwSide {
 			}
 		}
 		f.asked = append(f.asked, req.Job)
+		data := f.data
 		f.mu.Unlock()
+		if data == nil {
+			data = map[string]any{}
+		}
 		state := StateSucceeded
 		if reason != "" {
 			state = StateFailed
 		}
-		b, _ := json.Marshal(map[string]any{"result": map[string]any{"state": state, "reason": reason, "data": map[string]any{}}})
+		b, _ := json.Marshal(map[string]any{"result": map[string]any{"state": state, "reason": reason, "data": data}})
 		_, _ = io.WriteString(c, string(b)+"\n")
 	})
 	t.Cleanup(f.d.StopFirewall)
@@ -213,6 +224,11 @@ func TestAReplacedChangeIsLogged(t *testing.T) {
 			if c.kept {
 				f.settings(testID)
 			}
+			// The old change's timer may be running just now, and is nil then.
+			f.d.fw.mu.Lock()
+			f.d.fw.timer.Stop()
+			f.d.fw.timer = nil
+			f.d.fw.mu.Unlock()
 			f.d.watchChange(other)
 			f.d.settleChange(testID)
 			if got := f.events(); len(got) != c.want {
@@ -231,6 +247,52 @@ func TestASuccessFoundLaterIsFollowed(t *testing.T) {
 	}
 	if got := f.done(); !slices.Equal(got, []string{QuickSync}) {
 		t.Fatal(got)
+	}
+}
+
+// A way out through a VPN is told as what it is.
+func TestSyncTellsATrustedRoute(t *testing.T) {
+	f := newFWSide(t, hostfw.ReasonIface)
+	f.d.PortsSent()
+	f.done()
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if !slices.Equal(f.texts, []string{textFWIface}) {
+		t.Fatal(f.texts)
+	}
+}
+
+// A sync that looked at nothing, because a change waits, resolves no alert.
+func TestAWaitingChangeResolvesNoAlert(t *testing.T) {
+	f := newFWSide(t)
+	f.d.fw.ready, f.d.fw.stale = true, true
+	f.waits("sess-a", 1000)
+	f.d.SyncFirewall()
+	f.done()
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if len(f.alerts) != 0 {
+		t.Fatal(f.alerts)
+	}
+}
+
+// SSH moved to another port by hand: looking at the page starts a sync.
+func TestThePageSyncsWhenSSHMoved(t *testing.T) {
+	for reach, want := range map[string]int{hostfw.ReachClosed: 2, hostfw.ReachOpen: 1} {
+		t.Run(reach, func(t *testing.T) {
+			f := newFWSide(t)
+			f.d.fw.ready = true
+			data := hostfw.EmptyData(hostfw.StateOn)
+			data.On = true
+			data.Ports = []hostfw.Port{{Proto: "tcp", Port: 2222, Owner: hostfw.OwnerSSH, Reach: reach}}
+			f.data = data
+			if _, err := f.d.firewallRead(context.Background(), actions.Call{}, actions.None{}); err != nil {
+				t.Fatal(err)
+			}
+			if got := f.done(); len(got) != want {
+				t.Fatal(got)
+			}
+		})
 	}
 }
 

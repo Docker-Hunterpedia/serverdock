@@ -722,7 +722,6 @@ func (r *Routes) send(ctx context.Context, retry bool) error {
 	return err
 }
 
-// sendPorts is send without the domain part.
 // notePorts tells PortsSent when an app's public HTTP port opened or closed. Both ways of
 // sending, with domains and without, come here.
 func (r *Routes) notePorts(routes []agentops.Route, failedPorts []int) {
@@ -741,6 +740,7 @@ func (r *Routes) notePorts(routes []agentops.Route, failedPorts []int) {
 	}
 }
 
+// sendPorts is send without the domain part.
 func (r *Routes) sendPorts(ctx context.Context, retry bool) error {
 	routes, err := r.build(ctx)
 	if err != nil {

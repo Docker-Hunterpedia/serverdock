@@ -297,6 +297,8 @@ systemd-run --unit fw-echo python3 /usr/local/lib/fw-echo.py
 		h.must(h.rootSh("touch /tmp/fw-say-ssh"), "speak over SSH")
 		h.waitFor("the open SSH session to answer", 20*time.Second, time.Second, func() bool { return h.exists("/tmp/fw-heard-ssh") })
 		h.expectText(h.rootSh("cat /tmp/fw-heard-ssh"), "the open SSH session", "still")
+		// Whoever holds the lock for a while is waited for: the server is not opened for it.
+		h.must(h.sudo("systemd-run", "--unit", "fw-lock", "flock", "/run/serverdock-firewall.lock", "sleep", "40"), "holding the lock")
 		h.must(h.rootSh("systemctl restart serverdock-firewall.service"), "restart")
 		if waits() {
 			h.t.Error("it still waits")

@@ -2,6 +2,9 @@ package hostfw
 
 import (
 	"context"
+	"fmt"
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -128,6 +131,7 @@ func TestSyncNeverClosesWhatIsNotServerDocks(t *testing.T) {
 	ctx := context.Background()
 	f.wg = true
 	f.out["wg show all listen-port"] = "wg0\t51820\n"
+	f.listen("docker-proxy", "/usr/bin/docker-proxy", 904, 5000, 0, "0.0.0.0")
 	if reason := f.apply(idA, rule(t, true, SSHEverybody, nil, nil)); reason != "" {
 		t.Fatal(reason)
 	}
@@ -138,15 +142,33 @@ func TestSyncNeverClosesWhatIsNotServerDocks(t *testing.T) {
 		t.Fatal("WireGuard's port is not open")
 	}
 	f.out["wg show all listen-port"] = ""
+	// The container is not up yet: its port is not listened on.
+	f.unlisten(5000)
 	f.out["systemctl show --property=ActiveState,Listen ssh.socket"] = "ActiveState=active\nListen=[::]:2222 (Stream)\n"
 	out, reason := f.h.Sync(ctx)
 	if reason != "" || len(out.Closed) != 0 {
 		t.Fatal(out, reason)
 	}
 	s, err := f.h.settings()
-	if err != nil || !slices.Equal(s.Found.WireGuard, []int{51820}) || !slices.Contains(s.Found.SSH, 22) || !slices.Contains(s.Found.SSH, 2222) {
+	if err != nil || !slices.Contains(s.Found.Proxy, "tcp/5000") || !slices.Equal(s.Found.WireGuard, []int{51820}) || !slices.Contains(s.Found.SSH, 22) || !slices.Contains(s.Found.SSH, 2222) {
 		t.Fatalf("%+v %v", s.Found, err)
 	}
+}
+
+// unlisten takes the lines of port out of /proc/net/tcp.
+func (f *fake) unlisten(port int) {
+	f.t.Helper()
+	old, err := os.ReadFile(filepath.Join(f.root, "/proc/net/tcp"))
+	if err != nil {
+		f.t.Fatal(err)
+	}
+	var keep []string
+	for _, l := range strings.SplitAfter(string(old), "\n") {
+		if !strings.Contains(l, fmt.Sprintf(":%04X ", port)) {
+			keep = append(keep, l)
+		}
+	}
+	f.write("/proc/net/tcp", strings.Join(keep, ""))
 }
 
 // A sync that was cut between its files and the load is made good by the next one.

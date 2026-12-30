@@ -24,6 +24,8 @@ If you do not press **Keep** within 60 seconds, the old rules come back. This wo
 - The ports ServerDock listens on, and the public ports of your apps.
 - Containers on this server, your VPN (WireGuard, Tailscale, ZeroTier, NetBird), ping, and answers to what the server asked for.
 
+If you change SSH's port, open the Firewall tab, then test SSH in a new window before you close the old one.
+
 Everything going out is allowed.
 
 A port that ServerDock opens or closes itself follows by itself. A port of SSH, your VPN or a container that goes away stays open until your next change of the firewall, because it may only be restarting. If the firewall cannot be brought up to date, you get an alert.

@@ -59,6 +59,7 @@ const (
 
 	alertFWPortsTitle = "The firewall could not be brought up to date with the open ports"
 	textFWPorts       = "A port that was opened may still be closed, or a closed one open. Open the Firewall tab of the server."
+	textFWIface       = "The way to the internet now leaves by a VPN or container interface, which the firewall lets everything in from. The open ports are not brought up to date until that changes. Open the Firewall tab of the server."
 	firewallAskLimit  = 45 * time.Second
 )
 
@@ -289,6 +290,13 @@ func (d *Deps) firewallRead(ctx context.Context, c actions.Call, _ actions.None)
 		}
 		d.firewallSaw(data.State)
 		d.firewallAlert(data.State)
+		// SSH moved to another port by hand is closed until a sync: looking at the page
+		// is when that is noticed.
+		if data.On && slices.ContainsFunc(data.Ports, func(p hostfw.Port) bool {
+			return p.Owner == hostfw.OwnerSSH && p.Reach == hostfw.ReachClosed
+		}) {
+			d.SyncFirewall()
+		}
 	}
 	out := FirewallOut{State: data.State, On: data.On, SSH: data.SSH, Addresses: data.Address, Keep: data.Keep,
 		SSHPorts: data.SSHPort, Docker: data.Docker, Warnings: data.Warnings, Blocker: data.Blocker, Iface: data.Iface,
@@ -474,10 +482,13 @@ func (d *Deps) watchChange(id string) {
 		d.fw.mu.Unlock()
 		return
 	}
-	old := ""
+	// Also while its timer runs right now: it is nil then.
+	old := d.fw.waiting
+	if old == id {
+		old = ""
+	}
 	if d.fw.timer != nil {
 		d.fw.timer.Stop()
-		old = d.fw.waiting
 	}
 	d.fw.waiting = id
 	d.fw.timer = time.AfterFunc(min(after, 2*time.Minute), func() { d.settleChange(id) })
@@ -633,7 +644,8 @@ func (d *Deps) syncLoop() {
 	ctx := d.fw.context()
 	d.fw.mu.Unlock()
 	for tries := 0; ; {
-		failed := d.syncOnce(ctx)
+		reason, waits := d.syncOnce(ctx)
+		failed := reason != ""
 		d.fw.mu.Lock()
 		if failed && tries < syncRetries && !d.fw.stopped {
 			tries++
@@ -649,14 +661,18 @@ func (d *Deps) syncLoop() {
 			continue
 		}
 		stale, stopped := d.fw.stale, d.fw.stopped
-		d.fw.stale = failed
+		if !waits {
+			d.fw.stale = failed
+		}
 		d.fw.mu.Unlock()
 		// Told while "syncing" still holds, so that a later run cannot resolve it first.
 		if d.FirewallPortsAlert != nil && !stopped {
 			switch {
+			case reason == hostfw.ReasonIface:
+				d.FirewallPortsAlert(alertFWPortsTitle, textFWIface)
 			case failed:
 				d.FirewallPortsAlert(alertFWPortsTitle, textFWPorts)
-			case stale:
+			case stale && !waits:
 				d.FirewallPortsAlert("", "")
 			}
 		}
@@ -672,21 +688,28 @@ func (d *Deps) syncLoop() {
 	}
 }
 
-// syncOnce says whether it failed, to be tried again.
-func (d *Deps) syncOnce(ctx context.Context) bool {
-	if _, _, waiting, err := d.fwPending(); err != nil || waiting {
-		return false // the go-back or Keep syncs
+// syncOnce returns why it failed, "" when it did not, to be tried again. waits says that
+// nothing was looked at, because a change waits.
+func (d *Deps) syncOnce(ctx context.Context) (failed string, waits bool) {
+	switch _, _, waiting, err := d.fwPending(); {
+	case err != nil:
+		return "unreadable", false
+	case waiting:
+		return "", true // the go-back or Keep syncs
 	}
 	var out hostfw.Synced
 	reason, err := d.quick(ctx, QuickSync, nil, &out)
 	switch {
 	case err != nil || reason != "":
 		d.log().Warn("the firewall could not be brought up to date with the ports", "reason", reason)
-		return true
+		if reason == "" {
+			reason = "no answer"
+		}
+		return reason, false
 	case len(out.Opened)+len(out.Closed) > 0:
 		d.firewallEvent(FirewallEventIn{Event: EventSynced, Opened: out.Opened, Closed: out.Closed})
 	}
-	return false
+	return "", false
 }
 
 // ---- the activity log ----

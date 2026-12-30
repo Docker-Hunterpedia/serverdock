@@ -17,7 +17,9 @@ import (
 // UnitDir is where they are.
 const UnitDir = "/etc/systemd/system"
 
-const flock = "/usr/bin/flock -w 30 " + LockPath
+// The go-back waits longer than any holder of the lock takes: a wait that ran out would
+// open the server, which is for rules that cannot be loaded. At boot nobody holds it.
+const flock = "/usr/bin/flock -w 300 " + LockPath
 
 // UnitTexts are the unit files by name, below header.
 func UnitTexts(header string) map[string]string {

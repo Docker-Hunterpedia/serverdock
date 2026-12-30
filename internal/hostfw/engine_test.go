@@ -381,7 +381,7 @@ func TestLockIsRootsAlone(t *testing.T) {
 func TestUnits(t *testing.T) {
 	u := UnitTexts(testHeader)
 	for _, want := range []string{"UMask=0077", "OnFailure=" + OpenUnit, "Before=network-pre.target shutdown.target",
-		"ExecStart=/usr/bin/flock -w 30 /run/serverdock-firewall.lock /usr/sbin/nft -j -f /var/lib/serverdock-host/firewall/active.json"} {
+		"ExecStart=/usr/bin/flock -w 300 /run/serverdock-firewall.lock /usr/sbin/nft -j -f /var/lib/serverdock-host/firewall/active.json"} {
 		if !strings.Contains(u[Unit], want) {
 			t.Error("missing", want)
 		}

@@ -138,6 +138,13 @@ func (h *Host) armTimer(ctx context.Context) error {
 	return err
 }
 
+// clearFailed forgets an earlier failed load of the unit, which would be said for ever.
+func (h *Host) clearFailed(ctx context.Context) {
+	if err := h.systemctl(ctx, "reset-failed", Unit); err != nil {
+		h.say("%v", err)
+	}
+}
+
 // shows says whether the kernel has our table exactly when on. A reading that fails shows
 // nothing.
 func (h *Host) shows(ctx context.Context, on bool) bool {
@@ -164,6 +171,7 @@ func (h *Host) settle(ctx context.Context) bool {
 		}
 	}
 	h.stopTimer(ctx)
+	h.clearFailed(ctx)
 	return h.removePending() == nil
 }
 
@@ -280,6 +288,7 @@ func (h *Host) Apply(ctx context.Context, in ApplyInput) string {
 		if loaded && h.load(ctx, Dir+"/"+ActiveFile) != nil {
 			return ReasonCommand
 		}
+		h.clearFailed(ctx)
 		return ""
 	}
 
@@ -423,6 +432,7 @@ func (h *Host) Keep(ctx context.Context, id, session string) string {
 			return ReasonCommand
 		}
 		h.stopTimer(ctx)
+		h.clearFailed(ctx)
 		return h.dropUFW(ctx, s)
 	}
 	switch {
@@ -478,6 +488,7 @@ func (h *Host) Keep(ctx context.Context, id, session string) string {
 		return ReasonCommand
 	}
 	h.stopTimer(ctx)
+	h.clearFailed(ctx)
 	return h.dropUFW(ctx, s)
 }
 
@@ -506,6 +517,7 @@ func (h *Host) Back(ctx context.Context, id string) string {
 		return ReasonCommand
 	}
 	h.stopTimer(ctx)
+	h.clearFailed(ctx)
 	return ""
 }
 
@@ -534,8 +546,9 @@ func union[E cmp.Ordered](a, b []E) []E {
 
 // Sync reads the listeners again and rewrites the rules from the confirmed settings (D2).
 // It takes no values, so it can only let in what SSH, ServerDock, docker-proxy or WireGuard
-// listen on now. It does nothing unless our table is loaded, nothing waits, there is no
-// console marker and the saved rules are of this format.
+// listen on now. It does nothing, and says nothing, unless our table is loaded, nothing
+// waits, there is no console marker and the saved rules are of this format. A reading that
+// fails is a failed sync.
 func (h *Host) Sync(ctx context.Context) (Synced, string) {
 	out := Synced{Opened: []string{}, Closed: []string{}}
 	if h.marker() || !h.Sys.has("nft") {
@@ -551,23 +564,33 @@ func (h *Host) Sync(ctx context.Context) (Synced, string) {
 	}
 	h.recover()
 	h.overdue(ctx)
-	if _, _, waiting, err := h.pending(); err != nil || waiting {
+	switch _, _, waiting, err := h.pending(); {
+	case err != nil:
+		return out, ReasonCommand
+	case waiting:
 		return out, ""
 	}
 	cur, err := h.settings()
-	if err == nil {
-		h.settleForward(ctx, &cur)
+	if err != nil {
+		return out, ReasonCommand
 	}
-	if err != nil || !cur.On || cur.Format != Format {
+	h.settleForward(ctx, &cur)
+	if !cur.On || cur.Format != Format {
 		return out, ""
 	}
-	if loaded, err := h.loaded(ctx); err != nil || !loaded {
+	switch loaded, err := h.loaded(ctx); {
+	case err != nil:
+		return out, ReasonCommand
+	case !loaded:
 		return out, ""
 	}
 	// When the way to the internet leaves by a trusted interface nothing is changed: the
-	// loaded rules stay, and the page says so.
-	if dev, err := h.trustedDefaultRoute(ctx); err != nil || dev != "" {
-		return out, ""
+	// loaded rules stay, and the page and an alert say so.
+	switch dev, err := h.trustedDefaultRoute(ctx); {
+	case err != nil:
+		return out, ReasonCommand
+	case dev != "":
+		return out, ReasonIface
 	}
 	scan, err := h.Sys.Scan(ctx)
 	if err != nil || !scan.ServerDock {
@@ -613,9 +636,12 @@ func (h *Host) Sync(ctx context.Context) (Synced, string) {
 // ErrMarker: the firewall is off and the marker that keeps it off could not be written.
 var ErrMarker = errors.New("the marker could not be written")
 
+// ErrLeft: the rules are removed, and something after that failed.
+var ErrLeft = errors.New("the rules are removed, but not everything else")
+
 // ConsoleOff is `serverdock firewall off` (D6): it needs no free space. mark, when given,
-// writes the marker as the last step, while the lock is still held, so that nothing that
-// waits for the lock turns the firewall on again.
+// writes the marker as soon as the rules are gone, while the lock is still held, so that
+// nothing that waits for the lock turns the firewall on again.
 func (h *Host) ConsoleOff(ctx context.Context, mark func() error) error {
 	unlock, err := h.lock(ctx)
 	if err != nil {
@@ -640,37 +666,46 @@ func (h *Host) ConsoleOff(ctx context.Context, mark func() error) error {
 		return errors.New("it cannot be told whether the rules are removed: run sudo nft delete table inet " + Table)
 	}
 	h.stopTimer(ctx)
+	// The marker first: from here on `off` wins, whatever of the rest fails.
+	var left []error
+	if mark != nil {
+		if err := mark(); err != nil {
+			left = append(left, fmt.Errorf("%w: %v", ErrMarker, err))
+		}
+	}
 	if err := h.removePending(); err != nil {
-		return err
+		left = append(left, err)
 	}
 	if ours, _ := h.Units(); ours {
 		if err := h.systemctl(ctx, "disable", Unit); err != nil {
-			return err
+			left = append(left, err)
 		}
+		h.clearFailed(ctx)
 	}
 	for _, f := range []string{ActiveFile, SettingsFile, NextSettingsFile} {
 		if err := os.Remove(h.Sys.P(Dir + "/" + f)); err != nil && !errors.Is(err, fs.ErrNotExist) {
-			return err
-		}
-	}
-	var marked error
-	if mark != nil {
-		if err := mark(); err != nil {
-			marked = fmt.Errorf("%w: %v", ErrMarker, err)
+			left = append(left, err)
 		}
 	}
 	// Last: nothing of this stands between a locked-out person and the open server.
 	h.restoreForward(context.WithoutCancel(ctx), forward)
-	return marked
+	if len(left) > 0 {
+		return fmt.Errorf("%w: %w", ErrLeft, errors.Join(left...))
+	}
+	return nil
 }
 
 // Remove is uninstall's part: the table, the units, the files and the marker.
 func (h *Host) Remove(ctx context.Context) error {
 	ours, _ := h.Units()
 	_, serr := os.Lstat(h.Sys.P(Dir))
+	var left error
 	if ours || serr == nil {
-		if err := h.ConsoleOff(ctx, nil); err != nil {
+		// Rules that are gone leave nothing to keep the units and files for.
+		if err := h.ConsoleOff(ctx, nil); err != nil && !errors.Is(err, ErrLeft) {
 			return err
+		} else {
+			left = err
 		}
 	}
 	for name := range UnitTexts(h.Header) {
@@ -687,7 +722,7 @@ func (h *Host) Remove(ctx context.Context) error {
 		return err
 	}
 	if ours {
-		return h.systemctl(ctx, "daemon-reload")
+		return errors.Join(left, h.systemctl(ctx, "daemon-reload"))
 	}
-	return nil
+	return left
 }

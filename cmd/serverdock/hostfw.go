@@ -232,7 +232,7 @@ func runFirewallCmd(ctx context.Context, e *installEnv, verb string) int {
 		// A full disk has room for an empty file, and the marker counts by being there.
 		return e.writeMarker(hostfw.OffMarker, "")
 	})
-	if err != nil && !errors.Is(err, hostfw.ErrMarker) {
+	if err != nil && !errors.Is(err, hostfw.ErrLeft) {
 		e.say("serverdock firewall: %v. The firewall may still be on.", err)
 		return 1
 	}
@@ -240,8 +240,12 @@ func runFirewallCmd(ctx context.Context, e *installEnv, verb string) int {
 	if ufwOff {
 		e.say(textUFWOffToo)
 	}
-	if err != nil {
+	switch {
+	case errors.Is(err, hostfw.ErrMarker):
 		e.say("%v, so the dashboard can turn the firewall on again.", err)
+		return 1
+	case err != nil:
+		e.say("%v. Run the command again.", err)
 		return 1
 	}
 	e.say("The dashboard cannot turn it on. Allow it again with: sudo serverdock firewall enable")
