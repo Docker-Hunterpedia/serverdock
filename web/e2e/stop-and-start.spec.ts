@@ -125,13 +125,13 @@ test('Leaving the page while the question before a Stop is being read asks nothi
 	await page.goto(`${server.baseURL}/services/shop/api`);
 	await page.getByRole('button', { name: 'Stop', exact: true }).click();
 	await expect(page.getByRole('status').filter({ hasText: 'Checking which services use shop/api' })).toBeVisible();
-	await page.getByRole('navigation', { name: 'Breadcrumb' }).getByRole('link', { name: 'Projects' }).click();
-	await expect(page).toHaveURL(`${server.baseURL}/`);
+	// Another page of the same service: what asked is still there, so only its own note of leaving holds the question back.
+	await page.getByRole('navigation', { name: 'Service sections' }).getByRole('link', { name: 'Deploys' }).click();
+	await expect(page).toHaveURL(`${server.baseURL}/services/shop/api/deploys`);
 	const answered = page.waitForResponse((r) => r.url().endsWith('/api/v1/actions/projects.links'));
 	release();
 	await answered;
 	// Long enough for a dialog to open, were it going to.
 	await page.waitForTimeout(500);
-	await expect(page.locator('h1')).not.toContainText('api');
 	await expect(page.getByRole('dialog')).toHaveCount(0);
 });
