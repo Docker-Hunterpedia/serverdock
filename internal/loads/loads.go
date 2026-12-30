@@ -122,6 +122,8 @@ type Config struct {
 	Log     *slog.Logger
 	Now     func() time.Time
 	TTL     time.Duration // 0: TTL
+	// Wait is how long an upload's answer waits for the first reading; 0: 30 seconds.
+	Wait time.Duration
 }
 
 // Store is the loads of this server.
@@ -558,15 +560,19 @@ type Received struct {
 }
 
 // Receive writes the file as it arrives and then reads it once completely. Anything refused
-// deletes it.
+// deletes it. The first reading of a large file takes longer than a proxy keeps a silent
+// request: the answer does not wait for it then, and loads.get says how it ended (the state
+// stays "arriving" until it did).
 func (s *Store) Receive(ctx context.Context, o Owner, id string, body io.Reader) (Received, error) {
 	var out Received
 	l, err := s.Owned(ctx, o, id)
 	if err != nil {
 		return out, err
 	}
-	ctx, cancel := context.WithCancel(ctx)
-	defer cancel()
+	// Ended by a cancel, a revoked session or the request while the file arrives; once it
+	// has arrived, the request's end stops nothing.
+	work, cancel := context.WithCancel(context.WithoutCancel(ctx))
+	arrived := context.AfterFunc(ctx, cancel)
 	s.mu.Lock()
 	res, err := s.cfg.DB.W.ExecContext(ctx, `UPDATE loads SET state = 'arriving' WHERE id = ? AND state = 'waiting'`, id)
 	if err == nil {
@@ -576,62 +582,103 @@ func (s *Store) Receive(ctx context.Context, o Owner, id string, body io.Reader)
 	}
 	if err != nil {
 		s.mu.Unlock()
+		cancel()
 		return out, err
 	}
 	s.disarm()
 	s.cancel[id] = cancel
 	s.mu.Unlock()
 
-	done := false
+	handed := false
 	// Deferred, so that a panic in a reading does not keep the one slot taken.
-	defer func() {
+	end := func(ready bool) {
 		s.mu.Lock()
+		defer s.mu.Unlock()
 		delete(s.cancel, id)
-		if !done {
+		if !ready {
 			s.dropLocked(context.WithoutCancel(ctx), id, "the upload did not arrive completely: nothing was changed", Arriving)
 		}
-		s.mu.Unlock()
+		cancel()
+	}
+	defer func() {
+		if !handed {
+			end(false)
+		}
 	}()
 	path, err := s.Path(id)
 	if err != nil {
 		return out, err
 	}
-	sha, err := s.write(ctx, path, body, l.Bytes)
+	sha, err := s.write(work, path, body, l.Bytes)
 	if err != nil {
 		return out, err
 	}
+	if !arrived() {
+		return out, context.Cause(ctx)
+	}
 	l.SHA256 = sha
+	out = Received{SHA256: sha, Bytes: l.Bytes}
+	read := make(chan error, 1)
+	handed = true
+	go func() {
+		ready := false
+		defer func() {
+			if p := recover(); p != nil {
+				s.cfg.Log.Error("the first reading of an upload panicked", "panic", p)
+				read <- errors.New("the file could not be read")
+			}
+			end(ready)
+		}()
+		err := s.read(work, l, path)
+		ready = err == nil
+		read <- err
+	}()
+	wait := s.cfg.Wait
+	if wait <= 0 {
+		wait = 30 * time.Second
+	}
+	select {
+	case err = <-read:
+		if err != nil {
+			return Received{}, err
+		}
+	case <-time.After(wait):
+	}
+	return out, nil
+}
+
+// read is the first reading of a file that arrived, which makes it ready or refuses it.
+func (s *Store) read(ctx context.Context, l Load, path string) error {
 	var format string
 	var findings any
+	var err error
 	if s.cfg.Analyze != nil {
 		format, findings, err = s.cfg.Analyze(ctx, l, path)
 	}
 	if err != nil {
 		var refused *Refused
 		if errors.As(err, &refused) {
-			done = true
-			s.drop(context.WithoutCancel(ctx), id, refused.Msg, Arriving)
+			s.drop(context.WithoutCancel(ctx), l.ID, refused.Msg, Arriving)
 		}
-		return out, err
+		return err
 	}
 	raw, err := json.Marshal(findings)
 	if err != nil {
-		return out, err
+		return err
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	// The id is looked at again: it may have been cancelled, or its session ended.
-	res, err = s.cfg.DB.W.ExecContext(ctx, `UPDATE loads SET state = 'ready', sha256 = ?, format = ?, findings_json = ? WHERE id = ? AND state = 'arriving'`,
-		sha, format, string(raw), id)
+	res, err := s.cfg.DB.W.ExecContext(ctx, `UPDATE loads SET state = 'ready', sha256 = ?, format = ?, findings_json = ? WHERE id = ? AND state = 'arriving'`,
+		l.SHA256, format, string(raw), l.ID)
 	if err != nil {
-		return out, err
+		return err
 	}
 	if n, _ := res.RowsAffected(); n == 0 {
-		return out, ErrNotFound
+		return ErrNotFound
 	}
-	done = true
-	s.arm(id)
-	return Received{SHA256: sha, Bytes: l.Bytes}, nil
+	s.arm(l.ID)
+	return nil
 }
 
 // write puts body into a new file of exactly want bytes and returns its SHA-256.

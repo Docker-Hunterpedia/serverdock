@@ -196,8 +196,14 @@
 			await tick();
 			document.getElementById(`${uid}-sending`)?.focus();
 			await putFile(`/api/v1/loads/${out.upload}`, chosenFile, progress, signal);
-			const l = await lastLoad(service, volume);
+			// A large file is still being read when the answer comes (a proxy would end a longer request): ask until it is.
+			let l = await lastLoad(service, volume, signal);
+			while (l?.upload === upload && l.state === 'arriving' && !signal.aborted) {
+				await new Promise((r) => setTimeout(r, 2000));
+				l = await lastLoad(service, volume, signal);
+			}
 			if (signal.aborted) return;
+			if (l?.upload === upload && l.state === 'failed' && l.message) throw new ApiError(400, 'load_refused', l.message);
 			if (l?.upload !== upload || l.state !== 'ready') throw new ApiError(409, 'conflict', 'the server no longer has the file: send it again');
 			findings = (l.findings ?? {}) as Findings;
 			source = findings.databases?.length === 1 ? findings.databases[0] : '';

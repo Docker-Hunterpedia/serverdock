@@ -4,6 +4,7 @@ package backup
 
 import (
 	"bytes"
+	"context"
 	"fmt"
 	"log/slog"
 	"strings"
@@ -72,10 +73,14 @@ func TestIntegrationLoadLeavesOthers(t *testing.T) {
 	if got := sql("app", "SELECT count(*) FROM t"); got != "2" {
 		t.Error("the data of before is gone", got)
 	}
-	// And the next load says which one is in the way.
-	id := g.upload(dump)
-	if _, err := g.press(person(true), id, nil); err == nil || !strings.Contains(err.Error(), "app_sdold") {
-		t.Errorf("the next load: %v", err)
+	// And the next upload says which one is in the way.
+	out, err := g.call(person(false), "loads.begin", map[string]any{"service": "shop/db", "name": "dump.sql", "bytes": len(dump)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = g.store.Receive(context.Background(), loads.Owner{User: "1", Session: "s1"}, out.(loads.BeginOut).Upload, strings.NewReader(dump))
+	if err == nil || !strings.Contains(err.Error(), "app_sdold") {
+		t.Errorf("the next upload: %v", err)
 	}
 }
 

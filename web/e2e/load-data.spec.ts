@@ -445,3 +445,18 @@ test('one database does not show the load of another', async ({ page, server, ad
 	await expect(page.getByTestId('load-status')).toHaveCount(0);
 	problems.splice(0, problems.length, ...problems.filter((p) => !p.includes('loads.get') && !p.includes('500')));
 });
+
+test('a file that takes long to read is asked about until it is read', async ({ page, server, admin }) => {
+	const load: { now?: Record<string, unknown> } = {};
+	await fake(page, 'postgres', load);
+	await page.route('**/api/v1/loads/u1', (r) => {
+		load.now = { ...ready, state: 'arriving' };
+		setTimeout(() => (load.now = { ...ready, findings: {} }), 2500);
+		return r.fulfill(json({}));
+	});
+	await signIn(page, server, admin);
+	await open(page, server);
+	await choose(page);
+	await dialog(page).getByRole('button', { name: 'Upload and check' }).click();
+	await expect(page.getByRole('heading', { name: 'The file was checked' })).toBeFocused({ timeout: 15_000 });
+});

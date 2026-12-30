@@ -259,3 +259,48 @@ func TestDeletes(t *testing.T) {
 		gone(t, r, id, "restarted")
 	})
 }
+
+// A first reading that takes long does not hold the upload's request: a proxy ends a silent
+// one. The row says how it went, and a cancel still ends the reading.
+func TestALongFirstReadingGoesOnWithoutTheRequest(t *testing.T) {
+	for _, cancelIt := range []bool{false, true} {
+		r := newRig(t, 0)
+		release, ended := make(chan struct{}), make(chan error, 1)
+		r.Store = New(Config{DB: r.st, Dir: r.dir, Wait: time.Millisecond, Free: func(string) (uint64, error) { return r.free, nil },
+			Analyze: func(ctx context.Context, _ Load, _ string) (string, any, error) {
+				select {
+				case <-release:
+				case <-ctx.Done():
+				}
+				ended <- ctx.Err()
+				return "postgres_sql", map[string]int{}, ctx.Err()
+			}})
+		id := r.begin(t, 5)
+		ctx, gone := context.WithCancel(context.Background())
+		if _, err := r.Receive(ctx, ann, id, strings.NewReader("hello")); err != nil {
+			t.Fatal(err)
+		}
+		gone() // the request is over
+		if l := r.state(t, id); l.State != Arriving {
+			t.Fatal(l.State, l.Error)
+		}
+		want := Ready
+		if cancelIt {
+			if err := r.Cancel(context.Background(), ann, id); err != nil {
+				t.Fatal(err)
+			}
+			want = Failed
+		} else {
+			close(release)
+		}
+		if err := <-ended; (err != nil) != cancelIt {
+			t.Fatal("the reading ended with", err)
+		}
+		for i := 0; r.state(t, id).State != want; i++ {
+			if i > 500 {
+				t.Fatal(r.state(t, id).State)
+			}
+			time.Sleep(10 * time.Millisecond)
+		}
+	}
+}
