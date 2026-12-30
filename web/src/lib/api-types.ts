@@ -6311,6 +6311,40 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/reset/begin": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Open a reset code: the user name and a new authenticator key. The code goes in the body, never in the URL. */
+        post: operations["reset.begin"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/reset/complete": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Make the new login of a reset code: a password and a confirmed authenticator. It signs the person in. */
+        post: operations["reset.complete"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/services/{project}/{name}/logs/live": {
         parameters: {
             query?: never;
@@ -9270,6 +9304,8 @@ export interface components {
         DeploysGetOutput: {
             /** @description deploys.cancel would take effect now (false inside switch, commit, drain and stop_old, once a cancel was asked, and after the end) */
             cancellable: boolean;
+            /** @description this deploy changes the app's data (upgrade, restore, volume switch or move); services.redeploy does not run it again */
+            changes_data?: boolean;
             /** @description the commands that ran before and after this deploy, oldest first; read what one printed with services.command_output */
             commands?: {
                 exit_code?: number | null;
@@ -23336,6 +23372,8 @@ export interface components {
                     finished_at?: string | null;
                     id: number;
                     state: string;
+                    /** @description how far a running update is, or where a failed one stopped: signature, download, jobs, backup, restart or checking */
+                    step?: string;
                 } | null;
                 last?: {
                     /** Format: date-time */
@@ -23355,6 +23393,8 @@ export interface components {
                 } | null;
                 latest?: string;
                 newer: boolean;
+                /** @description what is new in latest, from its signed news file; plain text */
+                news?: string[];
                 releases_url: string;
                 /** @description this install can update itself (the binary is in DATA/bin) */
                 self_update: boolean;
@@ -67557,6 +67597,146 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content?: never;
+            };
+        };
+    };
+    "reset.begin": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    /** Format: password */
+                    token: string;
+                };
+            };
+        };
+        responses: {
+            /** @description The name and the enrolment. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        enrollment_id: string;
+                        otpauth_uri: string;
+                        secret: string;
+                    };
+                };
+            };
+            /** @description Error (invalid_input). */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (invalid_token). */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (rate_limited). */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    "reset.complete": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    code: string;
+                    /** Format: password */
+                    enrollment_id: string;
+                    /** Format: password */
+                    password: string;
+                    /** Format: password */
+                    token: string;
+                };
+            };
+        };
+        responses: {
+            /** @description The new recovery codes, shown once; the session cookie is set. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        audit?: string;
+                        csrf: string;
+                        recovery_codes: string[];
+                        username: string;
+                    };
+                };
+            };
+            /** @description Error (invalid_input). */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (invalid_token or invalid_code). */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (token_consumed or enrollment_replaced). */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (rate_limited). */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (audit_unavailable or busy). */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
             };
         };
     };

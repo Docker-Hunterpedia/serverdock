@@ -64,20 +64,22 @@ var errConfigLarge = errors.New("serverdock.toml is over 64 KiB")
 // cappedBuffer keeps at most n bytes and notes that more came. It never fails, so buildctl
 // is not stopped in the middle of writing.
 type cappedBuffer struct {
-	bytes.Buffer
+	b    bytes.Buffer // not embedded: io.Copy would use its ReadFrom and pass the limit
 	n    int
 	over bool
 }
 
 func (c *cappedBuffer) Write(p []byte) (int, error) {
-	if room := c.n - c.Len(); len(p) > room {
-		c.Buffer.Write(p[:max(room, 0)])
+	if room := c.n - c.b.Len(); len(p) > room {
+		c.b.Write(p[:max(room, 0)])
 		c.over = true
 	} else {
-		c.Buffer.Write(p)
+		c.b.Write(p)
 	}
 	return len(p), nil
 }
+
+func (c *cappedBuffer) Bytes() []byte { return c.b.Bytes() }
 
 func (b *Builder) config(ctx context.Context, id string, req *Request, log *LogBuffer, set Settings) error {
 	step := req.Config

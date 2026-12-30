@@ -60,3 +60,7 @@ So the page may say: joining, leaving, and internet on or off apply at once. An 
 - IPv6 from outside.
 - An open connection to the internet while a network is joined or left.
 - The helper on connected servers.
+
+## Networks, the rest (2026-12-29, plan 0053 S1)
+
+Docker 25.0.5, 26.0.0, 26.0.1, 28.5.2 and 29.10.2 with iptables, and 29.10.2 with nftables, in `docker:*-dind` systems with a resolver on the host's loopback address. The six agreed. The table of results is in [plan 0053](../plans/0053-networks.md#s1-results-measured-2026-12-29-before-any-code). The kernel used had no IPv6, so link-local reachability was not measured again.

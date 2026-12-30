@@ -11,7 +11,7 @@ DIST ?= dist
 comma := ,
 GOVULNCHECK_VERSION := v1.10.0
 
-.PHONY: build test lint vuln fmt bench guard-bench guard-load openapi web dev web-types e2e release-build release-manifest release-install-script release-verify
+.PHONY: build test lint vuln fmt bench guard-bench guard-load openapi web dev web-types e2e release-build release-manifest release-install-script release-verify release
 # build embeds the real app when web/build exists (run `make web` first); without
 # it the binary has the placeholder page and `serverdock version` says ui=placeholder.
 # The other tags are Caddy's own release tags: its certificate library then links no Badger, MySQL or PostgreSQL
@@ -95,6 +95,12 @@ release-build:
 		-e GIT_CONFIG_COUNT=1 -e GIT_CONFIG_KEY_0=safe.directory -e GIT_CONFIG_VALUE_0=/src \
 		"$(RELEASE_IMAGE)" sh build/release-inner.sh
 
+# The whole release in one command (RELEASING.md, "The one command"), run in your own terminal. It stops
+# where only you can go on, and running it again continues. CHECK=1 only looks: no tag, no workflow.
+release:
+	$(need_release_version)
+	bash build/release.sh $(if $(CHECK),--check) "$(VERSION)"
+
 # Check a local rebuild against the CI draft before signing (RELEASING.md): the tag is signed by a key
 # listed in docs/release-keys/tag-signers, the draft was built from the commit that the tag and this clone
 # are at (an ancestor of local main; no tracked change, no untracked file), and the draft's manifest equals
@@ -105,8 +111,9 @@ RELEASE_REPO ?= Docker-Hunterpedia/serverdock
 release-verify:
 	$(need_release_version)
 	mkdir -p "$(DRAFT_DIR)"
-	gh release download "v$(VERSION_STAMP)" -R "$(RELEASE_REPO)" --dir "$(DRAFT_DIR)" --clobber --pattern serverdock-release.txt --pattern serverdock-agent-release.txt --pattern source-commit.txt
-	$(RELTOOL) verify --repo . --tag "v$(VERSION_STAMP)" --draft-dir "$(DRAFT_DIR)" --local-manifest "$(DIST)/serverdock-release.txt" --local-agent-manifest "$(DIST)/serverdock-agent-release.txt"
+	rm -f "$(DRAFT_DIR)/serverdock-news.txt"
+	gh release download "v$(VERSION_STAMP)" -R "$(RELEASE_REPO)" --dir "$(DRAFT_DIR)" --clobber --pattern serverdock-release.txt --pattern serverdock-agent-release.txt --pattern serverdock-news.txt --pattern source-commit.txt
+	$(RELTOOL) verify --repo . --tag "v$(VERSION_STAMP)" --draft-dir "$(DRAFT_DIR)" --local-manifest "$(DIST)/serverdock-release.txt" --local-agent-manifest "$(DIST)/serverdock-agent-release.txt" --local-news "$(DIST)/serverdock-news.txt"
 
 # Write the release manifest for the four artifacts in $(DIST) (serverdock-linux-amd64,
 # serverdock-linux-arm64, install.sh, docker.asc) at this VERSION (X.Y.Z, no leading v) and the
@@ -116,6 +123,9 @@ release-verify:
 release-manifest: release-install-script
 	$(need_release_version)
 	$(RELTOOL) check-version --tag "v$(VERSION_STAMP)" --floor-file build/FLOOR
+	# The news file first: `make release` takes the two manifests as the sign of a finished build, so
+	# they are written last.
+	$(RELTOOL) news --version "$(VERSION_STAMP)" --changelog CHANGELOG.md --out "$(DIST)/serverdock-news.txt"
 	go run ./internal/release/mkmanifest --version "$(VERSION_STAMP)" --floor "$(FLOOR)" --dir "$(DIST)"
 	go run ./internal/release/mkmanifest --version "$(VERSION_STAMP)" --floor "$(FLOOR)" --dir "$(DIST)" --agent
 

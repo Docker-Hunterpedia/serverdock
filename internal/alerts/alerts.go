@@ -105,6 +105,8 @@ const (
 	// KindServerAccess: an SSH key, the terminal or a backup folder was added from the
 	// dashboard (plan 0049; loud).
 	KindServerAccess = "server_access"
+	// KindLoginReset: a person's login was reset on the server, or made again (plan 0055; loud).
+	KindLoginReset = "login_reset"
 	// Plan 0063: uptime checks. An address is down, is back (quiet), every check of one
 	// server fails, and a certificate that a check sees is close to its end.
 	KindUptimeDown        = "uptime_down"

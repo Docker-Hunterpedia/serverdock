@@ -38,12 +38,15 @@ type rekeyOut struct {
 	Rows     int    `json:"rows"`
 }
 
+// errKeyIDRead marks a database error of recoverKeyFiles, which says nothing about the files.
+var errKeyIDRead = errors.New("the master key id could not be read from the database")
+
 // recoverKeyFiles runs secretbox.Recover against the open database's recorded key id. With apply
 // false it only reports (doctor).
 func recoverKeyFiles(ctx context.Context, st *store.Store, data string, apply bool, log *slog.Logger) (secretbox.Recovery, error) {
 	id, have, err := secretbox.SQLMeta{R: st.R, W: st.W}.KeyID(ctx)
 	if err != nil {
-		return secretbox.Recovery{}, err
+		return secretbox.Recovery{}, fmt.Errorf("%w: %w", errKeyIDRead, err)
 	}
 	rec, err := secretbox.Recover(data, id, have, apply)
 	if err != nil {

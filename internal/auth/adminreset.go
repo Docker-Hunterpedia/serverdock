@@ -370,7 +370,7 @@ func (s *Store) AdminReset(ctx context.Context, forgetApp bool) (ResetResult, er
 		for _, t := range []struct {
 			name string
 			out  *int64
-		}{{"recovery_codes", nil}, {"sessions", &res.SessionsDeleted}, {"auth_pending", &res.PendingDeleted}, {"auth_known_ips", nil}, {"setup_state", nil}, {"member_invites", nil}, {"passkeys", &res.PasskeysDeleted}} {
+		}{{"recovery_codes", nil}, {"sessions", &res.SessionsDeleted}, {"auth_pending", &res.PendingDeleted}, {"auth_known_ips", nil}, {"setup_state", nil}, {"member_invites", nil}, {"login_resets", nil}, {"passkeys", &res.PasskeysDeleted}} {
 			if err := del(t.name, t.out); err != nil {
 				return err
 			}

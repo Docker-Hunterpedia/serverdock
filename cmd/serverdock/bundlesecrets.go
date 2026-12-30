@@ -44,6 +44,7 @@ func bundleDecoders() map[string]bundleDecoder {
 		"users.totp_pending_seed":            seed,
 		"setup_state.pending_seed":           seed,
 		"member_invites.pending_seed":        seed,
+		"login_resets.pending_seed":          seed,
 		"service_env_versions.ciphertext":    envSecrets,
 		"service_file_versions.ciphertext":   fileSecrets,
 		"registries.secret":                  text,

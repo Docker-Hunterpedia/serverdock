@@ -28,6 +28,9 @@ func adminMain(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	if len(args) > 0 && args[0] == "rekey-master" {
 		return adminRekey(args[1:], stdin, stdinIsTerminal(), os.Geteuid(), stdout, stderr)
 	}
+	if len(args) > 0 && args[0] == "reset-login" {
+		return adminResetLogin(args[1:], defaultResetLoginEnv(stdin), stdout, stderr)
+	}
 	return adminReset(args, stdin, stdinIsTerminal(), os.Geteuid(), stdout, stderr)
 }
 
@@ -45,7 +48,7 @@ func adminResetMain(args []string, stdin io.Reader, stdout, stderr io.Writer) in
 
 func adminReset(args []string, stdin io.Reader, tty bool, euid int, stdout, stderr io.Writer) int {
 	if len(args) == 0 || args[0] != "reset" {
-		fmt.Fprintln(stderr, "usage: serverdock admin reset [--data DIR] [--forget-app-secrets] [--yes] | serverdock admin rekey-master [--data DIR] [--yes] [--resume]")
+		fmt.Fprintln(stderr, "usage: serverdock admin reset-login <name> [--data DIR] | serverdock admin reset [--data DIR] [--forget-app-secrets] [--yes] | serverdock admin rekey-master [--data DIR] [--yes] [--resume]")
 		return 2
 	}
 	fs := flag.NewFlagSet("admin reset", flag.ContinueOnError)
