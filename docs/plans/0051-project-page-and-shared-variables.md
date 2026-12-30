@@ -432,3 +432,15 @@ None.
 - A **new** app of a Compose file is created with `services.create`, which stores values as
   literal text, so the check refuses a reference in a new app's values instead of running its
   text. The user adds the reference on the app's variables afterwards.
+- Shared variables are ADR 0065 and the migration is 0036 (0035 is Stop and Start's).
+- **Differences from the steps above.** Variable values are revealed one card at a time, because one
+  two-factor code works once. "Deploy N services" leaves out stopped services and services built
+  from an upload, and says so. The project description is marked secret in the audit arguments.
+  `environments.delete` also takes an empty list, to delete an environment with no service. A value
+  under 8 characters works but is not hidden in logs, and the page says so. The JavaScript size is
+  counted in the `newDashboard` track.
+- **Service page.** Monitoring shows CPU and memory of all containers together, as the API has no
+  per-container figures. "Check DNS" is a link to the Domains page. The side menu does not follow
+  the scroll. Domains, Protection and Jobs stay pages of their own under General.
+- **Stop and Start** (plan 0052) are on the card menu of Canvas and Grid, on the service page and in
+  its Danger zone.
