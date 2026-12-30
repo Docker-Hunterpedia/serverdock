@@ -78,4 +78,6 @@ The separation is done by Docker's firewall rules. ServerDock looks at this ever
 - Moving an app into a project that exists puts it in that project's networks of the same names. The move names them first.
 - If you restore ServerDock from a backup, the saved networks are applied again. A separation or "No internet" that you set after the backup is gone.
 - Before you go back to an older ServerDock version, choose **Open project** and allow internet everywhere. Older versions do not know these settings, and a new deploy there opens a separated app again.
-- A server that runs an older agent shows the controls as off. Update the agent first.
+- A server that runs an older agent shows the controls as off. Update the agent first. Until then ServerDock does not start a container there that is to be separated.
+- If somebody removes one of these networks by hand, ServerDock makes it again at the next start of the app.
+- A small address range set with `--project-pool` has little room for own networks: a quarter of it, and at most 64 ranges, stays free for new projects. ServerDock refuses a network that does not fit, before it saves it.
