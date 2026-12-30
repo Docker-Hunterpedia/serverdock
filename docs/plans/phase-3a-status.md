@@ -1,6 +1,6 @@
-# Phase 3: where it stands (paused)
+# Phase 3: where it stands
 
-The maintainer paused Phase 3 on 2026-12-29. Branch `feat/phase-3a`. Read this, then [plan 0048](0048-phase-3.md). Remove this file and [handover/](handover/) before the pull request is merged.
+The maintainer paused Phase 3 on 2026-12-29 and had it go on on 2026-12-30. Branch `feat/phase-3a`. Read this, then [plan 0048](0048-phase-3.md). Remove this file and [handover/](handover/) before the pull request is merged.
 
 ## In this branch
 
@@ -37,6 +37,12 @@ Each part has its own branch on GitHub (`wip/...`, unfinished code, never merged
 Not started: switch and finish of a move (0058), staging with data (0064 part B), "What already runs" (0065; show the maintainer a picture of A3 before it is built), other intrusion tools and protection against tries through MCP (0048 C5, C6).
 
 At the end: the full tests, sizes, `docs/security.md`, the website, a list of what only a person can test, and then the pull request, on the maintainer's word.
+
+## Added on 2026-12-30
+
+A16 missed pushes (plan 0066); A17 to A19 locked tables, memory limit warning, "Deploy started" (plan 0067); C7 "Is this blocked, and why?", planned only (plan 0068). A passkey in Bitwarden works on a real server with v0.2.1 (tested by the maintainer). Before v0.3.0, one real update has to be watched in a browser.
+
+CI does not build the website for a pull request: before each push that touches `docs/` or `site/`, run `npm run check`, `npm run build` and `node scripts/gates.mjs dist` in `site/`.
 
 ## Decided by the maintainer
 

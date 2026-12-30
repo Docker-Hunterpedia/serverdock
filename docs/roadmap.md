@@ -136,6 +136,8 @@ Set by the maintainer on 2026-12-28, in four parts, each released by itself: [pl
 - [ ] **Shared variables** for a project and for an environment
 - [ ] **Networks** ([ADR 0056](decisions/0056-networks-of-ones-own.md)): the automatic ones shown, own ones in a project, shared ones between projects
 - [ ] **Plain explanations without AI** for common failures, such as "stopped because it reached its 512 MB limit", and **"Ask your AI"**, which copies a ready question for the MCP client a person already uses
+- [ ] **Missed pushes are caught up** after a restart or an update of ServerDock, for apps and open previews (plan 0066)
+- [ ] **A backup does not wait for hours on a locked table**, and names it; **a warning when a memory limit is lower than what the app uses**; **a "Deploy started" notification**, off by default (plan 0067)
 - [ ] **Guides on the website** for every topic, and a link from each panel page to its guide *(31 guides are live since 2026-12-28)*
 
 **Exit:** a new server cared for during a week without SSH after the install; a firewall change that locks the browser out goes back by itself.
@@ -155,6 +157,7 @@ Set by the maintainer on 2026-12-28, in four parts, each released by itself: [pl
 - [ ] **Vulnerable app dependencies:** read an app's lock files when it is built from Git (opt-in), beside image vulnerability scanning (opt-in, on the builder)
 - [ ] SSH hardening and alerts for failed SSH sign-ins; fail2ban and CrowdSec add-ons ([plan 0015](plans/0015-abuse-and-host-protection.md) P3-0 to P3-8; its firewall is in 3A)
 - [ ] MCP with real AI clients, and a prompt-injection review
+- [ ] **"Is this blocked, and why?"** in ShieldDock: an address, a range or a URL, the ban or rule that applies, and a button to lift the ban (plan 0068)
 
 Built earlier: the server security checks (pending updates, restart needed, SSH password login, open ports, firewall) are ShieldDock's host checks since Phase 1.
 
