@@ -5,7 +5,6 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"regexp"
 	"slices"
 	"strings"
@@ -237,27 +236,26 @@ func (h *Health) restart(ctx context.Context, c actions.Call, d database, list, 
 	// The change's time may be used up: taking it back has its own.
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), h.limit)
 	defer cancel()
-	started := fmt.Sprintf("The database started with it, but: %s", why.Error())
+	started := "The database started with it, but: " + h.sentence(d, why, "It could not be checked.")
 	// What was saved while the try ran goes with the next deploy: then it is not as before.
-	saved, err := deploy.Unapplied(ctx, h.c.DB, d.service)
-	if err != nil {
-		h.c.Log.Warn("database health: the saved changes could not be read", "service", d.ref, "err", err.Error())
-		saved = []string{"unknown"}
+	saved, savedErr := deploy.Unapplied(ctx, h.c.DB, d.service)
+	if savedErr != nil {
+		h.c.Log.Warn("database health: the saved changes could not be read", "service", d.ref, "err", savedErr.Error())
 	}
 	back, err := h.redeploy(ctx, c, d, first.number, before)
 	switch {
 	case err != nil:
-		// The error may be the program's or the database's own: only a sentence for a person goes out.
-		reason := ""
-		var said *actions.UserError
-		if errors.As(err, &said) {
-			reason = " (" + said.Msg + ")"
-		} else {
-			h.c.Log.Warn("database health: taking the slow query setting back could not be queued", "service", d.ref, "err", err.Error())
+		reason := h.sentence(d, err, "")
+		if reason != "" {
+			reason = " (" + reason + ")"
 		}
 		// Another deploy may have gone live meanwhile.
 		runs := ", so it still runs with it: turn it off here."
-		if live, lerr := deploy.LivePreload(context.WithoutCancel(ctx), h.c.DB.R, d.service); lerr != nil || live != list {
+		live, lerr := deploy.LivePreload(context.WithoutCancel(ctx), h.c.DB.R, d.service)
+		switch {
+		case lerr != nil:
+			runs = ". It is not known whether the running version was started with it: see the database's deploys."
+		case live != list:
 			runs = ". The running version was not started with it: see the database's deploys."
 		}
 		return actions.Conflict("%s Taking it back could not be queued%s%s", started, reason, runs)
@@ -270,10 +268,24 @@ func (h *Health) restart(ctx context.Context, c actions.Call, d database, list, 
 	if back.status != "succeeded" {
 		return actions.Conflict("%s Deploying it again without it did not succeed (deploy #%d, %s). Look at the database.", started, back.number, back.status)
 	}
+	if savedErr != nil {
+		return actions.Conflict("%s The database was deployed again without it. Whether changes saved meanwhile went with it could not be checked. Deploy #%d has the log lines.", started, first.number)
+	}
 	if len(saved) > 0 {
 		return actions.Conflict("%s The database was deployed again without it, with the changes that were saved meanwhile (%s). Deploy #%d has the log lines.", started, strings.Join(saved, ", "), first.number)
 	}
 	return actions.Conflict("%s The setting was taken back and the database was deployed again as before. Deploy #%d has the log lines.", started, first.number)
+}
+
+// sentence is what an answer says of err. It may be the program's or SQLite's own: only a
+// sentence written for a person goes out, anything else is logged and other said instead.
+func (h *Health) sentence(d database, err error, other string) string {
+	var said *actions.UserError
+	if errors.As(err, &said) {
+		return said.Msg
+	}
+	h.c.Log.Warn("database health: a slow query change did not go through", "service", d.ref, "err", err.Error())
+	return other
 }
 
 // failed says how a deploy that did not succeed ended, and no more than is known.

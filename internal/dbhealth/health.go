@@ -226,7 +226,7 @@ func slowOf(d database, state string) Slow {
 			s.Why = underWay
 			return s
 		}
-		// Whatever is stored can be taken off, whether or not the database answers.
+		// What it was started with can be taken off, whether or not the database answers.
 		s.CanTurnOff = d.slow != ""
 		switch state {
 		case agentops.SlowOn:

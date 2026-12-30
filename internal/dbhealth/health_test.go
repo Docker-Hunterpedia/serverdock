@@ -82,6 +82,7 @@ type rig struct {
 	cancels     int
 	unqueueable int
 	queueError  error
+	targetError error
 }
 
 type redeployIn struct {
@@ -162,7 +163,7 @@ func newRig(t *testing.T) *rig {
 	})
 	r.h = New(Config{DB: r.st, Box: box, Agent: r.agent, Registry: r.reg, Log: slog.New(slog.DiscardHandler),
 		Target: func(_ context.Context, ref string) (int64, string, error) {
-			return 1, fmt.Sprintf("%064d", 1), nil
+			return 1, fmt.Sprintf("%064d", 1), r.targetError
 		},
 		DiskFree: func() (uint64, error) { return 1 << 20, nil }})
 	r.h.poll, r.h.answerWait = time.Millisecond, 20*time.Millisecond

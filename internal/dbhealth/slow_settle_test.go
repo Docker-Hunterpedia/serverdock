@@ -193,7 +193,7 @@ func TestACheckThatFailsSaysItsOwnReason(t *testing.T) {
 	if r.loaded() != "" || len(r.redeploys) != 2 {
 		t.Error(r.loaded(), r.redeploys)
 	}
-	// Taking it back cannot be queued: the database still runs with it, and that is stored.
+	// Taking it back cannot be queued: the database still runs with it, and that is offered to turn off.
 	r = newRig(t)
 	r.agent.setupFails, r.unqueueable = 1<<30, 2
 	_, err = r.set(true)
@@ -277,5 +277,35 @@ func TestATurnOffThatOutlivesTheWaitStaysOff(t *testing.T) {
 	un, err := deploy.Unapplied(ctx, r.st, 1)
 	if got := deploy.PreloadFor(ctx, 1, r.loaded()); got != "" || err != nil || len(un) != 0 {
 		t.Errorf("next deploy %q, unapplied %v %v", got, un, err)
+	}
+}
+
+// Why the check failed is said only when it was written for a person.
+func TestAnInnerErrorOfTheCheckIsNotPartOfTheAnswer(t *testing.T) {
+	r := newRig(t)
+	r.agent.setupFails = 1 << 30
+	r.agent.during = func() { r.targetError = errors.New("SQL logic error: sentinel (1)") }
+	_, err := r.set(true)
+	wantErr(t, err, "could not be checked")
+	if err != nil && strings.Contains(err.Error(), "sentinel") {
+		t.Error(err)
+	}
+}
+
+// What cannot be read is called not known.
+func TestWhatCannotBeReadIsNotClaimed(t *testing.T) {
+	r := newRig(t)
+	r.agent.setupFails, r.unqueueable = 1<<30, 2
+	r.agent.during = func() { r.sql(`ALTER TABLE deploys RENAME COLUMN snapshot_json TO hidden`) }
+	_, err := r.set(true)
+	wantErr(t, err, "It is not known whether the running version was started with it")
+
+	r = newRig(t)
+	r.agent.setupFails = 1 << 30
+	r.agent.during = func() { r.sql(`ALTER TABLE service_volumes RENAME TO hidden`) }
+	_, err = r.set(true)
+	wantErr(t, err, "could not be checked")
+	if err != nil && (strings.Contains(err.Error(), "unknown") || strings.Contains(err.Error(), "as before")) {
+		t.Error(err)
 	}
 }
