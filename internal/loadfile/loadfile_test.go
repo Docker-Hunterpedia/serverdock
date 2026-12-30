@@ -1,11 +1,11 @@
 package loadfile
 
 import (
-	"context"
 	"archive/tar"
 	"bufio"
 	"bytes"
 	"compress/gzip"
+	"context"
 	"encoding/binary"
 	"io"
 	"os"
