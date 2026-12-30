@@ -251,7 +251,7 @@ of variables in the code.
 | Action | Risk, scope | Member | Pin and notes |
 |---|---|---|---|
 | `projects.links` (changed) | read, write | yes | adds positions; only names leave |
-| `projects.layout_set` | mutate, write | yes | audited: project and count, repeats merged (below) |
+| `projects.layout_set` | mutate, write | yes | audited: project, repeats merged (below); arrange has a row of its own |
 | `projects.about_set` | mutate, admin | no | title (60) and description (500), plain text, no control or bidi characters |
 | `projects.variables` | read, write | yes | names, ids, used by, stale; **never a value** |
 | `projects.variables_set` | mutate, admin | no | sensitive, session only; `scope`, `base_version` (409), `set`, `remove`; values `sd:"secret"`; audit names |
@@ -363,8 +363,9 @@ from a list with room for a second layer.
 - Database: a few rows per project; a shared version is at most 24 KiB sealed.
 - Panel JavaScript (lazy; first load unchanged, under 50 KB): canvas and grid ≤ 14 KB; shell,
   dialogs, previews and settings ≤ 11 KB; variables ≤ 9 KB; service page ≤ 5 KB net. Total ≤ 39 KB,
-  a new track in `size-limits.mjs` with the reason "approved Phase 3 project page". Today 651.1 KB
-  of 800.
+  counted in the `newDashboard` track of `size-limits.mjs`, which already runs up to the 800 KB the
+  maintainer set, so there is no new track. Measured with S1, S2 and S10 to S12 built: 703.4 KB
+  of 800 (651.1 KB before).
 - Program: ≤ 120 KB gzip in the release, UI included. The server release had about 0.55 MB free on
   2026-12-26 (27.45 of 28 MB), so every step reports the size; past the budget, stop and report.
 
@@ -425,3 +426,9 @@ footprint (each group).
 ## Questions for the maintainer
 
 None.
+
+## Notes from the build
+
+- A **new** app of a Compose file is created with `services.create`, which stores values as
+  literal text, so the check refuses a reference in a new app's values instead of running its
+  text. The user adds the reference on the app's variables afterwards.

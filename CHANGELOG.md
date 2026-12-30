@@ -10,6 +10,10 @@ All notable changes are listed here. Each release has an honest **Breaking chang
 ### Breaking changes
 - ServerDock 0.2.1 and older do not open the database after this upgrade. Restoring the backup made before the upgrade also starts services that were stopped since.
 
+### When a deploy fails
+- The page of a failed deploy says why in plain words, with **Raise the limit** or **Deploy again** where that helps, and **Ask your AI**, which copies a question without log text or secrets. A failed build shows the same card.
+- New guide: [When a deploy fails](docs/guides/why-a-deploy-failed.md).
+
 ### Lost login
 - `serverdock admin reset-login <name>` gives one person a new password and authenticator, with a code that works once for one hour. Nobody else is touched and no app stops. It ends that person's sessions, passkeys and API tokens. New page `/reset`, and a guide: [Lost login](docs/guides/lost-login.md). `serverdock admin reset`, which removes every account, is now the last resort.
 
@@ -21,6 +25,13 @@ All notable changes are listed here. Each release has an honest **Breaking chang
 - The terminal on the server can be turned on and off in the dashboard, with a code. Turned off at the server, only the server turns it on again.
 - New guide: [Manage your server from the dashboard](docs/guides/your-server.md).
 - The panel stays up when only a helper process of it is stopped for lack of memory (`OOMPolicy=continue`). Installed servers get it with `sudo serverdock upgrade --reinstall`.
+
+### The update button
+- When a newer ServerDock is out, administrators see **Update** in the top bar and in the phone menu. It opens one window with what is new, the steps as the server reports them, and what happened. Settings › Updates uses the same window.
+- A release can carry a small signed list of what is new (`serverdock-news.txt`). Without it the window shows the link to the release notes.
+- API: `system.maintenance` gives `update.news` and `update.job.step`.
+- A full disk during an update is handled: ServerDock sets a little space aside for the way back, waits for free space instead of restarting until systemd gives up (versions before this one do not wait like that), and keeps the new version when it has passed its check. If it cannot record the result of the check, it does not open the new version half-way.
+- New guide: [Update ServerDock](docs/guides/update-serverdock.md).
 
 ### Templates
 - Umami and listmonk start with PostgreSQL 17.11 instead of 17.6. Installed ones are offered the update on their project's page.

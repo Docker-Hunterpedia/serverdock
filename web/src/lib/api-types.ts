@@ -9206,6 +9206,8 @@ export interface components {
         DeploysGetOutput: {
             /** @description deploys.cancel would take effect now (false inside switch, commit, drain and stop_old, once a cancel was asked, and after the end) */
             cancellable: boolean;
+            /** @description this deploy changes the app's data (upgrade, restore, volume switch or move); services.redeploy does not run it again */
+            changes_data?: boolean;
             /** @description the commands that ran before and after this deploy, oldest first; read what one printed with services.command_output */
             commands?: {
                 exit_code?: number | null;
@@ -23471,6 +23473,8 @@ export interface components {
                     finished_at?: string | null;
                     id: number;
                     state: string;
+                    /** @description how far a running update is, or where a failed one stopped: signature, download, jobs, backup, restart or checking */
+                    step?: string;
                 } | null;
                 last?: {
                     /** Format: date-time */
@@ -23490,6 +23494,8 @@ export interface components {
                 } | null;
                 latest?: string;
                 newer: boolean;
+                /** @description what is new in latest, from its signed news file; plain text */
+                news?: string[];
                 releases_url: string;
                 /** @description this install can update itself (the binary is in DATA/bin) */
                 self_update: boolean;
