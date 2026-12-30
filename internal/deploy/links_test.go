@@ -92,7 +92,7 @@ func TestProjectLinks(t *testing.T) {
 	out, js := links("p")
 	want := `{"project":"p","links":[{"from":"api","to":"web","names":["WEB_URL"]},` +
 		`{"from":"web","to":"cache","names":["REDIS_HOST"]},` +
-		`{"from":"web","to":"db","names":["A_DB_HOST","DATABASE_URL"]}],"unread":[],"positions":[]}`
+		`{"from":"web","to":"db","names":["A_DB_HOST","DATABASE_URL"]}],"unread":[],"positions":[],"title":"","description":""}`
 	if js != want {
 		t.Fatalf("links = %s", js)
 	}
@@ -104,7 +104,7 @@ func TestProjectLinks(t *testing.T) {
 	if len(out.Unread) != 0 {
 		t.Fatalf("unread = %v", out.Unread)
 	}
-	if _, js := links("q"); js != `{"project":"q","links":[],"unread":[],"positions":[]}` {
+	if _, js := links("q"); js != `{"project":"q","links":[],"unread":[],"positions":[],"title":"","description":""}` {
 		t.Fatalf("q: %s", js)
 	}
 
@@ -133,7 +133,7 @@ func TestProjectLinks(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if _, js := links("p"); js != `{"project":"p","links":[{"from":"api","to":"web","names":["WEB_URL"]}],"unread":["db","web"],"positions":[]}` {
+	if _, js := links("p"); js != `{"project":"p","links":[{"from":"api","to":"web","names":["WEB_URL"]}],"unread":["db","web"],"positions":[],"title":"","description":""}` {
 		t.Fatalf("unread: %s", js)
 	}
 }
