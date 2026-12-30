@@ -137,7 +137,7 @@ func RegisterPreviewGuard(r *actions.Registry, db *store.Store) {
 
 func previewGuard(ctx context.Context, q queryer, name string, in any) error {
 	rule := previewRules[name]
-	sited := name == "domains.add" || name == "domains.move" || name == "panel.set_domain" || name == "services.create" || name == "templates.install"
+	sited := name == "domains.add" || name == "domains.move" || name == "panel.set_domain" || name == "services.create" || name == "templates.install" || name == "status_pages.save"
 	if rule == 0 && !sited {
 		return nil
 	}

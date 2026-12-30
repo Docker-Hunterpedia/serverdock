@@ -317,6 +317,30 @@ func (r *Routes) domainRows(ctx context.Context) ([]domainRow, error) {
 	return out, rs.Err()
 }
 
+type statusRow struct {
+	name, routeErr string
+	page           int64
+	paused         bool
+}
+
+// statusRows reads the names of the status pages.
+func (r *Routes) statusRows(ctx context.Context) ([]statusRow, error) {
+	rs, err := r.db.R.QueryContext(ctx, `SELECT name, status_page_id, acme_paused, COALESCE(route_error, '') FROM domains WHERE kind = 'status' ORDER BY id`)
+	if err != nil {
+		return nil, err
+	}
+	defer rs.Close()
+	var out []statusRow
+	for rs.Next() {
+		var x statusRow
+		if err := rs.Scan(&x.name, &x.page, &x.paused, &x.routeErr); err != nil {
+			return nil, err
+		}
+		out = append(out, x)
+	}
+	return out, rs.Err()
+}
+
 // RouteError texts the generator records on a domain it leaves out (D4).
 const (
 	routeErrPanelHost = "this name is one of the panel's own addresses"
@@ -424,6 +448,39 @@ func (d *domainRoutes) build(ctx context.Context, r *Routes, boot bool) (domainP
 			p.uploaded = append(p.uploaded, x.name)
 		}
 	}
+	// A status page's name (plan 0063): this server's only, and never the panel's route. It serves
+	// the page's one file, whether or not the page is published.
+	if r.server == "" {
+		pages, err := r.statusRows(ctx)
+		if err != nil {
+			return domainPart{}, fmt.Errorf("reading the names of the status pages: %w", err)
+		}
+		for _, x := range pages {
+			if d.hide[x.name] {
+				block(x.name)
+				continue
+			}
+			reason := ""
+			if _, err := domains.CheckAppDomainName(x.name, panelHosts); err != nil {
+				reason = routeErrPanelHost
+			} else if proxyspec.ValidDomainName(x.name) != nil || domains.Private(x.name) {
+				reason = routeErrName
+			}
+			if reason != x.routeErr {
+				_ = d.cfg.Store.SetRouteError(ctx, x.name, reason)
+			}
+			if reason != "" {
+				block(x.name)
+				continue
+			}
+			spec := agentops.DomainSpec{Host: x.name, Paused: x.paused}
+			if !boot {
+				spec.Site = &proxyspec.SiteRef{Page: x.page}
+			}
+			p.specs = append(p.specs, spec)
+			p.source[x.name] = domainstore.SourceACME
+		}
+	}
 	sort.Strings(p.uploaded)
 	var acme agentops.ACMESpec
 	if d.cfg.ACME != nil {
@@ -445,6 +502,13 @@ func (d *domainRoutes) build(ctx context.Context, r *Routes, boot bool) (domainP
 			return domainPart{}, fmt.Errorf("reading the domains of the other servers: %w", err)
 		}
 		if r.server != "" {
+			pages, err := r.statusRows(ctx)
+			if err != nil {
+				return domainPart{}, err
+			}
+			for _, x := range pages {
+				others = append(others, x.name)
+			}
 			prow, ok, err := d.cfg.Store.GetPanel(ctx)
 			if err != nil {
 				return domainPart{}, err

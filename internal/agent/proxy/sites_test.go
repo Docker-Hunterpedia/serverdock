@@ -564,3 +564,62 @@ func TestSiteDir(t *testing.T) {
 		t.Error(got)
 	}
 }
+
+// A status page (plan 0063, D7): its one file at "/", with a policy that allows its one style
+// sheet and nothing else; every other path, and a page with no file, is not found.
+func TestStatusPageServing(t *testing.T) {
+	data := t.TempDir()
+	dir := StatusDir(data, 4)
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	for name, text := range map[string]string{"index.html": "<p>all up</p>", ".new-index": hiddenText, "other.txt": hiddenText, "../secret.txt": outsideText} {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(text), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	old := statusRoot.Load()
+	SetStatusRoot(data)
+	t.Cleanup(func() { statusRoot.Store(old) })
+	ref := SiteRef{Page: 4}
+	for _, p := range []string{"/", "/index.html"} {
+		w := siteGet(t, ref, "GET", p, nil)
+		if w.Code != 200 || w.Body.String() != "<p>all up</p>" {
+			t.Fatalf("%s: %d %q", p, w.Code, w.Body)
+		}
+		h := w.Header()
+		for name, want := range map[string]string{
+			"Content-Type":            "text/html; charset=utf-8",
+			"Content-Security-Policy": "default-src 'none'; style-src " + proxyspec.StatusStyleHash + "; base-uri 'none'; form-action 'none'; frame-ancestors 'none'",
+			"X-Content-Type-Options":  "nosniff",
+			"Referrer-Policy":         "no-referrer",
+			"Cache-Control":           "max-age=30",
+		} {
+			if h.Get(name) != want {
+				t.Errorf("%s %s: %q", p, name, h.Get(name))
+			}
+		}
+		if h.Get("Set-Cookie") != "" {
+			t.Errorf("a cookie: %v", h)
+		}
+	}
+	for _, p := range []string{"/other.txt", "/.new-index", "/../secret.txt", "/index.html/", "/x", "//"} {
+		if w := siteGet(t, ref, "GET", p, nil); w.Code != 404 || w.Body.String() != "not found\n" {
+			t.Errorf("%s: %d %q", p, w.Code, w.Body)
+		}
+	}
+	if w := siteGet(t, ref, "POST", "/", nil); w.Code != 405 {
+		t.Errorf("POST: %d", w.Code)
+	}
+	if err := os.Remove(filepath.Join(dir, "index.html")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink("../secret.txt", filepath.Join(dir, "index.html")); err != nil {
+		t.Fatal(err)
+	}
+	for _, r := range []SiteRef{ref, {Page: 9}} {
+		if w := siteGet(t, r, "GET", "/", nil); w.Code != 404 {
+			t.Errorf("page %d without its file: %d %q", r.Page, w.Code, w.Body)
+		}
+	}
+}

@@ -92,6 +92,10 @@ func (h *handlers) checkSite(s *proxyspec.SiteRef) error {
 		return nil
 	case h.Remote || h.Data == "":
 		return opErr(agent.CodeInvalid, "static sites are not available on this server")
+	case s.Page != 0:
+		if s.Page < 0 || s.Service != 0 || s.Deploy != 0 || s.SPA {
+			return opErr(agent.CodeInvalid, "a status page is only its page")
+		}
 	case s.Service <= 0 || s.Deploy <= 0:
 		return opErr(agent.CodeInvalid, "a site needs its service and deploy")
 	}

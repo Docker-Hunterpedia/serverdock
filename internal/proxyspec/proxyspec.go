@@ -55,6 +55,9 @@ type SiteRef struct {
 	Service int64 `json:"service"`
 	Deploy  int64 `json:"deploy"`
 	SPA     bool  `json:"spa,omitempty"`
+	// Page is the other kind (plan 0063): the one file of a status page, for a domain only.
+	// Service and Deploy are then zero.
+	Page int64 `json:"page,omitempty"`
 }
 
 // Static is a fixed response.

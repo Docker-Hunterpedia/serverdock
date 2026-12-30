@@ -7858,6 +7858,8 @@ export interface components {
                     source: string;
                     /** @description secure, setting_up, test, not_public, paused, needs_action, expired or unknown */
                     state: string;
+                    /** @description the status page this name serves */
+                    status_page?: number;
                     /** @description uses Let's Encrypt's test service */
                     test_certs?: boolean;
                     /** @description the Unicode form, when it differs from the ASCII one */
@@ -8055,6 +8057,8 @@ export interface components {
                 source: string;
                 /** @description secure, setting_up, test, not_public, paused, needs_action, expired or unknown */
                 state: string;
+                /** @description the status page this name serves */
+                status_page?: number;
                 /** @description uses Let's Encrypt's test service */
                 test_certs?: boolean;
                 /** @description the Unicode form, when it differs from the ASCII one */
@@ -10002,6 +10006,8 @@ export interface components {
                 source: string;
                 /** @description secure, setting_up, test, not_public, paused, needs_action, expired or unknown */
                 state: string;
+                /** @description the status page this name serves */
+                status_page?: number;
                 /** @description uses Let's Encrypt's test service */
                 test_certs?: boolean;
                 /** @description the Unicode form, when it differs from the ASCII one */
@@ -10295,6 +10301,8 @@ export interface components {
                 source: string;
                 /** @description secure, setting_up, test, not_public, paused, needs_action, expired or unknown */
                 state: string;
+                /** @description the status page this name serves */
+                status_page?: number;
                 /** @description uses Let's Encrypt's test service */
                 test_certs?: boolean;
                 /** @description the Unicode form, when it differs from the ASCII one */
@@ -10441,6 +10449,8 @@ export interface components {
                 source: string;
                 /** @description secure, setting_up, test, not_public, paused, needs_action, expired or unknown */
                 state: string;
+                /** @description the status page this name serves */
+                status_page?: number;
                 /** @description uses Let's Encrypt's test service */
                 test_certs?: boolean;
                 /** @description the Unicode form, when it differs from the ASCII one */
@@ -10551,6 +10561,8 @@ export interface components {
                 source: string;
                 /** @description secure, setting_up, test, not_public, paused, needs_action, expired or unknown */
                 state: string;
+                /** @description the status page this name serves */
+                status_page?: number;
                 /** @description uses Let's Encrypt's test service */
                 test_certs?: boolean;
                 /** @description the Unicode form, when it differs from the ASCII one */
@@ -10696,6 +10708,8 @@ export interface components {
                 source: string;
                 /** @description secure, setting_up, test, not_public, paused, needs_action, expired or unknown */
                 state: string;
+                /** @description the status page this name serves */
+                status_page?: number;
                 /** @description uses Let's Encrypt's test service */
                 test_certs?: boolean;
                 /** @description the Unicode form, when it differs from the ASCII one */
@@ -10839,6 +10853,8 @@ export interface components {
                 source: string;
                 /** @description secure, setting_up, test, not_public, paused, needs_action, expired or unknown */
                 state: string;
+                /** @description the status page this name serves */
+                status_page?: number;
                 /** @description uses Let's Encrypt's test service */
                 test_certs?: boolean;
                 /** @description the Unicode form, when it differs from the ASCII one */
@@ -10987,6 +11003,8 @@ export interface components {
                 source: string;
                 /** @description secure, setting_up, test, not_public, paused, needs_action, expired or unknown */
                 state: string;
+                /** @description the status page this name serves */
+                status_page?: number;
                 /** @description uses Let's Encrypt's test service */
                 test_certs?: boolean;
                 /** @description the Unicode form, when it differs from the ASCII one */
@@ -11131,6 +11149,8 @@ export interface components {
                 source: string;
                 /** @description secure, setting_up, test, not_public, paused, needs_action, expired or unknown */
                 state: string;
+                /** @description the status page this name serves */
+                status_page?: number;
                 /** @description uses Let's Encrypt's test service */
                 test_certs?: boolean;
                 /** @description the Unicode form, when it differs from the ASCII one */
@@ -11282,6 +11302,8 @@ export interface components {
                 source: string;
                 /** @description secure, setting_up, test, not_public, paused, needs_action, expired or unknown */
                 state: string;
+                /** @description the status page this name serves */
+                status_page?: number;
                 /** @description uses Let's Encrypt's test service */
                 test_certs?: boolean;
                 /** @description the Unicode form, when it differs from the ASCII one */
@@ -11425,6 +11447,8 @@ export interface components {
                 source: string;
                 /** @description secure, setting_up, test, not_public, paused, needs_action, expired or unknown */
                 state: string;
+                /** @description the status page this name serves */
+                status_page?: number;
                 /** @description uses Let's Encrypt's test service */
                 test_certs?: boolean;
                 /** @description the Unicode form, when it differs from the ASCII one */
@@ -11570,6 +11594,8 @@ export interface components {
                 source: string;
                 /** @description secure, setting_up, test, not_public, paused, needs_action, expired or unknown */
                 state: string;
+                /** @description the status page this name serves */
+                status_page?: number;
                 /** @description uses Let's Encrypt's test service */
                 test_certs?: boolean;
                 /** @description the Unicode form, when it differs from the ASCII one */
@@ -11718,6 +11744,8 @@ export interface components {
                 source: string;
                 /** @description secure, setting_up, test, not_public, paused, needs_action, expired or unknown */
                 state: string;
+                /** @description the status page this name serves */
+                status_page?: number;
                 /** @description uses Let's Encrypt's test service */
                 test_certs?: boolean;
                 /** @description the Unicode form, when it differs from the ASCII one */
@@ -16017,6 +16045,8 @@ export interface components {
                     source: string;
                     /** @description secure, setting_up, test, not_public, paused, needs_action, expired or unknown */
                     state: string;
+                    /** @description the status page this name serves */
+                    status_page?: number;
                     /** @description uses Let's Encrypt's test service */
                     test_certs?: boolean;
                     /** @description the Unicode form, when it differs from the ASCII one */
@@ -16606,6 +16636,8 @@ export interface components {
                 source: string;
                 /** @description secure, setting_up, test, not_public, paused, needs_action, expired or unknown */
                 state: string;
+                /** @description the status page this name serves */
+                status_page?: number;
                 /** @description uses Let's Encrypt's test service */
                 test_certs?: boolean;
                 /** @description the Unicode form, when it differs from the ASCII one */
@@ -17020,6 +17052,8 @@ export interface components {
                     source: string;
                     /** @description secure, setting_up, test, not_public, paused, needs_action, expired or unknown */
                     state: string;
+                    /** @description the status page this name serves */
+                    status_page?: number;
                     /** @description uses Let's Encrypt's test service */
                     test_certs?: boolean;
                     /** @description the Unicode form, when it differs from the ASCII one */
@@ -17572,6 +17606,8 @@ export interface components {
                     source: string;
                     /** @description secure, setting_up, test, not_public, paused, needs_action, expired or unknown */
                     state: string;
+                    /** @description the status page this name serves */
+                    status_page?: number;
                     /** @description uses Let's Encrypt's test service */
                     test_certs?: boolean;
                     /** @description the Unicode form, when it differs from the ASCII one */
@@ -18110,6 +18146,8 @@ export interface components {
                     source: string;
                     /** @description secure, setting_up, test, not_public, paused, needs_action, expired or unknown */
                     state: string;
+                    /** @description the status page this name serves */
+                    status_page?: number;
                     /** @description uses Let's Encrypt's test service */
                     test_certs?: boolean;
                     /** @description the Unicode form, when it differs from the ASCII one */
@@ -18613,6 +18651,8 @@ export interface components {
                     source: string;
                     /** @description secure, setting_up, test, not_public, paused, needs_action, expired or unknown */
                     state: string;
+                    /** @description the status page this name serves */
+                    status_page?: number;
                     /** @description uses Let's Encrypt's test service */
                     test_certs?: boolean;
                     /** @description the Unicode form, when it differs from the ASCII one */
@@ -19079,6 +19119,8 @@ export interface components {
                     source: string;
                     /** @description secure, setting_up, test, not_public, paused, needs_action, expired or unknown */
                     state: string;
+                    /** @description the status page this name serves */
+                    status_page?: number;
                     /** @description uses Let's Encrypt's test service */
                     test_certs?: boolean;
                     /** @description the Unicode form, when it differs from the ASCII one */
@@ -19612,6 +19654,8 @@ export interface components {
                     source: string;
                     /** @description secure, setting_up, test, not_public, paused, needs_action, expired or unknown */
                     state: string;
+                    /** @description the status page this name serves */
+                    status_page?: number;
                     /** @description uses Let's Encrypt's test service */
                     test_certs?: boolean;
                     /** @description the Unicode form, when it differs from the ASCII one */
@@ -20060,6 +20104,8 @@ export interface components {
                     source: string;
                     /** @description secure, setting_up, test, not_public, paused, needs_action, expired or unknown */
                     state: string;
+                    /** @description the status page this name serves */
+                    status_page?: number;
                     /** @description uses Let's Encrypt's test service */
                     test_certs?: boolean;
                     /** @description the Unicode form, when it differs from the ASCII one */
@@ -20551,6 +20597,8 @@ export interface components {
                     source: string;
                     /** @description secure, setting_up, test, not_public, paused, needs_action, expired or unknown */
                     state: string;
+                    /** @description the status page this name serves */
+                    status_page?: number;
                     /** @description uses Let's Encrypt's test service */
                     test_certs?: boolean;
                     /** @description the Unicode form, when it differs from the ASCII one */
@@ -21023,6 +21071,8 @@ export interface components {
                     source: string;
                     /** @description secure, setting_up, test, not_public, paused, needs_action, expired or unknown */
                     state: string;
+                    /** @description the status page this name serves */
+                    status_page?: number;
                     /** @description uses Let's Encrypt's test service */
                     test_certs?: boolean;
                     /** @description the Unicode form, when it differs from the ASCII one */
@@ -21469,6 +21519,8 @@ export interface components {
                     source: string;
                     /** @description secure, setting_up, test, not_public, paused, needs_action, expired or unknown */
                     state: string;
+                    /** @description the status page this name serves */
+                    status_page?: number;
                     /** @description uses Let's Encrypt's test service */
                     test_certs?: boolean;
                     /** @description the Unicode form, when it differs from the ASCII one */
@@ -21917,6 +21969,8 @@ export interface components {
                     source: string;
                     /** @description secure, setting_up, test, not_public, paused, needs_action, expired or unknown */
                     state: string;
+                    /** @description the status page this name serves */
+                    status_page?: number;
                     /** @description uses Let's Encrypt's test service */
                     test_certs?: boolean;
                     /** @description the Unicode form, when it differs from the ASCII one */
@@ -22373,6 +22427,8 @@ export interface components {
                     source: string;
                     /** @description secure, setting_up, test, not_public, paused, needs_action, expired or unknown */
                     state: string;
+                    /** @description the status page this name serves */
+                    status_page?: number;
                     /** @description uses Let's Encrypt's test service */
                     test_certs?: boolean;
                     /** @description the Unicode form, when it differs from the ASCII one */
@@ -22862,6 +22918,8 @@ export interface components {
                     source: string;
                     /** @description secure, setting_up, test, not_public, paused, needs_action, expired or unknown */
                     state: string;
+                    /** @description the status page this name serves */
+                    status_page?: number;
                     /** @description uses Let's Encrypt's test service */
                     test_certs?: boolean;
                     /** @description the Unicode form, when it differs from the ASCII one */

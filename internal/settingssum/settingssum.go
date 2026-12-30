@@ -255,7 +255,7 @@ func (d Deps) panel(ctx context.Context, o *PanelOut) error {
 
 func (d Deps) https(ctx context.Context, o *HTTPSOut) error {
 	return d.DB.R.QueryRowContext(ctx, `SELECT count(*), coalesce(sum(cert_error_code IS NOT NULL AND cert_error_code <> '' OR cert_key_lost = 1 OR cert_put_refused = 1
-		OR route_error IS NOT NULL AND route_error <> '' OR cert_source = 'upload' AND certificate_id IS NULL), 0) FROM domains WHERE kind = 'app'`).Scan(&o.Domains, &o.NeedsAction)
+		OR route_error IS NOT NULL AND route_error <> '' OR cert_source = 'upload' AND certificate_id IS NULL), 0) FROM domains WHERE kind <> 'panel'`).Scan(&o.Domains, &o.NeedsAction)
 }
 
 func (d Deps) certs(ctx context.Context, now time.Time, o *CertificatesOut) error {

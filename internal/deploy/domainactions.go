@@ -34,9 +34,11 @@ import (
 type DomainOut struct {
 	Name    string `json:"name" doc:"the ASCII name"`
 	Unicode string `json:"unicode,omitempty" doc:"the Unicode form, when it differs from the ASCII one"`
-	Service string `json:"service" doc:"<project>/<service> the domain belongs to"`
-	Primary bool   `json:"primary,omitempty" doc:"the service's oldest domain that serves the app itself, not one that redirects: what SD_FQDN is"`
-	Source  string `json:"source" doc:"automatic or upload"`
+	Service string `json:"service" doc:"<project>/<service> the domain belongs to; empty for a status page's name"`
+	// StatusPage is set for a status page's name: it is changed on that page only.
+	StatusPage int64  `json:"status_page,omitempty" doc:"the status page this name serves"`
+	Primary    bool   `json:"primary,omitempty" doc:"the service's oldest domain that serves the app itself, not one that redirects: what SD_FQDN is"`
+	Source     string `json:"source" doc:"automatic or upload"`
 	// Challenge is set for an automatic certificate only.
 	Challenge string `json:"challenge,omitempty" doc:"how an automatic certificate is proved: http or dns (a DNS check)"`
 	Test      bool   `json:"test_certs,omitempty" doc:"uses Let's Encrypt's test service"`
@@ -482,7 +484,7 @@ func (d *svcDeps) domainOuts(ctx context.Context, rows []domainstore.Domain) ([]
 	for _, r := range rows {
 		server := srvOf[r.ServiceID]
 		stat := statOf(server)
-		o := DomainOut{Name: r.Name, Service: svc[r.ServiceID], Source: "automatic", Test: r.TestCerts, Detail: r.CertErrorDetail,
+		o := DomainOut{Name: r.Name, Service: svc[r.ServiceID], StatusPage: r.StatusPageID, Source: "automatic", Test: r.TestCerts, Detail: r.CertErrorDetail,
 			ObtainedAt: r.CertObtainedAt, RouteError: r.RouteError, Primary: primary[r.ServiceID] == r.Name,
 			RedirectTo: away[r.Name].Host, RedirectPermanent: away[r.Name].Permanent}
 		if n, err := domains.ParseDomainName(r.Name); err == nil && n.Differs() {
@@ -808,7 +810,7 @@ func registerDomainActions(r *actions.Registry, d *svcDeps) {
 				rows, err = d.DomainStore.ListByService(ctx, sv.id)
 			} else {
 				rows, err = d.DomainStore.List(ctx)
-				rows = appRowsOnly(rows) // the panel domain is panel.status's
+				rows = notPanelRows(rows) // the panel domain is panel.status's
 			}
 			if err != nil {
 				return DomainsOut{}, err
@@ -1611,6 +1613,17 @@ func appRowsOnly(rows []domainstore.Domain) []domainstore.Domain {
 	out := rows[:0:0]
 	for _, r := range rows {
 		if r.Kind == domainstore.KindApp {
+			out = append(out, r)
+		}
+	}
+	return out
+}
+
+// notPanelRows is the apps' and the status pages' names: what domains.list shows.
+func notPanelRows(rows []domainstore.Domain) []domainstore.Domain {
+	out := rows[:0:0]
+	for _, r := range rows {
+		if r.Kind != domainstore.KindPanel {
 			out = append(out, r)
 		}
 	}

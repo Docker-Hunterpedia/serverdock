@@ -168,6 +168,9 @@ func (h *handlers) appRoutes(a ApplyArgs) ([]proxyspec.AppRoute, error) {
 			if err := h.checkSite(r.Site); err != nil {
 				return nil, err
 			}
+			if r.Site.Page != 0 {
+				return nil, opErr(agent.CodeInvalid, "route port %d: a status page has a domain, not a port", r.Port)
+			}
 			if r.Upstream != "" || r.Page != "" {
 				return nil, opErr(agent.CodeInvalid, "route port %d: a site has no upstream and no page", r.Port)
 			}

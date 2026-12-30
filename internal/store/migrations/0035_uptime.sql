@@ -1,4 +1,4 @@
--- 0033: uptime checks (plan 0063, S1). Never edited once merged.
+-- 0035: uptime checks (plan 0063, S1). Never edited once merged.
 --
 -- address and word are secretbox ciphertext (AAD "uptime_checks/<id>/address" and
 -- ".../word"): an address may hold a token. address is NULL only after `admin reset

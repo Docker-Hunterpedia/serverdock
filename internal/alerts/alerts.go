@@ -1196,7 +1196,9 @@ type Cert struct {
 	// Site: its key was made on its server, so no upload replaces it; Internal: the internal
 	// CA signed it, under the name Replaced if that authority signs no more.
 	Site, Internal bool
-	Replaced       string
+	// StatusPage: the name is a status page's (plan 0063).
+	StatusPage bool
+	Replaced   string
 }
 
 const otherCert = "serves another certificate than the one ServerDock recorded, as after restoring the server or ServerDock: install the current one again."
@@ -1266,17 +1268,21 @@ func (e *Engine) Certs(cs []Cert) {
 			}
 			days := int(left.Hours() / 24)
 			var title, d string
+			what := c.Domain // how the alert names it
+			if c.StatusPage {
+				what = "the status page " + c.Domain
+			}
 			if c.Differs && left >= CertDays*24*time.Hour {
 				e.raise(ctx, Alert{Key: key, Kind: KindCertExpiring, Service: c.Service, Title: "Another certificate is served: " + c.Domain,
 					Detail: "The server of " + c.Domain + " " + otherCert + " It expires on " + c.NotAfter.UTC().Format("2006-01-02") + "."})
 				continue
 			}
 			if left <= 0 {
-				title = "Certificate expired: " + c.Domain
-				d = "The certificate of " + c.Domain + " expired on " + c.NotAfter.UTC().Format("2006-01-02") + ". Browsers refuse the site."
+				title = "Certificate expired: " + what
+				d = "The certificate of " + what + " expired on " + c.NotAfter.UTC().Format("2006-01-02") + ". Browsers refuse the site."
 			} else {
-				title = fmt.Sprintf("Certificate expires in %d days: %s", days, c.Domain)
-				d = "The certificate of " + c.Domain + " expires on " + c.NotAfter.UTC().Format("2006-01-02") + "."
+				title = fmt.Sprintf("Certificate expires in %d days: %s", days, what)
+				d = "The certificate of " + what + " expires on " + c.NotAfter.UTC().Format("2006-01-02") + "."
 			}
 			if c.Differs {
 				d += " The server " + otherCert

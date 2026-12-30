@@ -26,6 +26,9 @@ const TimeLayout = "2006-01-02T15:04:05.000Z"
 const (
 	KindApp   = "app"
 	KindPanel = "panel"
+	// KindStatus is the name of a status page (plan 0063): a certificate like any domain's,
+	// no service, and changed by the status page's actions only.
+	KindStatus = "status"
 
 	SourceACME   = "acme"
 	SourceUpload = "upload"
@@ -92,7 +95,7 @@ type Domain struct {
 	ID              int64
 	Name            string // ASCII form
 	Kind            string
-	ServiceID       int64 // 0 for the panel domain
+	ServiceID       int64 // 0 for the panel domain and a status page's
 	CertSource      string
 	TestCerts       bool
 	RouteError      string
@@ -111,6 +114,7 @@ type Domain struct {
 	CertPutRefused  bool
 	CertificateID   int64 // the stored certificate an upload domain uses; 0 for none (plan 0027)
 	ServedByID      int64 // the stored wildcard whose certificate serves a preview's name; 0 for none (plan 0045)
+	StatusPageID    int64 // kind status: the page it serves (plan 0063)
 	DNSCheckJSON    string
 	DNSCheckedAt    string
 	CreatedAt       string
@@ -120,21 +124,22 @@ type Domain struct {
 
 const domainCols = `id, name, kind, service_id, cert_source, test_certs, route_error, acme_started_at, cert_error_code, cert_error_detail,
 	cert_error_at, cert_retry_after, cert_obtained_at, cert_fail_times, acme_paused, acme_pause_streak, acme_le_paused, paused_until,
-	cert_key_lost, cert_put_refused, dns_check_json, dns_checked_at, created_at, certificate_id, challenge, via, served_by_id`
+	cert_key_lost, cert_put_refused, dns_check_json, dns_checked_at, created_at, certificate_id, challenge, via, served_by_id, status_page_id`
 
 type rowScanner interface{ Scan(...any) error }
 
 func scanDomain(r rowScanner) (Domain, error) {
 	var d Domain
-	var svc, certID, servedBy sql.NullInt64
+	var svc, certID, servedBy, page sql.NullInt64
 	var routeErr, started, code, detail, errAt, retry, obtained, until, dns, dnsAt sql.NullString
 	var test, paused, le, lost, refused int
 	err := r.Scan(&d.ID, &d.Name, &d.Kind, &svc, &d.CertSource, &test, &routeErr, &started, &code, &detail, &errAt, &retry, &obtained,
-		&d.CertFailTimes, &paused, &d.AcmePauseStreak, &le, &until, &lost, &refused, &dns, &dnsAt, &d.CreatedAt, &certID, &d.Challenge, &d.Via, &servedBy)
+		&d.CertFailTimes, &paused, &d.AcmePauseStreak, &le, &until, &lost, &refused, &dns, &dnsAt, &d.CreatedAt, &certID, &d.Challenge, &d.Via, &servedBy, &page)
 	if err != nil {
 		return Domain{}, err
 	}
 	d.ServiceID, d.CertificateID, d.ServedByID = svc.Int64, certID.Int64, servedBy.Int64
+	d.StatusPageID = page.Int64
 	d.TestCerts, d.AcmePaused, d.AcmeLEPaused, d.CertKeyLost, d.CertPutRefused = test == 1, paused == 1, le == 1, lost == 1, refused == 1
 	d.RouteError, d.AcmeStartedAt, d.CertErrorCode, d.CertErrorDetail = routeErr.String, started.String, code.String, detail.String
 	d.CertErrorAt, d.CertRetryAfter, d.CertObtainedAt, d.PausedUntil = errAt.String, retry.String, obtained.String, until.String
@@ -250,7 +255,8 @@ func (s *Store) addTx(ctx context.Context, tx *sql.Tx, in AddIn) (Domain, error)
 	return d, err
 }
 
-// coveredElsewhere reports whether a DNS-01 name on another server than serviceID's covers
+// coveredElsewhere reports whether a DNS-01 name on another server than serviceID's (no
+// service: this one, for a status page's name) covers
 // name: that server could get a certificate for it (plan 0041, "covered by B" is B or any name
 // below it, with a star or not).
 func coveredElsewhere(ctx context.Context, tx *sql.Tx, name string, serviceID int64) (bool, error) {
@@ -262,7 +268,7 @@ func coveredElsewhere(ctx context.Context, tx *sql.Tx, name string, serviceID in
 			WHERE dm.challenge = 'dns')
 		SELECT EXISTS(SELECT 1 FROM b
 			WHERE (?1 = base OR substr(?1, -length(base) - 1) = '.' || base)
-			AND server <> (SELECT ifnull(p.server_name, '') FROM services s JOIN projects p ON p.id = s.project_id WHERE s.id = ?2) COLLATE NOCASE)`,
+			AND server <> ifnull((SELECT p.server_name FROM services s JOIN projects p ON p.id = s.project_id WHERE s.id = ?2), '') COLLATE NOCASE)`,
 		name, serviceID).Scan(&covered)
 	return covered, err
 }

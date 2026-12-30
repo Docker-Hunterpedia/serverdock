@@ -1600,7 +1600,8 @@ func runServer(ctx context.Context, cfg serverConfig, log *slog.Logger, ready fu
 		recordKeepIPFlag(bctx, st, inv, cfg.PanelKeepIP, log)
 		bootTLS, bootKeepIP = bootDomains(bctx, st, cfg.ACME, routes, domStore, inv, log)
 		bcancel()
-		proxy.SetSiteRoot(filepath.Join(cfg.Data, "sites")) // plan 0043
+		proxy.SetSiteRoot(filepath.Join(cfg.Data, "sites"))    // plan 0043
+		proxy.SetStatusRoot(filepath.Join(cfg.Data, "status")) // plan 0063
 		applier = proxy.NewApplier(proxy.Config{
 			DataDir: cfg.Data, Listen: cfg.Listen, Upstream: proxy.UnixUpstream(cfg.ControlSocket), Panel: panelProxy(panel, cfg),
 			TLS: bootTLS, KeepIP: bootKeepIP,

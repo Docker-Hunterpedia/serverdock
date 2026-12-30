@@ -4387,6 +4387,10 @@
                       "description": "secure, setting_up, test, not_public, paused, needs_action, expired or unknown",
                       "type": "string"
                     },
+                    "status_page": {
+                      "description": "the status page this name serves",
+                      "type": "integer"
+                    },
                     "test_certs": {
                       "description": "uses Let's Encrypt's test service",
                       "type": "boolean"
@@ -4989,6 +4993,10 @@
               "state": {
                 "description": "secure, setting_up, test, not_public, paused, needs_action, expired or unknown",
                 "type": "string"
+              },
+              "status_page": {
+                "description": "the status page this name serves",
+                "type": "integer"
               },
               "test_certs": {
                 "description": "uses Let's Encrypt's test service",
@@ -11124,6 +11132,10 @@
                 "description": "secure, setting_up, test, not_public, paused, needs_action, expired or unknown",
                 "type": "string"
               },
+              "status_page": {
+                "description": "the status page this name serves",
+                "type": "integer"
+              },
               "test_certs": {
                 "description": "uses Let's Encrypt's test service",
                 "type": "boolean"
@@ -12111,6 +12123,10 @@
                 "description": "secure, setting_up, test, not_public, paused, needs_action, expired or unknown",
                 "type": "string"
               },
+              "status_page": {
+                "description": "the status page this name serves",
+                "type": "integer"
+              },
               "test_certs": {
                 "description": "uses Let's Encrypt's test service",
                 "type": "boolean"
@@ -12553,6 +12569,10 @@
                   "description": "secure, setting_up, test, not_public, paused, needs_action, expired or unknown",
                   "type": "string"
                 },
+                "status_page": {
+                  "description": "the status page this name serves",
+                  "type": "integer"
+                },
                 "test_certs": {
                   "description": "uses Let's Encrypt's test service",
                   "type": "boolean"
@@ -12867,6 +12887,10 @@
               "state": {
                 "description": "secure, setting_up, test, not_public, paused, needs_action, expired or unknown",
                 "type": "string"
+              },
+              "status_page": {
+                "description": "the status page this name serves",
+                "type": "integer"
               },
               "test_certs": {
                 "description": "uses Let's Encrypt's test service",
@@ -13306,6 +13330,10 @@
                 "description": "secure, setting_up, test, not_public, paused, needs_action, expired or unknown",
                 "type": "string"
               },
+              "status_page": {
+                "description": "the status page this name serves",
+                "type": "integer"
+              },
               "test_certs": {
                 "description": "uses Let's Encrypt's test service",
                 "type": "boolean"
@@ -13739,6 +13767,10 @@
               "state": {
                 "description": "secure, setting_up, test, not_public, paused, needs_action, expired or unknown",
                 "type": "string"
+              },
+              "status_page": {
+                "description": "the status page this name serves",
+                "type": "integer"
               },
               "test_certs": {
                 "description": "uses Let's Encrypt's test service",
@@ -14184,6 +14216,10 @@
                 "description": "secure, setting_up, test, not_public, paused, needs_action, expired or unknown",
                 "type": "string"
               },
+              "status_page": {
+                "description": "the status page this name serves",
+                "type": "integer"
+              },
               "test_certs": {
                 "description": "uses Let's Encrypt's test service",
                 "type": "boolean"
@@ -14621,6 +14657,10 @@
               "state": {
                 "description": "secure, setting_up, test, not_public, paused, needs_action, expired or unknown",
                 "type": "string"
+              },
+              "status_page": {
+                "description": "the status page this name serves",
+                "type": "integer"
               },
               "test_certs": {
                 "description": "uses Let's Encrypt's test service",
@@ -15073,6 +15113,10 @@
                 "description": "secure, setting_up, test, not_public, paused, needs_action, expired or unknown",
                 "type": "string"
               },
+              "status_page": {
+                "description": "the status page this name serves",
+                "type": "integer"
+              },
               "test_certs": {
                 "description": "uses Let's Encrypt's test service",
                 "type": "boolean"
@@ -15506,6 +15550,10 @@
               "state": {
                 "description": "secure, setting_up, test, not_public, paused, needs_action, expired or unknown",
                 "type": "string"
+              },
+              "status_page": {
+                "description": "the status page this name serves",
+                "type": "integer"
               },
               "test_certs": {
                 "description": "uses Let's Encrypt's test service",
@@ -15945,6 +15993,10 @@
               "state": {
                 "description": "secure, setting_up, test, not_public, paused, needs_action, expired or unknown",
                 "type": "string"
+              },
+              "status_page": {
+                "description": "the status page this name serves",
+                "type": "integer"
               },
               "test_certs": {
                 "description": "uses Let's Encrypt's test service",
@@ -16388,6 +16440,10 @@
               "state": {
                 "description": "secure, setting_up, test, not_public, paused, needs_action, expired or unknown",
                 "type": "string"
+              },
+              "status_page": {
+                "description": "the status page this name serves",
+                "type": "integer"
               },
               "test_certs": {
                 "description": "uses Let's Encrypt's test service",
@@ -29955,6 +30011,10 @@
                       "description": "secure, setting_up, test, not_public, paused, needs_action, expired or unknown",
                       "type": "string"
                     },
+                    "status_page": {
+                      "description": "the status page this name serves",
+                      "type": "integer"
+                    },
                     "test_certs": {
                       "description": "uses Let's Encrypt's test service",
                       "type": "boolean"
@@ -31709,6 +31769,10 @@
                   "description": "secure, setting_up, test, not_public, paused, needs_action, expired or unknown",
                   "type": "string"
                 },
+                "status_page": {
+                  "description": "the status page this name serves",
+                  "type": "integer"
+                },
                 "test_certs": {
                   "description": "uses Let's Encrypt's test service",
                   "type": "boolean"
@@ -32911,6 +32975,10 @@
                       "state": {
                         "description": "secure, setting_up, test, not_public, paused, needs_action, expired or unknown",
                         "type": "string"
+                      },
+                      "status_page": {
+                        "description": "the status page this name serves",
+                        "type": "integer"
                       },
                       "test_certs": {
                         "description": "uses Let's Encrypt's test service",
@@ -34550,6 +34618,10 @@
                       "description": "secure, setting_up, test, not_public, paused, needs_action, expired or unknown",
                       "type": "string"
                     },
+                    "status_page": {
+                      "description": "the status page this name serves",
+                      "type": "integer"
+                    },
                     "test_certs": {
                       "description": "uses Let's Encrypt's test service",
                       "type": "boolean"
@@ -36119,6 +36191,10 @@
                       "description": "secure, setting_up, test, not_public, paused, needs_action, expired or unknown",
                       "type": "string"
                     },
+                    "status_page": {
+                      "description": "the status page this name serves",
+                      "type": "integer"
+                    },
                     "test_certs": {
                       "description": "uses Let's Encrypt's test service",
                       "type": "boolean"
@@ -37602,6 +37678,10 @@
                       "description": "secure, setting_up, test, not_public, paused, needs_action, expired or unknown",
                       "type": "string"
                     },
+                    "status_page": {
+                      "description": "the status page this name serves",
+                      "type": "integer"
+                    },
                     "test_certs": {
                       "description": "uses Let's Encrypt's test service",
                       "type": "boolean"
@@ -38954,6 +39034,10 @@
                     "state": {
                       "description": "secure, setting_up, test, not_public, paused, needs_action, expired or unknown",
                       "type": "string"
+                    },
+                    "status_page": {
+                      "description": "the status page this name serves",
+                      "type": "integer"
                     },
                     "test_certs": {
                       "description": "uses Let's Encrypt's test service",
@@ -40544,6 +40628,10 @@
                       "description": "secure, setting_up, test, not_public, paused, needs_action, expired or unknown",
                       "type": "string"
                     },
+                    "status_page": {
+                      "description": "the status page this name serves",
+                      "type": "integer"
+                    },
                     "test_certs": {
                       "description": "uses Let's Encrypt's test service",
                       "type": "boolean"
@@ -41850,6 +41938,10 @@
                     "state": {
                       "description": "secure, setting_up, test, not_public, paused, needs_action, expired or unknown",
                       "type": "string"
+                    },
+                    "status_page": {
+                      "description": "the status page this name serves",
+                      "type": "integer"
                     },
                     "test_certs": {
                       "description": "uses Let's Encrypt's test service",
@@ -43298,6 +43390,10 @@
                       "description": "secure, setting_up, test, not_public, paused, needs_action, expired or unknown",
                       "type": "string"
                     },
+                    "status_page": {
+                      "description": "the status page this name serves",
+                      "type": "integer"
+                    },
                     "test_certs": {
                       "description": "uses Let's Encrypt's test service",
                       "type": "boolean"
@@ -44662,6 +44758,10 @@
                       "description": "secure, setting_up, test, not_public, paused, needs_action, expired or unknown",
                       "type": "string"
                     },
+                    "status_page": {
+                      "description": "the status page this name serves",
+                      "type": "integer"
+                    },
                     "test_certs": {
                       "description": "uses Let's Encrypt's test service",
                       "type": "boolean"
@@ -45962,6 +46062,10 @@
                     "state": {
                       "description": "secure, setting_up, test, not_public, paused, needs_action, expired or unknown",
                       "type": "string"
+                    },
+                    "status_page": {
+                      "description": "the status page this name serves",
+                      "type": "integer"
                     },
                     "test_certs": {
                       "description": "uses Let's Encrypt's test service",
@@ -47272,6 +47376,10 @@
                     "state": {
                       "description": "secure, setting_up, test, not_public, paused, needs_action, expired or unknown",
                       "type": "string"
+                    },
+                    "status_page": {
+                      "description": "the status page this name serves",
+                      "type": "integer"
                     },
                     "test_certs": {
                       "description": "uses Let's Encrypt's test service",
@@ -48602,6 +48710,10 @@
                     "state": {
                       "description": "secure, setting_up, test, not_public, paused, needs_action, expired or unknown",
                       "type": "string"
+                    },
+                    "status_page": {
+                      "description": "the status page this name serves",
+                      "type": "integer"
                     },
                     "test_certs": {
                       "description": "uses Let's Encrypt's test service",
@@ -50056,6 +50168,10 @@
                     "state": {
                       "description": "secure, setting_up, test, not_public, paused, needs_action, expired or unknown",
                       "type": "string"
+                    },
+                    "status_page": {
+                      "description": "the status page this name serves",
+                      "type": "integer"
                     },
                     "test_certs": {
                       "description": "uses Let's Encrypt's test service",

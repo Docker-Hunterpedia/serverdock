@@ -301,8 +301,8 @@ func (s *Store) PauseEligible(ctx context.Context, present map[string]bool) ([]s
 	err := s.DB.WriteTx(ctx, func(tx *sql.Tx) error {
 		out = nil
 		rows, err := tx.QueryContext(ctx, `SELECT name, cert_fail_times, cert_error_code, cert_retry_after, cert_obtained_at, acme_le_paused
-			FROM domains WHERE cert_source = 'acme' AND acme_paused = 0 AND kind = 'app' AND via <> 'tunnel' AND served_by_id IS NULL
-			AND service_id NOT IN (SELECT s.id FROM services s JOIN projects p ON p.id = s.project_id WHERE p.server_name IS NOT NULL)`)
+			FROM domains WHERE cert_source = 'acme' AND acme_paused = 0 AND kind <> 'panel' AND via <> 'tunnel' AND served_by_id IS NULL
+			AND ifnull(service_id, 0) NOT IN (SELECT s.id FROM services s JOIN projects p ON p.id = s.project_id WHERE p.server_name IS NOT NULL)`)
 		if err != nil {
 			return err
 		}
@@ -439,7 +439,7 @@ func (s *Store) Retry(ctx context.Context, name string) error {
 	err = s.DB.WriteTx(ctx, func(tx *sql.Tx) error {
 		var paused, le int
 		var code, retry sql.NullString
-		err := tx.QueryRowContext(ctx, `SELECT acme_paused, acme_le_paused, cert_error_code, cert_retry_after FROM domains WHERE name = ? AND kind = 'app' AND cert_source = 'acme'`, key).Scan(&paused, &le, &code, &retry)
+		err := tx.QueryRowContext(ctx, `SELECT acme_paused, acme_le_paused, cert_error_code, cert_retry_after FROM domains WHERE name = ? AND kind <> 'panel' AND cert_source = 'acme'`, key).Scan(&paused, &le, &code, &retry)
 		if errors.Is(err, sql.ErrNoRows) {
 			return ErrNotFound
 		}

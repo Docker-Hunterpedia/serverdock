@@ -57,6 +57,10 @@ func serveSite(w http.ResponseWriter, r *http.Request, ref SiteRef, _ Visit) err
 		writePage(w, http.StatusMethodNotAllowed, []byte("method not allowed\n"), "")
 		return nil
 	}
+	if ref.Page != 0 {
+		serveStatusPage(w, r, ref.Page)
+		return nil
+	}
 	var root *os.Root
 	if dir := siteRoot.Load(); dir != nil && ref.Service > 0 && ref.Deploy > 0 {
 		root, _ = os.OpenRoot(SiteDir(*dir, ref.Service, ref.Deploy))
@@ -101,6 +105,44 @@ func serveSite(w http.ResponseWriter, r *http.Request, ref SiteRef, _ Visit) err
 	}
 	s.notFound()
 	return nil
+}
+
+var statusRoot atomic.Pointer[string]
+
+// SetStatusRoot names the folder the status pages are in (plan 0063). The server calls it at
+// its start. It is not the sites' folder, whose clean-up would take them.
+func SetStatusRoot(dir string) { statusRoot.Store(&dir) }
+
+// StatusDir is the folder of one status page: <root>/p<page>. Its file is index.html.
+func StatusDir(root string, page int64) string {
+	return filepath.Join(root, "p"+strconv.FormatInt(page, 10))
+}
+
+// serveStatusPage serves the one file of a status page, at "/" and "/index.html". Everything
+// else, and a page that is not published (it has no file), is not found.
+func serveStatusPage(w http.ResponseWriter, r *http.Request, page int64) {
+	var root *os.Root
+	if dir := statusRoot.Load(); dir != nil && page > 0 && (r.URL.Path == "/" || r.URL.Path == "/index.html") {
+		root, _ = os.OpenRoot(StatusDir(*dir, page))
+	}
+	if root != nil {
+		defer root.Close()
+		s := siteAnswer{w: w, r: r, root: root}
+		if f, info := s.open("index.html"); f != nil {
+			defer f.Close()
+			_ = root.Close()
+			h := w.Header()
+			h.Set("Content-Type", "text/html; charset=utf-8")
+			h.Set("Content-Security-Policy", proxyspec.StatusCSP)
+			h.Set("X-Content-Type-Options", "nosniff")
+			h.Set("Referrer-Policy", "no-referrer")
+			h.Set("Cache-Control", "max-age=30")
+			h.Set("Etag", fmt.Sprintf(`"%x-%x"`, info.Size(), info.ModTime().UnixNano()))
+			http.ServeContent(w, r, "", time.Time{}, f)
+			return
+		}
+	}
+	writePage(w, http.StatusNotFound, []byte("not found\n"), "")
 }
 
 // sitePath is the name in the site's folder that a URL path asks for, and whether it ends in a

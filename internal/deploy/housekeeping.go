@@ -1326,6 +1326,8 @@ type CertExpiry struct {
 	// the name Replaced if that authority signs no more.
 	Site, Internal bool
 	Replaced       string
+	// StatusPage: the name is a status page's (plan 0063), not an app's.
+	StatusPage bool
 }
 
 // UploadLister is the uploaded certificates' summary: *domainstore.Store.
@@ -1339,7 +1341,7 @@ type UploadLister interface {
 // left out). A name whose state its server does not report has a zero NotAfter (no alert,
 // never "expired").
 func (r *Routes) CertExpiries(ctx context.Context, db *store.Store, ds UploadLister, remote ServerCertStatus) ([]CertExpiry, error) {
-	rows, err := db.R.QueryContext(ctx, `SELECT d.name, COALESCE(d.service_id, 0), d.cert_source, d.test_certs, COALESCE(p.server_name, '')
+	rows, err := db.R.QueryContext(ctx, `SELECT d.name, COALESCE(d.service_id, 0), d.cert_source, d.test_certs, COALESCE(p.server_name, ''), d.kind = 'status'
 		FROM domains d LEFT JOIN services s ON s.id = d.service_id LEFT JOIN projects p ON p.id = s.project_id
 		WHERE d.via <> 'tunnel' AND d.served_by_id IS NULL ORDER BY d.name`)
 	if err != nil {
@@ -1352,7 +1354,7 @@ func (r *Routes) CertExpiries(ctx context.Context, db *store.Store, ds UploadLis
 		var c CertExpiry
 		var src, server string
 		var test int
-		if err := rows.Scan(&c.Domain, &c.Service, &src, &test, &server); err != nil {
+		if err := rows.Scan(&c.Domain, &c.Service, &src, &test, &server, &c.StatusPage); err != nil {
 			rows.Close()
 			return nil, err
 		}
