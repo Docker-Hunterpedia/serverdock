@@ -17,6 +17,7 @@ import (
 const (
 	MaxPasskeysPerUser = 20
 	maxPasskeyName     = 64
+	userHandleLen      = 16
 )
 
 // ErrNoSuchPasskey: no passkey with that id belongs to the user.
@@ -72,8 +73,10 @@ func ValidatePasskeyName(name string) error {
 
 func enc(b []byte) string { return base64.RawURLEncoding.EncodeToString(b) }
 
-// userHandle returns the user's WebAuthn user.id: the one its passkeys share, or a
-// new random one when it has none.
+// userHandle returns the WebAuthn user.id for a new registration: the one of the
+// user's oldest passkey, or a new random one when it has none. It is called once
+// for a registration: the authenticator keeps the handle it was sent, so exactly
+// that one is stored (it travels with the challenge).
 func (s *Store) userHandle(ctx context.Context, userID int64) ([]byte, error) {
 	var h []byte
 	err := s.st.R.QueryRowContext(ctx, `SELECT user_handle FROM passkeys WHERE user_id = ? ORDER BY id LIMIT 1`, userID).Scan(&h)
@@ -83,7 +86,7 @@ func (s *Store) userHandle(ctx context.Context, userID int64) ([]byte, error) {
 	if !errors.Is(err, sql.ErrNoRows) {
 		return nil, err
 	}
-	h = make([]byte, 16)
+	h = make([]byte, userHandleLen)
 	_, err = rand.Read(h)
 	return h, err
 }
@@ -123,7 +126,7 @@ func (s *Store) PasskeyBeginRegister(ctx context.Context, userID int64, rpID str
 	if err != nil {
 		return out, err
 	}
-	chal, err := s.passkeyChallenges.issue(s.now(), PurposeRegister, userID, rpID, "")
+	chal, err := s.passkeyChallenges.issue(s.now(), PurposeRegister, userID, rpID, "", h)
 	if err != nil {
 		return out, err
 	}
@@ -131,7 +134,7 @@ func (s *Store) PasskeyBeginRegister(ctx context.Context, userID int64, rpID str
 }
 
 // RegisterPasskey verifies a registration response and stores the passkey.
-func (s *Store) RegisterPasskey(ctx context.Context, userID int64, rpID, origin, name string, in PasskeyRegistration) (PasskeyInfo, error) {
+func (s *Store) RegisterPasskey(ctx context.Context, userID int64, publicID, rpID, origin, name string, in PasskeyRegistration) (PasskeyInfo, error) {
 	var info PasskeyInfo
 	if rpID == "" {
 		return info, ErrPasskeyUnavailable
@@ -140,16 +143,22 @@ func (s *Store) RegisterPasskey(ctx context.Context, userID int64, rpID, origin,
 		return info, err
 	}
 	now := s.now()
-	v, err := verifyRegistration(in, rpID, origin, func(c string) bool { return s.passkeyChallenges.take(now, c, PurposeRegister, userID, rpID) })
+	var h []byte
+	v, err := verifyRegistration(in, rpID, origin, func(c string) (ok bool) {
+		h, ok = s.passkeyChallenges.take(now, c, PurposeRegister, userID, rpID)
+		return ok
+	})
 	if err != nil {
 		return info, err
 	}
-	h, err := s.userHandle(ctx, userID)
-	if err != nil {
-		return info, err
+	if len(h) == 0 {
+		return info, errors.New("auth: the registration challenge holds no user handle")
 	}
 	name = strings.TrimSpace(name)
 	err = s.write(ctx, func(tx *sql.Tx) error {
+		if err := sessionLivesTx(ctx, tx, userID, publicID); err != nil {
+			return err
+		}
 		var n int
 		if err := tx.QueryRowContext(ctx, `SELECT count(*) FROM passkeys WHERE user_id = ?`, userID).Scan(&n); err != nil {
 			return err
@@ -253,7 +262,7 @@ func (s *Store) PasskeyBeginLogin(rpID, client string) (PasskeyRequest, error) {
 	if rpID == "" {
 		return PasskeyRequest{}, ErrPasskeyUnavailable
 	}
-	chal, err := s.passkeyChallenges.issue(s.now(), PurposeLogin, 0, rpID, client)
+	chal, err := s.passkeyChallenges.issue(s.now(), PurposeLogin, 0, rpID, client, nil)
 	return PasskeyRequest{Challenge: chal, RPID: rpID, Allow: []string{}, TimeoutMS: int(PasskeyChallengeTTL / time.Millisecond)}, err
 }
 
@@ -271,7 +280,7 @@ func (s *Store) PasskeyBeginSecondFactor(ctx context.Context, userID int64, rpID
 	if len(ids) == 0 {
 		return PasskeyRequest{}, ErrNoSuchPasskey
 	}
-	chal, err := s.passkeyChallenges.issue(s.now(), PurposeSecondFactor, userID, rpID, "")
+	chal, err := s.passkeyChallenges.issue(s.now(), PurposeSecondFactor, userID, rpID, "", nil)
 	return PasskeyRequest{Challenge: chal, RPID: rpID, Allow: ids, TimeoutMS: int(PasskeyChallengeTTL / time.Millisecond)}, err
 }
 
@@ -281,6 +290,9 @@ type passkeyUse struct {
 	id, userID int64
 	oldCount   int64
 	newCount   uint32
+	// settle is the user handle to store for a passkey saved before ADR 0057, whose
+	// stored handle may be a wrong one. nil: nothing to settle.
+	settle []byte
 }
 
 func (u passkeyUse) record(ctx context.Context, tx *sql.Tx, now int64) error {
@@ -290,6 +302,20 @@ func (u passkeyUse) record(ctx context.Context, tx *sql.Tx, now int64) error {
 	}
 	if n, _ := res.RowsAffected(); n != 1 {
 		return ErrPasskeyCounter // another sign-in moved the counter first
+	}
+	if u.settle == nil {
+		return nil
+	}
+	// Once, and never the handle of somebody else. A sign-in beside this one may have
+	// settled the same handle already.
+	res, err = tx.ExecContext(ctx, `UPDATE passkeys SET user_handle = ?1, handle_unsure = 0
+		WHERE id = ?2 AND (handle_unsure = 1 OR user_handle = ?1)
+		AND NOT EXISTS (SELECT 1 FROM passkeys o WHERE o.user_handle = ?1 AND o.user_id <> passkeys.user_id)`, u.settle, u.id)
+	if err != nil {
+		return err
+	}
+	if n, _ := res.RowsAffected(); n != 1 {
+		return refusedHandle
 	}
 	return nil
 }
@@ -308,31 +334,39 @@ func (s *Store) checkPasskey(ctx context.Context, in PasskeyAssertion, p Passkey
 	if err != nil {
 		return u, err
 	}
-	if !s.passkeyChallenges.take(now, d.challenge, p, wantUser, rpID) {
+	if _, ok := s.passkeyChallenges.take(now, d.challenge, p, wantUser, rpID); !ok {
 		return u, ErrPasskeyChallenge
 	}
 	var spki, handle []byte
 	var alg int
-	err = s.st.R.QueryRowContext(ctx, `SELECT p.id, p.user_id, p.public_key, p.algorithm, p.sign_count, p.user_handle FROM passkeys p
+	var unsure bool
+	err = s.st.R.QueryRowContext(ctx, `SELECT p.id, p.user_id, p.public_key, p.algorithm, p.sign_count, p.user_handle, p.handle_unsure FROM passkeys p
 		JOIN users u ON u.id = p.user_id AND u.password_hash IS NOT NULL AND u.totp_confirmed_at IS NOT NULL
-		WHERE p.credential_id = ? AND p.rp_id = ?`, d.credID, rpID).Scan(&u.id, &u.userID, &spki, &alg, &u.oldCount, &handle)
+		WHERE p.credential_id = ? AND p.rp_id = ?`, d.credID, rpID).Scan(&u.id, &u.userID, &spki, &alg, &u.oldCount, &handle, &unsure)
 	if errors.Is(err, sql.ErrNoRows) {
-		return passkeyUse{}, ErrPasskeyInvalid
+		return passkeyUse{}, refusedCredential
 	}
 	if err != nil {
 		return passkeyUse{}, err
 	}
 	if wantUser != 0 && u.userID != wantUser {
-		return passkeyUse{}, ErrPasskeyInvalid
+		return passkeyUse{}, refusedOtherUser
 	}
-	if err := checkAssertion(d, rpID, p == PurposeLogin, spki, alg, handle); err != nil {
+	if err := checkAssertion(d, rpID, p == PurposeLogin, spki, alg); err != nil {
 		return passkeyUse{}, err
-	}
-	if p == PurposeLogin && len(d.userHandle) > 0 && !bytes.Equal(d.userHandle, handle) {
-		return passkeyUse{}, ErrPasskeyInvalid
 	}
 	if !counterOK(u.oldCount, d.ad.counter) {
 		return u, ErrPasskeyCounter
+	}
+	// Last, when all that the passkey signs has passed. The handle is not signed, and one that
+	// is not sent is accepted: the credential id names the account. So this finds a mix-up,
+	// it does not prove who signs in, and settling it once opens nothing (ADR 0057).
+	switch {
+	case len(d.userHandle) == 0:
+	case unsure && len(d.userHandle) == userHandleLen:
+		u.settle = d.userHandle
+	case !bytes.Equal(d.userHandle, handle):
+		return passkeyUse{}, refusedHandle
 	}
 	u.newCount = d.ad.counter
 	return u, nil
@@ -364,7 +398,7 @@ func (s *Store) PasskeyLogin(ctx context.Context, in PasskeyAssertion, rpID, ori
 			return err
 		}
 		if !canSignIn {
-			return ErrPasskeyInvalid
+			return refusedAccount
 		}
 		if err := u.record(ctx, tx, now); err != nil {
 			return err

@@ -4,6 +4,7 @@
 //
 //	reltool check-version --tag vX.Y.Z --floor-file build/FLOOR
 //	reltool notes --version X.Y.Z --changelog CHANGELOG.md --out FILE
+//	reltool news --version X.Y.Z --changelog CHANGELOG.md --out FILE
 //	reltool verify --repo DIR --tag vX.Y.Z --draft-dir DIR --local-manifest FILE
 //
 // Each prints its success line only after the check has passed.
@@ -34,7 +35,7 @@ const (
 
 func run(args []string, stdout, stderr io.Writer, git release.GitRunner) int {
 	if len(args) == 0 {
-		fmt.Fprintln(stderr, "usage: reltool check-version|notes|verify ... (see the file header)")
+		fmt.Fprintln(stderr, "usage: reltool check-version|notes|news|verify ... (see the file header)")
 		return 2
 	}
 	var err error
@@ -43,6 +44,8 @@ func run(args []string, stdout, stderr io.Writer, git release.GitRunner) int {
 		err = checkVersion(args[1:], stdout, stderr)
 	case "notes":
 		err = notes(args[1:], stdout, stderr)
+	case "news":
+		err = news(args[1:], stdout, stderr)
 	case "verify":
 		err = verify(args[1:], stdout, stderr, git)
 	default:
@@ -145,14 +148,55 @@ func notes(args []string, stdout, stderr io.Writer) error {
 	return nil
 }
 
+// news writes the news file of a release from the "What you get." part of its changelog section
+// (plan 0054 D10). A section without that part has no news file: an older one in the way is removed.
+func news(args []string, stdout, stderr io.Writer) error {
+	var version, changelog, out string
+	if err := flags("news", stderr, args, func(fs *flag.FlagSet) {
+		fs.StringVar(&version, "version", "", "release version without the v")
+		fs.StringVar(&changelog, "changelog", "CHANGELOG.md", "the changelog")
+		fs.StringVar(&out, "out", "", "where to write the news file")
+	}); err != nil {
+		return err
+	}
+	if version == "" || out == "" {
+		return usageError("--version and --out are required")
+	}
+	b, err := readCapped(changelog, maxChangelog)
+	if err != nil {
+		return err
+	}
+	// A signature left from another build is not one of the file written now.
+	if err := os.Remove(out + ".sig"); err != nil && !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
+	file, err := release.NewsFromChangelog(b, version)
+	if err != nil {
+		return err
+	}
+	if file == nil {
+		if err := os.Remove(out); err != nil && !errors.Is(err, os.ErrNotExist) {
+			return err
+		}
+		fmt.Fprintf(stdout, "no news file: the section of %s has no \"What you get.\" part\n", version)
+		return nil
+	}
+	if err := os.WriteFile(out, file, 0o644); err != nil {
+		return err
+	}
+	fmt.Fprintf(stdout, "wrote %s (%d bytes); read it, then sign it like a manifest\n%s", out, len(file), file)
+	return nil
+}
+
 func verify(args []string, stdout, stderr io.Writer, git release.GitRunner) error {
-	var repo, tag, draftDir, local, localAgent string
+	var repo, tag, draftDir, local, localAgent, localNews string
 	if err := flags("verify", stderr, args, func(fs *flag.FlagSet) {
 		fs.StringVar(&repo, "repo", ".", "the local clone the rebuild ran from")
 		fs.StringVar(&tag, "tag", "", "the release tag, vX.Y.Z")
 		fs.StringVar(&draftDir, "draft-dir", "", "a directory with the draft's serverdock-release.txt and source-commit.txt")
 		fs.StringVar(&local, "local-manifest", "dist/serverdock-release.txt", "the manifest the local rebuild wrote")
 		fs.StringVar(&localAgent, "local-agent-manifest", "", "the slim agent's manifest the local rebuild wrote (plan 0032); when set, the draft's serverdock-agent-release.txt must be byte for byte the same")
+		fs.StringVar(&localNews, "local-news", "", "where the local rebuild wrote the news file (plan 0054); when set, the draft's serverdock-news.txt and it must be byte for byte the same, or both absent")
 	}); err != nil {
 		return err
 	}
@@ -184,6 +228,15 @@ func verify(args []string, stdout, stderr io.Writer, git release.GitRunner) erro
 		}
 		if !bytes.Equal(dam, lam) {
 			return errors.New("the draft's agent manifest differs from your rebuild's: do not sign either")
+		}
+	}
+	if localNews != "" {
+		// The news file is signed with the same key, so what is signed must be what was rebuilt.
+		dn, derr := readCapped(filepath.Join(draftDir, release.NewsName), release.MaxNewsSize)
+		ln, lerr := readCapped(localNews, release.MaxNewsSize)
+		absent := errors.Is(derr, os.ErrNotExist) && errors.Is(lerr, os.ErrNotExist)
+		if !absent && (derr != nil || lerr != nil || !bytes.Equal(dn, ln)) {
+			return errors.New("the draft's news file differs from your rebuild's (or one of them is missing): do not sign")
 		}
 	}
 	res, err := release.VerifyRelease(release.VerifyInput{Repo: repo, Tag: tag, DraftCommit: string(dc), DraftManifest: dm, LocalManifest: lm, Git: git})

@@ -144,6 +144,18 @@ type AutoState struct {
 	DockerDistro bool     `json:"docker_from_distribution" doc:"the distribution's docker.io is installed: its security updates restart every app"`
 }
 
+// TerminalSetting is the shell on the server, as root's files say.
+type TerminalSetting struct {
+	State   string `json:"state" doc:"on, off or off_console (only the console turns it on)"`
+	Account string `json:"account,omitempty"`
+}
+
+// FolderInfo is one backup folder the dashboard allowed.
+type FolderInfo struct {
+	Path    string `json:"path"`
+	Problem string `json:"problem,omitempty" doc:"why ServerDock does not use it since its last start (a disk that is not mounted, the folder's modes)"`
+}
+
 // Settings is the answer of the read "settings", and of host.server_settings, which adds
 // what the panel knows itself.
 type Settings struct {

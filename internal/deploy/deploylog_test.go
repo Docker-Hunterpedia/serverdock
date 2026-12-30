@@ -753,6 +753,22 @@ func TestDeploysListAndGet(t *testing.T) {
 	} else if got := out.(DeploysGetOut).Deploy.Strategy; got != "stop_first" {
 		t.Errorf("the snapshot's strategy = %q", got)
 	}
+	// A deploy that changes the service's data says so: the page offers no button to run it again (plan 0055).
+	for snap, want := range map[string]bool{
+		`{"v":1,"image_ref":"nginx:1"}`:                               false,
+		`{"v":1,"image_ref":"nginx:1","switch":{"reason":"restore"}}`: true,
+		`{"v":1,"image_ref":"nginx:1","move":7}`:                      true,
+	} {
+		mustExec(t, g.st, `UPDATE deploys SET snapshot_json = ? WHERE id = ?`, snap, live)
+		out, err := g.invoke(rigRead, "deploys.get", m{"service": "p/web", "number": 1})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := out.(DeploysGetOut).ChangesData; got != want {
+			t.Errorf("changes_data of %s = %v, want %v", snap, got, want)
+		}
+	}
+	mustExec(t, g.st, `UPDATE deploys SET snapshot_json = ? WHERE id = ?`, `{"v":1,"image_ref":"nginx:1","strategy":"stop_first"}`, live)
 	if l.Deploys[0].TriggeredBy != "user" || l.Deploys[0].SupersededBy != 0 {
 		t.Errorf("triggered_by / superseded_by: %+v", l.Deploys[0])
 	}

@@ -71,6 +71,8 @@ export type TestServer = {
 	query: <T = Record<string, unknown>>(statement: string, ...params: (string | number | null)[]) => T[];
 	/** The install id (meta.install_id): the label every container of this server carries. */
 	installId: () => string;
+	/** What the server wrote to its log so far (a failing test attaches it). */
+	log: () => string;
 	stop: () => Promise<void>;
 };
 
@@ -170,6 +172,7 @@ export async function startServer(fixed?: ServerOptions, tries = 3): Promise<Tes
 	return {
 		baseURL,
 		dataDir: data,
+		log: () => log,
 		tokenFile,
 		token: () => readFileSync(tokenFile, 'utf8').trim(),
 		api,
