@@ -58,6 +58,7 @@ var heldRules = map[string]heldRef{
 	// Plan 0046 G.
 	"domains.use_internal_ca":     heldDomain,
 	"certificates.renew_internal": heldDomain,
+	"auth.login_reset":            heldNone, // one person's login, console only
 	"internal_ca.create":          heldNone,
 	"internal_ca.replace":         heldNone,
 	"internal_ca.remove":          heldNone,

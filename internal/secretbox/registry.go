@@ -64,6 +64,7 @@ func exact(want string) func(string) bool { return func(aad string) bool { retur
 func AdminColumns() []Column {
 	return []Column{
 		{Table: "users", Column: "totp_seed", Class: "users", Key: []string{"id"}, AAD: joinAAD("users/", "/totp_seed"), Match: shape("users", "/totp_seed")},
+		{Table: "login_resets", Column: "pending_seed", Class: "users", Key: []string{"user_id"}, AAD: joinAAD("login_resets/", "/pending_seed"), Match: shape("login_resets", "/pending_seed")},
 		{Table: "users", Column: "totp_pending_seed", Class: "users", Key: []string{"id"}, AAD: joinAAD("users/", "/totp_pending_seed"), Match: shape("users", "/totp_pending_seed")},
 		{Table: "setup_state", Column: "pending_seed", Class: "setup_state", Key: []string{"id"}, AAD: joinAAD("setup_state/", "/pending_seed"), Match: shape("setup_state", "/pending_seed")},
 		{Table: "member_invites", Column: "pending_seed", Class: "member_invites", Key: []string{"id"}, AAD: joinAAD("member_invites/", "/pending_seed"), Match: shape("member_invites", "/pending_seed")}, // plan 0039

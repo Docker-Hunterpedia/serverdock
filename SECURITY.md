@@ -15,7 +15,7 @@ Include what you found, how to reproduce it, the affected version, and its impac
 
 ## Supported versions
 
-The latest minor release gets security fixes. Today that is v0.2.x (the latest is v0.2.0, published on 2026-12-27).
+The latest minor release gets security fixes. Today that is v0.2.x (the latest is v0.2.1, published on 2026-12-29).
 
 ## Scope
 

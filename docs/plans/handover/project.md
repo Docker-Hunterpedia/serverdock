@@ -11,7 +11,7 @@ Branch `wip/project`. Work is paused. **Do not merge it as it is** (see "Before 
 | S3 service page (sections, filter, five tabs, `/settings` redirect) | not built |
 | S4 create dialogs, "Open full page" | not built (the template link is in the Create menu) |
 | S5 Logs, Variables and Terminal dialogs | not built |
-| S6 store, sealing, three variable actions, ADR 0058 | built |
+| S6 store, sealing, three variable actions, ADR 0065 (0058 on `main` is another one) | built |
 | S7 `${{project.NAME}}` and `${{environment.NAME}}`, the `ref` mark, resolving, redaction | built |
 | S8 rollback rules, links, used by, stale list, "Deploy N services", detach warning | built |
 | S9 kept rows, name swap, move and copy rules | built |

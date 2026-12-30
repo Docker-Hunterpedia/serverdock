@@ -70,6 +70,8 @@ const (
 	// CodeConfigUnreadable: the serverdock.toml of the version is gone or cannot be opened (plan 0044).
 	CodeConfigUnreadable = "config_unreadable"
 	CodeInternal         = "internal"
+	CodeImageGone        = "image_gone"  // the image of an earlier version is no longer on the server
+	CodeInterrupted      = "interrupted" // ServerDock stopped while the deploy or build was running
 	// The reasons a deploy on an enrolled server ends for (plan 0031 D10).
 	CodeServerOffline      = "server_offline"
 	CodeServerRevoked      = "server_revoked"
@@ -999,17 +1001,17 @@ func (rn *run) pull(ctx context.Context) *failure {
 			return &failure{code: CodeDB, msg: "ServerDock's database could not be read, so the deploy stopped before changing anything"}
 		}
 		if step {
-			return &failure{code: "image_gone", msg: "the image of the old container is no longer on this server"}
+			return &failure{code: CodeImageGone, msg: "the image of the old container is no longer on this server"}
 		}
 		if rn.snap.RepoDigest == "" {
 			if rn.elsewhere() && strings.HasPrefix(rn.snap.ImageRef, build.ImageHost+"/") {
-				return &failure{code: "image_gone", msg: "the image of that build is no longer on " + rn.r.server.String() + ": build this commit again"}
+				return &failure{code: CodeImageGone, msg: "the image of that build is no longer on " + rn.r.server.String() + ": build this commit again"}
 			}
 			where := "this server"
 			if rn.elsewhere() {
 				where = rn.r.server.Name
 			}
-			return &failure{code: "image_gone", msg: "the image of that deploy is no longer on " + where}
+			return &failure{code: CodeImageGone, msg: "the image of that deploy is no longer on " + where}
 		}
 		// By digest: the same registry rules as for the tag, now.
 		if pullRef, err = policy.ValidateImageRef(rn.snap.RepoDigest, rn.r.cfg.Policy); err != nil {
@@ -1563,7 +1565,7 @@ func (rn *run) panelEnv(ctx context.Context) ([]policy.EnvVar, *failure) {
 	}
 	env := make([]policy.EnvVar, len(doc.Vars))
 	for i, v := range doc.Vars {
-		// A short shared value is allowed and is not searched for (ADR 0058): the rule that a
+		// A short shared value is allowed and is not searched for (ADR 0065): the rule that a
 		// secret has 8 bytes is for what env_set takes.
 		env[i] = policy.EnvVar{Name: v.Name, Value: v.Value, Secret: v.Secret && !(v.Ref && len(v.Value) < policy.MinSecretLen)}
 	}

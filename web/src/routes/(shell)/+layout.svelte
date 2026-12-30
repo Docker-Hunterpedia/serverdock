@@ -10,6 +10,9 @@
 	import InfraServers from '../../lib/InfraServers.svelte';
 	import ProjectBar from '../../lib/ProjectBar.svelte';
 	import type QuickSearch from '../../lib/QuickSearch.svelte';
+	import type UpdateDialog from '../../lib/UpdateDialog.svelte';
+	import { glanceAtUpdate, updateState } from '../../lib/update.svelte';
+	import { isAdmin } from '../../lib/me.svelte';
 	import { areaOf, areas, currentItem, type NavItem } from '../../lib/nav';
 	import { screen, setSidebar, sidebar } from '../../lib/screen.svelte';
 	import Sidebar from '../../lib/Sidebar.svelte';
@@ -60,6 +63,31 @@
 		search?.show();
 	}
 	const mac = /Mac|iPhone|iPad/.test(navigator.platform);
+
+	// The update button and its dialog (plan 0054 D9): one read when the shell loads, the dialog only when it is opened.
+	// The pages' own reads come first (their onMount runs before this one), so the shell asks with them.
+	let Update: typeof UpdateDialog | undefined = $state();
+	let updater: UpdateDialog | undefined = $state();
+	async function openUpdate(closed?: () => unknown) {
+		try {
+			Update ??= (await import('../../lib/UpdateDialog.svelte')).default;
+		} catch {
+			// The file has another name in a newer version, which this page is older than: load anew.
+			return void location.assign('/settings/updates');
+		}
+		await tick();
+		updater?.show(async () => {
+			await closed?.();
+			await tick();
+			// The button that opened it can be gone, after an update that worked: focus is not left on the page.
+			if (document.activeElement === document.body) document.querySelector<HTMLElement>('h1[tabindex="-1"]')?.focus();
+		});
+	}
+	const offer = $derived(updateState.newer && isAdmin());
+	onMount(() => {
+		updateState.open = openUpdate;
+		if (isAdmin()) glanceAtUpdate();
+	});
 
 	// The phone menu is the sidebar itself (D23). A route change closes it (focus then goes to the new page's h1,
 	// as before); Escape closes it and returns focus to Menu; a click or tap outside the panel closes it and
@@ -181,6 +209,7 @@
 
 <ConfirmDialog bind:this={confirmDialog} />
 {#if Search}<Search bind:this={search} />{/if}
+{#if Update}<Update bind:this={updater} />{/if}
 
 <div class="shell">
 	<header class="bar" bind:this={barEl}>
@@ -192,7 +221,10 @@
 					{#each all as a (a.id)}<a href={a.href} aria-current={a.id === area ? (path === a.href ? 'page' : 'true') : undefined}>{a.title}</a>{/each}
 				</nav>
 			{/if}
-			<button type="button" class="find" onclick={openSearch}><Icon name="search" /><span>Search or jump to…</span><kbd aria-hidden="true">{mac ? '⌘' : 'Ctrl '}K</kbd></button>
+			{#if offer}
+				<button type="button" class="update" onclick={() => openUpdate()}><span class="dot" aria-hidden="true"></span><Icon name="download" /><span>Update</span><span class="sr"> ServerDock: version {updateState.latest} is ready</span></button>
+			{/if}
+			<button type="button" class={['find', { after: offer }]} onclick={openSearch}><Icon name="search" /><span>Search or jump to…</span><kbd aria-hidden="true">{mac ? '⌘' : 'Ctrl '}K</kbd></button>
 			<AccountMenu {signOut} {path} />
 		{:else}
 			{#if bar.title}
@@ -214,6 +246,11 @@
 					<button type="button" onclick={openSearch}><Icon name="search" /> Search</button>
 					<button type="button" onclick={() => closeMenu(true)}><Icon name="close" /> Close navigation</button>
 				</div>
+				{#if offer}
+					<ul class="extra">
+						<li><button type="button" class="update" onclick={() => { menuOpen = false; menuButton?.focus(); void openUpdate(); }}><span class="dot" aria-hidden="true"></span><Icon name="download" /><span>Update ServerDock to {updateState.latest}</span></button></li>
+					</ul>
+				{/if}
 				{#each all as a (a.id)}
 					<p class="group" id="g-{a.id}">{a.title}</p>
 					<ul aria-labelledby="g-{a.id}">
@@ -321,6 +358,43 @@
 		background: var(--surface);
 		color: var(--muted);
 		font-weight: 400;
+	}
+	.update {
+		display: inline-flex;
+		align-items: center;
+		gap: 0.5rem;
+		margin-left: auto;
+		border-radius: 999px;
+	}
+	.update :global(.icon) {
+		width: 1rem;
+		height: 1rem;
+	}
+	.dot {
+		width: 0.5rem;
+		height: 0.5rem;
+		flex: none;
+		/* a border, so the colour is kept by the icon-and-border rule of the status colours */
+		border: 0.25rem solid var(--ok);
+		border-radius: 50%;
+	}
+	.find.after {
+		margin-left: -0.75rem;
+	}
+	.extra {
+		margin-top: 0.75rem;
+	}
+	.extra .update {
+		width: 100%;
+		justify-content: flex-start;
+		border-radius: 0.5rem;
+		padding: 0 0.625rem;
+		gap: 0.625rem;
+	}
+	@media (forced-colors: active) {
+		.dot {
+			border-color: CanvasText;
+		}
 	}
 	.find span {
 		overflow: hidden;

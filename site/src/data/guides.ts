@@ -26,6 +26,7 @@ const list: [title: string, guides: [slug: string, label: string, text: string][
 		['previews', 'Preview pull requests', 'Run a copy of your project for each pull request, at its own address.'],
 		['workers-and-copies', 'Run workers and several copies', 'Share visitors between containers and run background programs beside the app.'],
 		['migrations', 'Run database migrations on deploy', 'Run your migration command before the new version goes live.'],
+		['why-a-deploy-failed', 'When a deploy fails', 'What the reasons mean, the buttons that fix them, and the question for your AI.'],
 	]],
 	['Domains and HTTPS', [
 		['dns-cloudflare', 'Manage DNS with Cloudflare', 'Let ServerDock make your DNS records and get wildcard certificates.'],
@@ -47,11 +48,13 @@ const list: [title: string, guides: [slug: string, label: string, text: string][
 	]],
 	['Security and people', [
 		['people', 'Invite other people', 'Add members and see what a member can and cannot do.'],
+		['lost-login', 'Get back in after losing your login', 'Reset one login on the server, without removing anyone or stopping an app.'],
 		['app-protection', 'Protect your apps from unwanted traffic', 'Limit requests, block addresses or countries, and stop scanners.'],
 		['server-shell', 'Use the shell on the server', 'Turn on an admin shell for the server and open it from the panel.'],
 	]],
 	['Servers', [
 		['your-server', 'Manage your server from the dashboard', 'Restart services, read logs, free space, change settings and repair ServerDock with buttons.'],
+		['update-serverdock', 'Update ServerDock', 'Update from the dashboard, see each step and know what happened if it fails.'],
 		['add-a-server', 'Add a server', 'Manage another server from the panel without opening a port on it.'],
 		['moving-apps', 'Move an app to another server', 'Move an app, its volumes and its domains, and keep the old copy to go back.'],
 		['safe-server-updates', 'Update the server safely', 'Install Linux updates from the panel or over SSH, without surprises.'],

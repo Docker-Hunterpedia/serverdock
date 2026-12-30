@@ -88,7 +88,7 @@ func Composed(ctx context.Context, q queryer, box *secretbox.Box, service int64)
 				return nil, nil, err
 			}
 			for _, value := range set {
-				// A short one is not searched for, as the page says (ADR 0058): it would
+				// A short one is not searched for, as the page says (ADR 0065): it would
 				// blank ordinary text and so tell what it is.
 				if len(value) >= policy.MinSecretLen {
 					piece(value)

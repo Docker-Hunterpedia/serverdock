@@ -113,7 +113,7 @@ type BuildSecret struct {
 	Name  string `json:"name"`
 	Value string `json:"value"`
 	// Unsearched: a short value from a shared variable, which the log is not scrubbed of
-	// (ADR 0058). A secret variable of a service is never that short.
+	// (ADR 0065). A secret variable of a service is never that short.
 	Unsearched bool `json:"unsearched,omitempty"`
 }
 

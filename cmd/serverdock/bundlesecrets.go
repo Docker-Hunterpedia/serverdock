@@ -46,6 +46,7 @@ func bundleDecoders() map[string]bundleDecoder {
 		"users.totp_pending_seed":            seed,
 		"setup_state.pending_seed":           seed,
 		"member_invites.pending_seed":        seed,
+		"login_resets.pending_seed":          seed,
 		"service_env_versions.ciphertext":    envSecrets,
 		"shared_env_versions.ciphertext":     sharedSecrets,
 		"service_file_versions.ciphertext":   fileSecrets,
@@ -136,7 +137,7 @@ func envSecrets(pt []byte) ([]string, error) {
 }
 
 // sharedSecrets leaves out a short shared value, which may be saved and is not searched for
-// (ADR 0058).
+// (ADR 0065).
 func sharedSecrets(pt []byte) ([]string, error) {
 	out, err := envSecrets(pt)
 	return slices.DeleteFunc(out, func(v string) bool { return len(v) < policy.MinSecretLen }), err
