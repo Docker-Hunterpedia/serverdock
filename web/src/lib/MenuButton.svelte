@@ -2,7 +2,17 @@
 	import type { NavIcon } from './Icon.svelte';
 	export type MenuEntry =
 		| 'separator'
-		| { label: string; icon?: NavIcon; hint?: string; href?: string; danger?: boolean; disabled?: boolean; onpick?: () => void };
+		| {
+				label: string;
+				icon?: NavIcon;
+				hint?: string;
+				href?: string;
+				danger?: boolean;
+				disabled?: boolean;
+				/** Why a disabled item is disabled: it is shown, and the item can then be reached with the keyboard. */
+				why?: string;
+				onpick?: () => void;
+		  };
 </script>
 
 <script lang="ts">
@@ -30,16 +40,27 @@
 	let list: HTMLElement | undefined = $state();
 	const uid = $props.id();
 
+	/** A side of the button with less room than this is not used: the menu then covers the button. */
+	const LEAST = 132;
 	function place() {
 		if (!button || !list) return;
 		const b = button.getBoundingClientRect();
+		const scrolled = list.scrollTop;
+		list.style.removeProperty('max-height');
 		const { offsetWidth: w, offsetHeight: h } = list;
 		const vw = document.documentElement.clientWidth;
 		const left = Math.max(8, Math.min(b.right - w, vw - w - 8));
-		const below = b.bottom + 6;
-		const top = below + h > innerHeight - 8 && b.top - h - 6 > 8 ? b.top - h - 6 : below;
+		const below = innerHeight - b.bottom - 6 - 8;
+		const above = b.top - 6 - 8;
+		// Below if it fits, else above if it fits, else the larger of the two, as high as it is, and scrolled.
+		const down = h <= below || (h > above && below >= above);
+		let room = down ? below : above;
+		let top = down ? b.bottom + 6 : b.top - 6 - Math.min(h, room);
+		if (h > room && room < LEAST) [room, top] = [innerHeight - 16, 8];
 		list.style.setProperty('left', `${left}px`);
-		list.style.setProperty('top', `${top}px`);
+		list.style.setProperty('top', `${Math.max(8, top)}px`);
+		list.style.setProperty('max-height', `${room}px`);
+		list.scrollTop = scrolled;
 	}
 	async function toggle() {
 		open = !open;
@@ -99,7 +120,7 @@
 					{:else if it.href}
 						<li><a href={it.href} class={{ danger: it.danger }} onclick={() => (open = false)}>{#if it.icon}<Icon name={it.icon} />{/if}<span class="l">{it.label}</span>{#if it.hint}<span class="h">{it.hint}</span>{/if}</a></li>
 					{:else}
-						<li><button type="button" class={{ danger: it.danger }} disabled={it.disabled} onclick={() => pick(it.onpick)}>{#if it.icon}<Icon name={it.icon} />{/if}<span class="l">{it.label}</span>{#if it.hint}<span class="h">{it.hint}</span>{/if}</button></li>
+						<li><button type="button" class={{ danger: it.danger }} disabled={it.disabled && !it.why} aria-disabled={it.disabled && it.why ? 'true' : undefined} onclick={() => !it.disabled && pick(it.onpick)}>{#if it.icon}<Icon name={it.icon} />{/if}<span class="l">{it.label}{#if it.disabled && it.why}<span class="why">{it.why}</span>{/if}</span>{#if it.hint}<span class="h">{it.hint}</span>{/if}</button></li>
 					{/if}
 				{/each}
 			</ul>
@@ -169,11 +190,22 @@
 		text-decoration: none;
 	}
 	li a:hover,
-	li button:hover:not(:disabled) {
+	li button:hover:not(:disabled, [aria-disabled='true']) {
 		background: var(--surface-2);
 	}
-	li button:disabled {
+	li button:disabled,
+	li button[aria-disabled='true'] {
 		color: var(--faint);
+	}
+	.why {
+		display: block;
+		font-size: 0.8125rem;
+		font-weight: 400;
+	}
+	@media (forced-colors: active) {
+		li button[aria-disabled='true'] {
+			color: GrayText;
+		}
 	}
 	li :global(.icon) {
 		width: 1rem;

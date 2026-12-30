@@ -285,6 +285,7 @@ func (d *svcDeps) judgeMove(ctx context.Context, q moveQuerier, in MoveIn, own i
 	for _, c := range []struct{ query, why string }{
 		{`SELECT EXISTS (SELECT 1 FROM databases WHERE service_id = ?1)`, database},
 		{`SELECT EXISTS (SELECT 1 FROM db_poolers WHERE service_id = ?1)`, "a database's connection pooler cannot be moved"},
+		{`SELECT EXISTS (SELECT 1 FROM services WHERE id = ?1 AND stopped_at IS NOT NULL)`, stoppedMessage},
 		{`SELECT EXISTS (SELECT 1 FROM compose_stacks c JOIN services s ON s.project_id = c.project_id WHERE s.id = ?1)`, "an app of a Compose project cannot be moved"},
 		{`SELECT EXISTS (SELECT 1 FROM domains WHERE service_id = ?1 AND kind = 'panel')`, "the panel's domain does not move"},
 		{`SELECT EXISTS (SELECT 1 FROM spare_volumes WHERE service_id = ?1 AND state = 'found')`, foundVolumeMessage},

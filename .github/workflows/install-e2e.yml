@@ -149,6 +149,7 @@ jobs:
           - TestE2EHostAccess
           - TestE2EHostRepair
           - TestE2EHostFirewall
+          - TestE2EStopAndStart
         exclude:
           # The longest scenarios (a 10 minute cap; the interrupted installs: each cut scenario has its own 5 minute
           # cap per command and stays under the 50 minute test timeout) are not about the distribution: they run on
