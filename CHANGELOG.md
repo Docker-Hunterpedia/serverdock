@@ -13,6 +13,13 @@ All notable changes are listed here. Each release has an honest **Breaking chang
 ### Breaking changes
 - ServerDock 0.2.1 and older do not open the database after this upgrade. Restoring the backup made before the upgrade also starts services that were stopped since.
 
+### Logs and stopping
+- A service's output can be read or searched between two times, and the answer says what it left out: a limit of lines, lines that were not reached, lines that could be half of another. Before this, a search could stop early without a word. [Guide](docs/guides/app-logs.md).
+- A crash on the Overview links to the output before it, and a failed deploy to its last output.
+- With a time set, a search with more than 500 matches keeps the newest ones.
+- While a service stops, its page shows the seconds passed and the longest wait.
+- A line longer than 16 KiB stays in one piece when the app writes to its other output at the same time.
+
 ### Restoring a database
 - A restore now checks the whole backup before it touches the database. Before this, a backup that was damaged or cut off near its end was noticed only after part of it had been loaded: a MySQL, MongoDB or Redis database could be left partly restored. The download happens twice. A restore now has 24 hours to finish.
 - A Redis that a cut restore left stopped can be restored from the backup taken before it. Before, every try ended with "the database's live container is not running".

@@ -1,7 +1,7 @@
 // Which of Stop and Start a service offers, and what the question before a Stop says (plan 0052).
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { ADMIN_STOPPED, alsoStarts, canStart, canStop, powerEnd, powerEntries, stopLines } from '../src/lib/power.ts';
+import { ADMIN_STOPPED, alsoStarts, canStart, canStop, powerEnd, powerEntries, stopLines , stopNews, stoppingText } from '../src/lib/power.ts';
 
 const svc = (over = {}) => ({ service: 'shop/web', state: 'running', active_deploy: 3, ...over });
 const stopped = (over = {}) => svc({ state: 'stopped', stop: { at: '2026-01-01T00:00:00Z' }, ...over });
@@ -52,4 +52,37 @@ test('the end of a Stop or a Start is said only when the server says it ended, a
 	assert.deepEqual(at('stopped'), { text: 'shop/web is stopped.', failed: false });
 	for (const state of ['exited', 'missing', 'restarting']) assert.deepEqual(at(state), { text: 'shop/web: Word.', failed: true });
 	assert.equal(at('start_failed', 'not healthy.').text, 'shop/web failed to start: not healthy.');
+});
+
+const stopping = (progress, more = {}) => ({ state: 'stopping', stop: { progress, ...more } });
+const job = (j) => `the ${j}`;
+
+test('the banner of a stop counts only with an answer that is not old (plan 0069, D9)', () => {
+	const p = { elapsed_s: 0, longest_s: 30, over: false };
+	assert.equal(stoppingText(stopping(p), false, job), 'Stopping, 0 of 30 s');
+	assert.equal(stoppingText(stopping({ ...p, elapsed_s: 30, over: true }), false, job), 'Stopping. The 30 s are over; waiting for Docker to end it.');
+	assert.equal(stoppingText(stopping(p), true, job), 'Stopping. Use Refresh to see how it goes.');
+	assert.equal(stoppingText(stopping(undefined), false, job), 'Stopping. The app may still run.');
+	assert.equal(stoppingText(stopping(p, { waiting_for: 'backup' }), false, job), 'Stopping: waiting for the backup to end. The app still runs.');
+});
+
+test('the status line speaks of a stop at its start and when the time is over, never the count (D10)', () => {
+	const told = { start: false, over: false };
+	const say = (s) => stopNews('shop/web', s, told);
+	const p = (elapsed_s, over = false, longest_s = 30) => stopping({ elapsed_s, longest_s, over });
+	assert.equal(say(p(0)), 'Stopping shop/web. This takes up to 30 seconds.');
+	assert.equal(say(p(2)), '');
+	assert.equal(say(p(30, true)), 'The 30 seconds are over. Waiting for Docker to end shop/web.');
+	assert.equal(say(p(30, true)), '');
+	// The next stop is told again.
+	assert.equal(say({ state: 'stopped' }), '');
+	assert.match(say(p(0)), /^Stopping shop\/web/);
+	say({ state: 'stopped' });
+	// First seen when the time is already over: one sentence.
+	assert.match(say(p(30, true)), /are over/);
+	assert.equal(say(p(30, true)), '');
+	say({ state: 'stopped' });
+	assert.equal(say(p(0, false, 9)), '');
+	assert.equal(say(p(9, true, 9)), '');
+	assert.equal(say(stopping(undefined)), '');
 });

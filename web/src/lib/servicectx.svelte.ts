@@ -13,7 +13,7 @@ import { restartNews } from './processes';
 import { Poller } from './domainwatch.svelte';
 import { listDeploys, getService, loadErrorMessage, mutationMessage, isUnfinished, type DeployItem, type QueuedDeploy, type Service, cannotStart, stateInfo, MOVED_REASON, LEFT_REASON } from './services';
 import { isAdmin } from './me.svelte';
-import { alsoStarts, powerEnd } from './power';
+import { alsoStarts, powerEnd, stopNews } from './power';
 
 const KEY = Symbol('service-detail');
 
@@ -61,7 +61,8 @@ export class ServiceCtx {
 	/** A Stop or a Start is under way (plan 0052). */
 	private powering = false;
 	private polling = false;
-	private failures = 0;
+	private failures = $state(0);
+	private toldStop = { start: false, over: false };
 	private followCtrl: AbortController | undefined;
 	private poller: Poller = new Poller(
 		() => this.poll(),
@@ -75,6 +76,15 @@ export class ServiceCtx {
 	}
 	private get followedWords() {
 		return this.followed !== undefined ? `deploy #${this.followed}` : this.restarting ? 'the restart' : 'the Stop or Start';
+	}
+	/** The last answer may be old: the page asks no more, or could not. No count is shown then. */
+	get stale() {
+		return this.poller.stopped || this.failures > 0 || !!this.loadError;
+	}
+	/** Says the start of a stop and that its time is over, when the status line is free for it. */
+	private tellStop(s: Service | undefined) {
+		const news = stopNews(this.ref, s, this.toldStop);
+		if (news && !this.error) this.status = news;
 	}
 	/** Following was given up (10 minutes, or no answer): the page says to use Refresh. */
 	get followStopped() {
@@ -163,7 +173,7 @@ export class ServiceCtx {
 			if (s && JSON.stringify(s) !== JSON.stringify(this.service)) this.service = s;
 			if (deploys && JSON.stringify(deploys) !== JSON.stringify(this.deploys)) this.deploys = deploys;
 			const ends = [this.deployEnd(deploys), this.restartEnd(s), this.powerEnd(s)].filter((e) => !!e);
-			if (!ends.length) return;
+			if (!ends.length) return this.tellStop(s);
 			if (this.ctrl) void this.loadRuntime(this.ctrl, ref, !!this.live);
 			const text = ends.map((e) => e.text).join(' ');
 			// Without moving focus, and without taking away an alert the person still reads.
@@ -236,6 +246,7 @@ export class ServiceCtx {
 			const newRestart = !!s.restart && !this.restarting;
 			const newPower = (s.state === 'stopping' || s.state === 'starting') && !this.powering;
 			if (newDeploy || newRestart || newPower) this.follow({ deploy, restart: newRestart, power: newPower });
+			this.tellStop(s);
 		} catch (e) {
 			if (c !== this.ctrl) return;
 			this.status = '';

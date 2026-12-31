@@ -3,7 +3,12 @@
 	// one watches), and a search over the most recent lines of one or every service. Lines are cleaned and the
 	// app's secret values removed by the server.
 	import { goto } from '$app/navigation';
-	import { onDestroy, tick } from 'svelte';
+	import { page } from '$app/state';
+	import { onDestroy, tick, untrack } from 'svelte';
+	import { arriveAt } from '../../../../../../../lib/arrive';
+	import GuideLink from '../../../../../../../lib/GuideLink.svelte';
+	import { docUrl } from '../../../../../../../lib/site';
+	import { clockDiffers, fieldTime, linkFields, span, stamp, timeParams, yourTime } from '../../../../../../../lib/logtimes';
 	import { ApiError, runAction, signedOutReason } from '../../../../../../../lib/api';
 	import Card from '../../../../../../../lib/Card.svelte';
 	import Field from '../../../../../../../lib/Field.svelte';
@@ -122,24 +127,80 @@
 	let result: SearchResult | undefined = $state();
 	let searchStatus = $state('');
 
-	async function search(e: SubmitEvent) {
+	// By time (plan 0069). Both fields are UTC.
+	let from = $state('');
+	let to = $state('');
+	let fromError = $state('');
+	let toError = $state('');
+	let fromEl: HTMLInputElement | undefined = $state();
+	let toEl: HTMLInputElement | undefined = $state();
+	const fromTime = $derived(fieldTime(from));
+	const toTime = $derived(fieldTime(to));
+	const own = $derived(yourTime(fromTime, toTime));
+	const offset = $derived(ctx.service?.clock_offset_s ?? 0);
+	/** Whether what is shown was asked by time, and without a text. */
+	let timed = $state(false);
+
+	// What was found belongs to another choice now.
+	function forget() {
+		result = undefined;
+		searchStatus = '';
+		asked++;
+	}
+	let asked = 0;
+	$effect(() => {
+		ctx.ref;
+		untrack(forget);
+	});
+
+	function clearTimes() {
+		from = to = fromError = toError = '';
+		for (const el of [fromEl, toEl]) if (el) el.value = '';
+	}
+
+	async function refuse(id: string) {
+		await tick();
+		document.getElementById(id)?.focus();
+	}
+
+	function search(e: SubmitEvent) {
 		e.preventDefault();
+		void read();
+	}
+
+	async function read() {
 		if (searching) return;
-		qError = '';
-		if (!query.trim()) {
-			qError = 'Enter the text to look for.';
-			await tick();
-			document.getElementById('q')?.focus();
-			return;
+		qError = fromError = toError = '';
+		// A date without its time, or the other way round, leaves the value empty.
+		const half = 'Enter the date and the time, or leave the field empty.';
+		if (fromEl?.validity.badInput) fromError = half;
+		if (toEl?.validity.badInput) toError = half;
+		if (fromTime && fromTime.getTime() > Date.now() + Math.max(offset, 0) * 1000 + 1000) fromError = 'From is in the future.';
+		if (fromTime && toTime && toTime < fromTime) toError = 'To is before From.';
+		if (fromError || toError) return refuse(fromError ? 'from' : 'to');
+		const byTime = !!fromTime || !!toTime;
+		if (!query.trim() && !byTime) {
+			qError = 'Enter a text or a time.';
+			return refuse('q');
 		}
 		searching = true;
 		searchStatus = 'Searching…';
+		const mine = ++asked;
+		const [since, until, text] = [fromTime, toTime, query.trim()];
 		try {
-			const n = Number(tail);
-			result = await runAction<SearchResult>('logs.search', { query, literal, tail: n, ...(everywhere ? {} : { services: [ctx.ref], ...(searchInstance ? { instance: searchInstance } : {}) }) });
-			const m = result.matches.length;
-			searchStatus = `${m}${result.truncated ? '+' : ''} matching ${m === 1 ? 'line' : 'lines'} in ${result.services.length} ${result.services.length === 1 ? 'service' : 'services'}.`;
+			// With an end, the last lines before it are read: the number of lines is not a choice.
+			const r = await runAction<SearchResult>('logs.search', { query, literal, ...(until ? {} : { tail: Number(tail) }), ...timeParams(since, until), ...(everywhere ? {} : { services: [ctx.ref], ...(searchInstance ? { instance: searchInstance } : {}) }) });
+			if (mine !== asked) return;
+			result = r;
+			timed = byTime;
+			const m = r.matches.length;
+			const count = `${m}${r.truncated ? '+' : ''}`;
+			const services = `${r.services.length} ${r.services.length === 1 ? 'service' : 'services'}`;
+			const lines = r.services.reduce((n, s) => n + s.searched, 0);
+			const when = byTime ? ` ${span(since, until)}` : '';
+			searchStatus = byTime && !text ? `Read ${lines.toLocaleString('en-US')} ${lines === 1 ? 'line' : 'lines'}${when}.` : `${count} matching ${m === 1 ? 'line' : 'lines'} in ${services}${byTime ? `,${when}` : ''}.`;
 		} catch (err) {
+			if (mine !== asked) return;
 			searchStatus = '';
 			if (!(err instanceof ApiError)) throw err;
 			if (err.status === 401) {
@@ -147,11 +208,40 @@
 				return;
 			}
 			qError = err.code === 'network' ? 'Could not reach the server.' : err.message;
-			await tick();
-			document.getElementById('q')?.focus();
+			await refuse('q');
 		} finally {
 			searching = false;
 		}
+	}
+
+	// A link to a time fills the fields and reads once, each time it is followed (D5). The page is drawn after the
+	// app is loaded, so the address itself is watched; a change of only the #part is not another link.
+	let followed = '';
+	$effect(() => {
+		const search = page.url.search;
+		untrack(() => {
+			if (search === followed) return;
+			followed = search;
+			void followLink(page.url.searchParams);
+		});
+	});
+	async function followLink(q: Pick<URLSearchParams, 'get' | 'has'>) {
+		if (!q.has('since') && !q.has('until')) return;
+		const fields = linkFields(q.get('since'), q.get('until'));
+		await tick();
+		forget();
+		query = '';
+		everywhere = false;
+		searchInstance = q.get('instance') ?? '';
+		if (page.url.hash === '#search') arriveAt('search');
+		if (!fields) {
+			clearTimes();
+			searchStatus = 'The time in the link was not valid.';
+			return;
+		}
+		({ from, to } = fields);
+		await tick();
+		await read();
 	}
 	type Match = SearchResult['matches'][number] & { i: number };
 	const matches = $derived((result?.matches ?? []).map((m, i) => ({ ...m, i })) as Match[]);
@@ -184,49 +274,68 @@
 	</div>
 </Card>
 
-<Card id="search" title="Search recent output" testid="log-search">
+<Card id="search" title="Read or search output" testid="log-search">
+	{#snippet actions()}
+		<GuideLink href={docUrl('guides/app-logs/')} about="reading an app's output" />
+	{/snippet}
 	<form novalidate onsubmit={search}>
-		<Field id="q" label="Look for" bind:value={query} autocomplete="off" maxlength={200} error={qError} hint="Plain text, or a regular expression (RE2) when the box below is unticked. Case is ignored." />
+		<Field id="q" label="Look for" bind:value={query} autocomplete="off" maxlength={200} error={qError} hint="Plain text, or a regular expression (RE2) when the box below is unticked. Case is ignored. With a time it may be empty: every line is shown." />
 		<label class="chk"><input type="checkbox" bind:checked={literal} /> Plain text</label>
-		<label class="chk"><input type="checkbox" bind:checked={everywhere} /> Search every service, not only {ctx.ref}</label>
+		<label class="chk"><input type="checkbox" bind:checked={everywhere} onchange={forget} /> Search every service, not only {ctx.ref}</label>
 		{#if containers.length > 1 && !everywhere}
 			<div class="field">
 				<label for="search-instance">Container to search</label>
-				<select id="search-instance" bind:value={searchInstance}>
+				<select id="search-instance" bind:value={searchInstance} onchange={forget}>
 					<option value="">ServerDock picks one (web.1, or one that runs)</option>
 					{#each containers as c (c.name)}<option value={c.name}>{c.name}{c.state === 'running' ? '' : ` (${c.state})`}</option>{/each}
 				</select>
 			</div>
 		{/if}
-		<div class="field">
-			<label for="tail">Lines to read from each service</label>
-			<select id="tail" bind:value={tail}>
-				<option value="200">The last 200</option>
-				<option value="1000">The last 1,000</option>
-				<option value="5000">The last 5,000</option>
-			</select>
+		<div class="times">
+			<Field id="from" label="From (UTC)" type="datetime-local" step={1} bind:value={from} bind:el={fromEl} error={fromError} describedby={own ? 'your-time' : undefined} />
+			<Field id="to" label="To (UTC)" type="datetime-local" step={1} bind:value={to} bind:el={toEl} error={toError} describedby={own ? 'time-hint your-time' : 'time-hint'} />
 		</div>
-		<div class="actions"><button type="submit" class="primary" aria-disabled={searching ? 'true' : undefined}>{searching ? 'Searching…' : 'Search'}</button></div>
+		<p id="time-hint" class="hint">Both are optional. To includes that second. Times are by the clock of the server the app runs on.</p>
+		{#if own}<p id="your-time" class="hint" data-testid="your-time">{own}</p>{/if}
+		{#if offset && ctx.service?.server}<p class="note" data-testid="clock-differs">The clock of {ctx.service.server} is {clockDiffers(offset)}.</p>{/if}
+		{#if toTime}
+			<p class="hint" data-testid="tail-fixed">At most the last 1,000 lines up to that time.</p>
+		{:else}
+			<div class="field">
+				<label for="tail">Lines to read from each service</label>
+				<select id="tail" bind:value={tail}>
+					<option value="200">The last 200</option>
+					<option value="1000">The last 1,000</option>
+					<option value="5000">The last 5,000</option>
+				</select>
+			</div>
+		{/if}
+		<div class="actions">
+			<button type="submit" class="primary" aria-disabled={searching ? 'true' : undefined}>{searching ? 'Searching…' : (from || to) && !query.trim() ? 'Read' : 'Search'}</button>
+			<button type="button" onclick={clearTimes}>Clear times</button>
+		</div>
 	</form>
 	<p role="status" class="small" data-testid="search-status">{searchStatus}</p>
 	{#if result}
+		{#if result.note}<p class="note"><span aria-hidden="true">◌</span> {result.note}</p>{/if}
 		{#each notes as n (n.service)}<p class="note"><span aria-hidden="true">◌</span> {n.service}: {n.note}</p>{/each}
 		<ResponsiveTable
 			caption="Matching lines, oldest first"
 			columns={[
+				...(timed ? [{ key: 'time', label: 'Time (UTC)' }] : []),
 				{ key: 'service', label: 'Service' },
 				{ key: 'line', label: 'Line' }
 			]}
 			rows={matches}
 			rowKey={(m: Match) => m.i}
 			rowLabel={(m: Match) => m.service}
-			empty="No line matched."
+			empty={timed ? 'No lines.' : 'No line matched.'}
 		>
 			{#snippet cell(m: Match, key: string)}
-				{#if key === 'service'}{m.service}{:else}<code class="line">{m.line}</code>{/if}
+				{#if key === 'time'}<span class="when">{m.time ? stamp(m.time) : ''}</span>{:else if key === 'service'}{m.service}{:else}<code class="line">{m.line}</code>{/if}
 			{/snippet}
 		</ResponsiveTable>
-		{#if result.truncated}<p class="note">More lines matched than the 500 shown. Narrow the search.</p>{/if}
+		{#if result.truncated}<p class="note">{timed ? 'More than 500 lines: the newest 500 are shown. Narrow the time or the search.' : 'More lines matched than the 500 shown. Narrow the search.'}</p>{/if}
 	{/if}
 </Card>
 
@@ -288,6 +397,18 @@
 	select {
 		min-height: var(--target);
 		max-width: 100%;
+	}
+	.times {
+		display: flex;
+		flex-wrap: wrap;
+		gap: 0 1rem;
+	}
+	.times > :global(.field) {
+		flex: 1 1 15rem;
+		max-width: 20rem;
+	}
+	.when {
+		white-space: nowrap;
 	}
 	.line {
 		white-space: pre-wrap;

@@ -53,6 +53,10 @@ Only an administrator sees it. It is not offered when the limit comes from `serv
 
 If the limit was saved but the server refused the deploy, ServerDock puts the old limit back and says so.
 
+## The last output
+
+A failed deploy's container is removed, and its log is kept on the deploy's page. When the app ran out of memory, stopped by itself or did not answer its health check, **Go to its last output** moves there. To read a running app's output around a time, see [Read an app's output](app-logs.md).
+
 ## Ask your AI
 
 **Ask your AI** copies a question you can paste into your own AI client. You see the text on the page too. It holds the names of the app, the deploy number, where it stopped, the reason in fixed words and the memory limit. It holds no log text, no image name, no address, no variable and no secret.

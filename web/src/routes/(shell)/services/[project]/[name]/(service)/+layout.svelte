@@ -9,7 +9,7 @@
 	import GuideLink from '../../../../../../lib/GuideLink.svelte';
 	import { docUrl } from '../../../../../../lib/site';
 	import PowerDialog from '../../../../../../lib/PowerDialog.svelte';
-	import { ADMIN_STOPPED, alsoStarts, bare, canStart, canStop, powerEnd, stopWord, wantedStopped } from '../../../../../../lib/power';
+	import { ADMIN_STOPPED, alsoStarts, bare, canStart, canStop, powerEnd, stopWord, wantedStopped, stoppingText } from '../../../../../../lib/power';
 	import ConfirmDialog from '../../../../../../lib/ConfirmDialog.svelte';
 	import { screen } from '../../../../../../lib/screen.svelte';
 	import SideMenu from '../../../../../../lib/SideMenu.svelte';
@@ -489,7 +489,7 @@
 	{#if moved}<p class="banner" data-testid="moved"><StatusIcon name="info" /> This app was moved to another server, so it cannot be deployed or restarted here. {remote ? svc?.server : 'This server'} keeps its data, variables and files.</p>{/if}
 	{#if svc && wantedStopped(svc)}
 		<p class="banner" data-testid="stopped"><StatusIcon name="info" />
-			{#if svc.state === 'stopping'}Stopping{svc.stop?.waiting_for ? `: waiting for ${jobWords(svc.stop.waiting_for)} to end. The app still runs.` : '. The app may still run.'}
+			{#if svc.state === 'stopping'}<span data-testid="stopping">{stoppingText(svc, ctx.stale, jobWords)}</span>
 			{:else if svc.state === 'stop_failed'}Failed to stop{svc.stop?.reason ? `: ${bare(svc.stop.reason)}` : ''}. The app still runs.
 			{:else if svc.state === 'starting'}A deploy is under way. It starts the service when it succeeds.
 			{:else if svc.state === 'unknown'}Status unknown (last known: stopped).

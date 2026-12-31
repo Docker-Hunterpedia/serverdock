@@ -1,6 +1,7 @@
 // Services in the SPA: the types of services.list and system.exposure (see
 // docs/api/openapi.json), the state words with their symbols (word plus symbol,
 // never colour alone), and the helpers the Services list, New service and Overview share.
+import { oomLink, openLink, type OutputLink } from './crashlink';
 import type { ProjectRef } from './environments';
 import { goto } from '$app/navigation';
 import { ApiError, NETWORK_MESSAGE, UNREACHABLE, runAction, signedOutReason } from './api';
@@ -147,7 +148,7 @@ export const DATABASE_OPEN = 'This database accepted a wrong password over the n
 export const DATABASE_UNCHECKED = 'Whether this database refuses a wrong password could not be checked yet. Every deploy tries it until there is an answer.';
 
 /** What needs attention on a service, one entry per reason (the Overview list). */
-export type Attention = { symbol?: string; icon?: IconName; text: string };
+export type Attention = { symbol?: string; icon?: IconName; text: string; /** Where its output can be read (plan 0069, D7). */ link?: OutputLink };
 export function attentionOf(s: Service): Attention[] {
 	const out: Attention[] = [];
 	const l = s.last_deploy;
@@ -161,8 +162,8 @@ export function attentionOf(s: Service): Attention[] {
 		const c = containers(s.instances);
 		if (c.down.length) out.push({ icon: c.webUp ? 'warn' : 'error', text: `${c.running} of ${c.of} containers run. Not running: ${names(c.down)}. ${visitorsServed(s.instances)}` });
 	} else if (s.state === 'missing') out.push({ symbol: '◆', text: 'The live version’s container is missing.' });
-	if (!s.instances?.length && s.state === 'exited') out.push({ icon: 'error', text: 'The live version has exited.' });
-	if (!s.instances?.length && s.state === 'restarting') out.push({ icon: 'warn', text: 'The live version keeps restarting.' });
+	if (!s.instances?.length && s.state === 'exited') out.push({ icon: 'error', text: 'The live version has exited.', link: openLink(s) });
+	if (!s.instances?.length && s.state === 'restarting') out.push({ icon: 'warn', text: 'The live version keeps restarting.', link: openLink(s) });
 	if (s.state === 'unknown') out.push({ symbol: '◌', text: "ServerDock cannot confirm this service's state with Docker right now." });
 	if (s.state === 'stop_failed') out.push({ icon: 'error', text: `It was asked to stop and still runs${s.stop?.reason ? `: ${bare(s.stop.reason)}.` : '.'}` });
 	if (s.state === 'start_failed') out.push({ icon: 'error', text: `It was started and is not healthy${s.stop?.reason ? `: ${bare(s.stop.reason)}.` : '.'}` });
@@ -177,7 +178,7 @@ export function attentionOf(s: Service): Attention[] {
 			const limit = s.oom.memory_mb ? `memory limit ${s.oom.memory_mb} MB` : 'no memory limit';
 			detail = ` (${s.oom.live ? 'the live version' : `deploy #${s.oom.deploy}, not the live version`}, ${limit})`;
 		}
-		out.push({ icon: 'error', text: `A process in ${s.service} ran out of memory at ${at}${detail}.` });
+		out.push({ icon: 'error', text: `A process in ${s.service} ran out of memory at ${at}${detail}.`, link: oomLink(s) });
 	}
 	if (s.database_open) out.push({ icon: 'error', text: DATABASE_OPEN });
 	else if (s.database_unchecked) out.push({ icon: 'warn', text: DATABASE_UNCHECKED });
