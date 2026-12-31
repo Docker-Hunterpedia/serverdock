@@ -42,8 +42,12 @@ test('A stopped service says so, offers Start, and a redeploy says that it start
 	await signIn(page, server, admin);
 	await mockServiceDetail(page, stopped, live);
 	await mockAction(page, 'services.start', { service: 'shop/api', job: 8, status: 'queued' });
+	await mockAction(page, 'services.runtime', { service: 'shop/api', sampled_at: '2026-11-20T15:00:00Z', containers: [{ name: 'sd-shop-api-d1-a1', role: 'live', state: 'exited', started_at: '2026-11-18T14:02:00Z', restart_count: 0 }] });
 	await page.goto(`${server.baseURL}/services/shop/api`);
 	await expect(page.locator('h1')).toContainText('Stopped');
+	// Docker still knows when the stopped container was started: that is no running time.
+	await expect(page.getByTestId('card-running')).toContainText('Not running');
+	await expect(page.getByTestId('card-running')).not.toContainText('2 days');
 	await expect(page.getByTestId('stopped')).toContainText('This service is stopped.');
 	await expect(page.getByTestId('stopped').getByRole('link', { name: /Guide/ })).toHaveAttribute('href', /\/docs\/guides\/stop-and-start\/$/);
 	await expect(page.getByRole('button', { name: 'Restart', exact: true })).toHaveCount(0);
@@ -67,6 +71,16 @@ test('A Stop that failed gives the reason and can be retried', async ({ page, se
 	await expect(page.getByTestId('stopped')).toContainText('a container could not be stopped');
 	await expect(page.getByRole('button', { name: 'Retry stop' })).toBeVisible();
 	await sound(page, 'a Stop that failed');
+});
+
+test('After a Stop that failed the list does not call the running service stopped', async ({ page, server, admin }) => {
+	await signIn(page, server, admin);
+	const last_deploy = deployFixture({ number: 2, status: 'failed', app_safe: 'yes' });
+	await mockServices(page, [serviceFixture({ project: 'shop', name: 'api', state: 'stop_failed', stop: { at: '2026-11-20T14:02:00.000Z' }, last_deploy })]);
+	await page.goto(server.baseURL);
+	await expect(page.locator('main')).toContainText('It was asked to stop and still runs');
+	await expect(page.locator('main')).toContainText('Last deploy #2 failed (the previous version kept serving).');
+	await expect(page.locator('main')).not.toContainText('still stopped');
 });
 
 test('The list of services offers Stop or Start in the menu of a row, by keyboard', async ({ page, server, admin }) => {

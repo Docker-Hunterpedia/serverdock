@@ -47,7 +47,7 @@ const (
 	New    = "serverdock.new"
 	Prev   = "serverdock.prev"
 	// MaxAttempts is the attempt at which the candidate rolls back instead of starting.
-	// The unit's StartLimitBurst (5) is at least MaxAttempts + 2 (plan 0009 hand-off).
+	// The unit's StartLimitBurst is at least 2*(MaxAttempts+1)+2 (TestStartLimitLeavesRoomForRollbacks).
 	MaxAttempts = 3
 	maxFile     = 16 << 10
 	archTime    = "20060102T150405.000Z"
