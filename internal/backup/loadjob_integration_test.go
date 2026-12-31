@@ -143,6 +143,12 @@ func newJobBox(t *testing.T, engine string, extra ...string) jobBox {
 	g.run.openKeyFn = nil
 
 	tpl, _ := databases.TemplateFor(engine)
+	if env := os.Getenv("SD_IT_MYSQL"); env != "" && engine == databases.MySQL && itImage == "" {
+		tpl.Image = env
+		if _, err := g.st.W.Exec(`UPDATE databases SET engine_version = ?`, env[strings.Index(env, ":")+1:][:3]); err != nil {
+			t.Fatal(err)
+		}
+	}
 	if itImage != "" {
 		tpl.Image = itImage
 	}

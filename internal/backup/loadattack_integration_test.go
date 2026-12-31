@@ -9,6 +9,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"io"
+	"os"
 	"os/exec"
 	"slices"
 	"strings"
@@ -42,6 +43,9 @@ func newLoadBox(t *testing.T, engine string) *loadBox {
 	t.Helper()
 	inst := randHex(16)
 	tpl, _ := databases.TemplateFor(engine)
+	if env := os.Getenv("SD_IT_MYSQL"); env != "" && engine == databases.MySQL {
+		tpl.Image = env
+	}
 	if exec.Command("docker", "image", "inspect", tpl.Image).Run() != nil {
 		itDocker(t, "pull", "-q", tpl.Image)
 	}
