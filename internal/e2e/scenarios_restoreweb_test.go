@@ -116,9 +116,19 @@ func TestE2ERestoreFromDashboard(t *testing.T) {
 		view := upload()
 		h.must(h.rootSh("mkdir -p /etc/serverdock-e2e && echo yes > "+dies+" && chmod 644 "+dies), "making the trial die")
 		restarts, _ := h.status()
+		// The journal of an earlier restore stays and says "returned" too: wait for this one.
+		journalID := func() (id, phase string) {
+			var j struct{ ID, Phase string }
+			if r := h.rootSh("cat " + dataDir + "/restore/journal.json 2>/dev/null"); r.Out != "" {
+				_ = json.Unmarshal([]byte(r.Out), &j)
+			}
+			return j.ID, j.Phase
+		}
+		last, _ := journalID()
 		h.confirmRestore(p, "state.restore", view.ID, passphrase)
 		if !h.waitFor("the old state to be returned", 4*time.Minute, 2*time.Second, func() bool {
-			return strings.Contains(h.readRoot(dataDir+"/restore/journal.json"), `"returned"`)
+			id, phase := journalID()
+			return id != last && phase == "returned"
 		}) {
 			t.Fatalf("the journal says %s", h.readRoot(dataDir+"/restore/journal.json"))
 		}
