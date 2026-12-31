@@ -304,6 +304,16 @@ func (s *Store) Close() error {
 		}
 	}
 	rerr := s.R.Close()
+	// The last connection to close merges the write-ahead log, but not one whose last query was
+	// interrupted, and the driver closes each of those at once: a stop that cut off both a write
+	// and a read left the log unmerged. So the last one to close is one that has just read.
+	if s.W.Stats().InUse == 0 {
+		ctx, cancel := context.WithTimeout(context.Background(), CloseWait)
+		if _, err := s.W.ExecContext(ctx, `SELECT 1 FROM sqlite_schema LIMIT 1`); err != nil {
+			slog.Warn("store: the write-ahead log may stay unmerged until the next start", "err", err.Error())
+		}
+		cancel()
+	}
 	werr := s.W.Close()
 	if s.lock != nil {
 		unlock(s.lock)
