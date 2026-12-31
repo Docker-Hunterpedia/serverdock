@@ -512,6 +512,14 @@ func (m *maintenance) status(ctx context.Context, who actions.Actor) (housekeepi
 	if m.portProblems != nil && who.Role() == actions.RoleAdmin && who.Scope() == actions.ScopeAdmin {
 		out.Attention = append(out.Attention, portAttention(m.portProblems())...)
 	}
+	// Plan 0066: what the look for missed pushes found is for admins too.
+	if m.missed != nil && who.Role() == actions.RoleAdmin {
+		newer, failed, err := m.missed(ctx)
+		if err != nil {
+			m.log.Warn("the newer commits could not be counted", "err", err.Error())
+		}
+		out.Attention = append(out.Attention, missedAttention(m.started, newer, failed)...)
+	}
 	if set := m.dismissedSet(ctx); len(set) > 0 {
 		kept := out.Attention[:0:0]
 		for _, a := range out.Attention {
@@ -615,13 +623,6 @@ func (m *maintenance) statusRaw(ctx context.Context) (housekeeping.MaintenanceOu
 	// an enrolled server's warning is on its own row.
 	if st := m.appIPv6.Load(); st != nil && st.On && st.Reason != "" {
 		out.Attention = append(out.Attention, housekeeping.AttentionOut{Code: "app_ipv6", Severity: "warning", Link: "/servers/local", Text: st.Reason})
-	}
-	if m.missed != nil {
-		newer, failed, err := m.missed(ctx)
-		if err != nil {
-			m.log.Warn("the newer commits could not be counted", "err", err.Error())
-		}
-		out.Attention = append(out.Attention, missedAttention(m.started, newer, failed)...)
 	}
 	out.Attention = append(out.Attention, bindRootAttention(m.bindRoots)...)
 	out.Attention = append(out.Attention, backupRootAttention(m.backupRoots)...)

@@ -352,3 +352,39 @@ func TestMissedPushesSayWhatRuns(t *testing.T) {
 		}
 	}
 }
+
+type namedRepoApp struct {
+	GitHubApp
+	id   int64
+	name string
+}
+
+func (namedRepoApp) Connected(context.Context) bool { return true }
+
+func (a namedRepoApp) TokenRepo(context.Context, int64, string) (string, int64, string, error) {
+	return "ghs_testtoken", a.id, a.name, nil
+}
+
+// Plan 0066 D3: of a GitHub app both the id and the name have to match.
+func TestMissedPushesComparesTheGitHubRepository(t *testing.T) {
+	for name, c := range map[string]struct {
+		app               namedRepoApp
+		identity, warning string
+		offered           bool
+	}{
+		"the same":         {app: namedRepoApp{id: 42, name: "Acme/App"}, offered: true},
+		"not said":         {app: namedRepoApp{}, identity: checkHiddenID, offered: true},
+		"another id":       {app: namedRepoApp{id: 7, name: "acme/app"}, warning: warnOther},
+		"renamed, same id": {app: namedRepoApp{id: 42, name: "acme/moved"}, warning: warnOther},
+	} {
+		r := newMissedRig(t)
+		r.app("web", "https://github.com/acme/app")
+		r.sql(`DELETE FROM webhooks; UPDATE git_sources SET kind = 'github', github_installation = 1, github_repo = 'acme/app', repo_id = '42'`)
+		r.e.GitHub = c.app
+		r.check()
+		got := r.found("web")
+		if (got.Commit != "") != c.offered || got.Identity != c.identity || got.Warning != c.warning {
+			t.Errorf("%s: %+v", name, got)
+		}
+	}
+}
