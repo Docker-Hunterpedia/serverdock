@@ -362,6 +362,7 @@
 	}
 	.actions {
 		flex-wrap: wrap;
+		margin-block-end: 0.875rem;
 	}
 	.hidden {
 		color: var(--muted);
