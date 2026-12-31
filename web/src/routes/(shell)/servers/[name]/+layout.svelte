@@ -174,7 +174,7 @@
 		.server-head .actions :global(.guide) {
 			gap: 0.375rem;
 			padding-inline: 0.5rem;
-			white-space: nowrap;
+			white-space: normal; /* a label wraps when it alone is wider than the page */
 		}
 	}
 	.tabstrip {

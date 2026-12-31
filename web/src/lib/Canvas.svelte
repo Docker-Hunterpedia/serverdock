@@ -359,7 +359,7 @@
 
 <!-- svelte-ignore a11y_no_noninteractive_tabindex, a11y_no_noninteractive_element_interactions (the board is panned and zoomed from the keyboard) -->
 <div
-	class={['canvas', { panning, dragging: !!dragging }]}
+	class={['canvas', { panning, dragging: !!dragging, below: !!(ctx.status || ctx.error) }]}
 	role="group"
 	aria-label="Canvas of {ctx.project}. Tab reaches the services, arrow keys move them, plus, minus and 0 zoom."
 	tabindex="0"
@@ -433,6 +433,10 @@
 		touch-action: none;
 		user-select: none;
 		-webkit-user-select: none;
+	}
+	/* Under a message the board does not run up to the tabs: it would cover the message's edge. */
+	.canvas.below {
+		margin-top: 0;
 	}
 	.canvas:focus-visible {
 		outline-offset: -3px;
@@ -516,8 +520,10 @@
 		flex-wrap: wrap;
 		gap: 0.5rem;
 		max-width: calc(100% - 1.5rem);
+		pointer-events: none; /* only the boxes take a tap: in two rows, the free room beside them lies over the cards */
 	}
 	.box {
+		pointer-events: auto;
 		display: flex;
 		flex-wrap: wrap;
 		border: 1px solid var(--field);

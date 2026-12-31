@@ -598,8 +598,14 @@
 	}
 	.who {
 		display: flex;
+		flex-wrap: wrap;
 		align-items: flex-start;
 		gap: 0.875rem;
+		min-width: 0;
+	}
+	/* Beside the picture while the words have room; with large text on a small phone, under it. */
+	.who > div {
+		flex: 1 1 8rem;
 		min-width: 0;
 	}
 	.sq {
