@@ -18,7 +18,7 @@
 	import { created } from './flow.svelte';
 	import PageHeading from './PageHeading.svelte';
 	import { listServers, refusalText, statusMark, type ServerRow } from './servers';
-	import {
+	import { PORT_FIREWALL,
 		SEC6_DOCS_URL,
 		actionMessage,
 		appAddress,
@@ -452,8 +452,8 @@
 					error={errors.publicPort}
 					describedby={publicPort.trim() ? 'public-sec6' : undefined}
 					hint={publicNumber
-						? `Exposes the app on the internet at http://${host}:${publicNumber}, unless your host's firewall blocks the port.`
-						: "Leave empty to keep the app private. A public port exposes the app on the internet at this server's address, unless your host's firewall blocks the port."}
+						? `Exposes the app on the internet at http://${host}:${publicNumber}. ${PORT_FIREWALL}`
+						: `Leave empty for no public port. A public port exposes the app on the internet at this server's address. ${PORT_FIREWALL}`}
 				/>
 				{#if publicPort.trim()}<p id="public-sec6" class="hint sec6">
 					<StatusIcon name="warn" />

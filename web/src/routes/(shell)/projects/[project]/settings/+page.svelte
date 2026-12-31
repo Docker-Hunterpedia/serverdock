@@ -1,5 +1,6 @@
 <script lang="ts">
 	// The settings of one project (plan 0051 D13): its labels and its environments. The name in addresses cannot change.
+	import { page } from '$app/state';
 	import { goto } from '$app/navigation';
 	import { tick, untrack } from 'svelte';
 	import Card from '../../../../../lib/Card.svelte';
@@ -47,6 +48,10 @@
 	$effect(() => {
 		void ctx.project;
 		untrack(readEnvironments);
+	});
+	// "New environment" in the switcher lands on this button, which is there once the environments are read.
+	$effect(() => {
+		if (info && page.url.hash === '#new-environment') void tick().then(() => document.getElementById('new-environment')?.focus());
 	});
 	const envs = $derived((info?.environments ?? []).filter((e) => !isPreview(e.environment)));
 
@@ -206,7 +211,7 @@
 	<Card id="environments" title="Environments">
 		{#snippet actions()}
 			<GuideLink href={docUrl('guides/project-settings/')} about="project settings and environments" />
-			{#if isAdmin() && info && !info.production_missing}<button type="button" onclick={add}>New environment</button>{/if}
+			{#if isAdmin() && info && !info.production_missing}<button type="button" id="new-environment" onclick={add}>New environment</button>{/if}
 		{/snippet}
 		{#if !info}
 			<p class="note">Loading the environments…</p>

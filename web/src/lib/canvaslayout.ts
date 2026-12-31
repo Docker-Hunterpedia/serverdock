@@ -5,17 +5,15 @@ export type Point = { x: number; y: number };
 export type CardPosition = Point & { service: string };
 export const CARD_W = 272;
 export const CARD_H = 208;
-const COL = CARD_W + 112;
-const ROW = CARD_H + 48;
 /** A column of services without links is cut here, so that many of them make a board and not a tower. */
 const TALL = 5;
-
-const overlaps = (a: Point, b: Point) => Math.abs(a.x - b.x) < CARD_W + 16 && Math.abs(a.y - b.y) < CARD_H + 16;
 
 /** A saved place is kept. A service without one has the place it would have if nothing were saved, in the order of
  *  columnsOf (what uses something stands to its left), so saving one card moves no other. It looks for a free place only
  *  when a saved card covers its own; the card being held covers none. */
-export function place(names: string[], links: Link[], saved: Map<string, Point>, held = ''): Map<string, Point> {
+export function place(names: string[], links: Link[], saved: Map<string, Point>, held = '', cell = { w: CARD_W, h: CARD_H }): Map<string, Point> {
+	const [COL, ROW] = [cell.w + 112, cell.h + 48];
+	const overlaps = (a: Point, b: Point) => Math.abs(a.x - b.x) < cell.w + 16 && Math.abs(a.y - b.y) < cell.h + 16;
 	const { columns, alone } = columnsOf(names, links);
 	const free = (taken: Point[], col: number, tall: number) => {
 		for (let c = col, row = 0; ; row++) {

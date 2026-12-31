@@ -39,3 +39,9 @@ test('a covered card goes elsewhere, and not while the other is still held', () 
 	assert.ok(apart(place(['a', 'b'], [], on)));
 	assert.deepEqual(place(['a', 'b'], [], on, 'a').get('b'), was.get('b'));
 });
+
+test('larger cards, as with larger text, get places that do not cover each other', () => {
+	const cell = { w: CARD_W * 2, h: CARD_H * 2 };
+	const at = [...place(['a', 'b', 'c', 'd', 'e', 'f'], [{ from: 'a', to: 'b' }], new Map(), '', cell).values()];
+	for (const [i, a] of at.entries()) for (const b of at.slice(i + 1)) assert.ok(Math.abs(a.x - b.x) >= cell.w || Math.abs(a.y - b.y) >= cell.h, JSON.stringify([a, b]));
+});
