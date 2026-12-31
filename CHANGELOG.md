@@ -10,6 +10,9 @@ All notable changes are listed here. Each release has an honest **Breaking chang
 ### Breaking changes
 - ServerDock 0.2.1 and older do not open the database after this upgrade. Restoring the backup made before the upgrade also starts services that were stopped since.
 
+### Backups
+- A backup of Postgres or MySQL no longer waits for hours on a locked table. It gives up after 30 minutes, and the reason and the alert name a locked table. [Guide](https://serverdock.oday-bakkour.com/docs/guides/databases/#when-a-backup-waits-for-a-locked-table).
+
 ### Restoring a database
 - A restore now checks the whole backup before it touches the database. Before this, a backup that was damaged or cut off near its end was noticed only after part of it had been loaded: a MySQL, MongoDB or Redis database could be left partly restored. The download happens twice. A restore now has 24 hours to finish.
 - A Redis that a cut restore left stopped can be restored from the backup taken before it. Before, every try ended with "the database's live container is not running".

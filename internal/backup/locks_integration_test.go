@@ -155,13 +155,13 @@ func (l *lockDB) waiting() {
 	}
 }
 
-// release ends every other session, and with it its locks.
+// release ends the test's own sessions, never the dump's, and with them their locks.
 func (l *lockDB) release() {
 	if l.engine == databases.Postgres {
-		_, _ = l.sql("SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE pid <> pg_backend_pid() AND datname = 'app';")
+		_, _ = l.sql("SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE pid <> pg_backend_pid() AND datname = 'app' AND application_name = 'psql';")
 		return
 	}
-	ids, _ := l.sql("SELECT id FROM information_schema.processlist WHERE id <> CONNECTION_ID() AND user = 'root';")
+	ids, _ := l.sql("SELECT id FROM information_schema.processlist WHERE id <> CONNECTION_ID() AND (state = 'User sleep' OR info LIKE 'ALTER TABLE%');")
 	for _, id := range strings.Fields(ids) {
 		_, _ = l.sql("KILL " + id + ";")
 	}
@@ -248,7 +248,20 @@ func dumpWaits(t *testing.T, engine, image string) {
 	l.held()
 	l.session("ALTER TABLE orders ADD COLUMN later int;")
 	l.waiting()
-	l.locked("a waiting ALTER TABLE", one)
+	if pg {
+		l.locked("a waiting ALTER TABLE", one)
+	} else {
+		// MySQL sees a circle here (the dump has read the table's definition, which the ALTER
+		// waits for) and may end the dump at once with a deadlock. Either way it does not wait
+		// longer than the limit, and a temporary table of the ALTER is never named.
+		start := time.Now()
+		_, err := l.agent.BackupRun(context.Background(), l.args)
+		if took := time.Since(start); err == nil || took > lockWait+time.Minute ||
+			!(strings.Contains(err.Error(), "(1213)") || agentops.IsCode(err, agent.CodeLocked) && (strings.Contains(err.Error(), one) || strings.Contains(err.Error(), "A table was locked."))) {
+			t.Errorf("a waiting ALTER TABLE (after %s): %v", took, err)
+		}
+		t.Logf("a waiting ALTER TABLE, after %s: %v", time.Since(start).Round(100*time.Millisecond), err)
+	}
 	l.release()
 
 	if pg {

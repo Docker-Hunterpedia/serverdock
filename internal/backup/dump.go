@@ -220,7 +220,7 @@ WHERE l.locktype = 'relation' AND l.mode = 'AccessExclusiveLock' AND l.database 
 AND c.relkind IN ('r', 'p') AND ns.nspname <> 'information_schema' AND ns.nspname !~ '^pg_') x) y ORDER BY s, t LIMIT 1`
 	mysqlLocks = `SELECT JSON_ARRAY(s, t, n) FROM (SELECT s, t, COUNT(*) OVER () AS n FROM (
 SELECT DISTINCT object_schema AS s, object_name AS t FROM performance_schema.metadata_locks
-WHERE object_type = 'TABLE' AND lock_type IN ('EXCLUSIVE', 'SHARED_NO_READ_WRITE') AND object_schema = DATABASE()) x) y ORDER BY s, t LIMIT 1`
+WHERE object_type = 'TABLE' AND lock_type IN ('EXCLUSIVE', 'SHARED_NO_READ_WRITE') AND object_schema = DATABASE() AND object_name NOT LIKE '#sql%') x) y ORDER BY s, t LIMIT 1`
 )
 
 // dumpSpec is the argv and environment of a dump (restore false) or a restore.

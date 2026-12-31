@@ -91,3 +91,23 @@ test('the days between tests are saved with the schedule; a bad number is tied t
 	await page.getByRole('button', { name: 'Save schedule' }).click();
 	await expect.poll(() => sent.at(-1)?.restore_test_days).toBe(0);
 });
+
+// Plan 0067: only a backup that gave up on a locked table has the Guide link beside it.
+test('a backup that waited for a locked table says which and links the guide; axe', async ({ page, server }) => {
+	const failed = (id: number, error: string) => ({ id, kind: 'scheduled', state: 'failed', error, started_at: daysAgo(id), finished_at: daysAgo(id) });
+	await list(page, {
+		backups: [
+			failed(2, 'the backup failed: the dump waited 30 minutes for a locked table and gave up. Table "orders" (schema "public") is locked, and 2 more.'),
+			failed(3, 'the backup failed: the dump command failed (exit 1): connection lost')
+		]
+	});
+	await page.goto(`${server.baseURL}/databases/shop/db`);
+	const backups = page.getByRole('region', { name: 'Backups', exact: true });
+	// The table and its phone form are both in the page; one of them shows.
+	await expect(backups.getByText('Table "orders" (schema "public") is locked').filter({ visible: true })).toHaveCount(1);
+	const link = backups.getByRole('link', { name: 'Guide to a backup that waits for a locked table (opens in a new tab)' }).filter({ visible: true });
+	await expect(link).toHaveCount(1);
+	await expect(link).toHaveAttribute('href', /guides\/databases\/#when-a-backup-waits-for-a-locked-table$/);
+	await expectNoAxeViolations(page, 'a locked backup');
+	await noHorizontalScroll(page);
+});

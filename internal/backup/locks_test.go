@@ -1,6 +1,7 @@
 package backup
 
 import (
+	"os"
 	"slices"
 	"strings"
 	"testing"
@@ -57,5 +58,13 @@ func TestALockedBackupSaysSoAndNamesItsRow(t *testing.T) {
 	run()
 	if len(rows) != 2 || rows[1] == rows[0] || strings.HasPrefix(reason(rows[1]), "the backup failed: "+store.LockWaitNote) {
 		t.Fatalf("%v %q", rows, reason(rows[1]))
+	}
+}
+
+// The panel knows a locked backup by the same words, to link the guide.
+func TestThePanelKnowsTheLockWords(t *testing.T) {
+	ts, err := os.ReadFile("../../web/src/lib/databases.ts")
+	if err != nil || !strings.Contains(string(ts), "'the backup failed: "+store.LockWaitNote+"'") {
+		t.Fatal(err, "web/src/lib/databases.ts has other words than store.LockWaitNote")
 	}
 }
