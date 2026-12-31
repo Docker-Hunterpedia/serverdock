@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -138,10 +139,17 @@ func TestPanicInAStageRemovesTheCandidateAndEndsTheRow(t *testing.T) {
 			panic("boom")
 		}
 	}
+	var told []string // plan 0067: a run that panics is told, so that it alerts
+	g.runner.cfg.OnFinished = func(_ int64, _ int, status, _, code string, final bool) {
+		told = append(told, fmt.Sprint(status, " ", code, " ", final))
+	}
 	g.start(false)
 	d, job := g.deploy(g.svc)
 	if s := g.wait(job); s != jobs.StateFailed {
 		t.Fatalf("job %s", s)
+	}
+	if !slices.Equal(told, []string{"failed " + CodeInternal + " true"}) {
+		t.Errorf("told %q", told)
 	}
 	r := g.row(d)
 	if r.status != "failed" || r.code != CodeInternal || strings.Contains(r.reason, "boom") {

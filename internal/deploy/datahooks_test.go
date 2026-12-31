@@ -880,3 +880,37 @@ func TestARecordedDatabaseIsTriedUntilItAnswers(t *testing.T) {
 		t.Error(err)
 	}
 }
+
+// Plan 0067 D17b: a deploy that a stop of ServerDock ended is told at the next start, the app's
+// newest only and nothing older than a day.
+func TestDeploysEndedByAStopAreToldAtTheNextStart(t *testing.T) {
+	s := newDataRig(t)
+	s.runner.cfg.Hooks.HelpersGone = func(context.Context, int64) error { return nil }
+	out := s.queueSwitch(SwitchRestore)
+	s.wait(out.JobID)
+	if _, err := s.st.W.Exec(`UPDATE deploys SET status = 'failed', reason_code = 'shutdown', finished_at = '2030-01-02T00:00:00.000Z' WHERE id = ?`, out.DeployID); err != nil {
+		t.Fatal(err)
+	}
+	var got []string
+	tell := func(_ int64, _ int, status, _, code string, final bool) {
+		got = append(got, fmt.Sprint(status, code, final))
+	}
+	start := time.Date(2030, 1, 2, 0, 1, 0, 0, time.UTC) // the new process, after the end
+	AlertInterrupted(context.Background(), s.st, start, tell)
+	if len(got) != 1 || got[0] != fmt.Sprint("failed", "shutdown", true) {
+		t.Fatal(got)
+	}
+	got = nil
+	AlertInterrupted(context.Background(), s.st, start.Add(24*time.Hour), tell)
+	if len(got) != 0 {
+		t.Fatal("told a day later", got)
+	}
+	if _, err := s.st.W.Exec(`INSERT INTO deploys(service_id, number, kind, snapshot_json, status, actor_kind, actor_id, created_at)
+		SELECT service_id, number + 1, kind, snapshot_json, 'succeeded', actor_kind, actor_id, created_at FROM deploys WHERE id = ?`, out.DeployID); err != nil {
+		t.Fatal(err)
+	}
+	AlertInterrupted(context.Background(), s.st, start, tell)
+	if len(got) != 0 {
+		t.Fatal("told after a newer deploy", got)
+	}
+}
