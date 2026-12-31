@@ -40,6 +40,15 @@ test.describe('The security pages', () => {
 		});
 	}
 
+	test('A list that could not be renewed is said, also while the state is ok', async ({ page, server, admin }) => {
+		const line = "CISA's list of problems used in attacks could not be renewed: refused. The one in use is from 28 December 2026.";
+		await fake(page, { 'security.vulnerabilities': { vulnerabilities: { ...vulns, source_errors: [line] }, more: 0, items: [item] } });
+		await signIn(page, server, admin);
+		await page.goto(`${server.baseURL}/shield/vulnerabilities`);
+		await expect(page.getByText(line)).toBeVisible();
+		await noScroll(page);
+	});
+
 	test('An unknown answer never reads as no problems', async ({ page, server, admin }) => {
 		const unknown = { on: true, state: 'unknown', reason: 'The list is old.', checking: false, packages: 0, used_known: false, updates_known: false, not_checked_count: 0 };
 		await fake(page, { 'security.vulnerabilities': { vulnerabilities: unknown, more: 0, items: [] } });

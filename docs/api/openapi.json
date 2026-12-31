@@ -29487,6 +29487,12 @@
               "repair": {
                 "type": "boolean"
               },
+              "source_errors": {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
               "state": {
                 "type": "string"
               },
@@ -29679,6 +29685,12 @@
               },
               "repair": {
                 "type": "boolean"
+              },
+              "source_errors": {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
               },
               "state": {
                 "type": "string"

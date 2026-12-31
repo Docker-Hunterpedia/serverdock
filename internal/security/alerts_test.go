@@ -208,3 +208,34 @@ func TestACheckThatWorksAgainClosesItsAlert(t *testing.T) {
 		t.Fatal("still open")
 	}
 }
+
+// A source that cannot be renewed is said with the state, with the date of the one in use:
+// the old list still counts, and the state may well be "ok".
+func TestASourceThatCannotBeRenewedIsSaid(t *testing.T) {
+	r := newRig(t)
+	r.on(t)
+	if v := r.run(t, true); len(v.SourceErrors) != 0 {
+		t.Fatal(v.SourceErrors)
+	}
+	if err := r.d.DB.WriteTx(context.Background(), func(tx *sql.Tx) error {
+		_, err := tx.Exec(`UPDATE security_sources SET entries = 1000, last_modified = '' WHERE source = 'cisa'`)
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	r.clock = r.clock.Add(24 * time.Hour)
+	v := r.run(t, true)
+	want := "CISA's list of problems used in attacks could not be renewed: " + whyShorter + ". The one in use is from 28 December 2026."
+	if v.State != StateOK || len(v.SourceErrors) != 1 || v.SourceErrors[0] != want {
+		t.Fatalf("%s %q", v.State, v.SourceErrors)
+	}
+	if !strings.Contains(whyShorter, "off and on") {
+		t.Error("no remedy")
+	}
+	// The distribution's error is in the reason already, and is not said twice.
+	delete(r.files, "/noble")
+	r.clock = r.clock.Add(24 * time.Hour)
+	if v = r.run(t, true); len(v.SourceErrors) != 1 || !strings.Contains(v.Reason, "The last download failed") {
+		t.Fatalf("%q %q", v.Reason, v.SourceErrors)
+	}
+}

@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"os"
 	"regexp"
+	"strings"
 	"time"
 
 	"github.com/Docker-Hunterpedia/serverdock/internal/debver"
@@ -65,7 +66,10 @@ type Counts struct {
 type Vuln struct {
 	State  string `json:"state" enum:"off,unsupported,unknown,ok"`
 	Reason string `json:"reason,omitempty"`
-	System string `json:"system"`
+	// SourceErrors are the lists that could not be renewed, one sentence each, when the
+	// reason does not say it already.
+	SourceErrors []string `json:"source_errors,omitempty"`
+	System       string   `json:"system"`
 	// ReadAt and ListDate belong to the findings shown, also old ones.
 	ReadAt   string `json:"read_at,omitempty"`
 	ListDate string `json:"list_date,omitempty"`
@@ -243,6 +247,23 @@ func (d *Deps) view(ctx context.Context) (view, error) {
 		if list.err != "" {
 			v.Reason = "The last download failed: " + list.err + "."
 		}
+	}
+	eolRow, err := d.source(ctx, sourceEOL)
+	if err != nil {
+		return v, err
+	}
+	for _, s := range []struct {
+		what string
+		row  source
+	}{{"The distribution's security list", list}, {"CISA's list of problems used in attacks", cisa}, {"The end of support dates", eolRow}} {
+		if s.row.err == "" || strings.Contains(v.Reason, s.row.err) && s.row.name == sourceList {
+			continue
+		}
+		line := s.what + " could not be renewed: " + s.row.err + "."
+		if s.row.contentDate != "" {
+			line += " The one in use is from " + day(s.row.contentDate) + "."
+		}
+		v.SourceErrors = append(v.SourceErrors, line)
 	}
 	if !have {
 		return v, nil

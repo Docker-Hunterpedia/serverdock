@@ -16219,6 +16219,7 @@ export interface components {
                 read_at?: string;
                 reason?: string;
                 repair?: boolean;
+                source_errors?: string[];
                 state: string;
                 system: string;
                 updates_known: boolean;
@@ -16269,6 +16270,7 @@ export interface components {
                 read_at?: string;
                 reason?: string;
                 repair?: boolean;
+                source_errors?: string[];
                 state: string;
                 system: string;
                 updates_known: boolean;

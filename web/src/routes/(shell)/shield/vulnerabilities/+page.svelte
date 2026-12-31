@@ -125,6 +125,7 @@
 		{:else if v.reason}
 			<p class="note">{v.reason}</p>
 		{/if}
+		{#each v.source_errors ?? [] as line (line)}<p class="note" data-testid="source-error">{line}</p>{/each}
 		<Card id="vulns" title="Security problems on this server" subpage>
 			{#snippet actions()}
 				{#if v.pending && v.counts?.fixable}<a class="button primary" href="/servers/local/updates">See the {v.pending} waiting updates ({v.counts.fixable} {v.counts.fixable === 1 ? 'fixes' : 'fix'} a listed problem)</a>{/if}

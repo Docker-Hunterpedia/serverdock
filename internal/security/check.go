@@ -259,7 +259,7 @@ func (d *Deps) reread(ctx context.Context, sys system) error {
 func shorter(s source, entries int) bool { return s.entries != 0 && entries*2 < s.entries }
 
 const (
-	whyShorter = "refused: the list is much shorter than the one before"
+	whyShorter = "refused: the list is much shorter than the one before. If this stays so, turn the daily check off and on to accept the new list"
 	whyOlder   = "refused: the list is older than the one before"
 	whyFuture  = "refused: the list is dated in the future"
 )
