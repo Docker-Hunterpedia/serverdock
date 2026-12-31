@@ -87,7 +87,7 @@ type Deps struct {
 	Now     func() time.Time
 	// OnFinished, if set, hears how each backup job ended (manual or scheduled; not a
 	// restore): the M8 alert engine (Phase 1 integration). It must not block.
-	OnFinished func(service int64, scheduled, failed bool)
+	OnFinished func(service int64, scheduled, failed bool, backup int64)
 	// OnTested, if set, hears how each restore test ended: passed, failed or not_run; reason is
 	// ServerDock's own words. It must not block.
 	OnTested func(service int64, state, reason string)
@@ -477,7 +477,7 @@ func (r *Runner) Run(ctx context.Context, j jobs.Job) error {
 		defer r.requeue(context.WithoutCancel(ctx), p.Service)
 		raw, _ := json.Marshal(jobIn{Job: j.ID})
 		_, err := d.inv.Invoke(ctx, "backups.run_scheduled", raw, actions.Options{RequestID: reqID})
-		r.finished(p.Service, true, err)
+		r.finished(context.WithoutCancel(ctx), p.Service, j.ID, true, err)
 		return err
 	}
 	if j.Kind == jobs.KindRestoreTestScheduled {
@@ -513,14 +513,14 @@ func (r *Runner) Run(ctx context.Context, j jobs.Job) error {
 	_, err = d.inv.InvokeAs(ctx, actor, name, raw, actions.Options{Confirm: j.Confirm, RequestID: reqID})
 	if j.Kind == jobs.KindBackup {
 		if p, perr := r.payload(context.WithoutCancel(ctx), j.ID); perr == nil {
-			r.finished(p.Service, false, err)
+			r.finished(context.WithoutCancel(ctx), p.Service, j.ID, false, err)
 		}
 	}
 	return err
 }
 
 // finished reports a backup job's end to OnFinished (a cancelled job is not a failure).
-func (r *Runner) finished(service int64, scheduled bool, err error) {
+func (r *Runner) finished(ctx context.Context, service, job int64, scheduled bool, err error) {
 	if r.d.OnFinished == nil || service < 1 || errors.Is(err, context.Canceled) {
 		return
 	}
@@ -528,7 +528,11 @@ func (r *Runner) finished(service int64, scheduled bool, err error) {
 	if errors.Is(err, errSkippedStopped) {
 		return
 	}
-	r.d.OnFinished(service, scheduled, err != nil)
+	// The row of this very job, never "the newest failed one": 0 when it wrote none. A backup
+	// job has one attempt, so there is no row of an earlier try.
+	var row int64
+	_ = r.d.DB.R.QueryRowContext(ctx, `SELECT id FROM backups WHERE job_id = ? AND service_id = ? ORDER BY id DESC LIMIT 1`, job, service).Scan(&row)
+	r.d.OnFinished(service, scheduled, err != nil, row)
 }
 
 func (r *Runner) payload(ctx context.Context, job int64) (jobPayload, error) {

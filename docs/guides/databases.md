@@ -44,6 +44,38 @@ Before the database is touched, ServerDock downloads the whole backup, decrypts 
 
 If the download or the database fails after that, while the data is loading, the restore fails and the database can be partly restored. ServerDock says so and names the backup it took just before. That backup is kept while the database is marked this way. A Redis can be left stopped by this: restore the named backup, and it starts again.
 
+**MySQL: keep room on the disk.** A restore of a MySQL database is written to its binary log, as other changes are. It can need about the size of the data once more on the disk until MySQL removes the old log, which takes up to 30 days by default. The one exception is a backup of MySQL 9 made by an earlier ServerDock version: it is not written to the log.
+
+## When a backup waits for a locked table
+
+A backup of Postgres or MySQL waits **30 minutes** for a locked table. Then it gives up, and the reason on the database's Backups page names a locked table, for example: *Table "orders" (schema "public") is locked, and 2 more.* The alert says the same. ServerDock's own notification on a phone does not carry the name; other channels that also arrive on a phone (ntfy, Gotify, Pushover, Telegram) carry the whole reason. The earlier backups are kept, the next scheduled backup runs as usual, and an update that makes a backup first does not start.
+
+MySQL can also end a backup at once with *Deadlock found when trying to get lock (1213)*, when an `ALTER TABLE` waits for a table the backup has already looked at. It means the same: let the change finish, then run the backup again.
+
+The usual causes are a migration that is still running or a session that opened a transaction and never closed it. A long read is enough when an `ALTER TABLE` waits behind it: the backup then waits behind both. ServerDock asks which tables are locked right after giving up, so the table it names may not be the one the backup waited for.
+
+To find the session, connect to the database (the **Terminal** of the service) and ask it.
+
+In Postgres, the transactions that have been open longest:
+
+```sql
+SELECT pid, usename, state, now() - xact_start AS open_for, left(query, 80) AS last_query
+FROM pg_stat_activity
+WHERE datname = current_database() AND xact_start IS NOT NULL AND pid <> pg_backend_pid()
+ORDER BY xact_start;
+```
+
+In MySQL, who holds or waits for a lock on a table:
+
+```sql
+SELECT t.processlist_id, t.processlist_user, t.processlist_time AS seconds, l.object_name, l.lock_type, l.lock_status
+FROM performance_schema.metadata_locks l
+JOIN performance_schema.threads t ON t.thread_id = l.owner_thread_id
+WHERE l.object_type = 'TABLE' AND l.object_schema = DATABASE() AND t.processlist_id <> CONNECTION_ID();
+```
+
+End the session from your application, or with `SELECT pg_terminate_backend(<pid>);` (Postgres) or `KILL <id>;` (MySQL), when you know what it does: ending it undoes its unfinished work. ServerDock never ends a session by itself, because it cannot know whether that work is a migration you want to finish. Then run the backup again.
+
 ## Restoring a Postgres backup
 
 A backup is loaded as the database's superuser. Loading it runs code that is in it, such as the functions behind `CHECK` constraints, domains, indexes and materialized views. If your database has **other users who may create tables or functions**, their code then runs with all rights inside the database's container.

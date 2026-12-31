@@ -266,9 +266,10 @@ func (h *handlers) helper(ctx context.Context, service, deploy int64) (string, e
 // one a person set for the role must not end or change the count.
 const (
 	// noTimeLimit is part of the environment of every psql: a time limit a person set for the role
-	// would cut even the SET that lifts it.
-	noTimeLimit     = `PGOPTIONS=-c statement_timeout=0`
-	postgresNoLimit = `export PGOPTIONS='-c statement_timeout=0'
+	// would cut even the SET that lifts it. And every psql runs with a fixed search path: it is a
+	// superuser's, so no name in it is looked up where a user of the database can write.
+	noTimeLimit     = `PGOPTIONS=-c statement_timeout=0 -c search_path=pg_catalog`
+	postgresNoLimit = `export PGOPTIONS='-c statement_timeout=0 -c search_path=pg_catalog'
 `
 	postgresSession = `SET lock_timeout = 0; SET search_path = pg_catalog; SET row_security = off;`
 	postgresSchemas = `n.nspname !~ '^pg_' AND n.nspname <> 'information_schema'`
