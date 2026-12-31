@@ -522,14 +522,20 @@ func (h *Host) dropUFW(ctx context.Context, s Settings) string {
 	return ""
 }
 
-// UFWOff says that this firewall turned ufw off and it is off still.
-func (h *Host) UFWOff(ctx context.Context) bool {
-	s, err := h.settings()
-	if err != nil || !s.UFWOff {
+// ufwTurnedOff says that s turned ufw off, or asked for it and a person did it by hand as
+// advised, and that ufw is installed and known to be off.
+func (h *Host) ufwTurnedOff(ctx context.Context, s Settings) bool {
+	if !(s.UFWOff || s.ReplaceUFW) || !h.Sys.has("ufw") {
 		return false
 	}
 	active, err := h.ufwActive(ctx)
-	return err != nil || !active
+	return err == nil && !active
+}
+
+// UFWOff says that this firewall turned ufw off and it is off still.
+func (h *Host) UFWOff(ctx context.Context) bool {
+	s, err := h.settings()
+	return err == nil && h.ufwTurnedOff(ctx, s)
 }
 
 var forwardProgs = []string{"iptables", "ip6tables"}

@@ -220,6 +220,7 @@ func runFirewallCmd(ctx context.Context, e *installEnv, verb string) int {
 			e.say("serverdock firewall: the marker could not be removed: %v", err)
 			return 1
 		}
+		fw.Forget(ctx)
 		e.say("The dashboard may turn the firewall on again. Nothing was turned on.")
 		return 0
 	}
@@ -236,7 +237,14 @@ func runFirewallCmd(ctx context.Context, e *installEnv, verb string) int {
 		e.say("serverdock firewall: %v. The firewall may still be on.", err)
 		return 1
 	}
-	e.say("The firewall is off: its rules are removed and it is not loaded at boot.")
+	switch {
+	case errors.Is(err, hostfw.ErrUnseen):
+		e.say("The firewall is turned off.")
+	case err != nil && !errors.Is(err, hostfw.ErrMarker):
+		e.say("The firewall is off: its rules are removed.")
+	default:
+		e.say("The firewall is off: its rules are removed and it is not loaded at boot.")
+	}
 	if ufwOff {
 		e.say(textUFWOffToo)
 	}

@@ -151,7 +151,7 @@ func (h *Host) Read(ctx context.Context) Data {
 	out.SSHPort = scan.Found.SSH
 
 	ufw, uerr := h.ufwActive(ctx)
-	out.UFWOff = s.UFWOff && !ufw && uerr == nil
+	out.UFWOff = h.ufwTurnedOff(ctx, s)
 	if ufw {
 		if u, err := h.readUFW(ctx, scan); err == nil {
 			out.UFW = &u

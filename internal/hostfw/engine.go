@@ -271,7 +271,8 @@ func (h *Host) Apply(ctx context.Context, in ApplyInput) string {
 	}
 	h.settleForward(ctx, &cur)
 	next := Settings{Format: Format, On: in.Rule.On, SSH: in.Rule.SSH, Addresses: in.Rule.Addresses,
-		Keep: in.Rule.Keep, Found: cur.Found, ChangeID: in.ID, ForwardDrop: cur.ForwardDrop, UFWOff: cur.UFWOff}
+		Keep: in.Rule.Keep, Found: cur.Found, ChangeID: in.ID, ForwardDrop: cur.ForwardDrop,
+		UFWOff: cur.UFWOff || h.ufwTurnedOff(ctx, cur)}
 
 	// Turning off only removes our rules, so it cannot lock anybody out: it does not wait.
 	if !in.Rule.On {
@@ -639,6 +640,17 @@ var ErrMarker = errors.New("the marker could not be written")
 // ErrLeft: the rules are removed, and something after that failed.
 var ErrLeft = errors.New("the rules are removed, but not everything else")
 
+// ErrUnseen: without nft it cannot be told whether the rules are still in the kernel.
+var ErrUnseen = errors.New("nft is not installed, so it cannot be told whether the rules are still in the kernel: restart the server to clear them")
+
+// Forget is for `firewall enable`: a go-back that found nothing to load while the firewall
+// was turned off would be said as a failure from then on.
+func (h *Host) Forget(ctx context.Context) {
+	if ours, _ := h.Units(); ours {
+		h.clearFailed(ctx)
+	}
+}
+
 // ConsoleOff is `serverdock firewall off` (D6): it needs no free space. mark, when given,
 // writes the marker as soon as the rules are gone, while the lock is still held, so that
 // nothing that waits for the lock turns the firewall on again.
@@ -648,11 +660,17 @@ func (h *Host) ConsoleOff(ctx context.Context, mark func() error) error {
 		return errors.New("another change of the firewall holds its lock; try again")
 	}
 	defer unlock()
+	// Ctrl-C or a dropped SSH session must not leave it half done, without its marker.
+	// Every program has its own limit.
+	ctx = context.WithoutCancel(ctx)
 	// Read before the settings that remember it are removed.
 	var forward []string
-	if s, err := h.settings(); err == nil {
+	s, serr := h.settings()
+	if serr == nil {
 		forward = s.ForwardDrop
 	}
+	_, _, waiting, perr := h.pending()
+	unseen := !h.Sys.has("nft") && (serr != nil || s.On || perr != nil || waiting)
 	// The timer is stopped after the table is gone: while it cannot be removed, a waiting
 	// change still goes back. The lock holds the timer's unit back meanwhile.
 	if h.Sys.has("nft") {
@@ -668,6 +686,9 @@ func (h *Host) ConsoleOff(ctx context.Context, mark func() error) error {
 	h.stopTimer(ctx)
 	// The marker first: from here on `off` wins, whatever of the rest fails.
 	var left []error
+	if unseen {
+		left = append(left, ErrUnseen)
+	}
 	if mark != nil {
 		if err := mark(); err != nil {
 			left = append(left, fmt.Errorf("%w: %v", ErrMarker, err))
@@ -688,7 +709,7 @@ func (h *Host) ConsoleOff(ctx context.Context, mark func() error) error {
 		}
 	}
 	// Last: nothing of this stands between a locked-out person and the open server.
-	h.restoreForward(context.WithoutCancel(ctx), forward)
+	h.restoreForward(ctx, forward)
 	if len(left) > 0 {
 		return fmt.Errorf("%w: %w", ErrLeft, errors.Join(left...))
 	}

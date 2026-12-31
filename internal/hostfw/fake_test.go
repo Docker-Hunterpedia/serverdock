@@ -34,6 +34,8 @@ type fake struct {
 	stubborn bool
 	// disableDies: `ufw disable` flushes and then fails.
 	disableDies bool
+	// ufwOff: the package is there and ufw is off.
+	ufwOff bool
 	nextSock    int
 	tcp         []string
 }
@@ -45,7 +47,7 @@ func newFake(t *testing.T) *fake {
 		forward: map[string]string{"iptables": "ACCEPT", "ip6tables": "ACCEPT"}}
 	sys := &Sys{Root: f.root, RootUID: os.Getuid(), GID: os.Getgid(), Run: f.run,
 		Has: func(n string) bool {
-			return n == "nft" || n == "ufw" && f.ufw || n == "wg" && f.out["wg show all listen-port"] != "" || n == "wg" && f.wg
+			return n == "nft" || n == "ufw" && (f.ufw || f.ufwOff) || n == "wg" && f.out["wg show all listen-port"] != "" || n == "wg" && f.wg
 		}}
 	f.h = &Host{Sys: sys, Header: testHeader, BootID: func() string { return f.boot }, Mono: func() int64 { f.mono += 10; return f.mono }}
 	f.write("/proc/net/tcp", "  sl  local_address rem_address   st\n")
@@ -155,7 +157,7 @@ func (f *fake) run(ctx context.Context, argv ...string) ([]byte, error) {
 		return []byte("Status: inactive\n"), nil
 	case cmd == "ufw disable":
 		// What the real one does: ufw off, and FORWARD left at ACCEPT.
-		f.ufw = false
+		f.ufw, f.ufwOff = false, true
 		f.forward = map[string]string{"iptables": "ACCEPT", "ip6tables": "ACCEPT"}
 		if f.disableDies {
 			return []byte("failed"), errors.New("exit 1")

@@ -54,12 +54,16 @@ sudo serverdock firewall enable
 
 `off` removes ServerDock's rules at once and keeps the dashboard from turning the firewall on again, until you run `enable`. Use it if you are locked out and have the provider's console.
 
-If the `serverdock` command itself does not work, this does the same without it:
+If the `serverdock` command itself does not work, this turns the firewall off without it:
 
 ```sh
+sudo systemctl stop serverdock-firewall-undo.timer
 sudo nft delete table inet serverdock
 sudo systemctl disable serverdock-firewall
+sudo touch /etc/serverdock/firewall.off
 ```
+
+The first line stops a waiting change from loading the old rules again. The last one keeps the dashboard from turning the firewall on.
 
 **Before you install an older version**, run `sudo serverdock firewall off`. An older ServerDock does not know these rules.
 

@@ -2,6 +2,7 @@ package hostfw
 
 import (
 	"context"
+	"errors"
 	"os"
 	"testing"
 	"time"
@@ -70,5 +71,25 @@ func TestOffWritesTheMarkerUnderTheLock(t *testing.T) {
 	})
 	if err != nil || !held || !f.h.marker() {
 		t.Errorf("%v, held %v", err, held)
+	}
+}
+
+// Ctrl-C or a dropped SSH session after the rules are gone still leaves the marker.
+func TestOffThatIsInterruptedStillWritesTheMarker(t *testing.T) {
+	f := kept(t)
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	f.after("nft delete", cancel)
+	if err := f.h.ConsoleOff(ctx, f.mark); err != nil || !f.h.marker() || f.loaded != "" {
+		t.Fatalf("%v, marker %v", err, f.h.marker())
+	}
+}
+
+func TestOffWithoutNftDoesNotSayTheRulesAreGone(t *testing.T) {
+	f := kept(t)
+	f.h.Sys.Has = func(string) bool { return false }
+	err := f.h.ConsoleOff(context.Background(), f.mark)
+	if !errors.Is(err, ErrUnseen) || !errors.Is(err, ErrLeft) || !f.h.marker() || !f.ran("systemctl disable "+Unit) {
+		t.Fatal(err)
 	}
 }

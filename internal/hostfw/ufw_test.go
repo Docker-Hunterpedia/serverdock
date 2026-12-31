@@ -245,3 +245,33 @@ func TestItIsRememberedThatUFWWasTurnedOff(t *testing.T) {
 		t.Fatal("said while ufw is on")
 	}
 }
+
+// ufw that a person turned off on our advice, after `ufw disable` failed at Keep, is said
+// too; ufw that is gone, or cannot be asked, is not.
+func TestUFWTurnedOffByHandIsSaid(t *testing.T) {
+	f := ufwWaits(t)
+	ctx := context.Background()
+	f.fail["ufw disable"] = true
+	if reason := f.h.Keep(ctx, idA, "sess1"); reason != ReasonUFWStillOn {
+		t.Fatal(reason)
+	}
+	f.ufw, f.ufwOff = false, true
+	if !f.h.UFWOff(ctx) || !f.read().UFWOff {
+		t.Fatal("not said")
+	}
+	f.fail["ufw status"] = true
+	if f.h.UFWOff(ctx) {
+		t.Fatal("said without knowing")
+	}
+	delete(f.fail, "ufw status")
+	if reason := f.apply(idB, rule(t, false, SSHEverybody, nil, nil)); reason != "" {
+		t.Fatal(reason)
+	}
+	if !f.h.UFWOff(ctx) {
+		t.Fatal("not carried over")
+	}
+	f.ufwOff = false
+	if f.h.UFWOff(ctx) || f.read().UFWOff {
+		t.Fatal("said without the package")
+	}
+}
