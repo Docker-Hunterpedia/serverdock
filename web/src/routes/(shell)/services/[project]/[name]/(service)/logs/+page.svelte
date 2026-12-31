@@ -430,6 +430,7 @@
 	.times :global(input) {
 		width: 100%;
 		min-width: 0;
+		padding-inline: 0.5rem;
 	}
 	.when {
 		white-space: nowrap;
