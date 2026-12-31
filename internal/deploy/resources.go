@@ -129,5 +129,6 @@ func (d *svcDeps) setResources(ctx context.Context, in SetResourcesIn) (ServiceC
 	if oerr != nil {
 		return ServiceChangeOut{}, oerr
 	}
+	d.fillMemoryUse(ctx, &so, id) // said with "Saved"; nothing is asked again (plan 0067 D9)
 	return ServiceChangeOut{Service: so, Applied: true, Notice: d.savedNotice(ctx, id, before, "Saved. Deploy to apply.")}, nil
 }

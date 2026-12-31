@@ -211,6 +211,7 @@ type run struct {
 	cands        []*member
 	failedOne    *member // the container a failure is about, nil: none in particular
 	memoryNote   string  // memoryWarning, for the check stage's detail
+	usedNote     string  // the limit is below what the app used (memused.go), for the same detail
 	archNote     string  // that the image runs here only through emulation, for the same detail
 	started      bool
 	failedDB     bool // a database write failed (logged once)
@@ -1358,6 +1359,9 @@ func (rn *run) check(ctx context.Context) *failure {
 	if rn.archNote != "" {
 		detail += "; " + rn.archNote
 	}
+	if rn.usedNote != "" {
+		detail = rn.usedNote + "; " + detail // first: the detail is cut at its end
+	}
 	return rn.leave(ctx, StageCheck, detail)
 }
 
@@ -1446,6 +1450,12 @@ func (rn *run) checkHostLimits(ctx context.Context) *failure {
 	if w := memoryWarning(rn.snap.Replicas, rn.snap.MemoryMB, rn.snap.Processes, rn.snap.Strategy, f.MemTotal); w != "" {
 		rn.warn(w)
 		rn.memoryNote = w
+	}
+	// The limit this deploy froze against what the app used lately (plan 0067 D11): a line,
+	// never a stop.
+	if u, ok := recentMemory(ctx, rn.r.cfg.DB.R, rn.svc.id, rn.r.cfg.Now()); ok && u.below(rn.snap.MemoryMB) {
+		rn.warn(u.warning(rn.snap.MemoryMB))
+		rn.usedNote = u.short(rn.snap.MemoryMB)
 	}
 	return nil
 }
