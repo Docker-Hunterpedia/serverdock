@@ -47,7 +47,7 @@ This draft matches the code on branch `phase-1-m3a` at the close of M3a (plan 00
 | App network (M3a): one Docker bridge `serverdock-<install id[:8]>` with a subnet ServerDock chose and static addresses | the host (the subnet is routed on the host); not published on any host port | the containers on it (`enable_icc=false`: no direct container-to-container traffic), the host, and on Docker before 28 possibly hosts on the same LAN (N13, accepted; Docker 28 and later block this on default settings, an operator can turn that protection off) | label ownership and the allocator; no firewall of ours | Built (M3a steps 3, 4a, 8a). See B10 and N13 in [Accepted risks](security-risks.md#accepted-risks-phase-1). |
 | Deploy logs `DATA/deploy-logs/<service id>/<deploy id>.log.gz` (M3a) | the data directory | the service user; `deploys.log` readers with `write` scope | files 0600 in directories 0700; **the content is the app's own output and may hold app credentials** | Built (M3a step 11). Accepted risk below. |
 | Data directory | `/var/lib/serverdock` by default, created **0700**; an existing one must be owned by the running uid with no group or other bits, or the server refuses to start (`internal/datadir`) | the service user only | filesystem permissions | Built (M2 step 1). See G6. |
-| CI (`.github/workflows/ci.yml`) | GitHub Actions | PR authors, including forks (read-only token) | Actions pinned by SHA; `permissions: contents: read`; `actions: read` only on `changes`; inputs passed through `env:`; never `pull_request_target`; CODEOWNERS on `.github/`; fail-closed `bench-gate` | Built (M1 step 1) |
+| CI (`.github/workflows/ci.yml`) | GitHub Actions | PR authors, including forks (read-only token) | Actions pinned by SHA; `permissions: contents: read`; `actions: read` only on `changes`; inputs passed through `env:`; never `pull_request_target`; CODEOWNERS on `.github/`; `bench-gate` fails closed when the `changes` job fails (no bench runs in CI) | Built (M1 step 1) |
 | Release pipeline, install script, self-update | — | — | — | Not built (M7a, M7b) |
 
 **M2 added** these surfaces (all built):
@@ -254,7 +254,7 @@ Log text reaching MCP clients is covered by G13.
 |---|---|---|---|
 | Compromised third-party Action, or a mutable tag | Every Action pinned to a commit SHA | `ci.yml` | Built |
 | Workflow token abuse from fork PRs | Top-level `contents: read`; no `pull_request_target`; event values through `env:` only | `ci.yml`, rule 11 | Built |
-| Gaming the bench gate | No result of an earlier run is reused: a full run (nightly, `release/**`, by hand, label `ci:full`) needs a bench result of its own, and a short run says that the bench was not run; fail-closed when the `changes` job gave no decision; required check pinned to the GitHub Actions app (maintainer setting) | `bench-gate` in `.github/workflows/ci.yml` | Built |
+| Trusting the bench gate for more than it does | No bench runs in CI: the required `bench-gate` check only says so, and fails when the `changes` job failed; required check pinned to the GitHub Actions app (maintainer setting). Idle memory and CPU are measured only by hand (`bench/run.sh`) | `bench-gate` in `.github/workflows/ci.yml` | **No automatic footprint gate** |
 | Changing CI without review | CODEOWNERS on `/.github/` plus "require code owner review" (maintainer setting) | `.github/CODEOWNERS` | Built (file); setting per maintainer |
 | Vulnerable dependency | `govulncheck` (pinned version) on every PR | `ci.yml` | Built. **Gap G14**: no Dependabot or Renovate config. |
 | Bench image with the Docker socket | Base images pinned by digest; the socket is mounted only in bench scenarios 3–4 | `bench/` | Open item #7 (ongoing) |
@@ -438,7 +438,7 @@ Moved to the evidence page: [M1 close-out status](security-evidence.md#m1-close-
 
 ## Own and shared networks (plan 0053)
 
-What is promised: two containers of this install reach each other only through the project network, an own or a shared network they are both in (tested from inside real containers, by name and at every address: `TestSeparatedAppsCannotReachEachOther`, `TestNoInternetCutsTheWayOut`, build tag `integration`). Changes are an administrator's signed-in session only, and a change that lets anything reach more is named and sent back before it is stored.
+What is promised: two containers of this install reach each other only through the project network, an own or a shared network they are both in (tested from inside real containers, by name and at every address: `TestSeparatedAppsCannotReachEachOther`, `TestNoInternetCutsTheWayOut`, build tag `integration`; run by hand, not in CI). Changes are an administrator's signed-in session only, and a change that lets anything reach more is named and sent back before it is stored.
 
 The page says "No" only for a saved separation that is applied and has nothing known against it; otherwise "Not yet" or "Not certain" with the reason. Each time it is asked, the agent reads whether Docker filters: `iptables` off in the unit or `daemon.json`, `net.bridge.bridge-nf-call-iptables` not 1, or Docker 26.0.0/26.0.1 (IPv6 left on in containers) mean "does not separate", and a new separation is refused. No systemd unit, unreadable settings, or settings changed since Docker started mean "not checked".
 

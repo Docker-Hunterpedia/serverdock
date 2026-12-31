@@ -90,6 +90,8 @@ grep -q 'this one is red' "$tmp/out" || bad "the red test's output is shown"
 if DO=exit run . 3; then bad "a part that ends early must fail the run"; fi
 if DO=norace run . 3; then bad "the race detector is on by default"; fi
 DO=norace run --no-race . 3 || bad "--no-race must build without the race detector"
+DO=norace run --no-race . 3 docker || bad "--no-race with a tag must build without the race detector"
+grep -q '^== part 0: 2 of 2 tests' "$tmp/out" || bad "--no-race with a tag runs the tagged tests"
 if run ./missing 2; then bad "a missing package must fail"; fi
 if run .; then bad "no number of parts must fail"; fi
 

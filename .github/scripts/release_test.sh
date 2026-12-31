@@ -209,7 +209,7 @@ run_json() { # id workflow-event branch conclusion [sha] [createdAt]
 }
 
 full_jobs() {
-	jq -n '{jobs: ([("changes", "lint", "lint-test", "go-test (heavy)", "compose-suite", "e2e", "bench-gate", "install-scripts (debian:12)") | {name: ., conclusion: "success"}] + [{name: "integration-m10b-full", conclusion: "skipped"}])}'
+	jq -n '{jobs: ([("changes", "lint", "lint-test", "go-test (testhooks)", "compose-suite", "e2e", "bench-gate", "install-scripts (debian:12)") | {name: ., conclusion: "success"}])}'
 }
 
 short_jobs() {

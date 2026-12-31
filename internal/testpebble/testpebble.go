@@ -30,7 +30,7 @@ import (
 //
 //   - binaries: PEBBLE_BIN, CHALLTESTSRV_BIN and PEBBLE_CERTS (a flat directory with
 //     Pebble's test cert.pem, key.pem and pebble.minica.pem). CI extracts them from the
-//     official images pinned by digest (.github/workflows/ci.yml, the pebble job);
+//     official images pinned by digest (.github/workflows/templates.yml);
 //     spike/m4a/README.md says how to build them from the module cache.
 //   - images: PEBBLE_IMAGE and CHALLTESTSRV_IMAGE (digest references) as well as
 //     PEBBLE_CERTS. The two containers run on the host network, so Pebble's validations

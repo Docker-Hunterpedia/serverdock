@@ -226,16 +226,15 @@ run_jobs() {
 # ---- step 3: the gates ----
 
 # A full ci run is one in which everything ran. A short run (a pull request, a push to main) reports
-# the full-only jobs as "skipped", so the test is: no job is skipped, and every job succeeded. The one job
-# that may be skipped is integration-m10b-full, which by design runs only on the schedule and by hand, so
-# a full run of a release/** push skips it. A job added to ci.yml later is covered without a change here.
-# The names that must be there guard against an empty or cut-off list.
+# the full-only jobs as "skipped", so the test is: every job succeeded and none is skipped. A job added
+# to ci.yml later is covered without a change here. The names that must be there guard against an empty
+# or cut-off list.
 full_ci_jobs() {
 	jq -e '
 		.jobs as $j
 		| ($j | length) > 0
-		and all($j[]; .conclusion == "success" or (.conclusion == "skipped" and .name == "integration-m10b-full"))
-		and all(("compose-suite", "e2e", "bench-gate", "lint-test", "go-test (heavy)"); . as $n | any($j[]; .name == $n and .conclusion == "success"))
+		and all($j[]; .conclusion == "success")
+		and all(("compose-suite", "e2e", "bench-gate", "lint-test", "go-test (testhooks)"); . as $n | any($j[]; .name == $n and .conclusion == "success"))
 		and any($j[]; (.name | startswith("install-scripts (")) and .conclusion == "success")
 	' "$1" >/dev/null
 }

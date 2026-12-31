@@ -6,9 +6,9 @@ The maintainer paused Phase 3 on 2026-12-29 and had it go on on 2026-12-30. **St
 
 **v0.3.0 is built and pushed.** Left before the pull request:
 
-1. Done on 2026-12-31: all groups of the real Docker tests, with an enrolled server, crashes (`kill -9`) and certificate renewal. `TestTasksInRealDocker` needs cgroup v2 and runs on GitHub only.
+1. Done on 2026-12-31: all groups of the real Docker tests, with an enrolled server, crashes (`kill -9`) and certificate renewal. `TestTasksInRealDocker` needs cgroup v2; since CI was cut on 2026-12-31 no CI job runs it, so run it by hand on a cgroup v2 machine.
 2. Done on 2026-12-31: the last security look at what runs as root.
-3. The browser tests in all sizes ran before the last six small fixes for phones; after them, seven specs ran on two phone sizes and the desktop. GitHub's full run decides (`ci:full`).
+3. The browser tests in all sizes ran before the last six small fixes for phones; after them, seven specs ran on two phone sizes and the desktop. GitHub's full run (`ci:full`) now covers only Chromium on the desktop, and axe at 390 px and in dark mode: run the other sizes by hand.
 4. The maintainer said on 2026-12-31: open the pull request when the tests pass. Then the steps in [the checklist](v0.3.0-checklist.md).
 
 **v0.4.0:** the parts below, and three plans that are not built: missed pushes by themselves ([0066](0066-missed-pushes.md) part 2), the deploy lock ([0074](0074-deploy-lock.md)), the "not available" page ([0075](0075-unavailable-page-reloads.md)). Their security and systems reviews were stopped before a result: start them again before any code.
@@ -111,10 +111,10 @@ Set by the author of the plans and told to the maintainer, who may change them: 
 - The five systems were run as privileged containers with systemd (not as whole machines), on amd64. `/.dockerenv` has to be removed in them, or ServerDock takes them for containers and offers no server buttons; Ubuntu 26.04 needs a cgroup v2 mount.
 - Some tests of `cmd/serverdock` (SSH keys, terminal, updates.set) fail when they are run as root; run them as another user.
 - `cmd/serverdock` tests do not compile on macOS (`Ctim` in `hostupdate_test.go`); use Linux.
-- The scenarios `TestE2EHost*` change the whole machine: only in a throwaway system with systemd, as root, with `SERVERDOCK_E2E_SYSTEMD=1` and a release set from `internal/e2e/mkrelease`. They also need `openssh-server`, `openssh-client`, `sudo` and Docker. In CI the label `ci:full` runs them; use it once, at the end.
+- The scenarios `TestE2EHost*` change the whole machine: only in a throwaway system with systemd, as root, with `SERVERDOCK_E2E_SYSTEMD=1` and a release set from `internal/e2e/mkrelease`. They also need `openssh-server`, `openssh-client`, `sudo` and Docker. In CI the label `ci:full` runs only `TestE2EHostJobs` and `TestE2EHostFirewall`, on ubuntu-24.04; run the other `TestE2EHost*` by hand. Use the label once, at the end.
 - Not tested yet: swap, arm64, a real upgrade from v0.2.1 with the button "Turn on server buttons", a restart of a whole server, `golangci-lint`, the full browser tests on the newest commit.
 - `ufw disable` with Docker (FORWARD policy) is measured before the ufw button ships.
-- The nightly runs on `main` of 2026-12-27 and 2026-12-28 failed; the fixes were merged after them. Check that a later one passes before a release.
+- The nightly runs on `main` of 2026-12-27 and 2026-12-28 failed; the fixes were merged after them. There is no nightly run any more (2026-12-31), and CI no longer runs the race detector, the real-Docker tests, Pebble or the bench ([CONTRIBUTING.md](../../CONTRIBUTING.md#what-no-automatic-run-covers)): run by hand what a release touches.
 
 ## Learned in the reviews
 

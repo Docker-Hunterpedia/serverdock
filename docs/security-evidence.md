@@ -4,6 +4,8 @@
 
 Read the [threat model](security.md) first for what we protect, the trust boundaries, the attackers, the rules, the gaps and the accepted risks. Come here to see how a control was checked.
 
+**What CI runs today (2026-12-31).** The tables below record how each control was checked when it was built. Where they say a test runs "in CI" or in an `integration` job, read it with this: CI no longer runs the race detector, the real-Docker integration tests (`-tags integration`), the `kill -9` suites, the database engines and upgrades, moves between servers, the Pebble certificate tests or the bench, and its browser tests are Chromium only. The `integration*`, `pebble` and `bench` jobs are deleted, and `bench-gate` measures nothing. Those tests are in the repository and are run by hand ([CONTRIBUTING.md](../CONTRIBUTING.md#what-no-automatic-run-covers)), so a green run of CI is no evidence for them.
+
 ## M2 surface (as built, with the tests that pin it)
 
 Plan 0003 and ADR 0010 carry every row below, plus Gaps G2–G10, each with a test. All rows are **Built (M2)**; the evidence is in the notes and in plan 0003's gap table.
