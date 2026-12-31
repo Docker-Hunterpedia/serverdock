@@ -33,6 +33,8 @@ var sharedRules = map[string]sharedRule{
 	"databases.upgrade":           sharedNone,
 	"databases.upgrade_try":       sharedNone,
 	"databases.upgrade_undo":      sharedNone,
+	"databases.health_reset":      sharedNone,
+	"databases.slow_queries_set":  sharedNone,
 	"templates.install":           sharedNone,
 	"templates.update":            sharedNone,
 	"templates.claimed":           sharedNone,
