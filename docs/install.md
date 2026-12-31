@@ -170,7 +170,16 @@ Last resort: `sudo systemctl stop serverdock`, then `sudo -u serverdock serverdo
 
 ## Uninstall
 
-`sudo serverdock uninstall` removes the service, the wrapper and `/etc/serverdock`; it keeps `/var/lib/serverdock` (your data) unless you add `--purge`. `--dry-run` shows what it would do. For server updates from the panel (plan 0030, ADR 0028) it also:
+`sudo serverdock uninstall` removes the service, the program, the wrapper and the firewall; it keeps `/var/lib/serverdock` (your data) and `/etc/serverdock/server.env` unless you add `--purge`. `--dry-run` shows what it would do.
+
+It also takes back what the server buttons changed, and says so before it asks:
+
+- **Automatic updates:** the settings from the dashboard go. The server's own apt settings count again, and they may install no security updates. Check them when your apps keep running.
+- **Swap:** the swap file is turned off and removed. It stays when there is too little free memory, and the output says how to remove it later.
+- **Backup folders:** the permission goes; the folders and the backups in them stay.
+- **SSH keys:** they stay, also those you added in the dashboard, and still let people in.
+
+For server updates from the panel (plan 0030, ADR 0028) it also:
 
 1. stops and disables the three `.path` units;
 2. removes the six `serverdock-host-update-*` unit files;

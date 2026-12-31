@@ -112,10 +112,13 @@ func shQuote(s string) string { return "'" + strings.ReplaceAll(s, "'", `'\''`) 
 
 // uninstallPlan is what exists now and will be removed.
 type uninstallPlan struct {
-	Unit      bool // our unit file
-	HostUnits bool // our server update units or the opt-out marker (plan 0030 D6)
-	HostShell bool // the server shell's permission file or units (plan 0047 B)
-	HostJobs  bool
+	Unit      bool     // our unit file
+	HostUnits bool     // our server update units or the opt-out marker (plan 0030 D6)
+	HostShell bool     // the server shell's permission file or units (plan 0047 B)
+	HostJobs  bool     // the server buttons' units, user and markers, and the next three
+	AutoFiles bool     // the settings of the automatic updates (plan 0049)
+	Swap      bool     // our swap file or its unit
+	Folders   bool     // the list and the drop-in of the backup folders
 	Firewall  bool     // the firewall's table, units, files or marker (plan 0050 D8)
 	DropIns   bool     // left alone, only named
 	Bin       []string // names in DATA/bin to remove
@@ -130,7 +133,7 @@ type uninstallPlan struct {
 }
 
 func (p uninstallPlan) empty() bool {
-	return !p.Unit && !p.HostUnits && !p.HostShell && !p.Firewall && len(p.Bin) == 0 && !p.Wrapper && !p.AppArmor && !p.Cache && len(p.KeyFiles) == 0 && !p.Data && !p.Etc && !p.User && len(p.Tunnel) == 0
+	return !p.Unit && !p.HostUnits && !p.HostShell && !p.HostJobs && !p.Firewall && len(p.Bin) == 0 && !p.Wrapper && !p.AppArmor && !p.Cache && len(p.KeyFiles) == 0 && !p.Data && !p.Etc && !p.User && len(p.Tunnel) == 0
 }
 
 var (
@@ -214,6 +217,7 @@ func (e *installEnv) planUninstall(st hostState, o uninstallOpts) uninstallPlan 
 		p.HostShell = e.shellLeft(ctx)
 	}
 	p.HostJobs = e.hostJobsLeft()
+	p.AutoFiles, p.Swap, p.Folders = e.autoLeft(), e.swapLeft(), e.foldersLeft()
 	if ours, _ := e.firewall().Units(); ours {
 		p.Firewall = true
 	}
@@ -268,6 +272,15 @@ func (e *installEnv) printUninstallPlan(p uninstallPlan, o uninstallOpts) {
 	if p.HostJobs {
 		e.say("  - the server buttons (serverdock-host-read and serverdock-host-job): their sockets are stopped, the four unit files, the user %s and the \"turned off\" markers in %s are removed", checks.JournalUser, instEtc)
 	}
+	if p.AutoFiles {
+		e.say("  - the settings for automatic updates from the dashboard: from then on this server's own apt settings count, and they may install no security updates")
+	}
+	if p.Swap {
+		e.say("  - the swap file %s: it is turned off first, and stays when there is too little free memory", swapFile)
+	}
+	if p.Folders {
+		e.say("  - the permission to write to the backup folders you allowed (the folders and the backups in them stay)")
+	}
 	if len(p.Bin) > 0 && !p.Data {
 		e.say("  - the program and its signed manifests in %s/bin (%s)", instData, strings.Join(p.Bin, ", "))
 	}
@@ -308,6 +321,7 @@ func (e *installEnv) printUninstallPlan(p uninstallPlan, o uninstallOpts) {
 	if p.DropIns {
 		e.say("  - the drop-ins in %s (they are never touched)", instDropIns)
 	}
+	e.say("  - the SSH keys of this server's accounts, also those added in the dashboard: they still let people in")
 	e.say("  - the apps' containers, networks and volumes in Docker. They keep running but nothing manages them, and their domains do not answer.")
 	e.say("")
 }

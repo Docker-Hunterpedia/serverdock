@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -9,6 +10,7 @@ import (
 	"time"
 
 	"github.com/Docker-Hunterpedia/serverdock/internal/build"
+	"github.com/Docker-Hunterpedia/serverdock/internal/checks"
 )
 
 // uninstallRunner adds userdel to the fake host's programs.
@@ -342,6 +344,39 @@ func TestUninstallNothingInstalled(t *testing.T) {
 	h.out.Reset()
 	if code := runUninstall(context.Background(), &installEnv{EUID: 1, RootUID: 0, Out: h.out}, uninstallOpts{}); code != 1 || !strings.Contains(h.out.String(), "must run as root") {
 		t.Fatal("must be root")
+	}
+}
+
+// What the server buttons changed on the server is named before it is taken away, also in a
+// dry run, and a server where only such parts are left is not called "not installed".
+func TestUninstallNamesWhatTheButtonsChanged(t *testing.T) {
+	for _, c := range []struct{ name, path, body, want string }{
+		{"automatic updates", autoAptFile, autoOffText, "the settings for automatic updates"},
+		{"swap", swapUnitPath, swapUnitText, "the swap file " + swapFile},
+		{"backup folders", checks.HostFoldersPath, foldersHeader, "the permission to write to the backup folders"},
+	} {
+		for _, installed := range []bool{true, false} {
+			t.Run(fmt.Sprintf("%s/installed=%v", c.name, installed), func(t *testing.T) {
+				h := newHost(t)
+				if installed {
+					h.uninstallSetup()
+				}
+				if _, out := h.uninstall(uninstallOpts{DryRun: true}); strings.Contains(out, c.want) {
+					t.Fatalf("named without being there:\n%s", out)
+				}
+				h.out.Reset()
+				if err := os.MkdirAll(filepath.Dir(h.p(c.path)), 0o755); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.WriteFile(h.p(c.path), []byte(c.body), 0o644); err != nil {
+					t.Fatal(err)
+				}
+				code, out := h.uninstall(uninstallOpts{DryRun: true})
+				if code != 0 || !strings.Contains(out, c.want) || !strings.Contains(out, "they still let people in") || !h.exists(c.path) {
+					t.Fatalf("%d\n%s", code, out)
+				}
+			})
+		}
 	}
 }
 
