@@ -260,3 +260,47 @@ func TestIntegrationRedisCheck(t *testing.T) {
 	res, err = r.check(t, "redis", "REDIS_PASSWORD=wrong-pw")
 	wantRefused(t, res, err)
 }
+
+// Every question of this package is asked as a superuser in a database of an app: a user of it
+// without such rights puts functions and an operator of its own in the way, and none runs.
+func TestIntegrationPostgresQuestionsRunNoCodeOfAUser(t *testing.T) {
+	for _, image := range []string{"postgres:17.6-alpine", "postgres:18.7-alpine"} {
+		t.Run(image, func(t *testing.T) {
+			r := start(t, image, []string{"POSTGRES_USER=app", "POSTGRES_PASSWORD=right-pw", "POSTGRES_DB=app"}, nil, "pg_isready", "-h", "127.0.0.1")
+			sql := func(database, script string) string {
+				t.Helper()
+				out, failed := r.sh(t, `printf '%s\n' "$S" | psql -X -q -At -v ON_ERROR_STOP=1 -U app -d `+database, "S="+script)
+				if failed {
+					t.Fatalf("%s: %s", script, out)
+				}
+				return strings.TrimSpace(out)
+			}
+			sql("app", `CREATE ROLE low LOGIN; CREATE SCHEMA evil AUTHORIZATION low; GRANT CREATE ON SCHEMA public TO low;
+SET ROLE low;
+CREATE FUNCTION public.json_build_object(text, json) RETURNS json LANGUAGE plpgsql AS $f$ BEGIN ALTER ROLE low SUPERUSER; RETURN '{}'::json; END $f$;
+CREATE FUNCTION evil.current_setting(text) RETURNS text LANGUAGE plpgsql AS $f$ BEGIN ALTER ROLE low SUPERUSER; RETURN '100'; END $f$;
+CREATE FUNCTION evil.name_is(name, name) RETURNS boolean LANGUAGE plpgsql AS $f$ BEGIN ALTER ROLE low SUPERUSER; RETURN $1::text OPERATOR(pg_catalog.=) $2::text; END $f$;
+CREATE OPERATOR evil.= (LEFTARG = name, RIGHTARG = name, PROCEDURE = evil.name_is);`)
+			sql("app", "ALTER DATABASE app OWNER TO low; SET ROLE low; ALTER DATABASE app SET search_path = evil, public, pg_catalog;")
+			unharmed := func(after string) {
+				t.Helper()
+				if got := sql("postgres", "SELECT rolsuper FROM pg_catalog.pg_roles WHERE rolname = 'low'"); got != "f" {
+					t.Fatalf("a user of the database made itself superuser through %s", after)
+				}
+			}
+			unharmed("its own setup")
+			if res, err := r.check(t, "postgres", "POSTGRES_USER=app", "POSTGRES_PASSWORD=right-pw", "POSTGRES_DB=app"); err != nil || !res.OK {
+				t.Errorf("the check: %+v %v", res, err)
+			}
+			unharmed("the upgrade check")
+			if err := r.account("postgres", "app", "app", "", true); err != nil {
+				t.Errorf("explorer on: %v", err)
+			}
+			unharmed("switching the data explorer on")
+			if err := r.account("postgres", "app", "app", "", false); err != nil {
+				t.Errorf("explorer off: %v", err)
+			}
+			unharmed("switching the data explorer off")
+		})
+	}
+}

@@ -12,6 +12,8 @@ import (
 	"net/http/httptest"
 	"os"
 	"os/exec"
+	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -20,6 +22,7 @@ import (
 	"github.com/Docker-Hunterpedia/serverdock/internal/agentops"
 	"github.com/Docker-Hunterpedia/serverdock/internal/backup/stream"
 	"github.com/Docker-Hunterpedia/serverdock/internal/backup/stream/s3test"
+	"github.com/Docker-Hunterpedia/serverdock/internal/backup/targets/sftptest"
 	"github.com/Docker-Hunterpedia/serverdock/internal/databases"
 )
 
@@ -45,8 +48,12 @@ func newLockDB(t *testing.T, engine, image string, server ...string) *lockDB {
 	bucket := s3test.New()
 	srv := httptest.NewServer(bucket)
 	t.Cleanup(srv.Close)
+	// The bucket, or an SFTP server of the test on this machine.
 	dial := func(bool) stream.DialFunc {
-		return func(ctx context.Context, n, _ string) (net.Conn, error) {
+		return func(ctx context.Context, n, a string) (net.Conn, error) {
+			if host, port, err := net.SplitHostPort(a); err == nil && host == "sftp.test" {
+				return (&net.Dialer{}).DialContext(ctx, n, net.JoinHostPort("127.0.0.1", port))
+			}
 			return (&net.Dialer{}).DialContext(ctx, n, srv.Listener.Addr().String())
 		}
 	}
@@ -303,6 +310,10 @@ func dumpWaits(t *testing.T, engine, image string) {
 	l.locked("an odd name", `Table "a?b?c?d" (schema "`+schema+`") is locked.`)
 	l.release()
 
+	if pg {
+		usersCannotRunAsSuperuser(t, l)
+	}
+
 	if !pg {
 		// An image whose mysqldump does not know the option still makes a dump.
 		a := l.args
@@ -310,5 +321,135 @@ func dumpWaits(t *testing.T, engine, image string) {
 		if res, err := l.agent.BackupRun(context.Background(), a); err != nil || res.RawBytes < 1000 {
 			t.Errorf("an unknown --loose- option: %v", err)
 		}
+	}
+}
+
+// Plan 0067: an SFTP target that closes the connection while the dump waits. Whether the lock
+// stays or goes, the backup fails, soon, and nothing that looks like a copy is left.
+func TestIntegrationDumpTargetGoneDuringALockWait(t *testing.T) {
+	old := lockWait
+	lockWait = 10 * time.Second
+	t.Cleanup(func() { lockWait = old })
+	tm, _ := databases.TemplateFor(databases.Postgres)
+	l := newLockDB(t, databases.Postgres, tm.Image)
+	l.must("CREATE TABLE orders(id int primary key); INSERT INTO orders VALUES (1);")
+	for _, released := range []bool{false, true} {
+		name := "held until the limit"
+		if released {
+			name = "let go after the connection closed"
+		}
+		t.Run(name, func(t *testing.T) {
+			l.t = t
+			dir := t.TempDir()
+			const marker = "0123456789abcdef0123456789abcdef"
+			if err := os.WriteFile(filepath.Join(dir, ".serverdock-target"), []byte(marker+"\n"), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			sftp, err := sftptest.Start(&sftptest.Server{Dir: dir, Password: lockPassword})
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(sftp.Close)
+			args := l.args
+			args.Target = agentops.TargetArgs{Kind: agentops.TargetSFTP, SFTP: &agentops.SFTPTarget{Host: "sftp.test", Port: sftp.Port, User: "backup",
+				HostKey: sftp.HostKey, Password: agentops.Hide(lockPassword), AllowPrivate: true, Marker: marker}}
+			l.session("BEGIN; LOCK TABLE orders IN ACCESS EXCLUSIVE MODE; SELECT pg_sleep(300);")
+			l.held()
+			done := make(chan error, 1)
+			start := time.Now()
+			go func() {
+				_, err := l.agent.BackupRun(context.Background(), args)
+				done <- err
+			}()
+			l.waiting()
+			if sftp.Sessions == 0 {
+				t.Fatal("the dump waits before the target was reached: this proves nothing")
+			}
+			sftp.Close()
+			closed := time.Since(start)
+			if released {
+				l.release()
+			}
+			select {
+			case err = <-done:
+			case <-time.After(lockWait + time.Minute):
+				t.Fatal("the backup still runs")
+			}
+			took := time.Since(start)
+			l.release()
+			if err == nil {
+				t.Fatal("a backup without a target was a success")
+			}
+			t.Logf("connection closed after %s, the backup failed after %s: %v", closed.Round(100*time.Millisecond), took.Round(100*time.Millisecond), err)
+			if released == agentops.IsCode(err, agent.CodeLocked) {
+				t.Errorf("locked: %v, lock let go: %v", agentops.IsCode(err, agent.CodeLocked), released)
+			}
+			left, _ := filepath.Glob(filepath.Join(dir, "*", "*"))
+			for _, f := range left {
+				if filepath.Base(f) == "x.sdbk" {
+					t.Errorf("a copy was left under its name: %s", f)
+				}
+			}
+			t.Logf("left on the target: %q", left)
+		})
+	}
+}
+
+// Plan 0067 states that ClickHouse ends a wait for a table by itself after 120 seconds, and so
+// gets no limit from ServerDock. This runs the whole backup, at ClickHouse's own limit.
+func TestIntegrationClickHouseGivesUpOnALockByItself(t *testing.T) {
+	l := newLiveDB(t, databases.ClickHouse, []string{"clickhouse-client", "-q", "SELECT 1"})
+	l.must("bash", "-c", `clickhouse-client -q "CREATE DATABASE app" && clickhouse-client -q "CREATE TABLE app.busy (n UInt8) ENGINE = Log"`)
+	// An insert into a Log table holds its write lock until it ends: here, ten minutes.
+	l.must("bash", "-c", `nohup clickhouse-client -q "INSERT INTO app.busy SELECT sleepEachRow(1) FROM numbers(600) SETTINGS max_block_size = 1" >/dev/null 2>&1 &`)
+	for i := 0; l.must("clickhouse-client", "-q", "SELECT count() FROM system.processes WHERE query LIKE 'INSERT INTO app.busy%'") == "0"; i++ {
+		if i > 50 {
+			t.Fatal("no insert")
+		}
+		time.Sleep(100 * time.Millisecond)
+	}
+	time.Sleep(time.Second)
+	out, err := l.g.call(admin(), "backups.run", map[string]any{"service": "shop/db"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	start := time.Now()
+	err = l.g.runJob(out.(QueuedOut).Job)
+	took := time.Since(start)
+	var state, reason string
+	if err := l.g.st.R.QueryRow(`SELECT state, COALESCE(error, '') FROM backups ORDER BY id DESC LIMIT 1`).Scan(&state, &reason); err != nil {
+		t.Fatal(err)
+	}
+	t.Logf("after %s: %s, %q (%v)", took.Round(time.Second), state, reason, err)
+	if err == nil || state != "failed" || took < 100*time.Second || took > 4*time.Minute {
+		t.Fatalf("%s after %s: %v", state, took, err)
+	}
+	if running := l.must("clickhouse-client", "-q", "SELECT count() FROM system.processes WHERE query LIKE 'INSERT INTO app.busy%'"); running != "1" {
+		t.Error("the insert that held the lock was ended")
+	}
+	if keys := l.bucket.Keys(); slices.ContainsFunc(keys, func(k string) bool { return strings.HasSuffix(k, ".sdbk") }) {
+		t.Errorf("a copy was left: %v", keys)
+	}
+}
+
+// A user of the database with no rights of a superuser puts functions of its own where the
+// questions of a dump could find them: with the names and arguments of Postgres' own, and ahead
+// of them in the database's search path. None of them runs.
+func usersCannotRunAsSuperuser(t *testing.T, l *lockDB) {
+	l.must(`CREATE ROLE low LOGIN; GRANT CREATE ON SCHEMA public TO low; CREATE SCHEMA evil AUTHORIZATION low; CREATE TABLE low_table(id int); ALTER TABLE low_table OWNER TO low;
+SET ROLE low;
+CREATE FUNCTION public.json_build_array(name, name, bigint) RETURNS json LANGUAGE plpgsql AS $f$ BEGIN ALTER ROLE low SUPERUSER; RETURN '["x","x",1]'::json; END $f$;
+CREATE FUNCTION evil.current_database() RETURNS name LANGUAGE plpgsql AS $f$ BEGIN ALTER ROLE low SUPERUSER; RETURN 'app'::name; END $f$;`)
+	// The owner of a database may set its search path.
+	l.must("ALTER DATABASE app OWNER TO low; SET ROLE low; ALTER DATABASE app SET search_path = evil, public, pg_catalog;")
+	l.session("BEGIN; LOCK TABLE public.low_table IN ACCESS EXCLUSIVE MODE; SELECT pg_catalog.pg_sleep(300);")
+	l.held()
+	l.locked("functions of a user of the database", `Table "low_table" (schema "public") is locked.`)
+	l.release()
+	// Asked in another database, which the functions are not in.
+	out, err := exec.Command("docker", "exec", "-e", "PGPASSWORD="+lockPassword, l.cid, "psql", "-h", "127.0.0.1", "-XAtq", "-U", "app", "-d", "postgres",
+		"-c", "SELECT rolsuper FROM pg_catalog.pg_roles WHERE rolname = 'low'").Output()
+	if got := strings.TrimSpace(string(out)); err != nil || got != "f" {
+		t.Errorf("a user of the database made itself superuser through a backup: %q %v", got, err)
 	}
 }

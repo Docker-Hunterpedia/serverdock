@@ -214,9 +214,9 @@ var lockWait = 30 * time.Minute
 // waited for: a dump queues behind a waiting ALTER TABLE too. Constants: nothing from the app
 // is in them.
 const (
-	postgresLocks = `SELECT json_build_array(s, t, n) FROM (SELECT s, t, count(*) OVER () AS n FROM (
-SELECT DISTINCT ns.nspname AS s, c.relname AS t FROM pg_locks l JOIN pg_class c ON c.oid = l.relation JOIN pg_namespace ns ON ns.oid = c.relnamespace
-WHERE l.locktype = 'relation' AND l.mode = 'AccessExclusiveLock' AND l.database = (SELECT oid FROM pg_database WHERE datname = current_database())
+	postgresLocks = `SELECT pg_catalog.json_build_array(s, t, n) FROM (SELECT s, t, pg_catalog.count(*) OVER () AS n FROM (
+SELECT DISTINCT ns.nspname AS s, c.relname AS t FROM pg_catalog.pg_locks l JOIN pg_catalog.pg_class c ON c.oid = l.relation JOIN pg_catalog.pg_namespace ns ON ns.oid = c.relnamespace
+WHERE l.locktype = 'relation' AND l.mode = 'AccessExclusiveLock' AND l.database = (SELECT oid FROM pg_catalog.pg_database WHERE datname = pg_catalog.current_database())
 AND c.relkind IN ('r', 'p') AND ns.nspname <> 'information_schema' AND ns.nspname !~ '^pg_') x) y ORDER BY s, t LIMIT 1`
 	mysqlLocks = `SELECT JSON_ARRAY(s, t, n) FROM (SELECT s, t, COUNT(*) OVER () AS n FROM (
 SELECT DISTINCT object_schema AS s, object_name AS t FROM performance_schema.metadata_locks
@@ -234,7 +234,13 @@ func dumpSpec(p prepared, restore bool) (agentops.DumpSpec, error) {
 		}
 		// A time limit a person set for the role would cut even the SET with which pg_dump and
 		// pg_restore begin, and the size query.
-		s.Env = append(s.Env, "PGOPTIONS=-c statement_timeout=0")
+		options := "PGOPTIONS=-c statement_timeout=0"
+		if !restore {
+			// The questions about the database are asked as a superuser, so every name in
+			// them is looked up among Postgres' own only.
+			options += " -c search_path=pg_catalog"
+		}
+		s.Env = append(s.Env, options)
 		if restore {
 			// The dump arrives on stdin; one transaction, stopped at the first error, so
 			// a failed or cut-short restore commits nothing.
@@ -243,7 +249,7 @@ func dumpSpec(p prepared, restore bool) (agentops.DumpSpec, error) {
 			s.Cmd = []string{"pg_dump", "-Fc", "--lock-wait-timeout=" + strconv.FormatInt(lockWait.Milliseconds(), 10), "-U", p.info.User, "-d", p.info.DBName}
 			s.LockWaitS = int(lockWait.Seconds())
 			s.LockCmd = []string{"psql", "-XAt", "-U", p.info.User, "-d", p.info.DBName, "-c", postgresLocks}
-			s.SizeCmd = []string{"psql", "-XAt", "-U", p.info.User, "-d", p.info.DBName, "-c", "SELECT pg_database_size(current_database())"}
+			s.SizeCmd = []string{"psql", "-XAt", "-U", p.info.User, "-d", p.info.DBName, "-c", "SELECT pg_catalog.pg_database_size(pg_catalog.current_database())"}
 		}
 	case databases.MySQL:
 		root := p.env[t.RootVar]
