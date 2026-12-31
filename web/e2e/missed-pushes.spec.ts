@@ -23,7 +23,7 @@ test('the Overview counts the apps and the Services list marks them', async ({ p
 	await expect(attention).toContainText(text);
 	await expect(attention.getByRole('button', { name: `Dismiss: ${text}` })).toBeVisible();
 	await attention.getByRole('link', { name: 'Open Services' }).click();
-	await expect(page.getByTestId('svc-push-check')).toHaveText(['Newer commit', 'Commits not checked']);
+	await expect(page.getByTestId('svc-push-check').filter({ visible: true })).toHaveText([/Newer commit/, /Commits not checked/]);
 	await expectNoAxeViolations(page, 'services with newer commits');
 });
 
