@@ -39,7 +39,7 @@ A major version upgrade keeps the setting. Choose **Turn on slow queries** again
 
 ## Query texts can hold personal data
 
-The page shows only numbers at first. **Show query texts** is recorded in the audit log. Comments are removed, and every quoted value and every number is replaced by `?`, as far as ServerDock can tell. Names of tables and columns stay, also those in double quotes. Where it cannot tell, no text is shown. Only statements that read or change rows are shown. Look at a text before you share it.
+The page shows only numbers at first. **Show query texts** is recorded in the audit log. Comments are removed, and every quoted value and every number is replaced by `?`, as far as ServerDock can tell. Names of tables and columns stay, also those in double quotes. Where it cannot tell, no text is shown. A MySQL statement that never succeeded has its numbers but no text. Only statements that read or change rows are shown. Look at a text before you share it.
 
 A running query is never shown as text, only its kind and how long it has run. The arguments of Redis commands are never read.
 

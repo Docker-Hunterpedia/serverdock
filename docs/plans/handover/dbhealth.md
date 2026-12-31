@@ -4,18 +4,15 @@ Branch: `wip/dbhealth`. It ships after v0.3.0, so it is not merged into `feat/ph
 
 ## State
 
-Part A is built, with its guide and pictures. `feat/phase-3a` at `cc51bae1` is merged in. Waiting for two short second reviews and the maintainer's yes on the screens.
+Part A is built, with its guide and pictures. `feat/phase-3a` at `cc51bae1` is merged in. The second reviews: systems approved; security asked for two points about query texts, done with the minors of both in `a8464a3d`. Waiting for that commit to be looked at and the maintainer's yes on the screens.
 
-To review: `9b42234b` (the third review's three "should" points), `6eb021f0` (conflicts of the merge), `aa21ebcb` (a stopped database is never deployed), `39eed3da` (two actions decided for shared variables).
+## Tested on `a8464a3d`
 
-New with the merge:
+- Integration, `TestIntegrationDBHealth`: PostgreSQL 14, 17, 18, MySQL 8.4 and 9.7, Redis, MongoDB: pass, none skipped. Without the MySQL fix it fails on both versions.
+- Integration, `TestIntegrationDatabaseSlowQueries`: pass.
+- `go test` of `localops`, `dbhealth`, `deploy`: pass. `go vet`, `gofmt`: clean.
 
-- Stop and start: a deploy starts a stopped service, so a stopped database is not read and not changed, and a Stop during a try is not undone.
-- Postgres search path: the health questions already run with an empty `search_path` and schema-qualified names, which is stricter.
-
-## Tested
-
-On the tree of `8e9efc42`:
+## Tested earlier, on the tree of `8e9efc42`
 
 - `go test -tags integration ./internal/localops -run TestIntegrationDBHealth`: pass, none skipped. PostgreSQL 14, 17, 18, MySQL 8.4 and 9.7, Redis 7.4, MongoDB 8.0.
 - `go test -tags integration ./cmd/serverdock -run '^TestIntegrationDatabaseSlowQueries$'`: pass.
