@@ -297,16 +297,18 @@ func TestStateRestoreRaisesTheCountersOfLaterTables(t *testing.T) {
 	}
 }
 
-// What the restore has already ended is said even when a later step fails.
-func TestStateRestoreSaysWhatEndedWhenAMigrationFails(t *testing.T) {
+// The copy is migrated before anything is moved, so a migration that fails changes nothing
+// (plan 0054 D1 step 3). Before, the restore was done and the server then did not start.
+func TestAMigrationThatFailsStopsTheRestore(t *testing.T) {
 	// The table migration 0023 makes is already there, so that migration fails.
 	arch := archiveWith(t, 22, `CREATE TABLE member_invites (x INTEGER)`)
-	code, out, errs := runState(t, testPass+"\n", "restore", "--data", newData(t), "--yes", arch)
-	if code != 1 || !strings.Contains(errs, "could not be opened") {
-		t.Fatalf("%d %q", code, errs)
+	data := newData(t)
+	code, out, errs := runState(t, testPass+"\n", "restore", "--data", data, "--yes", arch)
+	if code != 1 || !strings.Contains(errs, "nothing was changed") || strings.Contains(out, "revoked") {
+		t.Fatalf("%d %q %q", code, out, errs)
 	}
-	if !strings.Contains(out, "Every API token was revoked") || !strings.Contains(out, "recovery codes") {
-		t.Errorf("output %q", out)
+	if _, err := os.Stat(filepath.Join(data, store.FileName)); err == nil {
+		t.Error("a database was put in place")
 	}
 }
 
@@ -317,7 +319,9 @@ func TestStateRehearsalPreparesItsCopy(t *testing.T) {
 		`INSERT INTO users(username, scope, created_at) VALUES ('alice', 'admin', 1)`,
 		`INSERT INTO sessions(id_hash, public_id, user_id, created_at, last_seen_at, idle_expires_at, abs_expires_at, mfa_fresh_until, ip_key, user_agent)
 			VALUES (x'01', 's1', 1, 1, 1, 9999999999, 9999999999, 0, 'ip', 'ua')`,
-		`CREATE TRIGGER stop BEFORE DELETE ON sessions BEGIN SELECT RAISE(ABORT, 'stop here'); END`)
+		// A trigger would be refused before anything is prepared, so the fault is in the data.
+		`INSERT INTO projects(name, created_at) VALUES ('shop', 'x')`,
+		`UPDATE sqlite_sequence SET seq = 'stop here' WHERE name = 'projects'`)
 	code, out, errs := runState(t, testPass+"\n", "restore", "--rehearse", "--data", newData(t), arch)
 	if code != 1 || !strings.Contains(out, "stop here") || !strings.Contains(out, "The rehearsal found a problem") {
 		t.Errorf("%d %q %q", code, out, errs)

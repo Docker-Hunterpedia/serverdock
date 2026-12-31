@@ -44,6 +44,7 @@ import (
 	"github.com/Docker-Hunterpedia/serverdock/internal/notify"
 	"github.com/Docker-Hunterpedia/serverdock/internal/previews"
 	"github.com/Docker-Hunterpedia/serverdock/internal/push"
+	"github.com/Docker-Hunterpedia/serverdock/internal/restore"
 	"github.com/Docker-Hunterpedia/serverdock/internal/secretbox"
 	"github.com/Docker-Hunterpedia/serverdock/internal/servers"
 	"github.com/Docker-Hunterpedia/serverdock/internal/shield"
@@ -256,6 +257,8 @@ func registerM8Actions(reg *actions.Registry, st *store.Store) {
 	}
 	deploy.RegisterMetricsActions(reg, deploy.MetricsDeps{DB: st})
 	deploy.RegisterRuntimeActions(reg, deploy.RuntimeDeps{DB: st})
+	deploy.RegisterOutsideActions(reg, &deploy.Runner{})
+	restore.Register(reg, restore.NewWeb(restore.Config{}))
 	notify.Register(reg, &notify.Store{DB: st, Box: box, Sender: &notify.Sender{}})
 	alerts.Register(reg, st)
 	deploy.RegisterHousekeepingActions(reg, &deploy.Housekeeping{DB: st})
@@ -416,6 +419,12 @@ func validInput(name string) string {
 		return `{"containers":["` + strings.Repeat("0", 64) + `"],"digest":"` + strings.Repeat("0", 64) + `","project":"p"}`
 	case "jobs.run_adopt":
 		return `{"job":1,"project":"p"}`
+	case "host.firewall_set":
+		return `{"on":false,"ssh":"everybody","addresses":[],"keep":[]}`
+	case "host.firewall_keep", "host.firewall_back":
+		return `{"id":"0123456789abcdef0123456789abcdef"}`
+	case "host.firewall_recorded":
+		return `{"event":"went_back"}`
 	case "host.service_control":
 		return `{"unit":"nginx.service","op":"restart"}`
 	case "host.service_control_important":
@@ -797,7 +806,7 @@ func TestRESTActionPolicyMatrix(t *testing.T) {
 						want = 409 // the fixture's service is a database: no CI job deploys it
 					case "moves.get":
 						want = 404 // the fixture has no move
-					case "host.services", "host.logs", "host.server_settings", "host.ssh_keys":
+					case "host.services", "host.logs", "host.server_settings", "host.ssh_keys", "host.firewall":
 						want = 409 // the server buttons are not on in the fixture
 					case "host.logs_follow":
 						want = 409 // the fixture's token is not of an opening

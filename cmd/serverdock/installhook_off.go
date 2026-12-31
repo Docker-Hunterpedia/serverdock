@@ -6,6 +6,9 @@ package main
 // nothing here.
 func installTestHook(*installEnv) {}
 
+// testDieOnRestoreTrial is for the end-to-end job's build alone.
+func testDieOnRestoreTrial() {}
+
 // repairBaseURL is where a repair downloads from: "" is the release page, and a release
 // build knows no other.
 func repairBaseURL() string { return "" }

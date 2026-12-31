@@ -534,9 +534,15 @@ ls /var/lib/serverdock-cli | wc -l > /out/cacheentries
 }
 
 func TestWrapperUsesNoTmpfs(t *testing.T) {
-	// The text first: nothing in /tmp, /run or /dev/shm, and no mktemp without a directory.
+	// The text first: nothing in /tmp, /run or /dev/shm, and no mktemp without a directory. One
+	// exception (plan 0050): with no room on the disk the manifests, and never the program, go to
+	// /run, so that `serverdock firewall off` starts.
+	if strings.Count(wrapperScript, "/run/") != 1 || strings.Contains(wrapperScript, "/run/serverdock-cli.XXXXXX/bin") {
+		t.Error("/run is used for more than the manifests of a full disk")
+	}
+	text := strings.ReplaceAll(strings.ReplaceAll(wrapperScript, "T=$(mktemp -d /run/serverdock-cli.XXXXXX)", ""), `find "$CLI" /run -maxdepth 1`, "")
 	for _, bad := range []string{`/tmp(/|"|\s|$)`, `/run(/|"|\s|$)`, `/dev/shm`, `/var/tmp`, `TMPDIR`} {
-		if regexp.MustCompile(bad).MatchString(wrapperScript) {
+		if regexp.MustCompile(bad).MatchString(strings.ReplaceAll(text, "go to /run:", "")) {
 			t.Errorf("the wrapper mentions %s", bad)
 		}
 	}

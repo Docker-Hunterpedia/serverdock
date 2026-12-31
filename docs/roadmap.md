@@ -129,8 +129,8 @@ Set by the maintainer on 2026-12-28, in four parts, each released by itself: [pl
 
 ### 3A — No SSH, project page, guides
 
-- [ ] **Every server command as a button** ([ADR 0054](decisions/0054-root-helper-for-buttons.md)): a page for each server with system services, logs, check and repair, firewall, updates, disk, terminal and settings. Risky ones ask for a 2FA code. Only the first install and resetting a lost login stay commands
-- [ ] **Restore ServerDock from a backup** in the panel, with a try first
+- [x] **Every server command as a button** ([ADR 0054](decisions/0054-root-helper-for-buttons.md)): a page for each server with system services, logs, check and repair, firewall, updates, disk, terminal and settings. Risky ones ask for a 2FA code. Only the first install and resetting a lost login stay commands
+- [x] **Restore ServerDock from a backup** in the panel, with a try first
 - [ ] Update button in the top bar when a new version is out
 - [ ] **New project page:** canvas and grid, one menu for each service, a service page with sections and a filter
 - [ ] **Shared variables** for a project and for an environment
@@ -148,6 +148,7 @@ Set by the maintainer on 2026-12-28, in four parts, each released by itself: [pl
 
 - [ ] **Live demo** of the dashboard with sample data, inside the browser and on its own address ([plan 0072](plans/0072-live-demo.md))
 - [ ] **Compare page** with CapRover and Dokku, every cell with a source and a date ([plan 0073](plans/0073-compare-page-caprover-dokku.md))
+- [ ] **Changelog page** on the website instead of the link to GitHub (plan 0076)
 
 ### 3B — Moving in
 

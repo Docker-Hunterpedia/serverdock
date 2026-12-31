@@ -7,6 +7,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/Docker-Hunterpedia/serverdock/internal/checks"
+	"github.com/Docker-Hunterpedia/serverdock/internal/hostpanel"
 	"log/slog"
 	"os"
 	"path/filepath"
@@ -21,6 +23,7 @@ import (
 	"github.com/Docker-Hunterpedia/serverdock/internal/jobs"
 	"github.com/Docker-Hunterpedia/serverdock/internal/policy"
 	"github.com/Docker-Hunterpedia/serverdock/internal/release"
+	"github.com/Docker-Hunterpedia/serverdock/internal/restore"
 	"github.com/Docker-Hunterpedia/serverdock/internal/secretbox"
 	"github.com/Docker-Hunterpedia/serverdock/internal/sources/webhook"
 	"github.com/Docker-Hunterpedia/serverdock/internal/statebackup"
@@ -192,6 +195,10 @@ func (m *maintenance) runHousekeeping(ctx context.Context) error {
 	}
 	m.pruneAccess(ctx) // plan 0047
 	m.finishLeftover(ctx)
+	// Plan 0054: the states that a restore replaced go after 7 days, whatever tasks are on.
+	if err := restore.Expire(ctx, m.data, m.now()); err != nil {
+		m.log.Warn("an old state from before a restore could not be deleted", "err", err.Error())
+	}
 	err := housekeeping.Run(ctx, housekeeping.DB{R: m.st.R, W: m.st.W}, m.tasks(), m.now, m.log)
 	if _, qerr := m.jobs.EnsureRecurring(context.WithoutCancel(ctx), jobs.KindHousekeeping, m.now().Add(housekeeping.Interval)); qerr != nil {
 		m.log.Warn("the next housekeeping run could not be queued; it is queued again at the next start", "err", qerr.Error())
@@ -748,8 +755,15 @@ func (m *maintenance) startUpdate(ctx context.Context, ver string) (int64, error
 	if s, _ := update.Read(m.data); s != nil && !s.Terminal() {
 		return 0, actions.Conflict("an update is already under way (update.json says %s)", s.Phase)
 	}
+	// Plan 0054: not on top of the starts a restore or an update has just cost.
+	if err := restore.TooSoon(m.data, time.Now()); err != nil {
+		return 0, actions.Conflict("%s", err.Error())
+	}
 	if j, ok, err := m.jobs.LatestOfKind(ctx, jobs.KindUpdate); err == nil && ok && (j.State == jobs.StateQueued || j.State == jobs.StateRunning) {
 		return 0, actions.Conflict("an update job is already %s (job %d)", j.State, j.ID)
+	}
+	if checks.HostChangeArmed(checks.OSFS{}) {
+		return 0, actions.Conflict("%s", hostpanel.TextDeadman)
 	}
 	if _, err := os.Stat(filepath.Join(m.data, update.BinDir, update.Binary)); err != nil {
 		return 0, actions.Conflict("this install cannot update itself: its program is not in %s/%s (an install made with install.sh is)", m.data, update.BinDir)

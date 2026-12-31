@@ -229,6 +229,15 @@ func (d *Deps) gone(r *checks.UpdateRun) bool {
 	return r.State == checks.RunRunning && d.RunnerAlive != nil && !d.RunnerAlive()
 }
 
+// RunUnderWay says that the last update of the system has not ended and is still going.
+func (d *Deps) RunUnderWay() (bool, error) {
+	h, err := d.Status()
+	if err != nil || h == nil {
+		return false, err
+	}
+	return h.Run != nil && !h.Run.Terminal() && !d.gone(h.Run), nil
+}
+
 // interruptedText is the fixed text of a run that was stopped under itself, with the dpkg hint when it applies.
 func (d *Deps) interruptedText() string {
 	if d.DpkgInterrupted() {

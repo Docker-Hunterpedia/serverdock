@@ -23,6 +23,7 @@ import (
 	"github.com/Docker-Hunterpedia/serverdock/internal/build"
 	"github.com/Docker-Hunterpedia/serverdock/internal/policy"
 	"github.com/Docker-Hunterpedia/serverdock/internal/proxyspec"
+	"github.com/Docker-Hunterpedia/serverdock/internal/statebackup"
 )
 
 // SiteOps are the agent's ops of a static site: this server's agent only.
@@ -679,8 +680,20 @@ func (rc *Reconciler) sweepSites(ctx context.Context, ops SiteOps) {
 		rc.cfg.Log.Warn("the static sites could not be read; the next resync looks again", "err", err.Error())
 		return
 	}
+	// Plan 0054: the folder of a site added after the restored backup stays.
+	marks, err := statebackup.ReadMarks(ctx, rc.cfg.DB.R)
+	if err != nil {
+		rc.cfg.Log.Warn("the marks of a restore could not be read; no site folder is removed", "err", err.Error())
+		return
+	}
 	for _, s := range list.Sites {
 		if _, static := sites[s.Service]; !static && !list.Truncated && s.Service > 0 {
+			if s.Service <= marks.Service {
+				var known bool
+				if err := rc.cfg.DB.R.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM services WHERE id = ?)`, s.Service).Scan(&known); err != nil || !known {
+					continue
+				}
+			}
 			if err := ops.SiteRemove(ctx, s.Service, 0); err != nil {
 				rc.cfg.Log.Warn("the folders of no static site could not be removed", "service", s.Service, "err", agent.CleanText(err.Error(), 200))
 			}

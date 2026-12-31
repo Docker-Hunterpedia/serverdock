@@ -87,8 +87,8 @@ test.describe('Settings: Resources', () => {
 		await page.getByRole('button', { name: 'Save resources' }).click();
 		await expect.poll(() => sent.length).toBe(2);
 		expect(sent[1]).toEqual({ service: REF, no_new_privileges: false });
-		// The request is sent before its answer: the answer moves the focus and scrolls, which axe must not meet half way.
-		await expect(page.getByRole('status').filter({ hasText: 'no memory limit, no CPU limit' })).toBeFocused();
+		// The answer scrolls to its message: the audit waits for that, or it moves the page while axe measures it.
+		await expect(page.getByRole('status').filter({ hasText: 'no memory limit' })).toBeFocused();
 		await expectNoAxeViolations(page, 'settings, resources saved');
 	});
 

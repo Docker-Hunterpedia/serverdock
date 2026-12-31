@@ -94,7 +94,7 @@ func capBodies(h http.Handler) http.Handler {
 		if r.Body != nil && r.Body != http.NoBody {
 			_ = http.NewResponseController(w).SetReadDeadline(time.Now().Add(refusedBodyTime))
 		}
-		if r.Method == http.MethodPut && strings.HasPrefix(r.URL.Path, "/api/v1/uploads/") {
+		if r.Method == http.MethodPut && (strings.HasPrefix(r.URL.Path, "/api/v1/uploads/") || strings.HasPrefix(r.URL.Path, "/api/v1/state-archive/")) {
 			h.ServeHTTP(w, r)
 			return
 		}

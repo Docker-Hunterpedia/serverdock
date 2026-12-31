@@ -20,18 +20,30 @@ var pinnedReads = map[string]pinned{
 	// Plan 0049: what the server buttons and pages show, for a signed-in person only. The
 	// journal holds other programs' secrets: opening it is in the activity log; following
 	// it needs the token of an opening.
-	"host.jobs_status":     {scope: ScopeAdmin, sessionOnly: true},
-	"host.services":        {scope: ScopeAdmin, sessionOnly: true},
-	"host.logs":            {scope: ScopeAdmin, sensitive: true, sessionOnly: true, auditRead: true},
-	"host.logs_follow":     {scope: ScopeAdmin, sessionOnly: true},
-	"host.server_settings": {scope: ScopeAdmin, sessionOnly: true},
-	"host.ssh_keys":        {scope: ScopeAdmin, sessionOnly: true},
-	"host.check":           {scope: ScopeAdmin, sessionOnly: true},
+	"host.jobs_status":      {scope: ScopeAdmin, sessionOnly: true},
+	"host.services":         {scope: ScopeAdmin, sessionOnly: true},
+	"host.logs":             {scope: ScopeAdmin, sensitive: true, sessionOnly: true, auditRead: true},
+	"host.logs_follow":      {scope: ScopeAdmin, sessionOnly: true},
+	"host.server_settings":  {scope: ScopeAdmin, sessionOnly: true},
+	"host.ssh_keys":         {scope: ScopeAdmin, sessionOnly: true},
+	"host.check":            {scope: ScopeAdmin, sessionOnly: true},
+	"state.restore_sources": {scope: ScopeAdmin, sessionOnly: true},
+	"state.restore_status":  {scope: ScopeAdmin, sessionOnly: true},
+	// Plan 0050: the server's firewall.
+	"host.firewall": {scope: ScopeAdmin, sessionOnly: true},
 }
 
 // pinnedChanges is the same for the actions of plan 0047 that change something.
 var pinnedChanges = map[string]pinned{
-	"terminal.open": {risk: RiskMutate, scope: ScopeAdmin, sensitive: true, sessionOnly: true},
+	// Plan 0054: removes containers that nothing else describes. The name is typed.
+	"state.outside_remove": {risk: RiskDestructive, scope: ScopeAdmin, sensitive: true, sessionOnly: true},
+	// Plan 0054: the restore of ServerDock's own state. The restore and going back take a code
+	// of their own each time: they outlive the session.
+	"state.upload_begin": {risk: RiskMutate, scope: ScopeAdmin, sensitive: true, sessionOnly: true},
+	"state.restore_try":  {risk: RiskMutate, scope: ScopeAdmin, sensitive: true, sessionOnly: true},
+	"state.restore":      {risk: RiskDestructive, scope: ScopeAdmin, sessionOnly: true, ownCode: true},
+	"state.restore_back": {risk: RiskDestructive, scope: ScopeAdmin, sessionOnly: true, ownCode: true},
+	"terminal.open":      {risk: RiskMutate, scope: ScopeAdmin, sensitive: true, sessionOnly: true},
 	// Not Sensitive: it takes a code of its own as a secret input and uses it up (track B).
 	"terminal.open_host": {risk: RiskDestructive, scope: ScopeAdmin, sessionOnly: true, ownCode: true},
 	"terminal.end":       {risk: RiskMutate, scope: ScopeAdmin, sessionOnly: true},
@@ -44,6 +56,9 @@ var pinnedChanges = map[string]pinned{
 	// An SSH key and the terminal outlive the session: a code of their own each time (D4).
 	"host.ssh_key_add": {risk: RiskMutate, scope: ScopeAdmin, sensitive: true, sessionOnly: true, ownCode: true},
 	"host.terminal_on": {risk: RiskMutate, scope: ScopeAdmin, sensitive: true, sessionOnly: true, ownCode: true},
+	// Plan 0050: Keep and Go back take no code: they follow the change that asked for one.
+	"host.firewall_keep": {risk: RiskMutate, scope: ScopeAdmin, sensitive: true, sessionOnly: true},
+	"host.firewall_back": {risk: RiskMutate, scope: ScopeAdmin, sensitive: true, sessionOnly: true},
 }
 
 type pinned struct {
@@ -85,6 +100,7 @@ var pinnedRecentCode = map[string]pinned{
 	"host.terminal_off":              handOver,
 	"host.folder_allow":              handOver,
 	"host.folder_remove":             handOver,
+	"host.firewall_set":              handOver,
 	"host.repair_serverdock":         handOver,
 	"host.repair_packages":           handOver,
 	// Restarting the server and installing updates (plan 0049 D4, amends ADR 0052).
