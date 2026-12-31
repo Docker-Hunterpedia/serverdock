@@ -11,6 +11,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"time"
 
 	"github.com/Docker-Hunterpedia/serverdock/internal/checks"
@@ -64,6 +65,9 @@ func runFirewallProg(ctx context.Context, argv ...string) ([]byte, error) {
 	cmd := exec.CommandContext(ctx, path, argv[1:]...)
 	cmd.Env = hostProgEnv
 	cmd.WaitDelay = 2 * time.Second
+	// Its own process group: Ctrl-C at the console reaches ServerDock, which finishes `off`,
+	// and not the nft that is just reading or removing the table.
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: argv[0] != "apt-get"}
 	out, errs := cappedBuffer{max: maxFirewallOutput}, cappedBuffer{max: maxFirewallOutput}
 	cmd.Stdout, cmd.Stderr = &out, &errs
 	if err := cmd.Run(); err != nil {
@@ -216,11 +220,11 @@ func runFirewallCmd(ctx context.Context, e *installEnv, verb string) int {
 		}
 		return 0
 	case "enable":
+		fw.Forget(ctx)
 		if err := removeIfExists(e.p(hostfw.OffMarker)); err != nil {
 			e.say("serverdock firewall: the marker could not be removed: %v", err)
 			return 1
 		}
-		fw.Forget(ctx)
 		e.say("The dashboard may turn the firewall on again. Nothing was turned on.")
 		return 0
 	}

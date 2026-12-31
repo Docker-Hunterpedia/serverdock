@@ -160,6 +160,10 @@ func (h *Host) shows(ctx context.Context, on bool) bool {
 // The caller holds the lock. Settings that cannot be read count as off.
 func (h *Host) settle(ctx context.Context) bool {
 	ctx = context.WithoutCancel(ctx)
+	// Turned off at the server, also by hand: nothing is loaded again.
+	if h.marker() {
+		return h.forgetChange(ctx)
+	}
 	cur, err := h.settings()
 	if err != nil {
 		cur = DefaultSettings()
@@ -170,6 +174,11 @@ func (h *Host) settle(ctx context.Context) bool {
 			return false
 		}
 	}
+	return h.forgetChange(ctx)
+}
+
+// forgetChange drops a waiting change and its timer. The caller holds the lock.
+func (h *Host) forgetChange(ctx context.Context) bool {
 	h.stopTimer(ctx)
 	h.clearFailed(ctx)
 	return h.removePending() == nil
@@ -501,6 +510,11 @@ func (h *Host) Back(ctx context.Context, id string) string {
 		return ReasonBusy
 	}
 	change, _, waiting, err := h.pending()
+	if err == nil && waiting && h.marker() {
+		h.settle(ctx)
+		unlock()
+		return ReasonConsoleOff
+	}
 	unlock()
 	if err != nil || !waiting || change.ID != id {
 		return ReasonGone
@@ -552,7 +566,7 @@ func union[E cmp.Ordered](a, b []E) []E {
 // fails is a failed sync.
 func (h *Host) Sync(ctx context.Context) (Synced, string) {
 	out := Synced{Opened: []string{}, Closed: []string{}}
-	if h.marker() || !h.Sys.has("nft") {
+	if !h.Sys.has("nft") {
 		return out, ""
 	}
 	unlock, err := h.lock(ctx)
@@ -560,11 +574,11 @@ func (h *Host) Sync(ctx context.Context) (Synced, string) {
 		return out, ReasonBusy
 	}
 	defer unlock()
+	h.recover()
+	h.overdue(ctx)
 	if h.marker() {
 		return out, ""
 	}
-	h.recover()
-	h.overdue(ctx)
 	switch _, _, waiting, err := h.pending(); {
 	case err != nil:
 		return out, ReasonCommand
@@ -643,9 +657,16 @@ var ErrLeft = errors.New("the rules are removed, but not everything else")
 // ErrUnseen: without nft it cannot be told whether the rules are still in the kernel.
 var ErrUnseen = errors.New("nft is not installed, so it cannot be told whether the rules are still in the kernel: restart the server to clear them")
 
-// Forget is for `firewall enable`: a go-back that found nothing to load while the firewall
-// was turned off would be said as a failure from then on.
+// Forget is for `firewall enable`, before the marker goes: a change that still waits after
+// the firewall was turned off by hand would load its old rules once the marker is gone, and a
+// go-back that found nothing to load would be said as a failure from then on.
 func (h *Host) Forget(ctx context.Context) {
+	if unlock, err := h.lock(ctx); err == nil {
+		defer unlock()
+		if _, _, waiting, err := h.pending(); (err != nil || waiting) && h.marker() {
+			h.forgetChange(ctx)
+		}
+	}
 	if ours, _ := h.Units(); ours {
 		h.clearFailed(ctx)
 	}

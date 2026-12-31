@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"os"
+	"strings"
 	"testing"
 	"time"
 )
@@ -91,5 +92,48 @@ func TestOffWithoutNftDoesNotSayTheRulesAreGone(t *testing.T) {
 	err := f.h.ConsoleOff(context.Background(), f.mark)
 	if !errors.Is(err, ErrUnseen) || !errors.Is(err, ErrLeft) || !f.h.marker() || !f.ran("systemctl disable "+Unit) {
 		t.Fatal(err)
+	}
+}
+
+// The guide's way without the command, its own lines in its order, with a change waiting over
+// kept rules: nothing loads them again, neither what takes a lost change back, nor Go back,
+// nor a sync, nor `firewall enable`.
+func TestTheGuidesWayOffKeepsItOff(t *testing.T) {
+	guide, err := os.ReadFile("../../docs/guides/firewall.md")
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, rest, ok := strings.Cut(string(guide), "this turns the firewall off without it:\n\n```sh\n")
+	block, _, closed := strings.Cut(rest, "```")
+	if !ok || !closed {
+		t.Fatal("the guide's commands were not found")
+	}
+	ctx := context.Background()
+	for name, after := range map[string]func(*fake){
+		"the next job":  func(f *fake) { f.mono += 120e9; f.h.Overdue(ctx) },
+		"go back":       func(f *fake) { f.h.Back(ctx, idB) },
+		"a sync":        func(f *fake) { f.mono += 120e9; f.h.Sync(ctx) },
+		"enable, a job": func(f *fake) { f.h.Forget(ctx); _ = os.Remove(f.h.Sys.P(OffMarker)); f.mono += 120e9; f.h.Overdue(ctx) },
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := kept(t)
+			if reason := f.apply(idB, rule(t, true, SSHEverybody, nil, []string{"udp/53"})); reason != "" {
+				t.Fatal(reason)
+			}
+			for _, line := range strings.Split(strings.TrimSpace(block), "\n") {
+				argv := strings.Fields(strings.TrimPrefix(line, "sudo "))
+				if argv[0] == "touch" {
+					f.write(argv[1], "")
+					continue
+				}
+				if _, err := f.run(ctx, argv...); err != nil {
+					t.Fatal(line, err)
+				}
+			}
+			after(f)
+			if f.loaded != "" || f.waiting() {
+				t.Fatalf("loaded %q, waiting %v", f.loaded, f.waiting())
+			}
+		})
 	}
 }

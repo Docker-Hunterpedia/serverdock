@@ -79,7 +79,7 @@
 				addresses = r.addresses.join(', ') || (r.address ?? '');
 			}
 			// A Keep that got no answer did arrive.
-			if (actionError === NOT_KNOWN_KEPT && r.state !== 'waiting' && before && rules(r) !== before) {
+			if (actionError === NOT_KNOWN_KEPT && r.state === 'on' && before && rules(r) !== before) {
 				actionError = '';
 				said = KEPT;
 			}
