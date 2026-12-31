@@ -63,6 +63,8 @@ func TestReaders(t *testing.T) {
 		{"requirements.txt", "a==1\n-i http://pypi.org/simple\n", "", 0, ErrOtherSource},
 		{"go.mod", "module github.com/acme/app\n\ngo 1.22\n\nrequire github.com/a/b v1.0.0\n\nrequire (\n\tgithub.com/acme/lib v1.0.0\n\tgithub.com/c/d v2.0.0+incompatible // indirect\n\tgithub.com/r/r v1.0.0\n)\n\nreplace github.com/r/r => ../r\n", "github.com/a/b 1.0.0; github.com/c/d 2.0.0+incompatible", 2, nil},
 		{"go.mod", "require a.com/b v1.0.0\n", "", 0, ErrForm},
+		// "go mod edit" reads a block without a space before "(".
+		{"go.mod", "module a.test/app\nrequire(\n\tgithub.com/r/r v1.0.0\n\tgithub.com/c/d v1.0.0\n)\nreplace(\n\tgithub.com/r/r => ../r\n)\n", "github.com/c/d 1.0.0", 1, nil},
 		// pnpm: only an entry whose resolution is a checksum and nothing else.
 		{"pnpm-lock.yaml", "lockfileVersion: '9.0'\n\npackages:\n\n  a@1.0.0:\n    resolution: {integrity: sha512-x}\n  b@1.0.0:\n    engines: {node: '>=1'}\n  c@1.0.0:\n    resolution: {integrity: sha512-x, type: other}\n  d@1.0.0:\n    resolution:\n      integrity: sha512-x\n      commit: abc\n  e@1.0.0:\n    resolution:\n      integrity: sha512-x\n  ? very-long-key@1.0.0\n  : resolution: {integrity: sha512-x}\n", "a 1.0.0; e 1.0.0", 4, nil},
 		// Yarn 2 and later records another address after "::".

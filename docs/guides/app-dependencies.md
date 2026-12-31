@@ -12,7 +12,7 @@ For an app you switch on, the **names and versions** of its dependencies go to *
 - Your code, variables and logs are not sent.
 - What was sent cannot be taken back.
 
-In the same dialog you can keep names at home: **Never send names that begin with**, for example `@acme/` or `git.acme.test/`. Those packages are not stored and not sent, only counted as "not checked". To change the list, turn the check off and on again.
+In the same dialog you can keep names at home: **Never send names that begin with**, for example `@acme/` or `git.acme.test/`. Those packages are not stored and not sent, only counted as "not checked". The list is shown again only to a signed-in administrator. To change the list, turn the check off and on again.
 
 ## 2. Turn it on
 

@@ -539,7 +539,7 @@ func goMod(r io.Reader, out *found, owner string) error {
 	replaced := map[string]bool{}
 	err := eachLine(r, func(line string) error {
 		line, _, _ = strings.Cut(line, "//")
-		f := strings.Fields(line)
+		f := strings.Fields(strings.ReplaceAll(line, "(", " ( ")) // also "replace("
 		if len(f) == 0 {
 			return nil
 		}
