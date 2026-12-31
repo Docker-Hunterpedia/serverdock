@@ -1,0 +1,453 @@
+package deploy
+
+// Pushes that arrived while ServerDock was down (plan 0066 Part 1): after a start, one
+// bounded round asks each Git host for the newest commit of the watched branches. It
+// builds and deploys nothing; services.get shows what it found, with the Deploy button.
+//
+// A name is no proof of a repository, so its fixed id, learned from a verified push, is
+// compared where the host shows it.
+
+import (
+	"context"
+	"database/sql"
+	"errors"
+	"fmt"
+	"net/http"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/Docker-Hunterpedia/serverdock/internal/actions"
+	"github.com/Docker-Hunterpedia/serverdock/internal/build"
+	"github.com/Docker-Hunterpedia/serverdock/internal/jobs"
+	"github.com/Docker-Hunterpedia/serverdock/internal/sources/gitrefs"
+)
+
+// MissedPushesReason is the written reason missed_pushes.run may run unattended
+// (docs/security-unattended.md).
+const MissedPushesReason = "missed pushes: after a start, ask the Git hosts for the newest commit of the watched branches and note it; nothing is built or deployed"
+
+// Bounds of one round.
+const (
+	missedMaxRepos = 100
+	missedPause    = time.Second
+	missedRunFor   = 4 * time.Minute
+)
+
+// What the last check of an app found (git_sources.check_result). The first four come
+// with the branch's commit, the others say why there is none.
+const (
+	checkCurrent   = "current"    // nothing new
+	checkSame      = "same"       // new, and the repository's id is the known one
+	checkUnknownID = "unknown_id" // new, and no id is known yet
+	checkHiddenID  = "hidden_id"  // new, and the host did not show the id
+	checkNoAnswer  = "no_answer"
+	checkRefused   = "refused"
+	checkNotFound  = "not_found"
+	checkBadAnswer = "bad_answer"
+	checkNoBranch  = "no_branch"
+	checkNotAsked  = "not_reached"
+	checkMoved     = "moved"
+)
+
+// The warnings about a repository (git_sources.repo_warning).
+const (
+	warnOther = "other"
+	warnMoved = "moved"
+	// keepWarning and clearWarning say what a check does with the one that stands.
+	keepWarning  = "keep"
+	clearWarning = "clear"
+)
+
+// watched is which apps are asked about (D1), over g (git_sources), s (services) and w
+// (webhooks). It is applied when the hosts are asked and when the result is read.
+const watched = `g.auto_deploy = 1 AND s.active_deploy_id IS NOT NULL
+	AND (g.kind = 'github' OR w.provider IN ('gitlab', 'gitea', 'bitbucket'))
+	AND NOT EXISTS (SELECT 1 FROM previews v WHERE v.project_id = s.project_id)`
+
+// repoTokener is *github.App: a token together with what GitHub says the repository is.
+type repoTokener interface {
+	TokenRepo(ctx context.Context, installation int64, repo string) (token string, id int64, fullName string, err error)
+}
+
+// MissedPushesOut is the output of missed_pushes.run: numbers only.
+type MissedPushesOut struct {
+	Asked  int `json:"asked" doc:"apps that were asked about"`
+	Newer  int `json:"newer" doc:"apps whose branch has a commit that was not built here"`
+	Failed int `json:"failed" doc:"apps that could not be checked"`
+}
+
+// RegisterMissedPushes registers missed_pushes.run.
+func RegisterMissedPushes(r *actions.Registry, e *BuildEngine) {
+	actions.Register(r, actions.Def[actions.None, MissedPushesOut]{
+		Name: "missed_pushes.run", Summary: "System only (the job queued after each start): ask the Git hosts once for the newest commit of the watched branches and note what was not built here. It builds and deploys nothing.",
+		Risk: actions.RiskMutate, Scope: actions.ScopeAdmin, ConsoleOnly: true, System: MissedPushesReason,
+		Target: func(actions.None) string { return "missed pushes" },
+		Execute: func(ctx context.Context, _ actions.Call, _ actions.None) (MissedPushesOut, error) {
+			return e.checkMissedPushes(ctx)
+		},
+	})
+}
+
+type watchedApp struct {
+	service                               int64
+	kind, repoURL, branch                 string
+	credential, installation, statusCred  sql.NullInt64
+	githubRepo, repoID, warning, provider sql.NullString
+}
+
+// question is what one request answers: a repository read with one credential.
+func (a watchedApp) question() string {
+	if a.kind == "github" {
+		return fmt.Sprintf("github %d %s", a.installation.Int64, a.githubRepo.String)
+	}
+	return fmt.Sprintf("git %d %s", a.credential.Int64, a.repoURL)
+}
+
+func (e *BuildEngine) watchedApps(ctx context.Context) ([]watchedApp, error) {
+	rows, err := e.DB.R.QueryContext(ctx, `SELECT g.service_id, g.kind, g.repo_url, g.branch, g.credential_id, g.github_installation,
+		CASE WHEN g.status_provider IS NOT NULL THEN g.status_credential_id END, g.github_repo, g.repo_id, g.repo_warning, w.provider
+		FROM git_sources g JOIN services s ON s.id = g.service_id LEFT JOIN webhooks w ON w.service_id = g.service_id
+		WHERE `+watched+` ORDER BY COALESCE(g.check_at, ''), g.service_id`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []watchedApp
+	for rows.Next() {
+		var a watchedApp
+		if err := rows.Scan(&a.service, &a.kind, &a.repoURL, &a.branch, &a.credential, &a.installation, &a.statusCred, &a.githubRepo, &a.repoID, &a.warning, &a.provider); err != nil {
+			return nil, err
+		}
+		out = append(out, a)
+	}
+	return out, rows.Err()
+}
+
+// gitClient is the HTTP client of one round: public addresses and this server's policy.
+func (e *BuildEngine) gitClient(ctx context.Context) (*http.Client, error) {
+	if e.GitHTTP != nil {
+		return e.GitHTTP, nil
+	}
+	if e.Policy == nil {
+		return nil, errors.New("the outbound-address policy is not wired")
+	}
+	p, complete, err := e.Policy(ctx)
+	if err != nil || !complete {
+		return nil, errors.New("this server's networks could not be read, so no Git host's address could be checked")
+	}
+	return p.HTTPClient(gitrefs.Timeout), nil
+}
+
+// repoAnswer is what one question got.
+type repoAnswer struct {
+	refs map[string]string
+	err  error
+	// GitHub names the repository with its token.
+	id, path string
+}
+
+func (e *BuildEngine) checkMissedPushes(ctx context.Context) (MissedPushesOut, error) {
+	var out MissedPushesOut
+	apps, err := e.watchedApps(ctx)
+	if err != nil {
+		return out, errors.New("the apps could not be read")
+	}
+	if len(apps) == 0 {
+		return out, nil
+	}
+	hc, err := e.gitClient(ctx)
+	if err != nil {
+		return out, err
+	}
+	defer hc.CloseIdleConnections()
+	var order []string
+	groups := map[string][]watchedApp{}
+	for _, a := range apps {
+		q := a.question()
+		if groups[q] == nil {
+			order = append(order, q)
+		}
+		groups[q] = append(groups[q], a)
+	}
+	run, cancel := context.WithTimeout(ctx, missedRunFor)
+	defer cancel()
+	down := map[string]error{} // hosts that gave no answer in this round
+	for i, q := range order {
+		group := groups[q]
+		repo, rerr := build.ParseRepoURL(group[0].repoURL)
+		var ans repoAnswer
+		switch {
+		case rerr != nil:
+			ans.err = gitrefs.ErrBadAnswer
+		case down[repo.HostKey()] != nil:
+			ans.err = down[repo.HostKey()]
+		case i >= missedMaxRepos || run.Err() != nil:
+			ans.err = errNotAsked
+		default:
+			if i > 0 {
+				select {
+				case <-time.After(e.pause()):
+				case <-run.Done():
+				}
+			}
+			ans = e.askRepo(run, hc, repo, group)
+			if gitrefs.HostDown(ans.err) {
+				down[repo.HostKey()] = ans.err
+			}
+		}
+		for _, a := range group {
+			if ctx.Err() != nil {
+				return out, ctx.Err()
+			}
+			result, err := e.judge(run, hc, repo, a, ans, down)
+			if err != nil {
+				return out, err
+			}
+			out.Asked++
+			switch result {
+			case checkSame, checkUnknownID, checkHiddenID:
+				out.Newer++
+			case checkCurrent:
+			default:
+				out.Failed++
+			}
+		}
+	}
+	return out, nil
+}
+
+var errNotAsked = errors.New("not reached in this round")
+
+func (e *BuildEngine) pause() time.Duration {
+	if e.CheckPause > 0 {
+		return e.CheckPause
+	}
+	return missedPause
+}
+
+// askRepo asks for the branches of one group, with the credential its builds use. A
+// credential that is lost or refused never falls back to asking without one.
+func (e *BuildEngine) askRepo(ctx context.Context, hc *http.Client, repo build.Repo, group []watchedApp) (ans repoAnswer) {
+	a := group[0]
+	var user, token string
+	switch {
+	case a.kind == "github":
+		if e.GitHub == nil || !e.GitHub.Connected(ctx) {
+			return repoAnswer{err: gitrefs.ErrRefused}
+		}
+		var err error
+		if t, ok := e.GitHub.(repoTokener); ok {
+			var id int64
+			if token, id, ans.path, err = t.TokenRepo(ctx, a.installation.Int64, a.githubRepo.String); err == nil && id > 0 {
+				ans.id = strconv.FormatInt(id, 10)
+			}
+		} else {
+			token, err = e.GitHub.Token(ctx, a.installation.Int64, a.githubRepo.String)
+		}
+		if err != nil {
+			if errors.Is(err, gitrefs.ErrNoAnswer) {
+				return repoAnswer{err: gitrefs.ErrNoAnswer}
+			}
+			return repoAnswer{err: gitrefs.ErrRefused}
+		}
+		user = "x-access-token"
+	case a.credential.Valid:
+		var err error
+		if user, token, err = e.hostToken(ctx, a.credential.Int64, repo); err != nil {
+			return repoAnswer{err: gitrefs.ErrRefused}
+		}
+	}
+	branches := make([]string, 0, len(group))
+	for _, g := range group {
+		branches = append(branches, g.branch)
+	}
+	ans.refs, ans.err = gitrefs.Refs(ctx, hc, repo, user, token, branches)
+	return ans
+}
+
+// hostToken is a stored git token, only for the host it is stored for.
+func (e *BuildEngine) hostToken(ctx context.Context, id int64, repo build.Repo) (user, token string, err error) {
+	var host string
+	if err := e.DB.R.QueryRowContext(ctx, `SELECT host FROM git_credentials WHERE id = ?`, id).Scan(&host); err != nil || host != repo.HostKey() {
+		return "", "", errors.New("the token is for another host")
+	}
+	return e.gitToken(ctx, id)
+}
+
+// judge writes what the round found about one app and returns the result.
+func (e *BuildEngine) judge(ctx context.Context, hc *http.Client, repo build.Repo, a watchedApp, ans repoAnswer, down map[string]error) (string, error) {
+	result, commit, warning := checkCurrent, "", keepWarning
+	switch sha, there := ans.refs[a.branch]; {
+	case errors.Is(ans.err, gitrefs.ErrMoved):
+		result, warning = checkMoved, warnMoved
+	case errors.Is(ans.err, gitrefs.ErrNoAnswer), errors.Is(ans.err, gitrefs.ErrBusy):
+		result = checkNoAnswer
+	case errors.Is(ans.err, gitrefs.ErrRefused):
+		result = checkRefused
+	case errors.Is(ans.err, gitrefs.ErrNotFound):
+		result = checkNotFound
+	case errors.Is(ans.err, errNotAsked):
+		result = checkNotAsked
+	case ans.err != nil:
+		result = checkBadAnswer
+	case !there:
+		result = checkNoBranch
+	default:
+		commit = sha
+		var built bool
+		if err := e.DB.R.QueryRowContext(context.WithoutCancel(ctx), `SELECT EXISTS (SELECT 1 FROM builds WHERE service_id = ? AND commit_sha = ?)`, a.service, sha).Scan(&built); err != nil {
+			return "", errors.New("the builds could not be read")
+		}
+		if built && !a.warning.Valid {
+			break
+		}
+		identity := checkUnknownID
+		if a.repoID.Valid {
+			identity, warning = e.identify(ctx, hc, repo, a, ans, down)
+		}
+		if !built {
+			result = identity
+		}
+		if identity == "" { // another repository: no commit is offered
+			result, commit = checkCurrent, ""
+		}
+	}
+	now := e.stamp()
+	wctx := context.WithoutCancel(ctx)
+	err := e.DB.WriteTx(wctx, func(tx *sql.Tx) error {
+		// Only while the app still has the address and branch that were asked about.
+		_, err := tx.ExecContext(wctx, `UPDATE git_sources SET check_at = ?1, check_commit = NULLIF(?2, ''), check_result = ?3,
+			repo_warning = CASE ?4 WHEN 'keep' THEN repo_warning WHEN 'clear' THEN NULL ELSE ?4 END,
+			repo_warning_at = CASE ?4 WHEN 'keep' THEN repo_warning_at WHEN 'clear' THEN NULL ELSE ?1 END
+			WHERE service_id = ?5 AND repo_url = ?6 AND branch = ?7 AND repo_id IS ?8`,
+			now, commit, result, warning, a.service, a.repoURL, a.branch, a.repoID)
+		return err
+	})
+	if err != nil {
+		return "", errors.New("the result could not be written")
+	}
+	if warning == warnOther {
+		return checkMoved, nil // counted as not checked
+	}
+	return result, nil
+}
+
+// identify compares the repository's id and path with the known ones. It returns the
+// result ("" for another repository) and what becomes of the warning.
+func (e *BuildEngine) identify(ctx context.Context, hc *http.Client, repo build.Repo, a watchedApp, ans repoAnswer, down map[string]error) (string, string) {
+	got, path := gitrefs.Identity{ID: ans.id, Path: ans.path}, a.githubRepo.String
+	if a.kind != "github" {
+		path = gitrefs.RepoPath(repo)
+		var token string
+		if a.statusCred.Valid {
+			var err error
+			if _, token, err = e.hostToken(ctx, a.statusCred.Int64, repo); err != nil {
+				return checkHiddenID, keepWarning
+			}
+		}
+		if down[repo.HostKey()] != nil {
+			return checkHiddenID, keepWarning
+		}
+		var err error
+		got, err = gitrefs.Lookup(ctx, hc, a.provider.String, repo, token)
+		switch {
+		case errors.Is(err, gitrefs.ErrMoved):
+			return "", warnOther
+		case err != nil:
+			if gitrefs.HostDown(err) {
+				down[repo.HostKey()] = err
+			}
+			return checkHiddenID, keepWarning
+		}
+	}
+	switch {
+	case got.ID == "":
+		return checkHiddenID, keepWarning
+	case got.ID != a.repoID.String || !strings.EqualFold(got.Path, path):
+		return "", warnOther
+	}
+	return checkSame, clearWarning
+}
+
+// PushCheckOut is what the look after the last start found for an app (plan 0066).
+type PushCheckOut struct {
+	CheckedAt string `json:"checked_at" doc:"when the Git host was asked"`
+	Host      string `json:"host" doc:"the Git host"`
+	Branch    string `json:"branch"`
+	Commit    string `json:"commit,omitempty" doc:"a newer commit of the branch that was not built here"`
+	Problem   string `json:"problem,omitempty" doc:"why the branch could not be checked: no_answer, refused, not_found, bad_answer, no_branch or not_reached"`
+	Identity  string `json:"identity,omitempty" doc:"unknown_id or hidden_id: the commit is offered, but that this is still the same repository could not be checked"`
+	Warning   string `json:"warning,omitempty" doc:"other or moved: the address may lead to another repository now; no commit is offered"`
+	WarningAt string `json:"warning_at,omitempty"`
+}
+
+// fillPushChecks sets PushCheck on the outputs (services.get and services.list): one query
+// for all of them. Who is shown is decided again here, so a change since the check counts.
+func (d *svcDeps) fillPushChecks(ctx context.Context, rows []svcRow, outs []*ServiceOut) error {
+	if d.Builds == nil || len(rows) == 0 {
+		return nil
+	}
+	since := jobs.FormatTime(d.Builds.Started)
+	res, err := d.DB.R.QueryContext(ctx, `SELECT g.service_id, g.repo_url, g.branch, g.check_at, g.check_commit, g.check_result, g.repo_warning, g.repo_warning_at,
+		EXISTS (SELECT 1 FROM builds b WHERE b.service_id = s.id AND b.commit_sha = g.check_commit),
+		EXISTS (SELECT 1 FROM builds b WHERE b.service_id = s.id AND (b.status IN ('queued', 'running') OR b.created_at > g.check_at))
+		FROM git_sources g JOIN services s ON s.id = g.service_id LEFT JOIN webhooks w ON w.service_id = g.service_id
+		WHERE (g.check_at IS NOT NULL OR g.repo_warning IS NOT NULL) AND `+watched)
+	if err != nil {
+		return err
+	}
+	defer res.Close()
+	found := map[int64]*PushCheckOut{}
+	for res.Next() {
+		var id int64
+		var repoURL, branch string
+		var at, commit, result, warning, warningAt sql.NullString
+		var built, newer bool
+		if err := res.Scan(&id, &repoURL, &branch, &at, &commit, &result, &warning, &warningAt, &built, &newer); err != nil {
+			return err
+		}
+		out := PushCheckOut{Branch: branch, Warning: warning.String, WarningAt: warningAt.String}
+		if repo, err := build.ParseRepoURL(repoURL); err == nil {
+			out.Host = repo.HostKey()
+		}
+		// A result of an earlier start says nothing about now.
+		if at.Valid && at.String >= since {
+			out.CheckedAt = at.String
+			switch result.String {
+			case checkSame, checkUnknownID, checkHiddenID:
+				if commit.Valid && !built && !newer && !warning.Valid {
+					out.Commit = commit.String
+					if result.String != checkSame {
+						out.Identity = result.String
+					}
+				}
+			case checkNoAnswer, checkRefused, checkNotFound, checkBadAnswer, checkNoBranch, checkNotAsked:
+				if !newer {
+					out.Problem = result.String
+				}
+			}
+		}
+		if out.Commit != "" || out.Problem != "" || out.Warning != "" {
+			found[id] = &out
+		}
+	}
+	if err := res.Err(); err != nil {
+		return err
+	}
+	for i, r := range rows {
+		c := found[r.id]
+		if c == nil {
+			continue
+		}
+		// The refused push of the same commit is shown instead.
+		if c.Commit != "" && outs[i].RefusedPush != nil && outs[i].RefusedPush.Commit == c.Commit {
+			c.Commit, c.Identity = "", ""
+			if c.Warning == "" {
+				continue
+			}
+		}
+		outs[i].PushCheck = c
+	}
+	return nil
+}

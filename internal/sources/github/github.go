@@ -36,6 +36,7 @@ import (
 	"github.com/Docker-Hunterpedia/serverdock/internal/build"
 	"github.com/Docker-Hunterpedia/serverdock/internal/netpolicy"
 	"github.com/Docker-Hunterpedia/serverdock/internal/secretbox"
+	"github.com/Docker-Hunterpedia/serverdock/internal/sources/gitrefs"
 	"github.com/Docker-Hunterpedia/serverdock/internal/sources/webhook"
 	"github.com/Docker-Hunterpedia/serverdock/internal/store"
 )
@@ -216,7 +217,7 @@ func (a *App) do(ctx context.Context, method, path, auth string, body any, want 
 	}
 	resp, err := hc.Do(req)
 	if err != nil {
-		return fmt.Errorf("github: %s did not answer", path)
+		return fmt.Errorf("github: %s %w", path, gitrefs.ErrNoAnswer)
 	}
 	defer resp.Body.Close()
 	data, err := io.ReadAll(io.LimitReader(resp.Body, maxBody))
@@ -291,28 +292,61 @@ func (a *App) InstallationFor(ctx context.Context, repo string) (int64, error) {
 // repository named (owner/name): a build of one repository never holds read access to
 // the other repositories the app is installed on.
 func (a *App) installToken(ctx context.Context, installation int64, repo string, perms map[string]string) (string, error) {
+	out, err := a.accessToken(ctx, installation, repo, perms)
+	return out.Token, err
+}
+
+type accessToken struct {
+	Token        string `json:"token"`
+	Repositories []struct {
+		ID       int64  `json:"id"`
+		FullName string `json:"full_name"`
+	} `json:"repositories"`
+}
+
+func (a *App) accessToken(ctx context.Context, installation int64, repo string, perms map[string]string) (accessToken, error) {
+	var none, out accessToken
 	_, name, err := splitRepo(repo)
 	if err != nil {
-		return "", err
+		return none, err
 	}
 	if installation <= 0 {
-		return "", errors.New("github: no installation")
+		return none, errors.New("github: no installation")
 	}
 	auth, _, err := a.bearer(ctx)
 	if err != nil {
-		return "", err
-	}
-	var out struct {
-		Token string `json:"token"`
+		return none, err
 	}
 	if err := a.do(ctx, http.MethodPost, "/app/installations/"+strconv.FormatInt(installation, 10)+"/access_tokens", auth,
 		map[string]any{"repositories": []string{name}, "permissions": perms}, http.StatusCreated, &out); err != nil {
-		return "", err
+		return none, err
 	}
 	if len(out.Token) < 8 || strings.ContainsAny(out.Token, "\r\n ") {
-		return "", errors.New("github: the token in the answer is not valid")
+		return none, errors.New("github: the token in the answer is not valid")
 	}
-	return out.Token, nil
+	return out, nil
+}
+
+// TokenRepo is Token together with the id and name GitHub gives the repository the token
+// is for (plan 0066); id 0 when the answer does not say.
+func (a *App) TokenRepo(ctx context.Context, installation int64, repo string) (string, int64, string, error) {
+	out, err := a.accessToken(ctx, installation, repo, map[string]string{"contents": "read"})
+	if err != nil {
+		return "", 0, "", err
+	}
+	if len(out.Repositories) == 1 {
+		return out.Token, out.Repositories[0].ID, out.Repositories[0].FullName, nil
+	}
+	// The token answer did not name it: ask once. What cannot be read stays unknown.
+	var r struct {
+		ID       int64  `json:"id"`
+		FullName string `json:"full_name"`
+	}
+	owner, name, err := splitRepo(repo)
+	if err != nil || a.do(ctx, http.MethodGet, "/repos/"+owner+"/"+name, "Bearer "+out.Token, nil, http.StatusOK, &r) != nil {
+		return out.Token, 0, "", nil
+	}
+	return out.Token, r.ID, r.FullName, nil
 }
 
 // Token is a read-only installation token for a build of repo (contents: read, that

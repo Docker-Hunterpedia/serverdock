@@ -6,7 +6,9 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"github.com/Docker-Hunterpedia/serverdock/internal/netpolicy"
 	"log/slog"
+	"net/http"
 	"strconv"
 	"strings"
 	"sync"
@@ -75,10 +77,17 @@ type BuildEngine struct {
 	// link to PanelDomain's panel when one is set.
 	Statuses    CommitStatuses
 	PanelDomain func() string
-	Inv         *actions.SystemInvoker
-	Refresh     ActorRefresher
-	Log         *slog.Logger
-	Now         func() time.Time
+	// Policy is rule 10's policy for the questions about missed pushes (plan 0066);
+	// GitHTTP replaces its client and CheckPause the pause between two questions (tests).
+	Policy     func(ctx context.Context) (netpolicy.Policy, bool, error)
+	GitHTTP    *http.Client
+	CheckPause time.Duration
+	// Started is when this ServerDock started: an older check is not shown.
+	Started time.Time
+	Inv     *actions.SystemInvoker
+	Refresh ActorRefresher
+	Log     *slog.Logger
+	Now     func() time.Time
 	// Disk, if set, has its cached answer dropped when the build cache is emptied, and
 	// says how big the cache was (from its cached answer, never a new read).
 	Disk *DiskUse

@@ -30352,6 +30352,51 @@
                   "null"
                 ]
               },
+              "push_check": {
+                "additionalProperties": false,
+                "description": "set when the look for missed pushes after this start found a newer commit, could not ask, or warns about the repository",
+                "properties": {
+                  "branch": {
+                    "type": "string"
+                  },
+                  "checked_at": {
+                    "description": "when the Git host was asked",
+                    "type": "string"
+                  },
+                  "commit": {
+                    "description": "a newer commit of the branch that was not built here",
+                    "type": "string"
+                  },
+                  "host": {
+                    "description": "the Git host",
+                    "type": "string"
+                  },
+                  "identity": {
+                    "description": "unknown_id or hidden_id: the commit is offered, but that this is still the same repository could not be checked",
+                    "type": "string"
+                  },
+                  "problem": {
+                    "description": "why the branch could not be checked: no_answer, refused, not_found, bad_answer, no_branch or not_reached",
+                    "type": "string"
+                  },
+                  "warning": {
+                    "description": "other or moved: the address may lead to another repository now; no commit is offered",
+                    "type": "string"
+                  },
+                  "warning_at": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "checked_at",
+                  "host",
+                  "branch"
+                ],
+                "type": [
+                  "object",
+                  "null"
+                ]
+              },
               "refused_push": {
                 "additionalProperties": false,
                 "description": "a push that started nothing because a restore held the app or a move refused it, until a deploy other than a redeploy or a rollback goes live",
@@ -32136,6 +32181,51 @@
               "null"
             ]
           },
+          "push_check": {
+            "additionalProperties": false,
+            "description": "set when the look for missed pushes after this start found a newer commit, could not ask, or warns about the repository",
+            "properties": {
+              "branch": {
+                "type": "string"
+              },
+              "checked_at": {
+                "description": "when the Git host was asked",
+                "type": "string"
+              },
+              "commit": {
+                "description": "a newer commit of the branch that was not built here",
+                "type": "string"
+              },
+              "host": {
+                "description": "the Git host",
+                "type": "string"
+              },
+              "identity": {
+                "description": "unknown_id or hidden_id: the commit is offered, but that this is still the same repository could not be checked",
+                "type": "string"
+              },
+              "problem": {
+                "description": "why the branch could not be checked: no_answer, refused, not_found, bad_answer, no_branch or not_reached",
+                "type": "string"
+              },
+              "warning": {
+                "description": "other or moved: the address may lead to another repository now; no commit is offered",
+                "type": "string"
+              },
+              "warning_at": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "checked_at",
+              "host",
+              "branch"
+            ],
+            "type": [
+              "object",
+              "null"
+            ]
+          },
           "refused_push": {
             "additionalProperties": false,
             "description": "a push that started nothing because a restore held the app or a move refused it, until a deploy other than a redeploy or a rollback goes live",
@@ -33362,6 +33452,51 @@
                   "description": "the host port the proxy serves; null when not exposed",
                   "type": [
                     "integer",
+                    "null"
+                  ]
+                },
+                "push_check": {
+                  "additionalProperties": false,
+                  "description": "set when the look for missed pushes after this start found a newer commit, could not ask, or warns about the repository",
+                  "properties": {
+                    "branch": {
+                      "type": "string"
+                    },
+                    "checked_at": {
+                      "description": "when the Git host was asked",
+                      "type": "string"
+                    },
+                    "commit": {
+                      "description": "a newer commit of the branch that was not built here",
+                      "type": "string"
+                    },
+                    "host": {
+                      "description": "the Git host",
+                      "type": "string"
+                    },
+                    "identity": {
+                      "description": "unknown_id or hidden_id: the commit is offered, but that this is still the same repository could not be checked",
+                      "type": "string"
+                    },
+                    "problem": {
+                      "description": "why the branch could not be checked: no_answer, refused, not_found, bad_answer, no_branch or not_reached",
+                      "type": "string"
+                    },
+                    "warning": {
+                      "description": "other or moved: the address may lead to another repository now; no commit is offered",
+                      "type": "string"
+                    },
+                    "warning_at": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "checked_at",
+                    "host",
+                    "branch"
+                  ],
+                  "type": [
+                    "object",
                     "null"
                   ]
                 },
@@ -35037,6 +35172,51 @@
                   "null"
                 ]
               },
+              "push_check": {
+                "additionalProperties": false,
+                "description": "set when the look for missed pushes after this start found a newer commit, could not ask, or warns about the repository",
+                "properties": {
+                  "branch": {
+                    "type": "string"
+                  },
+                  "checked_at": {
+                    "description": "when the Git host was asked",
+                    "type": "string"
+                  },
+                  "commit": {
+                    "description": "a newer commit of the branch that was not built here",
+                    "type": "string"
+                  },
+                  "host": {
+                    "description": "the Git host",
+                    "type": "string"
+                  },
+                  "identity": {
+                    "description": "unknown_id or hidden_id: the commit is offered, but that this is still the same repository could not be checked",
+                    "type": "string"
+                  },
+                  "problem": {
+                    "description": "why the branch could not be checked: no_answer, refused, not_found, bad_answer, no_branch or not_reached",
+                    "type": "string"
+                  },
+                  "warning": {
+                    "description": "other or moved: the address may lead to another repository now; no commit is offered",
+                    "type": "string"
+                  },
+                  "warning_at": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "checked_at",
+                  "host",
+                  "branch"
+                ],
+                "type": [
+                  "object",
+                  "null"
+                ]
+              },
               "refused_push": {
                 "additionalProperties": false,
                 "description": "a push that started nothing because a restore held the app or a move refused it, until a deploy other than a redeploy or a rollback goes live",
@@ -36636,6 +36816,51 @@
                   "null"
                 ]
               },
+              "push_check": {
+                "additionalProperties": false,
+                "description": "set when the look for missed pushes after this start found a newer commit, could not ask, or warns about the repository",
+                "properties": {
+                  "branch": {
+                    "type": "string"
+                  },
+                  "checked_at": {
+                    "description": "when the Git host was asked",
+                    "type": "string"
+                  },
+                  "commit": {
+                    "description": "a newer commit of the branch that was not built here",
+                    "type": "string"
+                  },
+                  "host": {
+                    "description": "the Git host",
+                    "type": "string"
+                  },
+                  "identity": {
+                    "description": "unknown_id or hidden_id: the commit is offered, but that this is still the same repository could not be checked",
+                    "type": "string"
+                  },
+                  "problem": {
+                    "description": "why the branch could not be checked: no_answer, refused, not_found, bad_answer, no_branch or not_reached",
+                    "type": "string"
+                  },
+                  "warning": {
+                    "description": "other or moved: the address may lead to another repository now; no commit is offered",
+                    "type": "string"
+                  },
+                  "warning_at": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "checked_at",
+                  "host",
+                  "branch"
+                ],
+                "type": [
+                  "object",
+                  "null"
+                ]
+              },
               "refused_push": {
                 "additionalProperties": false,
                 "description": "a push that started nothing because a restore held the app or a move refused it, until a deploy other than a redeploy or a rollback goes live",
@@ -38145,6 +38370,51 @@
                   "null"
                 ]
               },
+              "push_check": {
+                "additionalProperties": false,
+                "description": "set when the look for missed pushes after this start found a newer commit, could not ask, or warns about the repository",
+                "properties": {
+                  "branch": {
+                    "type": "string"
+                  },
+                  "checked_at": {
+                    "description": "when the Git host was asked",
+                    "type": "string"
+                  },
+                  "commit": {
+                    "description": "a newer commit of the branch that was not built here",
+                    "type": "string"
+                  },
+                  "host": {
+                    "description": "the Git host",
+                    "type": "string"
+                  },
+                  "identity": {
+                    "description": "unknown_id or hidden_id: the commit is offered, but that this is still the same repository could not be checked",
+                    "type": "string"
+                  },
+                  "problem": {
+                    "description": "why the branch could not be checked: no_answer, refused, not_found, bad_answer, no_branch or not_reached",
+                    "type": "string"
+                  },
+                  "warning": {
+                    "description": "other or moved: the address may lead to another repository now; no commit is offered",
+                    "type": "string"
+                  },
+                  "warning_at": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "checked_at",
+                  "host",
+                  "branch"
+                ],
+                "type": [
+                  "object",
+                  "null"
+                ]
+              },
               "refused_push": {
                 "additionalProperties": false,
                 "description": "a push that started nothing because a restore held the app or a move refused it, until a deploy other than a redeploy or a rollback goes live",
@@ -39521,6 +39791,51 @@
                 "description": "the host port the proxy serves; null when not exposed",
                 "type": [
                   "integer",
+                  "null"
+                ]
+              },
+              "push_check": {
+                "additionalProperties": false,
+                "description": "set when the look for missed pushes after this start found a newer commit, could not ask, or warns about the repository",
+                "properties": {
+                  "branch": {
+                    "type": "string"
+                  },
+                  "checked_at": {
+                    "description": "when the Git host was asked",
+                    "type": "string"
+                  },
+                  "commit": {
+                    "description": "a newer commit of the branch that was not built here",
+                    "type": "string"
+                  },
+                  "host": {
+                    "description": "the Git host",
+                    "type": "string"
+                  },
+                  "identity": {
+                    "description": "unknown_id or hidden_id: the commit is offered, but that this is still the same repository could not be checked",
+                    "type": "string"
+                  },
+                  "problem": {
+                    "description": "why the branch could not be checked: no_answer, refused, not_found, bad_answer, no_branch or not_reached",
+                    "type": "string"
+                  },
+                  "warning": {
+                    "description": "other or moved: the address may lead to another repository now; no commit is offered",
+                    "type": "string"
+                  },
+                  "warning_at": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "checked_at",
+                  "host",
+                  "branch"
+                ],
+                "type": [
+                  "object",
                   "null"
                 ]
               },
@@ -41139,6 +41454,51 @@
                   "null"
                 ]
               },
+              "push_check": {
+                "additionalProperties": false,
+                "description": "set when the look for missed pushes after this start found a newer commit, could not ask, or warns about the repository",
+                "properties": {
+                  "branch": {
+                    "type": "string"
+                  },
+                  "checked_at": {
+                    "description": "when the Git host was asked",
+                    "type": "string"
+                  },
+                  "commit": {
+                    "description": "a newer commit of the branch that was not built here",
+                    "type": "string"
+                  },
+                  "host": {
+                    "description": "the Git host",
+                    "type": "string"
+                  },
+                  "identity": {
+                    "description": "unknown_id or hidden_id: the commit is offered, but that this is still the same repository could not be checked",
+                    "type": "string"
+                  },
+                  "problem": {
+                    "description": "why the branch could not be checked: no_answer, refused, not_found, bad_answer, no_branch or not_reached",
+                    "type": "string"
+                  },
+                  "warning": {
+                    "description": "other or moved: the address may lead to another repository now; no commit is offered",
+                    "type": "string"
+                  },
+                  "warning_at": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "checked_at",
+                  "host",
+                  "branch"
+                ],
+                "type": [
+                  "object",
+                  "null"
+                ]
+              },
               "refused_push": {
                 "additionalProperties": false,
                 "description": "a push that started nothing because a restore held the app or a move refused it, until a deploy other than a redeploy or a rollback goes live",
@@ -42469,6 +42829,51 @@
                 "description": "the host port the proxy serves; null when not exposed",
                 "type": [
                   "integer",
+                  "null"
+                ]
+              },
+              "push_check": {
+                "additionalProperties": false,
+                "description": "set when the look for missed pushes after this start found a newer commit, could not ask, or warns about the repository",
+                "properties": {
+                  "branch": {
+                    "type": "string"
+                  },
+                  "checked_at": {
+                    "description": "when the Git host was asked",
+                    "type": "string"
+                  },
+                  "commit": {
+                    "description": "a newer commit of the branch that was not built here",
+                    "type": "string"
+                  },
+                  "host": {
+                    "description": "the Git host",
+                    "type": "string"
+                  },
+                  "identity": {
+                    "description": "unknown_id or hidden_id: the commit is offered, but that this is still the same repository could not be checked",
+                    "type": "string"
+                  },
+                  "problem": {
+                    "description": "why the branch could not be checked: no_answer, refused, not_found, bad_answer, no_branch or not_reached",
+                    "type": "string"
+                  },
+                  "warning": {
+                    "description": "other or moved: the address may lead to another repository now; no commit is offered",
+                    "type": "string"
+                  },
+                  "warning_at": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "checked_at",
+                  "host",
+                  "branch"
+                ],
+                "type": [
+                  "object",
                   "null"
                 ]
               },
@@ -43945,6 +44350,51 @@
                   "null"
                 ]
               },
+              "push_check": {
+                "additionalProperties": false,
+                "description": "set when the look for missed pushes after this start found a newer commit, could not ask, or warns about the repository",
+                "properties": {
+                  "branch": {
+                    "type": "string"
+                  },
+                  "checked_at": {
+                    "description": "when the Git host was asked",
+                    "type": "string"
+                  },
+                  "commit": {
+                    "description": "a newer commit of the branch that was not built here",
+                    "type": "string"
+                  },
+                  "host": {
+                    "description": "the Git host",
+                    "type": "string"
+                  },
+                  "identity": {
+                    "description": "unknown_id or hidden_id: the commit is offered, but that this is still the same repository could not be checked",
+                    "type": "string"
+                  },
+                  "problem": {
+                    "description": "why the branch could not be checked: no_answer, refused, not_found, bad_answer, no_branch or not_reached",
+                    "type": "string"
+                  },
+                  "warning": {
+                    "description": "other or moved: the address may lead to another repository now; no commit is offered",
+                    "type": "string"
+                  },
+                  "warning_at": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "checked_at",
+                  "host",
+                  "branch"
+                ],
+                "type": [
+                  "object",
+                  "null"
+                ]
+              },
               "refused_push": {
                 "additionalProperties": false,
                 "description": "a push that started nothing because a restore held the app or a move refused it, until a deploy other than a redeploy or a rollback goes live",
@@ -45335,6 +45785,51 @@
                   "null"
                 ]
               },
+              "push_check": {
+                "additionalProperties": false,
+                "description": "set when the look for missed pushes after this start found a newer commit, could not ask, or warns about the repository",
+                "properties": {
+                  "branch": {
+                    "type": "string"
+                  },
+                  "checked_at": {
+                    "description": "when the Git host was asked",
+                    "type": "string"
+                  },
+                  "commit": {
+                    "description": "a newer commit of the branch that was not built here",
+                    "type": "string"
+                  },
+                  "host": {
+                    "description": "the Git host",
+                    "type": "string"
+                  },
+                  "identity": {
+                    "description": "unknown_id or hidden_id: the commit is offered, but that this is still the same repository could not be checked",
+                    "type": "string"
+                  },
+                  "problem": {
+                    "description": "why the branch could not be checked: no_answer, refused, not_found, bad_answer, no_branch or not_reached",
+                    "type": "string"
+                  },
+                  "warning": {
+                    "description": "other or moved: the address may lead to another repository now; no commit is offered",
+                    "type": "string"
+                  },
+                  "warning_at": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "checked_at",
+                  "host",
+                  "branch"
+                ],
+                "type": [
+                  "object",
+                  "null"
+                ]
+              },
               "refused_push": {
                 "additionalProperties": false,
                 "description": "a push that started nothing because a restore held the app or a move refused it, until a deploy other than a redeploy or a rollback goes live",
@@ -46659,6 +47154,51 @@
                 "description": "the host port the proxy serves; null when not exposed",
                 "type": [
                   "integer",
+                  "null"
+                ]
+              },
+              "push_check": {
+                "additionalProperties": false,
+                "description": "set when the look for missed pushes after this start found a newer commit, could not ask, or warns about the repository",
+                "properties": {
+                  "branch": {
+                    "type": "string"
+                  },
+                  "checked_at": {
+                    "description": "when the Git host was asked",
+                    "type": "string"
+                  },
+                  "commit": {
+                    "description": "a newer commit of the branch that was not built here",
+                    "type": "string"
+                  },
+                  "host": {
+                    "description": "the Git host",
+                    "type": "string"
+                  },
+                  "identity": {
+                    "description": "unknown_id or hidden_id: the commit is offered, but that this is still the same repository could not be checked",
+                    "type": "string"
+                  },
+                  "problem": {
+                    "description": "why the branch could not be checked: no_answer, refused, not_found, bad_answer, no_branch or not_reached",
+                    "type": "string"
+                  },
+                  "warning": {
+                    "description": "other or moved: the address may lead to another repository now; no commit is offered",
+                    "type": "string"
+                  },
+                  "warning_at": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "checked_at",
+                  "host",
+                  "branch"
+                ],
+                "type": [
+                  "object",
                   "null"
                 ]
               },
@@ -47995,6 +48535,51 @@
                 "description": "the host port the proxy serves; null when not exposed",
                 "type": [
                   "integer",
+                  "null"
+                ]
+              },
+              "push_check": {
+                "additionalProperties": false,
+                "description": "set when the look for missed pushes after this start found a newer commit, could not ask, or warns about the repository",
+                "properties": {
+                  "branch": {
+                    "type": "string"
+                  },
+                  "checked_at": {
+                    "description": "when the Git host was asked",
+                    "type": "string"
+                  },
+                  "commit": {
+                    "description": "a newer commit of the branch that was not built here",
+                    "type": "string"
+                  },
+                  "host": {
+                    "description": "the Git host",
+                    "type": "string"
+                  },
+                  "identity": {
+                    "description": "unknown_id or hidden_id: the commit is offered, but that this is still the same repository could not be checked",
+                    "type": "string"
+                  },
+                  "problem": {
+                    "description": "why the branch could not be checked: no_answer, refused, not_found, bad_answer, no_branch or not_reached",
+                    "type": "string"
+                  },
+                  "warning": {
+                    "description": "other or moved: the address may lead to another repository now; no commit is offered",
+                    "type": "string"
+                  },
+                  "warning_at": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "checked_at",
+                  "host",
+                  "branch"
+                ],
+                "type": [
+                  "object",
                   "null"
                 ]
               },
@@ -49351,6 +49936,51 @@
                 "description": "the host port the proxy serves; null when not exposed",
                 "type": [
                   "integer",
+                  "null"
+                ]
+              },
+              "push_check": {
+                "additionalProperties": false,
+                "description": "set when the look for missed pushes after this start found a newer commit, could not ask, or warns about the repository",
+                "properties": {
+                  "branch": {
+                    "type": "string"
+                  },
+                  "checked_at": {
+                    "description": "when the Git host was asked",
+                    "type": "string"
+                  },
+                  "commit": {
+                    "description": "a newer commit of the branch that was not built here",
+                    "type": "string"
+                  },
+                  "host": {
+                    "description": "the Git host",
+                    "type": "string"
+                  },
+                  "identity": {
+                    "description": "unknown_id or hidden_id: the commit is offered, but that this is still the same repository could not be checked",
+                    "type": "string"
+                  },
+                  "problem": {
+                    "description": "why the branch could not be checked: no_answer, refused, not_found, bad_answer, no_branch or not_reached",
+                    "type": "string"
+                  },
+                  "warning": {
+                    "description": "other or moved: the address may lead to another repository now; no commit is offered",
+                    "type": "string"
+                  },
+                  "warning_at": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "checked_at",
+                  "host",
+                  "branch"
+                ],
+                "type": [
+                  "object",
                   "null"
                 ]
               },
@@ -50909,6 +51539,51 @@
                 "description": "the host port the proxy serves; null when not exposed",
                 "type": [
                   "integer",
+                  "null"
+                ]
+              },
+              "push_check": {
+                "additionalProperties": false,
+                "description": "set when the look for missed pushes after this start found a newer commit, could not ask, or warns about the repository",
+                "properties": {
+                  "branch": {
+                    "type": "string"
+                  },
+                  "checked_at": {
+                    "description": "when the Git host was asked",
+                    "type": "string"
+                  },
+                  "commit": {
+                    "description": "a newer commit of the branch that was not built here",
+                    "type": "string"
+                  },
+                  "host": {
+                    "description": "the Git host",
+                    "type": "string"
+                  },
+                  "identity": {
+                    "description": "unknown_id or hidden_id: the commit is offered, but that this is still the same repository could not be checked",
+                    "type": "string"
+                  },
+                  "problem": {
+                    "description": "why the branch could not be checked: no_answer, refused, not_found, bad_answer, no_branch or not_reached",
+                    "type": "string"
+                  },
+                  "warning": {
+                    "description": "other or moved: the address may lead to another repository now; no commit is offered",
+                    "type": "string"
+                  },
+                  "warning_at": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "checked_at",
+                  "host",
+                  "branch"
+                ],
+                "type": [
+                  "object",
                   "null"
                 ]
               },

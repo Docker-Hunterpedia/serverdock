@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"math/rand/v2"
 	"net"
 	"net/http"
 	"net/netip"
@@ -1244,6 +1245,8 @@ func runServer(ctx context.Context, cfg serverConfig, log *slog.Logger, ready fu
 	})
 	// "serverdock up" (plan 0044): the archives wait in DATA/uploads for their builds.
 	ups := uploads.New(uploads.Config{Dir: filepath.Join(cfg.Data, "uploads"), Free: uploads.LowestFree(agentupgrade.FreeBytes, docker.DataRoot), InUse: deploy.UploadsInUse(st), Log: log})
+	deploy.RegisterMissedPushes(reg, builds.engine) // plan 0066
+	builds.engine.Started = processStart
 	builds.engine.Uploads = ups
 	builds.engine.RegisterUploads(reg, ups)
 	builds.engine.RegisterImageHooks(reg, func(a alerts.Alert) { // plan 0045: CI deploys
@@ -1788,6 +1791,11 @@ func runServer(ctx context.Context, cfg serverConfig, log *slog.Logger, ready fu
 		// none is, so a restart never moves the daily run.
 		if _, err := jobStore.EnsureRecurring(schedCtx, jobs.KindHousekeeping, time.Now().Add(housekeeping.FirstDelay)); err != nil {
 			log.Warn("the daily housekeeping job could not be queued", "err", err.Error())
+		}
+		// Plan 0066: two to three minutes after each start, one look for pushes that were
+		// missed. Set before the scheduler runs, or an overdue row would be picked first.
+		if err := jobStore.QueueAt(schedCtx, jobs.KindMissedPushes, time.Now().Add(2*time.Minute+rand.N(time.Minute))); err != nil {
+			log.Warn("the look for missed pushes could not be queued", "err", err.Error())
 		}
 		sched.Run(schedCtx)
 	}()

@@ -16174,6 +16174,23 @@ export interface components {
                 protected?: boolean;
                 /** @description the host port the proxy serves; null when not exposed */
                 public_port?: number | null;
+                /** @description set when the look for missed pushes after this start found a newer commit, could not ask, or warns about the repository */
+                push_check?: {
+                    branch: string;
+                    /** @description when the Git host was asked */
+                    checked_at: string;
+                    /** @description a newer commit of the branch that was not built here */
+                    commit?: string;
+                    /** @description the Git host */
+                    host: string;
+                    /** @description unknown_id or hidden_id: the commit is offered, but that this is still the same repository could not be checked */
+                    identity?: string;
+                    /** @description why the branch could not be checked: no_answer, refused, not_found, bad_answer, no_branch or not_reached */
+                    problem?: string;
+                    /** @description other or moved: the address may lead to another repository now; no commit is offered */
+                    warning?: string;
+                    warning_at?: string;
+                } | null;
                 /** @description a push that started nothing because a restore held the app or a move refused it, until a deploy other than a redeploy or a rollback goes live */
                 refused_push?: {
                     /** @description when the newest such push arrived */
@@ -16776,6 +16793,23 @@ export interface components {
             protected?: boolean;
             /** @description the host port the proxy serves; null when not exposed */
             public_port?: number | null;
+            /** @description set when the look for missed pushes after this start found a newer commit, could not ask, or warns about the repository */
+            push_check?: {
+                branch: string;
+                /** @description when the Git host was asked */
+                checked_at: string;
+                /** @description a newer commit of the branch that was not built here */
+                commit?: string;
+                /** @description the Git host */
+                host: string;
+                /** @description unknown_id or hidden_id: the commit is offered, but that this is still the same repository could not be checked */
+                identity?: string;
+                /** @description why the branch could not be checked: no_answer, refused, not_found, bad_answer, no_branch or not_reached */
+                problem?: string;
+                /** @description other or moved: the address may lead to another repository now; no commit is offered */
+                warning?: string;
+                warning_at?: string;
+            } | null;
             /** @description a push that started nothing because a restore held the app or a move refused it, until a deploy other than a redeploy or a rollback goes live */
             refused_push?: {
                 /** @description when the newest such push arrived */
@@ -17201,6 +17235,23 @@ export interface components {
                 protected?: boolean;
                 /** @description the host port the proxy serves; null when not exposed */
                 public_port?: number | null;
+                /** @description set when the look for missed pushes after this start found a newer commit, could not ask, or warns about the repository */
+                push_check?: {
+                    branch: string;
+                    /** @description when the Git host was asked */
+                    checked_at: string;
+                    /** @description a newer commit of the branch that was not built here */
+                    commit?: string;
+                    /** @description the Git host */
+                    host: string;
+                    /** @description unknown_id or hidden_id: the commit is offered, but that this is still the same repository could not be checked */
+                    identity?: string;
+                    /** @description why the branch could not be checked: no_answer, refused, not_found, bad_answer, no_branch or not_reached */
+                    problem?: string;
+                    /** @description other or moved: the address may lead to another repository now; no commit is offered */
+                    warning?: string;
+                    warning_at?: string;
+                } | null;
                 /** @description a push that started nothing because a restore held the app or a move refused it, until a deploy other than a redeploy or a rollback goes live */
                 refused_push?: {
                     /** @description when the newest such push arrived */
@@ -17768,6 +17819,23 @@ export interface components {
                 protected?: boolean;
                 /** @description the host port the proxy serves; null when not exposed */
                 public_port?: number | null;
+                /** @description set when the look for missed pushes after this start found a newer commit, could not ask, or warns about the repository */
+                push_check?: {
+                    branch: string;
+                    /** @description when the Git host was asked */
+                    checked_at: string;
+                    /** @description a newer commit of the branch that was not built here */
+                    commit?: string;
+                    /** @description the Git host */
+                    host: string;
+                    /** @description unknown_id or hidden_id: the commit is offered, but that this is still the same repository could not be checked */
+                    identity?: string;
+                    /** @description why the branch could not be checked: no_answer, refused, not_found, bad_answer, no_branch or not_reached */
+                    problem?: string;
+                    /** @description other or moved: the address may lead to another repository now; no commit is offered */
+                    warning?: string;
+                    warning_at?: string;
+                } | null;
                 /** @description a push that started nothing because a restore held the app or a move refused it, until a deploy other than a redeploy or a rollback goes live */
                 refused_push?: {
                     /** @description when the newest such push arrived */
@@ -18319,6 +18387,23 @@ export interface components {
                 protected?: boolean;
                 /** @description the host port the proxy serves; null when not exposed */
                 public_port?: number | null;
+                /** @description set when the look for missed pushes after this start found a newer commit, could not ask, or warns about the repository */
+                push_check?: {
+                    branch: string;
+                    /** @description when the Git host was asked */
+                    checked_at: string;
+                    /** @description a newer commit of the branch that was not built here */
+                    commit?: string;
+                    /** @description the Git host */
+                    host: string;
+                    /** @description unknown_id or hidden_id: the commit is offered, but that this is still the same repository could not be checked */
+                    identity?: string;
+                    /** @description why the branch could not be checked: no_answer, refused, not_found, bad_answer, no_branch or not_reached */
+                    problem?: string;
+                    /** @description other or moved: the address may lead to another repository now; no commit is offered */
+                    warning?: string;
+                    warning_at?: string;
+                } | null;
                 /** @description a push that started nothing because a restore held the app or a move refused it, until a deploy other than a redeploy or a rollback goes live */
                 refused_push?: {
                     /** @description when the newest such push arrived */
@@ -18833,6 +18918,23 @@ export interface components {
                 protected?: boolean;
                 /** @description the host port the proxy serves; null when not exposed */
                 public_port?: number | null;
+                /** @description set when the look for missed pushes after this start found a newer commit, could not ask, or warns about the repository */
+                push_check?: {
+                    branch: string;
+                    /** @description when the Git host was asked */
+                    checked_at: string;
+                    /** @description a newer commit of the branch that was not built here */
+                    commit?: string;
+                    /** @description the Git host */
+                    host: string;
+                    /** @description unknown_id or hidden_id: the commit is offered, but that this is still the same repository could not be checked */
+                    identity?: string;
+                    /** @description why the branch could not be checked: no_answer, refused, not_found, bad_answer, no_branch or not_reached */
+                    problem?: string;
+                    /** @description other or moved: the address may lead to another repository now; no commit is offered */
+                    warning?: string;
+                    warning_at?: string;
+                } | null;
                 /** @description a push that started nothing because a restore held the app or a move refused it, until a deploy other than a redeploy or a rollback goes live */
                 refused_push?: {
                     /** @description when the newest such push arrived */
@@ -19310,6 +19412,23 @@ export interface components {
                 protected?: boolean;
                 /** @description the host port the proxy serves; null when not exposed */
                 public_port?: number | null;
+                /** @description set when the look for missed pushes after this start found a newer commit, could not ask, or warns about the repository */
+                push_check?: {
+                    branch: string;
+                    /** @description when the Git host was asked */
+                    checked_at: string;
+                    /** @description a newer commit of the branch that was not built here */
+                    commit?: string;
+                    /** @description the Git host */
+                    host: string;
+                    /** @description unknown_id or hidden_id: the commit is offered, but that this is still the same repository could not be checked */
+                    identity?: string;
+                    /** @description why the branch could not be checked: no_answer, refused, not_found, bad_answer, no_branch or not_reached */
+                    problem?: string;
+                    /** @description other or moved: the address may lead to another repository now; no commit is offered */
+                    warning?: string;
+                    warning_at?: string;
+                } | null;
                 /** @description a push that started nothing because a restore held the app or a move refused it, until a deploy other than a redeploy or a rollback goes live */
                 refused_push?: {
                     /** @description when the newest such push arrived */
@@ -19854,6 +19973,23 @@ export interface components {
                 protected?: boolean;
                 /** @description the host port the proxy serves; null when not exposed */
                 public_port?: number | null;
+                /** @description set when the look for missed pushes after this start found a newer commit, could not ask, or warns about the repository */
+                push_check?: {
+                    branch: string;
+                    /** @description when the Git host was asked */
+                    checked_at: string;
+                    /** @description a newer commit of the branch that was not built here */
+                    commit?: string;
+                    /** @description the Git host */
+                    host: string;
+                    /** @description unknown_id or hidden_id: the commit is offered, but that this is still the same repository could not be checked */
+                    identity?: string;
+                    /** @description why the branch could not be checked: no_answer, refused, not_found, bad_answer, no_branch or not_reached */
+                    problem?: string;
+                    /** @description other or moved: the address may lead to another repository now; no commit is offered */
+                    warning?: string;
+                    warning_at?: string;
+                } | null;
                 /** @description a push that started nothing because a restore held the app or a move refused it, until a deploy other than a redeploy or a rollback goes live */
                 refused_push?: {
                     /** @description when the newest such push arrived */
@@ -20313,6 +20449,23 @@ export interface components {
                 protected?: boolean;
                 /** @description the host port the proxy serves; null when not exposed */
                 public_port?: number | null;
+                /** @description set when the look for missed pushes after this start found a newer commit, could not ask, or warns about the repository */
+                push_check?: {
+                    branch: string;
+                    /** @description when the Git host was asked */
+                    checked_at: string;
+                    /** @description a newer commit of the branch that was not built here */
+                    commit?: string;
+                    /** @description the Git host */
+                    host: string;
+                    /** @description unknown_id or hidden_id: the commit is offered, but that this is still the same repository could not be checked */
+                    identity?: string;
+                    /** @description why the branch could not be checked: no_answer, refused, not_found, bad_answer, no_branch or not_reached */
+                    problem?: string;
+                    /** @description other or moved: the address may lead to another repository now; no commit is offered */
+                    warning?: string;
+                    warning_at?: string;
+                } | null;
                 /** @description a push that started nothing because a restore held the app or a move refused it, until a deploy other than a redeploy or a rollback goes live */
                 refused_push?: {
                     /** @description when the newest such push arrived */
@@ -20815,6 +20968,23 @@ export interface components {
                 protected?: boolean;
                 /** @description the host port the proxy serves; null when not exposed */
                 public_port?: number | null;
+                /** @description set when the look for missed pushes after this start found a newer commit, could not ask, or warns about the repository */
+                push_check?: {
+                    branch: string;
+                    /** @description when the Git host was asked */
+                    checked_at: string;
+                    /** @description a newer commit of the branch that was not built here */
+                    commit?: string;
+                    /** @description the Git host */
+                    host: string;
+                    /** @description unknown_id or hidden_id: the commit is offered, but that this is still the same repository could not be checked */
+                    identity?: string;
+                    /** @description why the branch could not be checked: no_answer, refused, not_found, bad_answer, no_branch or not_reached */
+                    problem?: string;
+                    /** @description other or moved: the address may lead to another repository now; no commit is offered */
+                    warning?: string;
+                    warning_at?: string;
+                } | null;
                 /** @description a push that started nothing because a restore held the app or a move refused it, until a deploy other than a redeploy or a rollback goes live */
                 refused_push?: {
                     /** @description when the newest such push arrived */
@@ -21298,6 +21468,23 @@ export interface components {
                 protected?: boolean;
                 /** @description the host port the proxy serves; null when not exposed */
                 public_port?: number | null;
+                /** @description set when the look for missed pushes after this start found a newer commit, could not ask, or warns about the repository */
+                push_check?: {
+                    branch: string;
+                    /** @description when the Git host was asked */
+                    checked_at: string;
+                    /** @description a newer commit of the branch that was not built here */
+                    commit?: string;
+                    /** @description the Git host */
+                    host: string;
+                    /** @description unknown_id or hidden_id: the commit is offered, but that this is still the same repository could not be checked */
+                    identity?: string;
+                    /** @description why the branch could not be checked: no_answer, refused, not_found, bad_answer, no_branch or not_reached */
+                    problem?: string;
+                    /** @description other or moved: the address may lead to another repository now; no commit is offered */
+                    warning?: string;
+                    warning_at?: string;
+                } | null;
                 /** @description a push that started nothing because a restore held the app or a move refused it, until a deploy other than a redeploy or a rollback goes live */
                 refused_push?: {
                     /** @description when the newest such push arrived */
@@ -21755,6 +21942,23 @@ export interface components {
                 protected?: boolean;
                 /** @description the host port the proxy serves; null when not exposed */
                 public_port?: number | null;
+                /** @description set when the look for missed pushes after this start found a newer commit, could not ask, or warns about the repository */
+                push_check?: {
+                    branch: string;
+                    /** @description when the Git host was asked */
+                    checked_at: string;
+                    /** @description a newer commit of the branch that was not built here */
+                    commit?: string;
+                    /** @description the Git host */
+                    host: string;
+                    /** @description unknown_id or hidden_id: the commit is offered, but that this is still the same repository could not be checked */
+                    identity?: string;
+                    /** @description why the branch could not be checked: no_answer, refused, not_found, bad_answer, no_branch or not_reached */
+                    problem?: string;
+                    /** @description other or moved: the address may lead to another repository now; no commit is offered */
+                    warning?: string;
+                    warning_at?: string;
+                } | null;
                 /** @description a push that started nothing because a restore held the app or a move refused it, until a deploy other than a redeploy or a rollback goes live */
                 refused_push?: {
                     /** @description when the newest such push arrived */
@@ -22214,6 +22418,23 @@ export interface components {
                 protected?: boolean;
                 /** @description the host port the proxy serves; null when not exposed */
                 public_port?: number | null;
+                /** @description set when the look for missed pushes after this start found a newer commit, could not ask, or warns about the repository */
+                push_check?: {
+                    branch: string;
+                    /** @description when the Git host was asked */
+                    checked_at: string;
+                    /** @description a newer commit of the branch that was not built here */
+                    commit?: string;
+                    /** @description the Git host */
+                    host: string;
+                    /** @description unknown_id or hidden_id: the commit is offered, but that this is still the same repository could not be checked */
+                    identity?: string;
+                    /** @description why the branch could not be checked: no_answer, refused, not_found, bad_answer, no_branch or not_reached */
+                    problem?: string;
+                    /** @description other or moved: the address may lead to another repository now; no commit is offered */
+                    warning?: string;
+                    warning_at?: string;
+                } | null;
                 /** @description a push that started nothing because a restore held the app or a move refused it, until a deploy other than a redeploy or a rollback goes live */
                 refused_push?: {
                     /** @description when the newest such push arrived */
@@ -22681,6 +22902,23 @@ export interface components {
                 protected?: boolean;
                 /** @description the host port the proxy serves; null when not exposed */
                 public_port?: number | null;
+                /** @description set when the look for missed pushes after this start found a newer commit, could not ask, or warns about the repository */
+                push_check?: {
+                    branch: string;
+                    /** @description when the Git host was asked */
+                    checked_at: string;
+                    /** @description a newer commit of the branch that was not built here */
+                    commit?: string;
+                    /** @description the Git host */
+                    host: string;
+                    /** @description unknown_id or hidden_id: the commit is offered, but that this is still the same repository could not be checked */
+                    identity?: string;
+                    /** @description why the branch could not be checked: no_answer, refused, not_found, bad_answer, no_branch or not_reached */
+                    problem?: string;
+                    /** @description other or moved: the address may lead to another repository now; no commit is offered */
+                    warning?: string;
+                    warning_at?: string;
+                } | null;
                 /** @description a push that started nothing because a restore held the app or a move refused it, until a deploy other than a redeploy or a rollback goes live */
                 refused_push?: {
                     /** @description when the newest such push arrived */
@@ -23207,6 +23445,23 @@ export interface components {
                 protected?: boolean;
                 /** @description the host port the proxy serves; null when not exposed */
                 public_port?: number | null;
+                /** @description set when the look for missed pushes after this start found a newer commit, could not ask, or warns about the repository */
+                push_check?: {
+                    branch: string;
+                    /** @description when the Git host was asked */
+                    checked_at: string;
+                    /** @description a newer commit of the branch that was not built here */
+                    commit?: string;
+                    /** @description the Git host */
+                    host: string;
+                    /** @description unknown_id or hidden_id: the commit is offered, but that this is still the same repository could not be checked */
+                    identity?: string;
+                    /** @description why the branch could not be checked: no_answer, refused, not_found, bad_answer, no_branch or not_reached */
+                    problem?: string;
+                    /** @description other or moved: the address may lead to another repository now; no commit is offered */
+                    warning?: string;
+                    warning_at?: string;
+                } | null;
                 /** @description a push that started nothing because a restore held the app or a move refused it, until a deploy other than a redeploy or a rollback goes live */
                 refused_push?: {
                     /** @description when the newest such push arrived */
