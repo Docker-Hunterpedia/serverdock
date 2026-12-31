@@ -12,6 +12,7 @@ The maintainer paused Phase 3 on 2026-12-29 and had it go on on 2026-12-30. Bran
 | Why it failed | 0055 part 1 | Built. The fixes of its reviews were not reviewed a second time |
 | Update button for ServerDock | 0054 part B | Built, all three reviews approved. Real updates, one that works and one that goes back, were watched in a browser on 2026-12-30; the two faults found are corrected |
 | Stop and Start | 0052 | Built, reviewed, run with real Docker on Ubuntu 24.04. Merged and approved by the maintainer 2026-12-30 |
+| Restore ServerDock from the dashboard | 0054 part A | Built, all three reviews approved. Restored on real systemd (from the page, at the start, going back, going back to an older version). Merged at `1c3e934f`; waits for the maintainer's look at the screens. Not tested: restoring a whole server on another machine, a real S3 storage |
 | Restore tests for databases and volumes (A22) | 0048 | Built, reviewed, run with real Docker (not MySQL 9). They found a real fault, also in v0.2.1, which is corrected: a damaged copy left a live database partly restored |
 | Program size limit 40 MB | ADR 0064 | Done |
 
@@ -28,7 +29,6 @@ Each part has its own branch on GitHub (`wip/...`, unfinished code, never merged
 | 4 | `wip/sshprotect` | SSH protection | 0060 | Waits for the firewall (shared pieces) | [sshprotect](handover/sshprotect.md) |
 | 5 | `wip/networks` | Networks | 0053 | 9 required points of the [systems review](handover/reviews/networks-systems.md), tests with real Docker | [networks](handover/networks.md) |
 | 6 | `wip/project` | Project page, shared variables | 0051 | The project page (S3 to S5), reviews of S10 to S12 | [project](handover/project.md) |
-| 7 | `wip/restore` | Restore from the dashboard | 0054 part A | Half-done fixes; the [security review](handover/reviews/restore-security.md) has 5 required points | [restore](handover/restore.md) |
 | 8 | `wip/vulns` | Known problems, end of support | 0059, 0061 | 4 required points | [vulns](handover/vulns.md) |
 | 9 | `wip/dbhealth` | Database health | 0064 part A | Two short second reviews, two test runs | [dbhealth](handover/dbhealth.md) |
 | 10 | `wip/loaddata` | Load data | 0057 | The security points (two can lose or leave data) and 12 of the [systems review](handover/reviews/loaddata-systems.md) | [loaddata](handover/loaddata.md) |
