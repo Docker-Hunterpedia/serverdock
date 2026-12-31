@@ -18,6 +18,7 @@
 	import LoadStatus from '../../../../../lib/LoadStatus.svelte';
 	import { lastLoad, loadLine, type Load, type Stopped } from '../../../../../lib/loads';
 	import ConfirmDialog from '../../../../../lib/ConfirmDialog.svelte';
+	import GuideLink from '../../../../../lib/GuideLink.svelte';
 	import { focusStatus } from '../../../../../lib/focus';
 	import TargetSelect from '../../../../../lib/TargetSelect.svelte';
 	import { leftWords, type Target, type Targets, type TargetUse } from '../../../../../lib/targets';
@@ -28,7 +29,7 @@
 	import ResponsiveTable from '../../../../../lib/ResponsiveTable.svelte';
 	import { upgradeNews } from '../../../../../lib/upgrades';
 	import { previewNumber } from '../../../../../lib/previews';
-	import { PRESETS, backupState, engineLabel, kindWord, listDatabases, presetOf, scheduleWords, size, testWords, type Backup, type BackupList, type Database, type Queued, type ScheduleOutput } from '../../../../../lib/databases';
+	import { PRESETS, backupState, engineLabel, kindWord, listDatabases, presetOf, scheduleWords, size, testWords, LOCKED_BACKUP_URL, LOCK_WAIT, type Backup, type BackupList, type Database, type Queued, type ScheduleOutput } from '../../../../../lib/databases';
 	import { DATABASE_OPEN, DATABASE_UNCHECKED, listServices, loadErrorMessage } from '../../../../../lib/services';
 	import { absolute } from '../../../../../lib/time';
 	import { takeDbCreated } from '../../../../../lib/flow.svelte';
@@ -496,6 +497,7 @@
 							<Badge symbol={s.symbol} icon={s.icon} word={s.word} tone={s.tone} />
 						{/if}
 						{#if b.error}<p class="small">{b.error}</p>{/if}
+						{#if b.error?.startsWith(LOCK_WAIT)}<GuideLink href={LOCKED_BACKUP_URL} about="a backup that waits for a locked table" />{/if}
 					{:else if key === 'kind'}
 						{kindWord(b.kind)}
 					{:else if key === 'size'}

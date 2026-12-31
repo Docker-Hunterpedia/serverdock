@@ -150,6 +150,10 @@ func (d *svcDeps) queueMove(ctx context.Context, tx *sql.Tx, c actions.Call, que
 		if project, err = res.LastInsertId(); err != nil {
 			return err
 		}
+		// The app deploys before any swap of names, so a new project gets both sets now.
+		if err := d.copyShared(ctx, tx, c.Actor, s.projectID, project, sharedScopes, s.secrets, nil, func(string, ...any) {}); err != nil {
+			return err
+		}
 	}
 	// A move ends with one app less, so it may stand one over the limit while it runs; a
 	// copy adds one for good.
@@ -166,6 +170,12 @@ func (d *svcDeps) queueMove(ctx context.Context, tx *sql.Tx, c actions.Call, que
 	id, err := d.copyApp(ctx, tx, c, s, project, now)
 	if err != nil {
 		return err
+	}
+	// The card of a move that keeps the name stands where it stood.
+	if in.KeepName {
+		if _, err := tx.ExecContext(ctx, `INSERT INTO service_positions(service_id, x, y) SELECT ?, x, y FROM service_positions WHERE service_id = ?`, id, s.app); err != nil {
+			return err
+		}
 	}
 	ref := s.newName + "/" + s.name
 	choices, err := json.Marshal(struct {
@@ -647,6 +657,15 @@ func (r *Runner) moveTransfer(ctx context.Context, d DataDeploy, measured map[st
 	if err := r.cfg.DB.R.QueryRowContext(ctx, `SELECT stop_grace_s FROM services WHERE id = ?`, m.from).Scan(&grace); err != nil {
 		return release, err
 	}
+	// Plan 0054: a newer version that runs outside ServerDock since a restore would go on
+	// writing beside the copy.
+	cs, err := serviceContainers(bounded, src.cfg.Ops, r.cfg.DB.R, m.from)
+	if err != nil {
+		return release, err
+	}
+	if slices.ContainsFunc(cs, func(c serviceContainer) bool { return c.outside }) {
+		return release, actions.Conflict("%s", outsideMessage)
+	}
 	for _, c := range running {
 		if !c.Running {
 			continue
@@ -1054,7 +1073,7 @@ func (r *Runner) moveCommit(ctx context.Context, tx *sql.Tx, d DataDeploy) error
 			_, err := tx.ExecContext(ctx, `UPDATE app_moves SET reason = ? WHERE id = ?`, stay+" kept its name, as was chosen", back.id)
 			return err
 		}
-		skipped, err := swapNames(ctx, tx, back.id, d.Job, false)
+		skipped, err := swapNames(ctx, tx, r.cfg.Box, back.id, d.Job, false)
 		if err != nil || skipped == "" {
 			return err
 		}
@@ -1099,7 +1118,7 @@ func (r *Runner) moveCommit(ctx context.Context, tx *sql.Tx, d DataDeploy) error
 	if err := tx.QueryRowContext(ctx, `SELECT swap_names FROM app_moves WHERE id = ?`, m.id).Scan(&keep); err != nil || !keep {
 		return err
 	}
-	skipped, err := swapNames(ctx, tx, m.id, d.Job, true)
+	skipped, err := swapNames(ctx, tx, r.cfg.Box, m.id, d.Job, true)
 	if err != nil || skipped == "" {
 		return err
 	}
@@ -1128,6 +1147,9 @@ func handOver(ctx context.Context, tx *sql.Tx, from, to int64) error {
 		{`UPDATE cron_jobs SET enabled = 0, next_at = NULL WHERE service_id = ?`, []any{from}},
 		{`UPDATE git_sources SET auto_deploy = (SELECT o.auto_deploy FROM git_sources o WHERE o.service_id = ?1) WHERE service_id = ?2 AND EXISTS (SELECT 1 FROM git_sources o WHERE o.service_id = ?1)`, []any{from, to}},
 		{`UPDATE git_sources SET auto_deploy = 0 WHERE service_id = ?`, []any{from}},
+		// The moved app is the same app: what is known about its repository goes with it (plan 0066).
+		{`UPDATE git_sources SET (repo_id, repo_warning, repo_warning_at) = (SELECT o.repo_id, o.repo_warning, o.repo_warning_at FROM git_sources o WHERE o.service_id = ?1)
+			WHERE service_id = ?2 AND EXISTS (SELECT 1 FROM git_sources o WHERE o.service_id = ?1 AND o.repo_url = git_sources.repo_url)`, []any{from, to}},
 		// The addresses GitHub, GitLab and CI know: nothing has to change there.
 		{`UPDATE webhooks SET service_id = ? WHERE service_id = ?`, []any{to, from}},
 		{`UPDATE image_hooks SET service_id = ? WHERE service_id = ?`, []any{to, from}},

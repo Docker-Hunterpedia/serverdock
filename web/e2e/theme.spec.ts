@@ -79,6 +79,26 @@ test.describe('theme switch', () => {
 		expect(errors).toEqual([]);
 	});
 
+	test('blocked storage: the signed-out and sign-in screens work and nothing throws', async ({ page }) => {
+		const errors: string[] = [];
+		page.on('pageerror', (e) => errors.push(e.message));
+		page.on('console', (m) => m.type() === 'error' && m.text().includes('SecurityError') && errors.push(m.text()));
+		await page.addInitScript(() => {
+			const boom = () => {
+				throw new DOMException('blocked', 'SecurityError');
+			};
+			Storage.prototype.getItem = boom;
+			Storage.prototype.setItem = boom;
+			Storage.prototype.removeItem = boom;
+		});
+		await page.context().clearCookies();
+		await page.goto('/signed-out?reason=signed_out');
+		await expect(page.getByText('You signed out.')).toBeVisible();
+		await page.goto('/login');
+		await expect(page.getByLabel('Username')).toBeVisible();
+		expect(errors).toEqual([]);
+	});
+
 	test('keyboard: arrow keys move through the three choices; each is 44 px; the group is named', async ({ page }) => {
 		await page.goto('/');
 		await openAccount(page);

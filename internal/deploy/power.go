@@ -118,7 +118,11 @@ func (d *svcDeps) powerState(ctx context.Context, o *ServiceOut, r svcRow) {
 			if state == jobs.StateQueued {
 				o.Stop.WaitingFor = r.runningJob.String
 			}
-		case kind == jobs.KindServiceStop && state == jobs.StateFailed && routes.Stale():
+		// Also a Stop that was cut off (cancelled): until the proxy has the change it may still serve.
+		case kind == jobs.KindServiceStop && state != jobs.StateSucceeded && routes.Stale():
+			if state != jobs.StateFailed {
+				reason = stoppedMaybeServed
+			}
 			o.State, o.Stop.Reason = ServiceStopFailed, reason
 		default:
 			o.State = ServiceStopped
@@ -162,12 +166,13 @@ const (
 const stopTimeoutSlack = 30
 
 const (
-	stoppedRunsAgain  = "it was stopped and runs again: something outside ServerDock started it; press Retry stop"
-	stoppedInBackup   = "the restored backup says it was stopped, but it runs: press Start to keep it running, or Retry stop to stop it"
-	stopNeverDeployed = "%s was never deployed: there is nothing to stop"
-	stopRunningTask   = "a scheduled job or a one-off command of this service is running: wait for it, or stop it"
-	stopBusyData      = "the service's data is being restored or switched: stop it when that has ended"
-	memberNoDatabase  = "only an administrator stops or starts a database"
+	stoppedMaybeServed = "the proxy did not take the change yet, so the site may still be served"
+	stoppedRunsAgain   = "it was stopped and runs again: something outside ServerDock started it; press Retry stop"
+	stoppedInBackup    = "the restored backup says it was stopped, but it runs: press Start to keep it running, or Retry stop to stop it"
+	stopNeverDeployed  = "%s was never deployed: there is nothing to stop"
+	stopRunningTask    = "a scheduled job or a one-off command of this service is running: wait for it, or stop it"
+	stopBusyData       = "the service's data is being restored or switched: stop it when that has ended"
+	memberNoDatabase   = "only an administrator stops or starts a database"
 )
 
 func (d *svcDeps) powerQueue() (PowerQueue, error) {

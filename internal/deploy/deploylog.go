@@ -24,6 +24,7 @@ import (
 	"github.com/Docker-Hunterpedia/serverdock/internal/agentops"
 	"github.com/Docker-Hunterpedia/serverdock/internal/bundle"
 	"github.com/Docker-Hunterpedia/serverdock/internal/redact"
+	"github.com/Docker-Hunterpedia/serverdock/internal/statebackup"
 	"github.com/Docker-Hunterpedia/serverdock/internal/store"
 )
 
@@ -139,9 +140,15 @@ func (l *DeployLogs) Sweep(ctx context.Context) {
 	if err != nil {
 		return
 	}
+	// Plan 0054: the logs of an app added after a restored backup stay.
+	marks, err := statebackup.ReadMarks(ctx, l.DB.R)
+	if err != nil {
+		l.warn("the marks of a restore could not be read; no deploy log is removed", err)
+		return
+	}
 	for _, e := range ents {
 		id, err := strconv.ParseInt(e.Name(), 10, 64)
-		if err != nil || id < 1 || strconv.FormatInt(id, 10) != e.Name() {
+		if err != nil || id < 1 || id <= marks.Service || strconv.FormatInt(id, 10) != e.Name() {
 			continue
 		}
 		var exists bool

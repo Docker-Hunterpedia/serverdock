@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"net/http"
 	"strconv"
 	"strings"
 	"sync"
@@ -16,6 +17,7 @@ import (
 	"github.com/Docker-Hunterpedia/serverdock/internal/agent"
 	"github.com/Docker-Hunterpedia/serverdock/internal/build"
 	"github.com/Docker-Hunterpedia/serverdock/internal/jobs"
+	"github.com/Docker-Hunterpedia/serverdock/internal/netpolicy"
 	"github.com/Docker-Hunterpedia/serverdock/internal/secretbox"
 	"github.com/Docker-Hunterpedia/serverdock/internal/sources/commitstatus"
 	"github.com/Docker-Hunterpedia/serverdock/internal/sources/webhook"
@@ -75,10 +77,19 @@ type BuildEngine struct {
 	// link to PanelDomain's panel when one is set.
 	Statuses    CommitStatuses
 	PanelDomain func() string
-	Inv         *actions.SystemInvoker
-	Refresh     ActorRefresher
-	Log         *slog.Logger
-	Now         func() time.Time
+	// Policy is rule 10's policy for the questions about missed pushes (plan 0066);
+	// GitHTTP replaces its client and CheckPause the pause between two questions (tests).
+	Policy     func(ctx context.Context) (netpolicy.Policy, bool, error)
+	GitHTTP    *http.Client
+	CheckPause time.Duration
+	// CheckFor replaces the longest one look for missed pushes takes (tests).
+	CheckFor time.Duration
+	// Started is when this ServerDock started: an older check is not shown.
+	Started time.Time
+	Inv     *actions.SystemInvoker
+	Refresh ActorRefresher
+	Log     *slog.Logger
+	Now     func() time.Time
 	// Disk, if set, has its cached answer dropped when the build cache is emptied, and
 	// says how big the cache was (from its cached answer, never a new read).
 	Disk *DiskUse
@@ -573,7 +584,14 @@ func (e *BuildEngine) saveGit(ctx context.Context, tx *sql.Tx, service int64, g 
 		ON CONFLICT(service_id) DO UPDATE SET kind = excluded.kind, repo_url = excluded.repo_url, branch = excluded.branch, dockerfile = excluded.dockerfile,
 			context_dir = excluded.context_dir, credential_id = excluded.credential_id, github_installation = excluded.github_installation,
 			github_repo = excluded.github_repo, auto_deploy = excluded.auto_deploy, status_provider = excluded.status_provider,
-			status_credential_id = excluded.status_credential_id, updated_at = excluded.updated_at, method = excluded.method`,
+			status_credential_id = excluded.status_credential_id, updated_at = excluded.updated_at, method = excluded.method,
+			-- Plan 0066: what was learned about one address or branch says nothing about another.
+			repo_id = CASE WHEN repo_url = excluded.repo_url THEN repo_id END,
+			repo_warning = CASE WHEN repo_url = excluded.repo_url THEN repo_warning END,
+			repo_warning_at = CASE WHEN repo_url = excluded.repo_url THEN repo_warning_at END,
+			check_at = CASE WHEN repo_url = excluded.repo_url AND branch = excluded.branch THEN check_at END,
+			check_commit = CASE WHEN repo_url = excluded.repo_url AND branch = excluded.branch THEN check_commit END,
+			check_result = CASE WHEN repo_url = excluded.repo_url AND branch = excluded.branch THEN check_result END`,
 		service, kind, repo.URL, g.Branch, g.Dockerfile, g.ContextDir, cred, inst, ghRepo, auto, statusProvider, statusCred, now, now, service, method)
 	if err != nil {
 		return false, err

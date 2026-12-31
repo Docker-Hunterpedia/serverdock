@@ -87,14 +87,15 @@
 
 	function rowOf(env: NonNullable<Info['environments']>[number]) {
 		const has = !!app && (env.services ?? []).some((s) => s.name === app);
+		const empty = !(env.services ?? []).length;
 		const href = !has
-			? onpick
+			? onpick && !empty
 				? `/services#env-${env.project}`
 				: `/projects/${encodeURIComponent(env.project)}`
 			: database
 				? `/databases/${encodeURIComponent(env.project)}/${encodeURIComponent(app!)}`
 				: servicePath({ project: env.project, name: app! });
-		return { has, href };
+		return { has, empty, href };
 	}
 </script>
 
@@ -117,13 +118,14 @@
 							<!-- A database page is not loaded again for another address of its own route. -->
 							<a href={r.href} data-sveltekit-reload={database && r.has ? '' : undefined} aria-current={env.project === project ? 'true' : undefined} onclick={(e) => pick(e, env.project)}>
 								<EnvironmentName name={env.environment} current={env.project === project} />
-								{#if env.project !== project && app && !r.has}<span class="why">No app {app} here: opens its services</span>{/if}
+								{#if r.empty}<span class="why">No services yet</span>{:else if env.project !== project && app && !r.has}<span class="why">No app {app} here: opens its services</span>{/if}
 							</a>
 						</li>
 					{/each}
 				</ul>
+				<a class="add" href="/services/environments?project={encodeURIComponent(info.project)}" onclick={close}>Compare and promote</a>
 				{#if isAdmin() && !info.production_missing}
-					<a class="add" href="/services/clone?project={encodeURIComponent(info.project)}&as=environment" onclick={close}><Icon name="plus" /> New environment</a>
+					<a class="add" href="/projects/{encodeURIComponent(info.project)}/settings#new-environment" onclick={close}><Icon name="plus" /> New environment</a>
 				{/if}
 			{/if}
 		</div>

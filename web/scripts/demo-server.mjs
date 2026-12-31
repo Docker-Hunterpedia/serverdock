@@ -1,5 +1,5 @@
 // The demo's answers for the pages of the server: services, logs, settings, check and updates. Jobs only pretend: each one
-// "runs" for three seconds, and no setting changes.
+// "runs" for three seconds, and no setting of a server changes (the firewall keeps its choice in memory).
 const GIB = 1024 ** 3;
 const MIB = 1024 ** 2;
 const min = 60_000;
@@ -59,11 +59,52 @@ function jobNow() {
 	const state = t < 1000 ? 'queued' : t < 3000 ? 'running' : 'succeeded';
 	return { id: job.id, job: job.job, unit: job.unit, state, outcome: state === 'succeeded' ? 'succeeded' : 'running' };
 }
+const port = (proto, num, owner, name, reach, more = {}) => ({ proto, port: num, owner, name, reach, ...more });
+// The firewall's choice. Turning it on or changing it waits for Keep as on a real server, and
+// goes back by itself after a minute; nothing is changed anywhere.
+// `DEMO_UFW=1 npm run demo` shows a server where ufw is on, to look at taking it over.
+let ufw = process.env.DEMO_UFW === '1';
+let rule = { on: !ufw, ssh: 'everybody', addresses: [], keep: ['tcp/25'] };
+let change;
+const UFW = {
+	seen: 'a'.repeat(64), keep: ['tcp/25'], addresses: [], closing: ['tcp/8080'], docker: false, blocked: [],
+	ports: [{ port: 'tcp/22', everybody: false, from: ['203.0.113.0/24'] }, { port: 'tcp/80', everybody: true, from: [] }, { port: 'tcp/443', everybody: true, from: [] }, { port: 'tcp/9000', everybody: true, from: [] }],
+	lost: ['ufw limit 2000/tcp']
+};
+const FIREWALL = () => {
+	if (change && Date.now() > change.until) change = undefined;
+	const r = change?.rule ?? rule;
+	const reach = (name, mine) => (!r.on || mine || r.keep.includes(name) ? 'open' : 'closed');
+	const mine = (proto, num, owner, name, more = {}) => port(proto, num, owner, name, reach(`${proto}/${num}`, owner !== 'other'), more);
+	return {
+		state: change ? 'waiting' : rule.on ? 'on' : 'off', on: !change && rule.on, ssh: r.ssh, addresses: r.addresses, keep: r.keep, ssh_ports: [22], address: '198.51.100.7', warnings: ufw ? ['ufw is on.'] : [],
+		...(ufw ? { ufw: UFW, blocker: 'other' } : {}),
+		...(change ? { change_id: 'c'.repeat(32), seconds_left: Math.ceil((change.until - Date.now()) / 1000), can_keep: true } : {}),
+		ports: [
+			port('tcp', 22, 'ssh', 'SSH', r.on && r.ssh === 'these' ? 'limited' : 'open'),
+			mine('tcp', 25, 'other', 'master', { kept: r.keep.includes('tcp/25') }),
+			mine('tcp', 80, 'serverdock', 'ServerDock'),
+			mine('tcp', 443, 'serverdock', 'ServerDock'),
+			mine('tcp', 6379, 'other', 'redis-server', { kept: r.keep.includes('tcp/6379') }),
+			mine('tcp', 9000, 'serverdock', 'ServerDock', { app: { service: 'shop/api' } })
+		],
+		docker: [{ container: 'analytics', proto: 'tcp', port: 8123 }]
+	};
+};
+function setFirewall(b) {
+	const next = { on: !!b.on, ssh: b.ssh ?? 'everybody', addresses: b.addresses ?? [], keep: b.keep ?? [] };
+	if (next.on) change = { rule: next, until: Date.now() + 60_000, replace: !!b.replace_ufw };
+	else [rule, change] = [next, undefined];
+	return start('host.firewall_set', b);
+}
 const JOBS = ['host.service_control', 'host.service_control_important', 'host.disk_clean_logs', 'host.disk_clean_packages', 'host.timezone_set', 'host.swap_make', 'host.swap_remove', 'host.autoupdates_set', 'host.updates_set', 'host.folder_allow', 'host.folder_remove', 'host.ssh_key_add', 'host.ssh_key_remove', 'host.terminal_on', 'host.terminal_off', 'host.repair_serverdock', 'host.repair_packages'];
 
 export const SERVER_READS = {
 	'host.jobs_status': () => ({ state: 'on', can_enable: false, job: jobNow() }),
 	'host.services': () => ({ more: false, services: SERVICES }),
+	'host.firewall': FIREWALL,
+	'host.firewall_keep': () => ((rule = change?.rule ?? rule), (ufw &&= !change?.replace), (change = undefined), { done: true }),
+	'host.firewall_back': () => ((change = undefined), { done: true }),
 	'host.logs': logs,
 	'host.logs_follow': () => ({ lines: Math.random() < 0.5 ? [line([0, 'serverdock', 6, 'Health check of shop/web passed'])] : [], token: 'demo', truncated: false, persistent: true }),
 	'host.server_settings': () => ({
@@ -102,5 +143,6 @@ export const SERVER_READS = {
 	'cleanup.preview': () => ({ images: [{ id: 'sha256:demo1', refs: ['ghcr.io/example/shop:v17'], size: 640 * MIB }, { id: 'sha256:demo2', refs: ['ghcr.io/example/blog:v3'], size: 590 * MIB }], images_bytes: 1230 * MIB, kept: 9, summary: '2 images can be removed.' }),
 	'docker.prune_preview': (b) => ({ kind: b.kind, items: b.kind === 'containers' ? [{ ref: 'demo', fingerprint: 'demo', label: 'old-proxy', bytes: 24 * MIB, preselect: true }] : [], sampled_at: ago(0) }),
 	'docker.volume_sizes': () => ({ sampled_at: ago(0), volumes: [{ name: 'sd-shop-db-data', size: 9.4 * GIB, size_known: true }, { name: 'analytics_data', size: 3.4 * GIB, size_known: true }] }),
-	...Object.fromEntries(JOBS.map((name) => [name, (b) => start(name, b)]))
+	...Object.fromEntries(JOBS.map((name) => [name, (b) => start(name, b)])),
+	'host.firewall_set': setFirewall
 };

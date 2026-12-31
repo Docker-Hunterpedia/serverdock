@@ -69,8 +69,9 @@ const (
 // always stays free for deploys, restarts and deletes. This replaces the build
 // concurrency setting of plan 0007 D13 (builds now run one at a time).
 var LongKinds = []string{KindBuild, KindBackup, KindBackupScheduled, KindRestore, KindRestoreTest, KindRestoreTestScheduled, KindHousekeeping, KindAutoUpdate, KindNetdataRefresh,
-	KindVolumeBackup, KindVolumeBackupScheduled, KindVolumeRestore, KindDataDeploy, KindAdopt, KindDatabaseLoad, KindVolumeLoad,
-	KindPreviewRead, KindPreviewSeed}
+	KindVolumeBackup, KindVolumeBackupScheduled, KindVolumeRestore, KindDataDeploy, KindAdopt,
+	KindPreviewRead, KindPreviewSeed, KindMissedPushes,
+	KindDatabaseLoad, KindVolumeLoad}
 
 // Job states. There is deliberately no "unknown": a job interrupted by a restart
 // is always resolved by the boot pass (failed or succeeded).

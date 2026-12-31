@@ -299,6 +299,13 @@ func runUpgrade(ctx context.Context, e *installEnv, o upgradeOpts) int {
 	if refusedInHostShell(e.Out, e.p("/proc"), "upgrade") {
 		return 1
 	}
+	if e.firewallWaits(ctx) {
+		e.say("serverdock upgrade: %s", textFirewallWaits)
+		return 1
+	}
+	if refuseUnfinishedRestore("upgrade", e.p(instData), e.Out) {
+		return 1
+	}
 	base, err := validateBaseURL(o.BaseURL)
 	if err != nil {
 		e.say("serverdock upgrade: %v. Nothing was changed.", err)

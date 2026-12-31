@@ -3,6 +3,7 @@ package deploy
 import (
 	"context"
 	"errors"
+	"strings"
 	"testing"
 	"time"
 
@@ -73,6 +74,10 @@ func TestAFailedStopFirstDeployOfARestoredAppBringsTheOldVersionBack(t *testing.
 	}
 	if !g.ops.find(old).running {
 		t.Error("the previous version was not started again")
+	}
+	var reason string
+	if err := g.st.R.QueryRow(`SELECT reason FROM deploys WHERE job_id = ?`, out.(DeployOut).Job).Scan(&reason); err != nil || strings.Contains(reason, deployFailedStopped) {
+		t.Errorf("the reason of a deploy whose old version serves again: %q %v", reason, err)
 	}
 }
 
@@ -175,4 +180,49 @@ func (p plainRefusingProxy) ProxyApply(ctx context.Context, routes []agentops.Ro
 		return agentops.ApplyResult{}, errors.New("the proxy refused")
 	}
 	return p.rulesProxy.ProxyApply(ctx, routes, retry)
+}
+
+// A Stop of a static site that a restart cut off ends as cancelled. The proxy's answer is the
+// whole stop, so while it lacks the change the site is not called stopped.
+func TestACutOffStopOfAStaticSiteThatIsStillServedIsNotCalledStopped(t *testing.T) {
+	refuse := &refusingProxy{}
+	g := newRRig(t)
+	refuse.rulesProxy = rulesProxy{g.px}
+	g.routes.px = plainRefusingProxy{refuse}
+	g.start(false)
+	g.services()
+	g.liveVia()
+	mustExec(t, g.st, `UPDATE services SET static_json = '{"output_dir":"dist"}' WHERE id = ?`, g.svc)
+	mustExec(t, g.st, `DROP TRIGGER deploys_snapshot_immutable`)
+	mustExec(t, g.st, `UPDATE deploys SET snapshot_json = json_set(snapshot_json, '$.static', json('{"dir":"/dist","spa":false}')) WHERE service_id = ?`, g.svc)
+	g.ops.mu.Lock()
+	for id := range g.ops.cs {
+		g.routes.Untrack(id)
+		delete(g.ops.cs, id)
+	}
+	g.ops.mu.Unlock()
+	g.expose(g.svc, 9000)
+	apply := func() {
+		_ = g.routes.ApplyRoutes(context.Background(), func() error { return nil })
+	}
+
+	// The proxy never took the Stop, and the restart ends its job as cancelled.
+	refuse.err.Store(true)
+	p, err := g.power(stopAdmin, "services.stop")
+	if err != nil {
+		t.Fatal(err)
+	}
+	mustExec(t, g.st, `UPDATE jobs SET state = 'running', boot_id = 'old', finished_at = NULL WHERE id = ?`, p.Job)
+	if _, err := ResolveInterrupted(context.Background(), g.st, "new", time.Now(), nil); err != nil {
+		t.Fatal(err)
+	}
+	apply()
+	if o := g.got(); o.State != ServiceStopFailed || o.Stop == nil || o.Stop.Reason != stoppedMaybeServed {
+		t.Errorf("while the proxy lacks the change: %s %+v", o.State, o.Stop)
+	}
+	refuse.err.Store(false)
+	apply()
+	if s := g.stateOf(); s != ServiceStopped {
+		t.Errorf("after the apply: %s", s)
+	}
 }

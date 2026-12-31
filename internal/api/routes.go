@@ -114,6 +114,8 @@ type Config struct {
 	Uploads UploadReceiver
 	// Loads receives the files of "Load data" (plan 0057); nil means no such route.
 	Loads LoadReceiver
+	// StateUploads receives state backups to restore (plan 0054); nil means no route.
+	StateUploads StateReceiver
 	// UploadStall and UploadTotal bound a transfer; 0 is uploads.Stall and uploads.Total.
 	UploadStall, UploadTotal time.Duration
 	// TemplateLogo is the picture of a template of the catalog, by its id; nil means there

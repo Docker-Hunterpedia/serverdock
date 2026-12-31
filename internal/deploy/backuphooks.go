@@ -89,8 +89,19 @@ func settleBackupJob(ctx context.Context, tx *sql.Tx, job int64, kind, ts string
 	if kind != "restore" {
 		return nil
 	}
-	if _, err := tx.ExecContext(ctx, `UPDATE restores SET state = 'failed', error = 'interrupted by restart: the database may be half-restored', finished_at = ? WHERE job_id = ? AND state = 'running'`, ts, job); err != nil {
+	// Without the backup taken first, the load never began (backup.runRestore): the database is
+	// untouched and is not flagged.
+	var loading int
+	if err := tx.QueryRowContext(ctx, `SELECT count(*) FROM restores WHERE job_id = ? AND state = 'running' AND pre_backup_id IS NOT NULL`, job).Scan(&loading); err != nil {
 		return err
+	}
+	if _, err := tx.ExecContext(ctx, `UPDATE restores SET state = 'failed', finished_at = ?, error = CASE WHEN pre_backup_id IS NULL
+		THEN 'interrupted by restart: nothing was restored' ELSE 'interrupted by restart: the database may be half-restored' END
+		WHERE job_id = ? AND state = 'running'`, ts, job); err != nil {
+		return err
+	}
+	if loading == 0 {
+		return nil
 	}
 	_, err := tx.ExecContext(ctx, `UPDATE services SET needs_attention = ? WHERE id = (SELECT json_extract(payload_json, '$.service') FROM jobs WHERE id = ?)
 		AND (needs_attention IS NULL OR needs_attention = ?)`, AttentionRestoreInterrupted, job, AttentionDeleteConfirmAgain)

@@ -8,7 +8,7 @@
 	// the polling lives in DeployWatch. Polling never moves focus; one status region
 	// announces stage changes and success, one alert announces a failure, once.
 	import { FOLDER_REASON, isAdmin, me, usesServerFolder } from '../../../../../../../lib/me.svelte';
-	import { getService } from '../../../../../../../lib/services';
+	import { memoryWarnings, getService } from '../../../../../../../lib/services';
 	import { beforeNavigate, goto } from '$app/navigation';
 	import { page } from '$app/state';
 	import { onDestroy, tick, untrack } from 'svelte';
@@ -123,7 +123,7 @@
 			if (of !== ref) return;
 			folder = !isAdmin() && usesServerFolder(s);
 			noStart = cannotStart(s, isAdmin());
-			stopped = !!s.stop;
+			stopped = !!s.stop && s.state !== 'stop_failed'; // a Stop that failed: it still runs
 		}, () => {});
 	});
 	const unfinished = $derived(d ? isUnfinished(d.status) : false);
@@ -205,7 +205,8 @@
 			return;
 		}
 		// A static site has no container and no strategy; if the service cannot be read, the usual words stay.
-		const site = !!(await getService(forRef).catch(() => undefined))?.static;
+		const read = await getService(forRef).catch(() => undefined);
+		const site = !!read?.static;
 		if (forRef !== ref) return;
 		const ok = await dialog?.ask({
 			title: `Redeploy ${forRef}?`,
@@ -214,6 +215,7 @@
 				`Redeploys the live version of ${forRef}: deploy #${cur.number} (${cur.image_ref}). It starts a new deploy that reuses that exact image with its settings${site ? '' : ', in a fresh container'}. Nothing is pulled again.`,
 				site ? 'The old files keep being served until the new ones are ready.' : strategyConsequence(cur.strategy || 'blue_green')
 			],
+			warnings: memoryWarnings(read),
 			confirm: 'Redeploy'
 		});
 		if (!ok || forRef !== ref) return;

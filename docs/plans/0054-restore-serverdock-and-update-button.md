@@ -394,3 +394,17 @@ Order: U1, U2 at any time. S3 → S1 → S2 → S4 → S5 → S6 → S7 → S8. 
 1. **Apps deployed after the backup are not reachable until they are deployed again (D6).** Recommended: accept it for the first version, name them before the restore, and give each a "Deploy again" button. The other way, carrying today's versions into the restored state, mixes two databases and their keys, and is a plan of its own.
 2. **One more signed file per release for "what is new" (D10).** Recommended: yes. It is signed in the same session as the others. Without it the dialog shows only a link to the release notes.
 3. **Going back asks for the typed name too (D5).** The approved screen does not. Recommended: yes, because it discards everything done since the restore.
+
+### Restore tests
+
+A damaged or incomplete archive never touches the live data, and a download or an upload that failed or was cut off is never told as a success. The live database, its log, the keys and the certificates are compared by checksum before and after.
+
+| Case | Test |
+|---|---|
+| A byte changed at the start, in the middle, at the end; cut short; cut in half; empty; another file (a web page); bytes added: the practice run fails, nothing can be confirmed, the console's preparing fails | `TestADamagedArchiveNeverTouchesTheLiveData` (`internal/restore`) |
+| The same damage between the practice run and the job: the job fails with "Nothing was changed" and does not restart | the same test |
+| Wrong passphrase | the same test; at the confirmation `TestThePassphraseLimitAtTheConfirmation` |
+| Changed chunk, cut chunk, changed header, appended bytes, at the archive format | `TestTamperedArchivesAreRefused` (`internal/statebackup`) |
+| A copy from storage ends early, fails in the middle or after the last byte, is longer, is an error page with status 200 (also one of the right length), is empty; no file is left | `TestADownloadThatFailsIsNotASuccess` |
+| An upload ends early, fails in the middle, is longer, is empty; the right length with the wrong bytes | `TestAnUploadThatFailsIsNotASuccess` |
+| The page: a 200 answer that is not ServerDock's, a cut connection, a failed practice run | `web/e2e/restore.spec.ts` |

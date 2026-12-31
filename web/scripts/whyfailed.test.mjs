@@ -81,7 +81,7 @@ test('the fix of each code', () => {
 	};
 	assert.deepEqual(fix('oom'), ['raise', []]);
 	assert.equal(whyFailed(input('oom')).toMB, 1024);
-	assert.deepEqual(fix('health_timeout'), [undefined, ['/services/shop/api/settings#h-fields']]);
+	assert.deepEqual(fix('health_timeout'), [undefined, ['/services/shop/api#h-fields']]);
 	assert.deepEqual(fix('exited'), [undefined, []]);
 	assert.deepEqual(fix('wrong_arch'), [undefined, []]);
 	assert.deepEqual(fix('pull_failed'), ['deploy', ['/settings/registries']]);
@@ -103,10 +103,10 @@ test('the fix of each code', () => {
 test('raising the limit is offered only when it can work', () => {
 	const cases = [
 		[{ admin: false }, undefined, /An administrator can raise the limit/],
-		[{ newest: false }, undefined, /Settings › Resources/],
-		[{ deploy: { number: 18, kind: 'rollback', reason_code: 'oom' } }, undefined, /Settings › Resources/],
-		[{ deploy: { number: 18, kind: 'auto_update', reason_code: 'oom' } }, undefined, /Settings › Resources/],
-		[{ deploy: { number: 18, kind: 'something_new', reason_code: 'oom' } }, undefined, /Settings › Resources/],
+		[{ newest: false }, undefined, /under Resources on the app’s page/],
+		[{ deploy: { number: 18, kind: 'rollback', reason_code: 'oom' } }, undefined, /under Resources on the app’s page/],
+		[{ deploy: { number: 18, kind: 'auto_update', reason_code: 'oom' } }, undefined, /under Resources on the app’s page/],
+		[{ deploy: { number: 18, kind: 'something_new', reason_code: 'oom' } }, undefined, /under Resources on the app’s page/],
 		[{ service: { ...service, memory_mb: 2048 } }, 'deploy', /already higher: 2,048 MB/],
 		[{ service: { ...service, memory_mb: undefined } }, 'deploy', /no memory limit now/],
 		[{ service: { ...service, memory_mb: 256 } }, undefined, /changed since/],
@@ -227,4 +227,23 @@ test('a build with a full disk links the server only when it was built there', (
 	assert.deepEqual(href('eu-1', 'eu-1'), ['/servers/eu-1']);
 	assert.deepEqual(href('eu-1', undefined), ['/servers']);
 	assert.deepEqual(href('local', 'eu-1'), ['/servers']);
+});
+
+test('a person who may not start the stopped app is offered nothing that deploys it', () => {
+	const why = 'An administrator stopped this service; ask one to start it.';
+	const i = { project: 'shop', name: 'api', deploy: { number: 2, kind: 'deploy', reason_code: 'timeout', image_ref: 'x:1' }, service: { image_ref: 'x:1' }, newest: true, admin: false, open: () => true };
+	assert.equal(again(i).call, 'deploy');
+	assert.deepEqual(again({ ...i, startRefused: why }), { note: why, link: ['/services/shop/api', 'Open shop/api'], why: true, pending: [] });
+});
+
+test('an app that ran out of its limit says how much it used lately, and only when that is known', () => {
+	const with_ = { ...service, recent_memory_mb: 1412 };
+	assert.equal(whyFailed(input('oom', { service: with_ })).used, 'The most measured in the last 7 days was 1,412 MB.');
+	// A member reads it too; the question is the same with and without it.
+	assert.equal(whyFailed(input('oom', { service: with_, admin: false })).used, 'The most measured in the last 7 days was 1,412 MB.');
+	assert.equal(whyFailed(input('oom', { service: with_ })).question, whyFailed(input('oom')).question);
+	// The button stays as it was.
+	assert.equal(whyFailed(input('oom', { service: with_ })).toMB, 1024);
+	for (const over of [{}, { service: with_, limitMB: undefined }]) assert.equal(whyFailed(input('oom', over)).used, undefined);
+	assert.equal(whyFailed(input('exited', { service: with_ })).used, undefined);
 });

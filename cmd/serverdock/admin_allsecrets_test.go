@@ -39,6 +39,7 @@ func TestAdminResetLeavesNoCiphertextOfAnyAppColumn(t *testing.T) {
 	for _, q := range []string{
 		`INSERT INTO domain_certificates(domain_id, chain_pem, key_ciphertext, sha256, issuer, sans_json, not_before, not_after, cloudflare_origin, actor_kind, actor_id, uploaded_at)
 			VALUES (2, 'c', ?, 's', 'i', '[]', 'x', 'x', 0, 'user', '1', 'x')`,
+		`INSERT INTO shared_env_versions(id, project_id, scope, ciphertext, names_json, actor_kind, actor_id, created_at) VALUES (1, 1, 'project', ?, '[]', 'user', '1', 'x')`,
 		`INSERT INTO git_credentials(name, host, username, token, created_at, updated_at) VALUES ('g', 'h', 'u', ?, 'x', 'x')`,
 		`INSERT INTO webhooks(public_id, service_id, secret, created_at) VALUES ('p', 1, ?, 'x')`,
 		`INSERT INTO github_app(id, app_id, slug, html_url, client_id, private_key, webhook_secret, client_secret, created_at) VALUES (1, 1, 's', 'u', 'c', ?1, ?1, ?1, 'x')`,

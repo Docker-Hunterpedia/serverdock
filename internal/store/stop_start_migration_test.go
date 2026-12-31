@@ -28,7 +28,7 @@ func TestMigration0035OnAFilledDatabase(t *testing.T) {
 	for q, want := range map[string]string{
 		`SELECT quote(stopped_at) || quote(stop_job_id) || quote(stopped_by_kind) || stopped_by_admin || refused_push_stopped FROM services`: "NULLNULLNULL00",
 		`SELECT count(*) FROM jobs`: "1",
-		`SELECT group_concat(name) FROM sqlite_master WHERE type = 'index' AND name IN ('jobs_lock', 'jobs_power')`: "jobs_lock",
+		`SELECT group_concat(name) FROM sqlite_master WHERE type = 'index' AND name IN ('jobs_lock', 'jobs_power')`: "jobs_lock,jobs_power",
 		`PRAGMA integrity_check`: "ok",
 	} {
 		var got string

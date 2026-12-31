@@ -30,6 +30,8 @@ test('a member sees why an administrator’s Stop is not theirs to end', () => {
 test('a deploy of a stopped service says that it starts it', () => {
 	assert.deepEqual(alsoStarts(svc()), []);
 	assert.equal(alsoStarts(stopped()).length, 1);
+	// After a Stop that failed the app still runs: no dialog calls it stopped.
+	assert.deepEqual(alsoStarts(stopped({ state: 'stop_failed' })), []);
 });
 
 test('the question names the addresses, the port and who uses it, and says when that is not known', () => {

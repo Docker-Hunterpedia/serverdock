@@ -10,7 +10,8 @@
 // is work.
 //
 // Dedupe: one notification per alert key per hour (the alerts table, so a restart does
-// not send again). Rate limit: at most HourlyCap notifications an hour in all; the
+// not send again); a failed deploy is not a repeat of another deploy, and has a limit of
+// its own for each app (deployfailed.go). Rate limit: at most HourlyCap notifications an hour in all; the
 // rest are counted as suppressed and shown in the panel.
 package alerts
 
@@ -163,6 +164,9 @@ type Alert struct {
 	// failed backup), not one ongoing condition: every occurrence with a new detail is
 	// sent, behind the flap guard only.
 	Event bool
+	// Fresh marks an event whose new detail names another happening (another deploy): the
+	// flap guard does not hold it back.
+	Fresh bool
 	// Every marks a notice that is sent each time, the flap guard aside: what it reports
 	// was done again, on purpose. It never takes the slots kept for failures.
 	Every bool
@@ -313,6 +317,17 @@ type Engine struct {
 	sent    []time.Time // send times in the last hour (the hourly cap)
 	open    map[string]bool
 	loaded  bool
+	// progress holds the places taken by "started" and their ends in the last hour
+	// (progress.go).
+	progress []placed
+	// settled: SettleDeploys has run, so the alerts of the interrupted deploys are out
+	// (progress.go; only the worker touches it).
+	settled bool
+	// itemTimeout bounds one piece of queued work; 0 is a minute (tests set it).
+	itemTimeout time.Duration
+	// failures counts each app's failed-deploy messages of the last hour (deployfailed.go;
+	// only the worker touches it).
+	failures map[int64]failCount
 
 	afterSendForTest func() // tests: runs between the digest's send and its mark
 
@@ -398,7 +413,7 @@ func (e *Engine) work() {
 			e.mu.Unlock()
 			return
 		}
-		ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+		ctx, cancel := context.WithTimeout(context.Background(), cmp.Or(e.itemTimeout, time.Minute))
 		e.cancel = cancel
 		e.mu.Unlock()
 		func() {
@@ -462,6 +477,14 @@ func (e *Engine) Wait() {
 		e.idle.Wait()
 	}
 	e.mu.Unlock()
+}
+
+// preview reports whether the service is a preview's app: it raises no alert and its
+// deploys are not announced (plan 0045).
+func (e *Engine) preview(ctx context.Context, service int64) bool {
+	var preview bool
+	err := e.DB.R.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM services s JOIN previews v ON v.project_id = s.project_id WHERE s.id = ?)`, service).Scan(&preview)
+	return err == nil && preview
 }
 
 // Raise queues an occurrence.
@@ -564,11 +587,8 @@ func (e *Engine) takeSlot(now time.Time, loud bool) bool {
 func (e *Engine) raise(ctx context.Context, a Alert) {
 	// A preview's app raises no alert (plan 0045); only a removal that fails does, and that
 	// one names no service.
-	if a.Service > 0 {
-		var preview bool
-		if err := e.DB.R.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM services s JOIN previews v ON v.project_id = s.project_id WHERE s.id = ?)`, a.Service).Scan(&preview); err == nil && preview {
-			return
-		}
+	if a.Service > 0 && e.preview(ctx, a.Service) {
+		return
 	}
 	now := e.now()
 	e.loadOpen(ctx)
@@ -596,6 +616,13 @@ func (e *Engine) raise(ctx context.Context, a Alert) {
 		case err != nil:
 			return err
 		}
+		// Another happening: what became of the one before says nothing about this one, also
+		// when ServerDock stops while it is being sent.
+		if a.Fresh && a.Detail != oldDetail {
+			if _, err := tx.ExecContext(ctx, `UPDATE alerts SET send_state = NULL, sent_to = NULL, send_error = NULL WHERE key = ?`, a.Key); err != nil {
+				return err
+			}
+		}
 		// A repeat clears digested_at: a handled alert that happens again is in the next
 		// digest.
 		_, err = tx.ExecContext(ctx, `UPDATE alerts SET kind = ?, service_id = ?, title = ?, detail = ?, last_at = ?, count = count + 1, resolved_at = NULL, quiet = ?, digested_at = NULL WHERE key = ?`,
@@ -617,6 +644,8 @@ func (e *Engine) raise(ctx context.Context, a Alert) {
 	mail, repeat := due(a, now, lastSent, wasOpen && sendState.String == SendSent, oldDetail)
 	loud := !a.Quiet && !a.Every
 	phone := false
+	var later bool // not the app's first failed deploy of the hour: it leaves the reserve alone
+	var note string
 	var phones Phones
 	if loud {
 		if phones = e.phoneSender(); phones != nil && phones.Gets(ctx, a.Kind) {
@@ -635,7 +664,15 @@ func (e *Engine) raise(ctx context.Context, a Alert) {
 		return
 	}
 	chans = e.route(ctx, a, chans)
-	job := phoneJob{alert: a, only: len(chans) == 0}
+	if a.Fresh && a.Service > 0 && (phone || mail && len(chans) > 0) {
+		var ok bool
+		if ok, later, note = e.countFailure(a.Service, now); !ok {
+			e.suppress(ctx, a.Key)
+			e.outcome(ctx, a.Key, SendCapped, nil, nil, 0) // or the row would still say "sent" from before
+			return
+		}
+	}
+	job := phoneJob{alert: a, only: len(chans) == 0, later: later}
 	if len(chans) == 0 {
 		switch {
 		case phone:
@@ -653,7 +690,7 @@ func (e *Engine) raise(ctx context.Context, a Alert) {
 	if !mail {
 		return // the phones are behind, the channels are not
 	}
-	if !e.takeSlot(now, loud) {
+	if !e.takeSlot(now, loud && !later) {
 		e.suppress(ctx, a.Key)
 		e.outcome(ctx, a.Key, SendCapped, nil, nil, 0)
 		e.log().Warn("alerts: hourly notification cap reached; the alert is shown in the panel only", "kind", a.Kind)
@@ -663,7 +700,7 @@ func (e *Engine) raise(ctx context.Context, a Alert) {
 	if repeat {
 		title = "Still happening: " + title
 	}
-	m := notify.Message{Kind: a.Kind, Title: title, Text: a.Detail, Service: a.ServiceRef, At: now, Quiet: a.Quiet, Thread: e.thread(a.Key), Repeat: repeat}
+	m := notify.Message{Kind: a.Kind, Title: title, Text: a.Detail + note, Service: a.ServiceRef, At: now, Quiet: a.Quiet, Thread: e.thread(a.Key), Repeat: repeat}
 	var sentTo, failures []string
 	for _, c := range chans {
 		if err := e.Sender.SendTo(ctx, c, m); err == nil {
@@ -683,7 +720,7 @@ func (e *Engine) raise(ctx context.Context, a Alert) {
 // due decides whether an occurrence is delivered, given when the last one was (sent) and
 // whether the alert stayed open since a delivery (delivered). repeat: it is a reminder.
 // One notification per ongoing problem: an open alert that was delivered is not sent
-// again, except an event with a new detail, a loud one as a reminder (a little under
+// again, except an event with a new detail (a fresh one at once, without the flap guard), a loud one as a reminder (a little under
 // RemindAfter, so a daily check still reminds), or a quiet one whose detail changed.
 // An alert whose last send failed, was capped or had no channel is tried again.
 func due(a Alert, now time.Time, sent sql.NullInt64, delivered bool, oldDetail string) (send, repeat bool) {
@@ -691,7 +728,8 @@ func due(a Alert, now time.Time, sent sql.NullInt64, delivered bool, oldDetail s
 		return true, false
 	}
 	age := now.Sub(time.Unix(sent.Int64, 0))
-	if !a.Every && age < DedupeWindow {
+	fresh := a.Fresh && !(delivered && a.Detail == oldDetail)
+	if !a.Every && !fresh && age < DedupeWindow {
 		return false, false
 	}
 	if !delivered {
@@ -822,6 +860,9 @@ func (e *Engine) DeployFinished(service int64, number int, status, stage, code s
 		return
 	}
 	key := fmt.Sprintf("%s:%d", KindDeployFailed, service)
+	// The ends that told channels await come after the alert, in the same queue.
+	at := e.now()
+	defer e.enqueue(func(ctx context.Context) { e.settleDeploys(ctx, service, at) })
 	switch {
 	case status == "succeeded":
 		e.Resolve(key)
@@ -831,7 +872,11 @@ func (e *Engine) DeployFinished(service int64, number int, status, stage, code s
 			if !ok {
 				return
 			}
-			d := fmt.Sprintf("Deploy #%d of %s failed", number, ref)
+			d := deployFailed(number, ref)
+			// A stop of ServerDock is told again by the next start, which may not have heard it.
+			if code == codeShutdown && e.toldAlready(ctx, key, d) {
+				return
+			}
 			if stage != "" {
 				d += " at the " + stage + " stage"
 			}
@@ -847,15 +892,17 @@ func (e *Engine) DeployFinished(service int64, number int, status, stage, code s
 					d += " Note: " + note + "."
 				}
 			}
-			e.raise(ctx, Alert{Key: key, Kind: KindDeployFailed, Service: service, ServiceRef: ref, Title: "Deploy failed: " + ref, Detail: d, Event: true})
+			e.raise(ctx, Alert{Key: key, Kind: KindDeployFailed, Service: service, ServiceRef: ref, Title: "Deploy failed: " + ref, Detail: d, Event: true, Fresh: true})
 		})
 	}
 }
 
 // BackupFinished is the backup runner's hook (M6, plan 0008; Phase 1 integration). A
 // failed backup raises one alert per database (fixed words: never the dump's output);
-// a backup that succeeds clears it without a notification.
-func (e *Engine) BackupFinished(service int64, scheduled, failed bool) {
+// a backup that succeeds clears it without a notification. backup is the id of the run's own
+// row, 0 when it wrote none; the one reason that is told is a locked table (plan 0067), in
+// ServerDock's words with the table's name. A push keeps its fixed words.
+func (e *Engine) BackupFinished(service int64, scheduled, failed bool, backup int64) {
 	if e == nil || service < 1 {
 		return
 	}
@@ -873,8 +920,13 @@ func (e *Engine) BackupFinished(service int64, scheduled, failed bool) {
 		if scheduled {
 			what = "The scheduled backup"
 		}
-		e.raise(ctx, Alert{Key: key, Kind: KindBackupFailed, Service: service, ServiceRef: ref, Title: "Backup failed: " + ref,
-			Detail: what + " of " + ref + " failed at " + e.now().UTC().Format("2006-01-02 15:04 UTC") + ". The earlier backups are kept. Open the database in the panel for the reason.", Event: true})
+		d := what + " of " + ref + " failed at " + e.now().UTC().Format("2006-01-02 15:04 UTC") + ". The earlier backups are kept. Open the database in the panel for the reason."
+		var reason string
+		_ = e.DB.R.QueryRowContext(ctx, `SELECT COALESCE(error, '') FROM backups WHERE id = ? AND service_id = ? AND state = 'failed'`, backup, service).Scan(&reason)
+		if rest, ok := strings.CutPrefix(reason, "the backup failed: "); ok && strings.HasPrefix(rest, store.LockWaitNote) {
+			d += " Reason: " + rest
+		}
+		e.raise(ctx, Alert{Key: key, Kind: KindBackupFailed, Service: service, ServiceRef: ref, Title: "Backup failed: " + ref, Detail: d, Event: true})
 	})
 }
 
@@ -1057,7 +1109,12 @@ type Usage struct {
 
 // Rollup is the metrics collector's hook, every 10 minutes: high memory and CPU.
 func (e *Engine) Rollup(us []Usage) {
-	if e == nil || len(us) == 0 {
+	if e == nil {
+		return
+	}
+	at := e.now()
+	e.enqueue(func(ctx context.Context) { e.settleDeploys(ctx, 0, at) }) // also with no app running
+	if len(us) == 0 {
 		return
 	}
 	cp := append([]Usage(nil), us...)

@@ -19,7 +19,7 @@ const (
 
 // prune applies retention after a successful backup (plan 0008 D18): the newest
 // `keep` verified scheduled or manual backups stay; pre-restore and pre-update backups
-// stay 7 days, except the newest pre-update backup of the database, which always stays
+// stay 7 days (pre-restore ones also while the database is flagged restore_interrupted), except the newest pre-update backup of the database, which always stays
 // (plan 0021 D6).
 // A pre-upgrade backup does not count in keep; the newest one of the database stays while the
 // volume of the upgrade (or of its undo) is still kept (plan 0042).
@@ -45,12 +45,12 @@ func (r *Runner) prune(ctx context.Context, service int64) {
 	rows, err := d.DB.R.QueryContext(ctx, `SELECT id, object_key FROM backups WHERE `+reachable+` AND (
 		(kind IN ('scheduled', 'manual', 'token') AND id NOT IN (SELECT id FROM (SELECT id, row_number() OVER (PARTITION BY target_id, kind = 'token' ORDER BY id DESC) AS n
 			FROM backups WHERE `+reachable+` AND kind IN ('scheduled', 'manual', 'token')) WHERE n <= ?))
-		OR (kind = 'pre_restore' AND started_at < ?)
+		OR (kind = 'pre_restore' AND started_at < ? AND NOT EXISTS (SELECT 1 FROM services WHERE id = ? AND needs_attention = ?))
 		OR (kind = 'pre_update' AND started_at < ? AND id NOT IN (SELECT max(id) FROM backups WHERE `+reachable+` AND kind = 'pre_update' GROUP BY target_id))
 		OR (kind = 'pre_upgrade' AND started_at < ? AND NOT (id IN (SELECT max(id) FROM backups WHERE `+reachable+` AND kind = 'pre_upgrade')
 			AND EXISTS (SELECT 1 FROM spare_volumes WHERE service_id = ? AND reason IN ('upgrade', 'undo')))))
 		AND id NOT IN (SELECT backup_id FROM restores WHERE state = 'running')
-		AND id NOT IN (SELECT backup_id FROM restore_tests WHERE state = 'running' AND backup_id IS NOT NULL)`, service, service, info.Keep, cutoff, cutoff, service, cutoff, service, service)
+		AND id NOT IN (SELECT backup_id FROM restore_tests WHERE state = 'running' AND backup_id IS NOT NULL)`, service, service, info.Keep, cutoff, service, deploy.AttentionRestoreInterrupted, cutoff, service, cutoff, service, service)
 	if err != nil {
 		return
 	}

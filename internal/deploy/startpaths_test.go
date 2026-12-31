@@ -18,6 +18,7 @@ import (
 func TestEveryStartPathKnowsAboutStoppedServices(t *testing.T) {
 	want := map[string]string{
 		"build/builder.go ensureLocked":           "the build container, not a service's",
+		"deploy/outside.go startStoppedOutside":   "asks keptDown",
 		"deploy/reconcileactions.go finishDeploy": "refuses a stopped service",
 		"deploy/rundeploy.go createWithFiles":     "create: runDeploy asks stoppedCheck with the job",
 		"deploy/rundeploy.go start":               "asks stoppedCheck with the job",

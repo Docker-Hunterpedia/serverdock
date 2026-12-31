@@ -180,6 +180,7 @@ type ProjectOut struct {
 	Environment   string `json:"environment" doc:"production, or the name of the environment this project is"`
 	EnvironmentOf string `json:"environment_of" doc:"the production project this is an environment of; empty for production"`
 	Services      int    `json:"services"`
+	Title         string `json:"title" doc:"the production project's title; empty when it has none"`
 	CreatedAt     string `json:"created_at"`
 }
 
@@ -247,6 +248,7 @@ type ServiceOut struct {
 	MoveID      int64           `json:"move_id,omitempty" doc:"set on a moved app, one left by a failed move, and one whose move a restore ended: the move's id in moves.list"`
 	MoveLeft    string          `json:"move_left,omitempty" doc:"set on the new app of a move that failed: it starts nothing and is removed, at once or when its server is connected again"`
 	RefusedPush *RefusedPushOut `json:"refused_push,omitempty" doc:"a push that started nothing because a restore held the app or a move refused it, until a deploy other than a redeploy or a rollback goes live"`
+	PushCheck   *PushCheckOut   `json:"push_check,omitempty" doc:"set when the look for missed pushes after this start found a newer commit, could not ask, or warns about the repository"`
 	// DatabaseOpen stands beside NeedsAttention, not in it.
 	DatabaseOpen bool `json:"database_open,omitempty" doc:"the database accepted a wrong password over the network: its own access rules let anyone in"`
 	// DatabaseUnchecked is set until a recorded database answered the check.
@@ -280,7 +282,7 @@ type ServiceOut struct {
 	// PendingChanges names what was changed since the live deploy and applies at the
 	// next deploy: environment, storage, memory, cpus, no_new_privileges. Empty when
 	// nothing is live.
-	PendingChanges []string `json:"pending_changes,omitempty" doc:"what changed since the live deploy and applies at the next deploy: environment, files, storage, memory, cpus, no_new_privileges, command, run_options"`
+	PendingChanges []string `json:"pending_changes,omitempty" doc:"what changed since the live deploy and applies at the next deploy: environment, files, storage, memory, cpus, no_new_privileges, command, run_options, shared variables"`
 	// The limits as saved (the next deploy uses them; 0 is no limit) and the OOM entry.
 	MemoryMB        int  `json:"memory_mb,omitempty" doc:"the memory limit the next deploy uses, in MB; absent when there is none"`
 	CPUsMilli       int  `json:"cpus_milli,omitempty" doc:"the CPU limit the next deploy uses, in thousandths of a CPU (500 is half a CPU); absent when there is none"`
@@ -289,6 +291,8 @@ type ServiceOut struct {
 	Command []string `json:"command,omitempty" doc:"the argv the next deploy runs instead of the image's own command; $(NAME) names one of the service's variables and is filled in at container create (the value is never shown)"`
 	// Run is the run options the next deploy uses (plan 0044); absent: the image's own.
 	Run *RunOptions `json:"run,omitempty"`
+	// RecentMemoryMB is for the warning and the card of an out-of-memory deploy (plan 0067).
+	RecentMemoryMB int `json:"recent_memory_mb,omitempty" doc:"the most memory one container of the app held in the last 7 days, in MB, without the file cache; left out of services.list and when too little was measured"`
 	// LastOOMAt is when a process of the service last ran out of memory (the events
 	// stream saw it; at most one write a minute). An out-of-memory event during a gap in
 	// the stream is missed.
@@ -823,6 +827,7 @@ func RegisterServiceActions(r *actions.Registry, deps ServiceDeps) CreateEnviron
 	registerInvestigate(r, d)
 	registerPromoteActions(r, d)
 	registerEnvironmentActions(r, d)
+	registerProjectDelete(r, d)
 	actions.Register(r, actions.Def[ServiceCreateIn, ServiceChangeOut]{
 		Name: "services.create", Summary: "Create a service from an image (creates the project if it is new). With deploy:true it also queues the first deploy.",
 		Risk: actions.RiskMutate, Scope: actions.ScopeAdmin, Target: ServiceCreateIn.target,
@@ -1083,6 +1088,9 @@ func (d *svcDeps) out(ctx context.Context, r svcRow) (ServiceOut, error) {
 	if err := d.fillAutoUpdate(ctx, []svcRow{r}, []*ServiceOut{&o}); err != nil {
 		return ServiceOut{}, err
 	}
+	if err := d.fillPushChecks(ctx, []svcRow{r}, []*ServiceOut{&o}); err != nil {
+		return ServiceOut{}, err
+	}
 	if d.Builds != nil {
 		g, ok, err := loadGit(ctx, d.DB.R, r.id)
 		if err != nil {
@@ -1092,6 +1100,9 @@ func (d *svcDeps) out(ctx context.Context, r svcRow) (ServiceOut, error) {
 			o.Git = g.out()
 		}
 	}
+	// Every answer with the whole service says it, so that no dialog loses the warning after
+	// another setting was saved; services.list does not (plan 0067 D10).
+	d.fillMemoryUse(ctx, &o, r.id)
 	return o, nil
 }
 
@@ -1173,6 +1184,9 @@ func (d *svcDeps) outWith(ctx context.Context, r svcRow, mounts []SnapMount) Ser
 	f := frozenOf(r, mounts)
 	o.EffectiveStrategy, _ = effectiveStrategy(r.strategy, f.mounts)
 	o.PendingChanges = pendingChanges(d.asTheFileSays(ctx, r.id, f, r.activeSnap), r.activeSnap)
+	if pending, _ := sharedPending(ctx, d.DB.R, d.Box, r.id, r.activeSnap); pending {
+		o.PendingChanges = append(o.PendingChanges, "shared variables")
+	}
 	o.MemoryMB, o.CPUsMilli, o.NoNewPrivileges = f.memoryMB, f.cpusMilli, f.nnp
 	if f.replicas > 1 {
 		o.Replicas = f.replicas
@@ -1403,7 +1417,8 @@ func stateFromMap(routes *Routes, r svcRow) string {
 
 func (d *svcDeps) projects(ctx context.Context) (ProjectsOut, error) {
 	rs, err := d.DB.R.QueryContext(ctx, `SELECT p.name, p.environment, COALESCE(p.environment_of, ''), p.created_at,
-		(SELECT COUNT(*) FROM services s WHERE s.project_id = p.id) FROM projects p ORDER BY p.name`)
+		(SELECT COUNT(*) FROM services s WHERE s.project_id = p.id),
+		COALESCE((SELECT title FROM projects b WHERE b.name = p.environment_of), p.title) FROM projects p ORDER BY p.name`)
 	if err != nil {
 		return ProjectsOut{}, err
 	}
@@ -1411,7 +1426,7 @@ func (d *svcDeps) projects(ctx context.Context) (ProjectsOut, error) {
 	out := ProjectsOut{Projects: []ProjectOut{}}
 	for rs.Next() {
 		var p ProjectOut
-		if err := rs.Scan(&p.Name, &p.Environment, &p.EnvironmentOf, &p.CreatedAt, &p.Services); err != nil {
+		if err := rs.Scan(&p.Name, &p.Environment, &p.EnvironmentOf, &p.CreatedAt, &p.Services, &p.Title); err != nil {
 			return ProjectsOut{}, err
 		}
 		out.Projects = append(out.Projects, p)
@@ -1442,6 +1457,9 @@ func (d *svcDeps) list(ctx context.Context) (ServicesOut, error) {
 	}
 	d.fillDomains(ctx, ptrs)
 	if err := d.fillAutoUpdate(ctx, rows, ptrs); err != nil {
+		return ServicesOut{}, err
+	}
+	if err := d.fillPushChecks(ctx, rows, ptrs); err != nil {
 		return ServicesOut{}, err
 	}
 	return out, nil
@@ -1685,6 +1703,11 @@ func (d *svcDeps) create(ctx context.Context, c actions.Call, in ServiceCreateIn
 			vars := make([]envDocVar, len(in.Env))
 			for i, v := range in.Env {
 				vars[i] = envDocVar{Name: v.Name, Value: v.Value, Secret: v.Secret}
+			}
+			// As services.env_set: a value with the syntax is a reference, which only a signed-in
+			// administrator adds. Unmarked, the app would run the text itself.
+			if markRefs(nil, vars) && !signedInAdmin(c.Actor) {
+				return actions.Conflict("a value that refers to a shared variable is set by a signed-in administrator; a token cannot add or change one")
 			}
 			vid, err := insertEnvVersion(ctx, tx, d.Box, id, 1, vars, c.Actor, now)
 			if err != nil {

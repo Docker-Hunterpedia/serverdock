@@ -9,7 +9,7 @@ import { posix, sep } from 'node:path';
 const root = new URL('..', import.meta.url);
 
 test('the list of routes for axe is the list of route files', () => {
-	const files = globSync('**/+page.svelte', { cwd: fileURLToPath(new URL('src/routes', root)) })
+	const files = globSync(['**/+page.svelte', '**/+page@*.svelte'], { cwd: fileURLToPath(new URL('src/routes', root)) })
 		.map((f) => posix.dirname(f.split(sep).join('/')))
 		.sort();
 	const listed = Object.keys(JSON.parse(readFileSync(new URL('e2e/routes.json', root), 'utf8'))).sort();

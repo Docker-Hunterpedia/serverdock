@@ -698,6 +698,10 @@ func TestRestoreEndsOldAccess(t *testing.T) {
 		VALUES ('aaaaaaaaaaaaaaaaaaaaaaaa', 1, 's', zeroblob(32), x'00', 'google', 'https://panel.example.com', 'phone', 1)`)
 	insertID(t, st.W, `INSERT INTO terminal_sessions(public_id, kind, user_id, session_ref, target, state, created_at, opened_at) VALUES ('tttttttttttttttttttttttt', 'container', 1, 's', 'shop/web', 'open', 1, 1)`)
 	insertID(t, st.W, `INSERT INTO terminal_sessions(public_id, kind, user_id, session_ref, target, state, created_at, ended_at, end_reason) VALUES ('uuuuuuuuuuuuuuuuuuuuuuuu', 'host', 1, 's', 'root', 'ended', 1, 2, 'closed')`)
+	// Plan 0067: a channel was told that these deploys started.
+	if _, err := st.W.Exec(`UPDATE deploys SET start_told = '[1]'`); err != nil {
+		t.Fatal(err)
+	}
 	c, err := create(t, dir, st, testKey(t), time.Now(), nil)
 	if err != nil {
 		t.Fatal(err)
@@ -726,6 +730,7 @@ func TestRestoreEndsOldAccess(t *testing.T) {
 		`SELECT count(*) FROM deploys WHERE status = 'cancelled'`:                                      1,
 		`SELECT count(*) FROM builds WHERE status = 'cancelled'`:                                       1,
 		`SELECT count(*) FROM deploys WHERE status = 'succeeded'`:                                      1,
+		`SELECT count(*) FROM deploys WHERE start_told IS NOT NULL`:                                    0,
 		`SELECT count(*) FROM users WHERE password_hash IS NOT NULL`:                                   1,
 		`SELECT count(*) FROM push_keys`:                                                               0,
 		`SELECT count(*) FROM push_subscriptions`:                                                      0,

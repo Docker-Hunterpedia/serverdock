@@ -381,6 +381,14 @@
 		send(proto.frame(proto.END));
 	}
 
+	/** For a dialog around the terminal: closing it ends the shell, so ask first. False: it stays open. */
+	export async function mayClose() {
+		if (phase !== 'open') return true;
+		const ok = await confirmDialog?.ask({ title: `Close and end the terminal in ${target}?`, lines: ['The terminal ends when you close it.', ...(keep ? [keep] : [])], confirm: 'Close', danger: true });
+		if (ok && phase === 'open') endNow();
+		return !!ok;
+	}
+
 	async function endTerminal() {
 		if (ending) return;
 		const ok = await confirmDialog?.ask({

@@ -14,5 +14,7 @@ ALTER TABLE services ADD COLUMN stopped_by_admin INTEGER NOT NULL DEFAULT 0 CHEC
 ALTER TABLE services ADD COLUMN refused_push_stopped INTEGER NOT NULL DEFAULT 0 CHECK (refused_push_stopped IN (0, 1));
 
 -- Every read of a service asks for its newest Stop or Start job, and for a deploy or restart
--- after it; without this the jobs table is walked for each row.
-CREATE INDEX jobs_lock ON jobs(lock_key, id);
+-- after it, and for its queued or running job. jobs_power holds only Stops and Starts, so that
+-- the newest one is found without reading a service's whole history.
+CREATE INDEX jobs_lock ON jobs(lock_key, state, id);
+CREATE INDEX jobs_power ON jobs(lock_key, id) WHERE kind IN ('service_stop', 'service_start');

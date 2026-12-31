@@ -40,6 +40,8 @@ var copyColumns = map[string]map[string]string{
 		"updated_at": reset, "static_folder": copied, "status_provider": noted, "status_credential_id": noted, "config_path": copied,
 		// Plan 0045: pinned_ref is written by ServerDock on a preview's service only.
 		"method": copied, "pinned_ref": reset,
+		// Plan 0066: learned about this app's source; the copy learns its own.
+		"repo_id": reset, "check_at": reset, "check_commit": reset, "check_result": reset, "repo_warning": reset, "repo_warning_at": reset,
 	},
 	"databases": {
 		"service_id": reset, "engine": copied, "db_name": copied, "db_user": copied, "schedule_cron": noted, "schedule_tz": reset,
@@ -84,7 +86,8 @@ var copyTables = map[string]string{
 	// Plan 0047: a terminal belongs to the containers it ran in, and the copy's new database has no reader account.
 	"terminal_sessions": reset, "database_readers": reset,
 	// Plan 0057: a load was of the original's database or volume; nothing of it is the copy's.
-	"loads": reset,
+	"loads":             reset,
+	"service_positions": reset, // plan 0051: the copy's cards are placed afresh
 }
 
 func TestEveryColumnAndTableIsDecidedByACopy(t *testing.T) {

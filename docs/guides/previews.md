@@ -80,7 +80,7 @@ that has waited longest first.
 
 A push that reaches ServerDock while it is down, for example during its own update, is
 lost unless the Git host sends it again: the preview goes on showing the commit before.
-Push again, or send the delivery again from the webhook's page at the Git host. An event
+Push again, or send the delivery again from the webhook's page at the Git host. (For an app's own branch ServerDock [shows a newer commit after a start](missed-pushes.md); previews are not looked at.) An event
 that ServerDock failed to record is answered with an error, so that the host's list shows
 it. A lost close is made good by the maximum age.
 
