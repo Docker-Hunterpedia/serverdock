@@ -35,7 +35,7 @@ Each part has its own branch on GitHub (`wip/...`, unfinished code, never merged
 |---|---|---|---|---|---|
 | 4 | `wip/sshprotect` | SSH protection | 0060 | The firewall is merged; it can use the shared pieces now | [sshprotect](handover/sshprotect.md) |
 | 8 | `wip/vulns` | Known problems, end of support | 0059, 0061 | A short second security look, the systems review, the maintainer's yes to the screens | [vulns](handover/vulns.md) |
-| 9 | `wip/dbhealth` | Database health | 0064 part A | Both reviews approved; the maintainer's yes to the screens | [dbhealth](handover/dbhealth.md) |
+| 9 | `wip/dbhealth` | Database health | 0064 part A | Nothing: both reviews approved, the maintainer approved the screens on 2026-12-31. Merge after v0.3.0 | [dbhealth](handover/dbhealth.md) |
 | 10 | `wip/loaddata` | Load data | 0057 | Six points of the second security review, steps 4 and 5, the screens; open points of the [systems review](handover/reviews/loaddata-systems.md) | [loaddata](handover/loaddata.md) |
 | 11 | `wip/movein` | Moving in from Dokploy or Coolify | 0056 | Five points of the first security review, S6b to S13, the screens | [movein](handover/movein.md) |
 | 12 | `wip/rollout` | Root program on other servers | 0062 | Security review, the root side moves after the firewall | [rollout](handover/rollout.md) |
