@@ -573,7 +573,14 @@ func (e *BuildEngine) saveGit(ctx context.Context, tx *sql.Tx, service int64, g 
 		ON CONFLICT(service_id) DO UPDATE SET kind = excluded.kind, repo_url = excluded.repo_url, branch = excluded.branch, dockerfile = excluded.dockerfile,
 			context_dir = excluded.context_dir, credential_id = excluded.credential_id, github_installation = excluded.github_installation,
 			github_repo = excluded.github_repo, auto_deploy = excluded.auto_deploy, status_provider = excluded.status_provider,
-			status_credential_id = excluded.status_credential_id, updated_at = excluded.updated_at, method = excluded.method`,
+			status_credential_id = excluded.status_credential_id, updated_at = excluded.updated_at, method = excluded.method,
+			-- Plan 0066: what was learned about one address or branch says nothing about another.
+			repo_id = CASE WHEN repo_url = excluded.repo_url THEN repo_id END,
+			repo_warning = CASE WHEN repo_url = excluded.repo_url THEN repo_warning END,
+			repo_warning_at = CASE WHEN repo_url = excluded.repo_url THEN repo_warning_at END,
+			check_at = CASE WHEN repo_url = excluded.repo_url AND branch = excluded.branch THEN check_at END,
+			check_commit = CASE WHEN repo_url = excluded.repo_url AND branch = excluded.branch THEN check_commit END,
+			check_result = CASE WHEN repo_url = excluded.repo_url AND branch = excluded.branch THEN check_result END`,
 		service, kind, repo.URL, g.Branch, g.Dockerfile, g.ContextDir, cred, inst, ghRepo, auto, statusProvider, statusCred, now, now, service, method)
 	if err != nil {
 		return false, err

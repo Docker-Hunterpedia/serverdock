@@ -538,6 +538,7 @@ func (a *App) Push(ctx context.Context, h http.Header, body []byte) ([]webhook.C
 			Message string `json:"message"`
 		} `json:"head_commit"`
 		Repo struct {
+			ID       int64  `json:"id"`
 			FullName string `json:"full_name"`
 		} `json:"repository"`
 		Installation struct {
@@ -546,6 +547,12 @@ func (a *App) Push(ctx context.Context, h http.Header, body []byte) ([]webhook.C
 	}
 	if err := json.Unmarshal(body, &p); err != nil {
 		return nil, errors.New("github: the push event could not be read")
+	}
+	// Plan 0066: a verified push names the repository's fixed id, also one that starts nothing.
+	if repo, err := build.ValidGitHubRepo(p.Repo.FullName); err == nil && p.Repo.ID > 0 {
+		if err := a.learnRepo(ctx, repo, p.Installation.ID, strconv.FormatInt(p.Repo.ID, 10)); err != nil {
+			return nil, err
+		}
 	}
 	branch, ok := strings.CutPrefix(p.Ref, "refs/heads/")
 	if !ok || p.Deleted || p.After == zeroSHA || build.ValidBranch(branch) != nil || build.ValidCommit(p.After) != nil {
@@ -589,6 +596,16 @@ func (a *App) Push(ctx context.Context, h http.Header, body []byte) ([]webhook.C
 		}
 	}
 	return calls, rows.Err()
+}
+
+// learnRepo keeps the repository's id for the apps of that repository and ends a warning
+// about it: the delivery that names it was verified. It writes only what changes.
+func (a *App) learnRepo(ctx context.Context, repo string, installation int64, id string) error {
+	return a.DB.WriteTx(ctx, func(tx *sql.Tx) error {
+		_, err := tx.ExecContext(ctx, `UPDATE git_sources SET repo_id = ?1, repo_warning = NULL, repo_warning_at = NULL
+			WHERE kind = 'github' AND github_repo = ?2 AND github_installation = ?3 AND (repo_id IS NOT ?1 OR repo_warning IS NOT NULL)`, id, repo, installation)
+		return err
+	})
 }
 
 // maxAppsPerPush bounds the builds that one push starts.

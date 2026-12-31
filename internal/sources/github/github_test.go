@@ -354,6 +354,35 @@ func TestPushSaysHowManyAppsAreLeftOut(t *testing.T) {
 	}
 }
 
+// Plan 0066 D3: a verified push teaches the repository's id to the apps of that repository.
+func TestAPushTeachesTheRepositorysID(t *testing.T) {
+	a, _, st := newApp(t)
+	connect(t, a)
+	exec := func(q string) {
+		if _, err := st.W.Exec(q); err != nil {
+			t.Fatal(err)
+		}
+	}
+	exec(`INSERT INTO projects(id, name, created_at) VALUES (1, 'p', 'x')`)
+	for i, repo := range []string{"acme/app", "acme/other"} {
+		exec(fmt.Sprintf(`INSERT INTO services(id, project_id, name, image_ref, health_kind, health_timeout_s, health_passes, strategy, drain_s, stop_grace_s, created_at, updated_at)
+			VALUES (%d, 1, 'a%d', 'serverdock.invalid/pending:none', 'tcp', 60, 3, 'blue_green', 10, 10, 'x', 'x')`, i+1, i))
+		exec(fmt.Sprintf(`INSERT INTO git_sources(service_id, kind, repo_url, branch, github_installation, github_repo, auto_deploy, repo_warning, created_at, updated_at) VALUES (%d, 'github', 'https://github.com/%s', 'main', 9001, '%s', 0, 'other', 'x', 'x')`, i+1, repo, repo))
+	}
+	body := []byte(`{"ref":"refs/tags/v1","after":"` + strings.Repeat("e", 40) + `","repository":{"id":555,"full_name":"Acme/App"},"installation":{"id":9001}}`)
+	h := http.Header{}
+	h.Set("X-Hub-Signature-256", ghSign([]byte("WEBHOOKSECRET-SENTINEL"), body))
+	h.Set("X-GitHub-Delivery", "11111111-aaaa")
+	h.Set("X-GitHub-Event", "push")
+	if _, err := a.Push(context.Background(), h, body); err != nil {
+		t.Fatal(err)
+	}
+	var got string
+	if err := st.R.QueryRow(`SELECT group_concat(COALESCE(repo_id, '-') || ' ' || COALESCE(repo_warning, '-'), ', ') FROM (SELECT * FROM git_sources ORDER BY service_id)`).Scan(&got); err != nil || got != "555 -, - other" {
+		t.Fatalf("%q %v", got, err)
+	}
+}
+
 // github.manifest needs the panel on a domain name: an IP address or no host is refused.
 func TestManifestRefusedWithoutADomain(t *testing.T) {
 	a, _, st := newApp(t)
