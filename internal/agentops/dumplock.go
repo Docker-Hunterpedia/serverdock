@@ -72,12 +72,12 @@ func (h *handlers) lockedTable(ctx context.Context, a BackupArgs) (schema, table
 const maxQuotedName = 64
 
 // quoteTable makes a name, which is data of the app, safe to say in an error and an alert:
-// letters, digits, _ $ - and spaces stay, everything else is "?" (a dot too, so that no chat
+// letters with their vowel marks, digits, _ $ - and spaces stay, everything else is "?" (a dot too, so that no chat
 // program makes a link of it), cut between characters.
 func quoteTable(name string) string {
 	var b strings.Builder
 	for _, r := range name {
-		if !unicode.IsLetter(r) && !unicode.IsDigit(r) && !strings.ContainsRune("_$- ", r) {
+		if !unicode.IsLetter(r) && !unicode.IsDigit(r) && !unicode.In(r, unicode.Mn, unicode.Mc) && !strings.ContainsRune("_$- ", r) {
 			r = '?'
 		}
 		if b.Len()+utf8.RuneLen(r) > maxQuotedName {

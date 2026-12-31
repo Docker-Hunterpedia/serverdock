@@ -78,8 +78,8 @@ func TestAPostgresDumpRunsWithAFixedSearchPath(t *testing.T) {
 		t.Fatal(err, s.Env)
 	}
 	for _, q := range []string{s.LockCmd[len(s.LockCmd)-1], s.SizeCmd[len(s.SizeCmd)-1]} {
-		for _, name := range []string{"json_build_array(", "count(", "current_database(", "pg_database_size(", " pg_locks", " pg_class", " pg_namespace", " pg_database "} {
-			if strings.Count(q, name) != strings.Count(q, "pg_catalog."+strings.TrimSpace(name)) {
+		for _, name := range []string{"json_build_array(", "count(", "current_database(", "pg_database_size(", "pg_locks ", "pg_class ", "pg_namespace ", "pg_database "} {
+			if strings.Count(q, name) != strings.Count(q, "pg_catalog."+name) {
 				t.Errorf("%q stands without its schema in %q", name, q)
 			}
 		}
