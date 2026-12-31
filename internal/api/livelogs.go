@@ -10,6 +10,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/coder/websocket"
 
@@ -41,6 +42,10 @@ const (
 	liveFlushBytes = 32 << 10
 	liveWriteLimit = 10 * time.Second
 	liveLineMax    = 4 << 10
+	liveReadMax    = 64 << 10
+	// Shown for a line longer than liveReadMax that is short once cleaned: its end was
+	// read without the rest, so nothing of it can be trusted to be whole.
+	liveLongLine = "[a very long line is not shown]"
 )
 
 // liveSessionCheck is how often an open stream checks that its session is still
@@ -118,21 +123,7 @@ func (s *Server) liveLogs(w http.ResponseWriter, r *http.Request) {
 	lines := make(chan string, 256)
 	go func() {
 		defer close(lines)
-		br := bufio.NewReaderSize(rc, 64<<10)
-		for {
-			b, err := br.ReadSlice('\n')
-			if len(b) > 0 {
-				line := strings.TrimRight(string(b), "\r\n")
-				select {
-				case lines <- line:
-				case <-ctx.Done():
-					return
-				}
-			}
-			if err != nil && !errors.Is(err, bufio.ErrBufferFull) {
-				return
-			}
-		}
+		readLiveLines(ctx, rc, clean, lines)
 	}()
 	var buf strings.Builder
 	var timer *time.Timer
@@ -180,10 +171,7 @@ func (s *Server) liveLogs(w http.ResponseWriter, r *http.Request) {
 				c.Close(websocket.StatusNormalClosure, "the log stream ended (the container stopped or was replaced)")
 				return
 			}
-			if len(line) > liveLineMax {
-				line = line[:liveLineMax]
-			}
-			buf.WriteString(clean(line))
+			buf.WriteString(line)
 			buf.WriteByte('\n')
 			if buf.Len() >= liveFlushBytes {
 				if !flush() {
@@ -202,6 +190,33 @@ func (s *Server) liveLogs(w http.ResponseWriter, r *http.Request) {
 				flush()
 				c.Close(websocket.StatusNormalClosure, "the stream reached its one-hour limit; reconnect to go on")
 			}
+			return
+		}
+	}
+}
+
+// readLiveLines sends src's lines, cleaned. A line is cleaned as it was read and only then
+// cut (clean does both); of a line longer than the buffer only the first part is read.
+func readLiveLines(ctx context.Context, src io.Reader, clean func(string) string, lines chan<- string) {
+	br := bufio.NewReaderSize(src, liveReadMax)
+	long := false
+	for {
+		b, err := br.ReadSlice('\n')
+		more := errors.Is(err, bufio.ErrBufferFull)
+		if len(b) > 0 && !long {
+			line := clean(strings.TrimRight(string(b), "\r\n"))
+			// A cleaned line that was not cut ends where the read ended.
+			if more && len(line) <= liveLineMax-utf8.UTFMax {
+				line = liveLongLine
+			}
+			select {
+			case lines <- line:
+			case <-ctx.Done():
+				return
+			}
+		}
+		long = more
+		if err != nil && !more {
 			return
 		}
 	}
