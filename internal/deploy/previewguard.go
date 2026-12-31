@@ -57,6 +57,8 @@ var previewRules = map[string]previewRule{
 	"previews.rebuild": previewRefused, "previews.remove": previewRefused, "previews.event": previewRefused,
 	"image_hooks.create": previewRefused, "services.deploy_image": previewRefused, "ci.workflow": previewRefused,
 
+	// Nothing is moved into a preview (plan 0056).
+	"movein.choose": previewRefused,
 	// A preview is a throwaway copy of an app: it can adopt nothing (plan 0044). adopt.list
 	// names nothing.
 	// Plan 0053: a preview's own networks may change; a shared one is refused by the action.

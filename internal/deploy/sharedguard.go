@@ -25,6 +25,9 @@ func SharedDecided(action string) (decided, person bool) {
 }
 
 var sharedRules = map[string]sharedRule{
+	// Plan 0056: a choice is kept, no service is changed. What is made from it goes through
+	// services.create, which judges a reference in a value.
+	"movein.choose": sharedNone,
 	// Plan 0053: who reaches whom. No app is moved and no version brought back.
 	"networks.save": sharedNone, "networks.delete": sharedNone, "networks.preset": sharedNone,
 	"services.networks_set": sharedNone, "networks.test": sharedNone,
