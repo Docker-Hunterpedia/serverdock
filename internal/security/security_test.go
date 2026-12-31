@@ -467,8 +467,8 @@ func TestSwitchingOffClosesTheAlert(t *testing.T) {
 		t.Fatal(err)
 	}
 	r.daily(t)
-	if n := r.episodes(SourceVuln); n != 0 || r.d.meta(context.Background(), metaUsedAlert) != "" {
-		t.Fatal(n, r.d.meta(context.Background(), metaUsedAlert))
+	if n := r.episodes(SourceVuln); n != 0 {
+		t.Fatal(n)
 	}
 }
 

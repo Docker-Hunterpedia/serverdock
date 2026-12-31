@@ -9,10 +9,11 @@ import (
 	"github.com/Docker-Hunterpedia/serverdock/internal/eol"
 )
 
-// vulnAlerts keeps one episode for the server: loud when a problem is used in attacks, or
-// is high or critical and a fix is published (without Ubuntu Pro). It does not look at the
-// waiting updates: those are only known after somebody asked for them, and the alert would
-// close by itself a day later. "Unknown" neither opens nor closes it.
+// vulnAlerts keeps two episodes for the server, both loud: "used" while a problem is used
+// in attacks, and "server" while another one is high or critical and a fix is published
+// (without Ubuntu Pro). It does not look at the waiting updates: those are only known after
+// somebody asked for them, and the alert would close by itself a day later. "Unknown"
+// neither opens nor closes: without CISA's list nothing is said about "used".
 func (d *Deps) vulnAlerts(ctx context.Context) {
 	if d.Episodes == nil {
 		return
@@ -22,53 +23,27 @@ func (d *Deps) vulnAlerts(ctx context.Context) {
 		return
 	}
 	var used, urgent int
-	var names []string
+	var attacked, names []string
+	note := func(l []string, name string) []string {
+		if len(l) < 3 && !slices.Contains(l, name) {
+			l = append(l, name)
+		}
+		return l
+	}
 	for _, it := range v.items {
-		hit := false
-		if it.Used {
+		switch {
+		case it.Used:
 			used++
-			hit = true
-		}
-		if (it.Priority == "critical" || it.Priority == "high") && it.Fixed != "" && !it.Pro {
+			attacked = note(attacked, it.Source)
+		case (it.Priority == "critical" || it.Priority == "high") && it.Fixed != "" && !it.Pro:
 			urgent++
-			hit = true
-		}
-		if hit && len(names) < 3 && !slices.Contains(names, it.Source) {
-			names = append(names, it.Source)
+			names = note(names, it.Source)
 		}
 	}
-	var parts []string
-	if used > 0 {
-		parts = append(parts, strconv.Itoa(used)+" used in attacks")
+	if v.UsedKnown {
+		d.Episodes.Observe(ctx, SourceVuln, "used", "Known problems: "+strconv.Itoa(used)+" used in attacks ("+strings.Join(attacked, ", ")+")", used > 0)
 	}
-	if urgent > 0 {
-		parts = append(parts, strconv.Itoa(urgent)+" high or critical with a fix")
-	}
-	bad := used+urgent > 0
-	title := "Known problems: " + strings.Join(parts, ", ") + " (" + strings.Join(names, ", ") + ")"
-	open := false
-	for _, e := range d.Episodes.Open() {
-		open = open || e.Source == SourceVuln && e.Key == "server"
-	}
-	d.Episodes.Observe(ctx, SourceVuln, "server", title, bad)
-	// The first problem used in attacks while the episode is already open says so once,
-	// under its own key.
-	told := d.meta(ctx, metaUsedAlert) != ""
-	switch {
-	case used > 0 && !told:
-		if open {
-			d.Episodes.Observe(ctx, SourceVuln, "used", "A problem in this server's packages is used in attacks", true)
-		}
-		err = d.setMeta(ctx, metaUsedAlert, "1")
-	case used == 0:
-		d.Episodes.Observe(ctx, SourceVuln, "used", "", false)
-		if !bad && told {
-			err = d.setMeta(ctx, metaUsedAlert, "")
-		}
-	}
-	if err != nil {
-		d.log().Warn("security: the alert state was not stored", "err", err.Error())
-	}
+	d.Episodes.Observe(ctx, SourceVuln, "server", "Known problems: "+strconv.Itoa(urgent)+" high or critical with a fix ("+strings.Join(names, ", ")+")", urgent > 0)
 }
 
 // closeGone says "good" for open episodes that nothing looks at any more: the check of

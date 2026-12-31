@@ -33,7 +33,6 @@ const MetaOn = "security_check_on"
 const (
 	metaReadError  = "security_read_error"
 	metaReadMemory = "security_read_memory"
-	metaUsedAlert  = "security_used_alerted"
 )
 
 // The alert sources.
@@ -300,7 +299,7 @@ func (d *Deps) set(ctx context.Context, on bool) (Queued, error) {
 			return Queued{}, err
 		}
 	}
-	for _, k := range []string{metaReadError, metaReadMemory, metaUsedAlert} {
+	for _, k := range []string{metaReadError, metaReadMemory} {
 		if err := d.setMeta(ctx, k, ""); err != nil {
 			return Queued{}, err
 		}
