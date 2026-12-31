@@ -49,7 +49,6 @@
 	import StatusIcon from '../StatusIcon.svelte';
 	import { ApiError, reauth, runAction } from '../api';
 	import { closeOnLeave } from '../leave';
-	import { keepFocus } from '../update.svelte';
 	import { mutationMessage } from '../services';
 	import { busyWith, claim, dropped, howItEnded, isLost, release, runs, say, signedOut, work, type Live } from './run.svelte';
 
@@ -94,8 +93,12 @@
 		// Looked at a moment later: while the page is being changed, the run still reads as it was before that change.
 		const l = open ? shown : undefined;
 		if (l) {
-			keepFocus();
-			queueMicrotask(() => l.phase !== 'run' && !dropped(l) && say(l.spec, l.phase === 'done', l.result, l.phase === 'unknown'));
+			setTimeout(() => {
+				if (l.phase === 'run' || dropped(l)) return;
+				say(l.spec, l.phase === 'done', l.result, l.phase === 'unknown');
+				// The dialog went with its switch, and the focus with the dialog: the heading takes it, not the body.
+				if (document.activeElement === document.body) document.querySelector<HTMLElement>('#main h1')?.focus();
+			});
 		}
 		gone = true;
 		if (!sending) turn++;
