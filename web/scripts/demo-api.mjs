@@ -237,7 +237,16 @@ const READS = {
 	'auth.passkeys_list': () => ({ available: true, panel_domain: 'panel.example.com', passkeys: [{ id: 'demo-passkey', name: 'Laptop', created_at: ago(30 * DAY), last_used_at: ago(125) }] }),
 	'tokens.list': () => ({ tokens: [{ id: 1, name: 'ci', prefix: 'sd_demo', scope: 'deploy', created_at: ago(30 * DAY), expires_at: ahead(60), last_used_at: ago(42), revoked: false }] }),
 	'logs.live': (b) => ({ ready: true, service: b.service }),
-	'logs.search': (b) => ({ matches: [], services: [{ service: b.service, searched: 0 }], truncated: false })
+	'logs.search': (b) => {
+		const ref = b.services?.[0] ?? 'shop/web';
+		const start = Date.parse(b.since ?? b.until ?? ago(10));
+		const end = b.until ? Date.parse(b.until) : start + 60_000;
+		const at = (i) => new Date(Math.min(start + i * 7000, end - 1000)).toISOString();
+		const lines = ['GET /healthz 200 1ms', 'GET /products 200 22ms', 'POST /import 202 8ms', 'import: 40000 rows read', 'warning: import holds 231 MB', 'import: 90000 rows read'];
+		const timed = !!(b.since || b.until);
+		const matches = timed ? lines.map((line, i) => ({ service: ref, line, time: at(i) })) : [];
+		return { matches, services: [{ service: ref, searched: matches.length }], truncated: false };
+	}
 };
 const LOG = ['GET /healthz 200 1ms', 'GET / 200 14ms', 'GET /products 200 22ms', 'POST /cart 201 31ms', 'cache hit products:list', 'GET /products/42 200 18ms'];
 

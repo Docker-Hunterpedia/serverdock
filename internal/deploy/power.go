@@ -64,6 +64,22 @@ type StopOut struct {
 	// WaitingFor is the job that holds the service while the app still runs.
 	WaitingFor string `json:"waiting_for,omitempty" doc:"while stopping: the kind of job the Stop waits for (backup, deploy, build, ...); the app still runs"`
 	Reason     string `json:"reason,omitempty" doc:"why the Stop or the Start failed"`
+	// Progress is set only while Docker is stopping the containers.
+	Progress *StopProgressOut `json:"progress,omitempty" doc:"while Docker stops the containers: the seconds passed and the longest wait"`
+}
+
+// StopProgressOut counts a stop (plan 0069). All three are always there, so one number never
+// comes alone.
+type StopProgressOut struct {
+	ElapsedS int  `json:"elapsed_s" doc:"seconds since Docker was asked, at most longest_s"`
+	LongestS int  `json:"longest_s" doc:"the longest Docker waits before it ends the containers"`
+	Over     bool `json:"over" doc:"that time has passed"`
+}
+
+// stopProgress is what is said of a stop that runs.
+func stopProgress(at stopAt, now time.Time) *StopProgressOut {
+	passed, longest := now.Sub(at.start), int(at.longest/time.Second)
+	return &StopProgressOut{ElapsedS: min(max(int(passed/time.Second), 0), longest), LongestS: longest, Over: passed >= at.longest}
 }
 
 // powerState puts the wanted state into o.State (plan 0052). "stopped" is said only when the
@@ -149,6 +165,8 @@ func (d *svcDeps) powerState(ctx context.Context, o *ServiceOut, r svcRow) {
 		o.State = ServiceStopping
 		if kind == jobs.KindServiceStop && state == jobs.StateQueued {
 			o.Stop.WaitingFor = r.runningJob.String
+		} else if at, ok := routes.stopOf(r.id); ok {
+			o.Stop.Progress = stopProgress(at, time.Now())
 		}
 	}
 }
@@ -482,9 +500,14 @@ func (r *Runner) stopContainers(ctx context.Context, service int64) error {
 		FROM services s LEFT JOIN deploys d ON d.id = s.active_deploy_id WHERE s.id = ?`, service).Scan(&graceS); err != nil {
 		return errors.New("the service could not be read, so nothing was stopped")
 	}
-	ids, err := r.ownContainers(ctx, service)
+	list, err := r.ownList(ctx, service)
 	if err != nil {
 		return errors.New("Docker could not look for the containers: " + serviceOpText(ctx, r.cfg.ServiceSecrets, service, err, "no answer"))
+	}
+	ids, longest := stopOrder(list, graceS)
+	if longest > 0 {
+		r.cfg.Routes.StopProgress(service, longest)
+		defer r.cfg.Routes.StopProgress(service, 0)
 	}
 	errs := make([]error, len(ids))
 	inParallel(len(ids), func(i int) {
@@ -523,9 +546,9 @@ func (r *Runner) stopContainers(ctx context.Context, service int64) error {
 	return errors.New("a container could not be stopped: Docker says it still runs, or did not answer")
 }
 
-// ownContainers are the ids of this install's containers of the service, of every version.
-// A command's container is not one: a running command refuses a Stop.
-func (r *Runner) ownContainers(ctx context.Context, service int64) ([]string, error) {
+// ownList are this install's containers of the service, of every version. A command's
+// container is not one: a running command refuses a Stop.
+func (r *Runner) ownList(ctx context.Context, service int64) ([]agentops.ListedContainer, error) {
 	lctx, cancel := context.WithTimeout(ctx, RemoveBound)
 	defer cancel()
 	list, err := r.cfg.Ops.ContainerList(lctx)
@@ -533,13 +556,36 @@ func (r *Runner) ownContainers(ctx context.Context, service int64) ([]string, er
 		return nil, err
 	}
 	svc := strconv.FormatInt(service, 10)
-	var out []string
+	var out []agentops.ListedContainer
 	for _, c := range list.Containers {
 		if !c.Unowned && c.Labels.Service == svc && c.Labels.Deploy != "" {
-			out = append(out, c.ID)
+			out = append(out, c)
 		}
 	}
 	return out, nil
+}
+
+// stopOrder gives the containers to stop, those that run first (Docker is asked for five at
+// once), and how long the stop may take: the grace time for each round of those that run. It
+// is 0, so no number is shown, without a grace time or when a state is not one Docker has.
+func stopOrder(list []agentops.ListedContainer, graceS int) (ids []string, longest time.Duration) {
+	var idle []string
+	known := true
+	for _, c := range list {
+		switch c.State {
+		case "running", "restarting", "paused":
+			ids = append(ids, c.ID)
+		case "created", "exited", "dead", "removing":
+			idle = append(idle, c.ID)
+		default:
+			known, idle = false, append(idle, c.ID)
+		}
+	}
+	rounds := (len(ids) + parallelContainers - 1) / parallelContainers
+	if known {
+		longest = time.Duration(rounds*graceS) * time.Second
+	}
+	return append(ids, idle...), longest
 }
 
 // runStart is jobs.run_start's Execute.

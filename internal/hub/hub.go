@@ -704,7 +704,24 @@ func (s *Session) logs(ctx context.Context, container string, tail int, follow b
 		return nil, err
 	}
 	st.setStop(context.AfterFunc(ctx, st.shut))
-	return st, nil
+	return logStream{st, s}, nil
+}
+
+// logStream is a log stream that does not end cleanly when the connection to the agent
+// was lost: the multiplexer ends its streams then with a plain io.EOF, and what came is
+// not all there was.
+type logStream struct {
+	*stream
+	s *Session
+}
+
+func (l logStream) Read(p []byte) (int, error) {
+	n, err := l.stream.Read(p)
+	// The session is marked closed before it ends its streams.
+	if errors.Is(err, io.EOF) && l.s.ys.IsClosed() {
+		err = io.ErrUnexpectedEOF
+	}
+	return n, err
 }
 
 // waitHello blocks until the handshake has finished or ctx ends, so a call

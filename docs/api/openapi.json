@@ -22197,7 +22197,7 @@
             "type": "boolean"
           },
           "query": {
-            "description": "an RE2 regular expression (or plain text), at most 200 characters",
+            "description": "an RE2 regular expression (or plain text), at most 200 characters; may be empty with since or until, to read",
             "type": "string"
           },
           "services": {
@@ -22207,6 +22207,10 @@
             },
             "type": "array"
           },
+          "since": {
+            "description": "only output from this time on (RFC 3339)",
+            "type": "string"
+          },
           "sources": {
             "description": "output (the containers' output, the default) and/or requests (the request log; not for AI clients)",
             "items": {
@@ -22215,8 +22219,12 @@
             "type": "array"
           },
           "tail": {
-            "description": "how many of each container's most recent lines to search, 1 to 5000 (default 1000)",
+            "description": "how many of each container's most recent lines to search, 1 to 5000 (default 1000); with until the last 1,000 before it are read",
             "type": "integer"
+          },
+          "until": {
+            "description": "the last lines before this time (RFC 3339), from 15 minutes before it unless since is given",
+            "type": "string"
           }
         },
         "required": [
@@ -22240,6 +22248,10 @@
                 "source": {
                   "description": "requests for a line of the request log; empty for the container's output",
                   "type": "string"
+                },
+                "time": {
+                  "description": "when the line was written, by the clock of the app's server; only in a search with since or until",
+                  "type": "string"
                 }
               },
               "required": [
@@ -22250,12 +22262,20 @@
             },
             "type": "array"
           },
+          "note": {
+            "description": "what holds for the whole search",
+            "type": "string"
+          },
           "services": {
             "items": {
               "additionalProperties": false,
               "properties": {
                 "note": {
                   "description": "why it was not searched or was searched in part",
+                  "type": "string"
+                },
+                "oldest": {
+                  "description": "the time of the oldest line read; only in a search with since or until",
                   "type": "string"
                 },
                 "searched": {
@@ -22279,7 +22299,7 @@
             "type": "array"
           },
           "truncated": {
-            "description": "more lines matched than the 500 returned",
+            "description": "more lines matched than the 500 returned: with since or until the newest are given",
             "type": "boolean"
           }
         },
@@ -28145,6 +28165,10 @@
                 "source": {
                   "description": "requests for a line of the request log; empty for the container's output",
                   "type": "string"
+                },
+                "time": {
+                  "description": "when the line was written, by the clock of the app's server; only in a search with since or until",
+                  "type": "string"
                 }
               },
               "required": [
@@ -30500,6 +30524,10 @@
                   "null"
                 ]
               },
+              "clock_offset_s": {
+                "description": "how many seconds the clock of the app's server is ahead of ServerDock's (negative: behind); absent when within 10 seconds or not known",
+                "type": "integer"
+              },
               "command": {
                 "description": "the argv the next deploy runs instead of the image's own command; $(NAME) names one of the service's variables and is filled in at container create (the value is never shown)",
                 "items": {
@@ -31123,6 +31151,14 @@
                     "description": "that deploy is the service's live version (false: a candidate or an older version)",
                     "type": "boolean"
                   },
+                  "logs_from": {
+                    "description": "from when to read the output before the kill, by the clock of the app's server; absent when that clock differs too much or is not known",
+                    "type": "string"
+                  },
+                  "logs_until": {
+                    "description": "until when",
+                    "type": "string"
+                  },
                   "memory_mb": {
                     "description": "the memory limit that deploy ran with; absent when it had none. Only meaningful when deploy is set",
                     "type": "integer"
@@ -31466,6 +31502,33 @@
                   "by_admin": {
                     "description": "an administrator stopped it: only an administrator starts it",
                     "type": "boolean"
+                  },
+                  "progress": {
+                    "additionalProperties": false,
+                    "description": "while Docker stops the containers: the seconds passed and the longest wait",
+                    "properties": {
+                      "elapsed_s": {
+                        "description": "seconds since Docker was asked, at most longest_s",
+                        "type": "integer"
+                      },
+                      "longest_s": {
+                        "description": "the longest Docker waits before it ends the containers",
+                        "type": "integer"
+                      },
+                      "over": {
+                        "description": "that time has passed",
+                        "type": "boolean"
+                      }
+                    },
+                    "required": [
+                      "elapsed_s",
+                      "longest_s",
+                      "over"
+                    ],
+                    "type": [
+                      "object",
+                      "null"
+                    ]
                   },
                   "reason": {
                     "description": "why the Stop or the Start failed",
@@ -32349,6 +32412,10 @@
               "null"
             ]
           },
+          "clock_offset_s": {
+            "description": "how many seconds the clock of the app's server is ahead of ServerDock's (negative: behind); absent when within 10 seconds or not known",
+            "type": "integer"
+          },
           "command": {
             "description": "the argv the next deploy runs instead of the image's own command; $(NAME) names one of the service's variables and is filled in at container create (the value is never shown)",
             "items": {
@@ -32972,6 +33039,14 @@
                 "description": "that deploy is the service's live version (false: a candidate or an older version)",
                 "type": "boolean"
               },
+              "logs_from": {
+                "description": "from when to read the output before the kill, by the clock of the app's server; absent when that clock differs too much or is not known",
+                "type": "string"
+              },
+              "logs_until": {
+                "description": "until when",
+                "type": "string"
+              },
               "memory_mb": {
                 "description": "the memory limit that deploy ran with; absent when it had none. Only meaningful when deploy is set",
                 "type": "integer"
@@ -33316,6 +33391,33 @@
                 "description": "an administrator stopped it: only an administrator starts it",
                 "type": "boolean"
               },
+              "progress": {
+                "additionalProperties": false,
+                "description": "while Docker stops the containers: the seconds passed and the longest wait",
+                "properties": {
+                  "elapsed_s": {
+                    "description": "seconds since Docker was asked, at most longest_s",
+                    "type": "integer"
+                  },
+                  "longest_s": {
+                    "description": "the longest Docker waits before it ends the containers",
+                    "type": "integer"
+                  },
+                  "over": {
+                    "description": "that time has passed",
+                    "type": "boolean"
+                  }
+                },
+                "required": [
+                  "elapsed_s",
+                  "longest_s",
+                  "over"
+                ],
+                "type": [
+                  "object",
+                  "null"
+                ]
+              },
               "reason": {
                 "description": "why the Stop or the Start failed",
                 "type": "string"
@@ -33638,6 +33740,10 @@
                     "object",
                     "null"
                   ]
+                },
+                "clock_offset_s": {
+                  "description": "how many seconds the clock of the app's server is ahead of ServerDock's (negative: behind); absent when within 10 seconds or not known",
+                  "type": "integer"
                 },
                 "command": {
                   "description": "the argv the next deploy runs instead of the image's own command; $(NAME) names one of the service's variables and is filled in at container create (the value is never shown)",
@@ -34262,6 +34368,14 @@
                       "description": "that deploy is the service's live version (false: a candidate or an older version)",
                       "type": "boolean"
                     },
+                    "logs_from": {
+                      "description": "from when to read the output before the kill, by the clock of the app's server; absent when that clock differs too much or is not known",
+                      "type": "string"
+                    },
+                    "logs_until": {
+                      "description": "until when",
+                      "type": "string"
+                    },
                     "memory_mb": {
                       "description": "the memory limit that deploy ran with; absent when it had none. Only meaningful when deploy is set",
                       "type": "integer"
@@ -34605,6 +34719,33 @@
                     "by_admin": {
                       "description": "an administrator stopped it: only an administrator starts it",
                       "type": "boolean"
+                    },
+                    "progress": {
+                      "additionalProperties": false,
+                      "description": "while Docker stops the containers: the seconds passed and the longest wait",
+                      "properties": {
+                        "elapsed_s": {
+                          "description": "seconds since Docker was asked, at most longest_s",
+                          "type": "integer"
+                        },
+                        "longest_s": {
+                          "description": "the longest Docker waits before it ends the containers",
+                          "type": "integer"
+                        },
+                        "over": {
+                          "description": "that time has passed",
+                          "type": "boolean"
+                        }
+                      },
+                      "required": [
+                        "elapsed_s",
+                        "longest_s",
+                        "over"
+                      ],
+                      "type": [
+                        "object",
+                        "null"
+                      ]
                     },
                     "reason": {
                       "description": "why the Stop or the Start failed",
@@ -35372,6 +35513,10 @@
                   "null"
                 ]
               },
+              "clock_offset_s": {
+                "description": "how many seconds the clock of the app's server is ahead of ServerDock's (negative: behind); absent when within 10 seconds or not known",
+                "type": "integer"
+              },
               "command": {
                 "description": "the argv the next deploy runs instead of the image's own command; $(NAME) names one of the service's variables and is filled in at container create (the value is never shown)",
                 "items": {
@@ -35995,6 +36140,14 @@
                     "description": "that deploy is the service's live version (false: a candidate or an older version)",
                     "type": "boolean"
                   },
+                  "logs_from": {
+                    "description": "from when to read the output before the kill, by the clock of the app's server; absent when that clock differs too much or is not known",
+                    "type": "string"
+                  },
+                  "logs_until": {
+                    "description": "until when",
+                    "type": "string"
+                  },
                   "memory_mb": {
                     "description": "the memory limit that deploy ran with; absent when it had none. Only meaningful when deploy is set",
                     "type": "integer"
@@ -36338,6 +36491,33 @@
                   "by_admin": {
                     "description": "an administrator stopped it: only an administrator starts it",
                     "type": "boolean"
+                  },
+                  "progress": {
+                    "additionalProperties": false,
+                    "description": "while Docker stops the containers: the seconds passed and the longest wait",
+                    "properties": {
+                      "elapsed_s": {
+                        "description": "seconds since Docker was asked, at most longest_s",
+                        "type": "integer"
+                      },
+                      "longest_s": {
+                        "description": "the longest Docker waits before it ends the containers",
+                        "type": "integer"
+                      },
+                      "over": {
+                        "description": "that time has passed",
+                        "type": "boolean"
+                      }
+                    },
+                    "required": [
+                      "elapsed_s",
+                      "longest_s",
+                      "over"
+                    ],
+                    "type": [
+                      "object",
+                      "null"
+                    ]
                   },
                   "reason": {
                     "description": "why the Stop or the Start failed",
@@ -37032,6 +37212,10 @@
                   "null"
                 ]
               },
+              "clock_offset_s": {
+                "description": "how many seconds the clock of the app's server is ahead of ServerDock's (negative: behind); absent when within 10 seconds or not known",
+                "type": "integer"
+              },
               "command": {
                 "description": "the argv the next deploy runs instead of the image's own command; $(NAME) names one of the service's variables and is filled in at container create (the value is never shown)",
                 "items": {
@@ -37655,6 +37839,14 @@
                     "description": "that deploy is the service's live version (false: a candidate or an older version)",
                     "type": "boolean"
                   },
+                  "logs_from": {
+                    "description": "from when to read the output before the kill, by the clock of the app's server; absent when that clock differs too much or is not known",
+                    "type": "string"
+                  },
+                  "logs_until": {
+                    "description": "until when",
+                    "type": "string"
+                  },
                   "memory_mb": {
                     "description": "the memory limit that deploy ran with; absent when it had none. Only meaningful when deploy is set",
                     "type": "integer"
@@ -37998,6 +38190,33 @@
                   "by_admin": {
                     "description": "an administrator stopped it: only an administrator starts it",
                     "type": "boolean"
+                  },
+                  "progress": {
+                    "additionalProperties": false,
+                    "description": "while Docker stops the containers: the seconds passed and the longest wait",
+                    "properties": {
+                      "elapsed_s": {
+                        "description": "seconds since Docker was asked, at most longest_s",
+                        "type": "integer"
+                      },
+                      "longest_s": {
+                        "description": "the longest Docker waits before it ends the containers",
+                        "type": "integer"
+                      },
+                      "over": {
+                        "description": "that time has passed",
+                        "type": "boolean"
+                      }
+                    },
+                    "required": [
+                      "elapsed_s",
+                      "longest_s",
+                      "over"
+                    ],
+                    "type": [
+                      "object",
+                      "null"
+                    ]
                   },
                   "reason": {
                     "description": "why the Stop or the Start failed",
@@ -38602,6 +38821,10 @@
                   "null"
                 ]
               },
+              "clock_offset_s": {
+                "description": "how many seconds the clock of the app's server is ahead of ServerDock's (negative: behind); absent when within 10 seconds or not known",
+                "type": "integer"
+              },
               "command": {
                 "description": "the argv the next deploy runs instead of the image's own command; $(NAME) names one of the service's variables and is filled in at container create (the value is never shown)",
                 "items": {
@@ -39225,6 +39448,14 @@
                     "description": "that deploy is the service's live version (false: a candidate or an older version)",
                     "type": "boolean"
                   },
+                  "logs_from": {
+                    "description": "from when to read the output before the kill, by the clock of the app's server; absent when that clock differs too much or is not known",
+                    "type": "string"
+                  },
+                  "logs_until": {
+                    "description": "until when",
+                    "type": "string"
+                  },
                   "memory_mb": {
                     "description": "the memory limit that deploy ran with; absent when it had none. Only meaningful when deploy is set",
                     "type": "integer"
@@ -39568,6 +39799,33 @@
                   "by_admin": {
                     "description": "an administrator stopped it: only an administrator starts it",
                     "type": "boolean"
+                  },
+                  "progress": {
+                    "additionalProperties": false,
+                    "description": "while Docker stops the containers: the seconds passed and the longest wait",
+                    "properties": {
+                      "elapsed_s": {
+                        "description": "seconds since Docker was asked, at most longest_s",
+                        "type": "integer"
+                      },
+                      "longest_s": {
+                        "description": "the longest Docker waits before it ends the containers",
+                        "type": "integer"
+                      },
+                      "over": {
+                        "description": "that time has passed",
+                        "type": "boolean"
+                      }
+                    },
+                    "required": [
+                      "elapsed_s",
+                      "longest_s",
+                      "over"
+                    ],
+                    "type": [
+                      "object",
+                      "null"
+                    ]
                   },
                   "reason": {
                     "description": "why the Stop or the Start failed",
@@ -40042,6 +40300,10 @@
                   "null"
                 ]
               },
+              "clock_offset_s": {
+                "description": "how many seconds the clock of the app's server is ahead of ServerDock's (negative: behind); absent when within 10 seconds or not known",
+                "type": "integer"
+              },
               "command": {
                 "description": "the argv the next deploy runs instead of the image's own command; $(NAME) names one of the service's variables and is filled in at container create (the value is never shown)",
                 "items": {
@@ -40665,6 +40927,14 @@
                     "description": "that deploy is the service's live version (false: a candidate or an older version)",
                     "type": "boolean"
                   },
+                  "logs_from": {
+                    "description": "from when to read the output before the kill, by the clock of the app's server; absent when that clock differs too much or is not known",
+                    "type": "string"
+                  },
+                  "logs_until": {
+                    "description": "until when",
+                    "type": "string"
+                  },
                   "memory_mb": {
                     "description": "the memory limit that deploy ran with; absent when it had none. Only meaningful when deploy is set",
                     "type": "integer"
@@ -41008,6 +41278,33 @@
                   "by_admin": {
                     "description": "an administrator stopped it: only an administrator starts it",
                     "type": "boolean"
+                  },
+                  "progress": {
+                    "additionalProperties": false,
+                    "description": "while Docker stops the containers: the seconds passed and the longest wait",
+                    "properties": {
+                      "elapsed_s": {
+                        "description": "seconds since Docker was asked, at most longest_s",
+                        "type": "integer"
+                      },
+                      "longest_s": {
+                        "description": "the longest Docker waits before it ends the containers",
+                        "type": "integer"
+                      },
+                      "over": {
+                        "description": "that time has passed",
+                        "type": "boolean"
+                      }
+                    },
+                    "required": [
+                      "elapsed_s",
+                      "longest_s",
+                      "over"
+                    ],
+                    "type": [
+                      "object",
+                      "null"
+                    ]
                   },
                   "reason": {
                     "description": "why the Stop or the Start failed",
@@ -41718,6 +42015,10 @@
                   "null"
                 ]
               },
+              "clock_offset_s": {
+                "description": "how many seconds the clock of the app's server is ahead of ServerDock's (negative: behind); absent when within 10 seconds or not known",
+                "type": "integer"
+              },
               "command": {
                 "description": "the argv the next deploy runs instead of the image's own command; $(NAME) names one of the service's variables and is filled in at container create (the value is never shown)",
                 "items": {
@@ -42341,6 +42642,14 @@
                     "description": "that deploy is the service's live version (false: a candidate or an older version)",
                     "type": "boolean"
                   },
+                  "logs_from": {
+                    "description": "from when to read the output before the kill, by the clock of the app's server; absent when that clock differs too much or is not known",
+                    "type": "string"
+                  },
+                  "logs_until": {
+                    "description": "until when",
+                    "type": "string"
+                  },
                   "memory_mb": {
                     "description": "the memory limit that deploy ran with; absent when it had none. Only meaningful when deploy is set",
                     "type": "integer"
@@ -42684,6 +42993,33 @@
                   "by_admin": {
                     "description": "an administrator stopped it: only an administrator starts it",
                     "type": "boolean"
+                  },
+                  "progress": {
+                    "additionalProperties": false,
+                    "description": "while Docker stops the containers: the seconds passed and the longest wait",
+                    "properties": {
+                      "elapsed_s": {
+                        "description": "seconds since Docker was asked, at most longest_s",
+                        "type": "integer"
+                      },
+                      "longest_s": {
+                        "description": "the longest Docker waits before it ends the containers",
+                        "type": "integer"
+                      },
+                      "over": {
+                        "description": "that time has passed",
+                        "type": "boolean"
+                      }
+                    },
+                    "required": [
+                      "elapsed_s",
+                      "longest_s",
+                      "over"
+                    ],
+                    "type": [
+                      "object",
+                      "null"
+                    ]
                   },
                   "reason": {
                     "description": "why the Stop or the Start failed",
@@ -43112,6 +43448,10 @@
                   "null"
                 ]
               },
+              "clock_offset_s": {
+                "description": "how many seconds the clock of the app's server is ahead of ServerDock's (negative: behind); absent when within 10 seconds or not known",
+                "type": "integer"
+              },
               "command": {
                 "description": "the argv the next deploy runs instead of the image's own command; $(NAME) names one of the service's variables and is filled in at container create (the value is never shown)",
                 "items": {
@@ -43735,6 +44075,14 @@
                     "description": "that deploy is the service's live version (false: a candidate or an older version)",
                     "type": "boolean"
                   },
+                  "logs_from": {
+                    "description": "from when to read the output before the kill, by the clock of the app's server; absent when that clock differs too much or is not known",
+                    "type": "string"
+                  },
+                  "logs_until": {
+                    "description": "until when",
+                    "type": "string"
+                  },
                   "memory_mb": {
                     "description": "the memory limit that deploy ran with; absent when it had none. Only meaningful when deploy is set",
                     "type": "integer"
@@ -44078,6 +44426,33 @@
                   "by_admin": {
                     "description": "an administrator stopped it: only an administrator starts it",
                     "type": "boolean"
+                  },
+                  "progress": {
+                    "additionalProperties": false,
+                    "description": "while Docker stops the containers: the seconds passed and the longest wait",
+                    "properties": {
+                      "elapsed_s": {
+                        "description": "seconds since Docker was asked, at most longest_s",
+                        "type": "integer"
+                      },
+                      "longest_s": {
+                        "description": "the longest Docker waits before it ends the containers",
+                        "type": "integer"
+                      },
+                      "over": {
+                        "description": "that time has passed",
+                        "type": "boolean"
+                      }
+                    },
+                    "required": [
+                      "elapsed_s",
+                      "longest_s",
+                      "over"
+                    ],
+                    "type": [
+                      "object",
+                      "null"
+                    ]
                   },
                   "reason": {
                     "description": "why the Stop or the Start failed",
@@ -44646,6 +45021,10 @@
                   "null"
                 ]
               },
+              "clock_offset_s": {
+                "description": "how many seconds the clock of the app's server is ahead of ServerDock's (negative: behind); absent when within 10 seconds or not known",
+                "type": "integer"
+              },
               "command": {
                 "description": "the argv the next deploy runs instead of the image's own command; $(NAME) names one of the service's variables and is filled in at container create (the value is never shown)",
                 "items": {
@@ -45269,6 +45648,14 @@
                     "description": "that deploy is the service's live version (false: a candidate or an older version)",
                     "type": "boolean"
                   },
+                  "logs_from": {
+                    "description": "from when to read the output before the kill, by the clock of the app's server; absent when that clock differs too much or is not known",
+                    "type": "string"
+                  },
+                  "logs_until": {
+                    "description": "until when",
+                    "type": "string"
+                  },
                   "memory_mb": {
                     "description": "the memory limit that deploy ran with; absent when it had none. Only meaningful when deploy is set",
                     "type": "integer"
@@ -45612,6 +45999,33 @@
                   "by_admin": {
                     "description": "an administrator stopped it: only an administrator starts it",
                     "type": "boolean"
+                  },
+                  "progress": {
+                    "additionalProperties": false,
+                    "description": "while Docker stops the containers: the seconds passed and the longest wait",
+                    "properties": {
+                      "elapsed_s": {
+                        "description": "seconds since Docker was asked, at most longest_s",
+                        "type": "integer"
+                      },
+                      "longest_s": {
+                        "description": "the longest Docker waits before it ends the containers",
+                        "type": "integer"
+                      },
+                      "over": {
+                        "description": "that time has passed",
+                        "type": "boolean"
+                      }
+                    },
+                    "required": [
+                      "elapsed_s",
+                      "longest_s",
+                      "over"
+                    ],
+                    "type": [
+                      "object",
+                      "null"
+                    ]
                   },
                   "reason": {
                     "description": "why the Stop or the Start failed",
@@ -46097,6 +46511,10 @@
                   "null"
                 ]
               },
+              "clock_offset_s": {
+                "description": "how many seconds the clock of the app's server is ahead of ServerDock's (negative: behind); absent when within 10 seconds or not known",
+                "type": "integer"
+              },
               "command": {
                 "description": "the argv the next deploy runs instead of the image's own command; $(NAME) names one of the service's variables and is filled in at container create (the value is never shown)",
                 "items": {
@@ -46720,6 +47138,14 @@
                     "description": "that deploy is the service's live version (false: a candidate or an older version)",
                     "type": "boolean"
                   },
+                  "logs_from": {
+                    "description": "from when to read the output before the kill, by the clock of the app's server; absent when that clock differs too much or is not known",
+                    "type": "string"
+                  },
+                  "logs_until": {
+                    "description": "until when",
+                    "type": "string"
+                  },
                   "memory_mb": {
                     "description": "the memory limit that deploy ran with; absent when it had none. Only meaningful when deploy is set",
                     "type": "integer"
@@ -47063,6 +47489,33 @@
                   "by_admin": {
                     "description": "an administrator stopped it: only an administrator starts it",
                     "type": "boolean"
+                  },
+                  "progress": {
+                    "additionalProperties": false,
+                    "description": "while Docker stops the containers: the seconds passed and the longest wait",
+                    "properties": {
+                      "elapsed_s": {
+                        "description": "seconds since Docker was asked, at most longest_s",
+                        "type": "integer"
+                      },
+                      "longest_s": {
+                        "description": "the longest Docker waits before it ends the containers",
+                        "type": "integer"
+                      },
+                      "over": {
+                        "description": "that time has passed",
+                        "type": "boolean"
+                      }
+                    },
+                    "required": [
+                      "elapsed_s",
+                      "longest_s",
+                      "over"
+                    ],
+                    "type": [
+                      "object",
+                      "null"
+                    ]
                   },
                   "reason": {
                     "description": "why the Stop or the Start failed",
@@ -47485,6 +47938,10 @@
                   "null"
                 ]
               },
+              "clock_offset_s": {
+                "description": "how many seconds the clock of the app's server is ahead of ServerDock's (negative: behind); absent when within 10 seconds or not known",
+                "type": "integer"
+              },
               "command": {
                 "description": "the argv the next deploy runs instead of the image's own command; $(NAME) names one of the service's variables and is filled in at container create (the value is never shown)",
                 "items": {
@@ -48108,6 +48565,14 @@
                     "description": "that deploy is the service's live version (false: a candidate or an older version)",
                     "type": "boolean"
                   },
+                  "logs_from": {
+                    "description": "from when to read the output before the kill, by the clock of the app's server; absent when that clock differs too much or is not known",
+                    "type": "string"
+                  },
+                  "logs_until": {
+                    "description": "until when",
+                    "type": "string"
+                  },
                   "memory_mb": {
                     "description": "the memory limit that deploy ran with; absent when it had none. Only meaningful when deploy is set",
                     "type": "integer"
@@ -48451,6 +48916,33 @@
                   "by_admin": {
                     "description": "an administrator stopped it: only an administrator starts it",
                     "type": "boolean"
+                  },
+                  "progress": {
+                    "additionalProperties": false,
+                    "description": "while Docker stops the containers: the seconds passed and the longest wait",
+                    "properties": {
+                      "elapsed_s": {
+                        "description": "seconds since Docker was asked, at most longest_s",
+                        "type": "integer"
+                      },
+                      "longest_s": {
+                        "description": "the longest Docker waits before it ends the containers",
+                        "type": "integer"
+                      },
+                      "over": {
+                        "description": "that time has passed",
+                        "type": "boolean"
+                      }
+                    },
+                    "required": [
+                      "elapsed_s",
+                      "longest_s",
+                      "over"
+                    ],
+                    "type": [
+                      "object",
+                      "null"
+                    ]
                   },
                   "reason": {
                     "description": "why the Stop or the Start failed",
@@ -48882,6 +49374,10 @@
                   "null"
                 ]
               },
+              "clock_offset_s": {
+                "description": "how many seconds the clock of the app's server is ahead of ServerDock's (negative: behind); absent when within 10 seconds or not known",
+                "type": "integer"
+              },
               "command": {
                 "description": "the argv the next deploy runs instead of the image's own command; $(NAME) names one of the service's variables and is filled in at container create (the value is never shown)",
                 "items": {
@@ -49505,6 +50001,14 @@
                     "description": "that deploy is the service's live version (false: a candidate or an older version)",
                     "type": "boolean"
                   },
+                  "logs_from": {
+                    "description": "from when to read the output before the kill, by the clock of the app's server; absent when that clock differs too much or is not known",
+                    "type": "string"
+                  },
+                  "logs_until": {
+                    "description": "until when",
+                    "type": "string"
+                  },
                   "memory_mb": {
                     "description": "the memory limit that deploy ran with; absent when it had none. Only meaningful when deploy is set",
                     "type": "integer"
@@ -49848,6 +50352,33 @@
                   "by_admin": {
                     "description": "an administrator stopped it: only an administrator starts it",
                     "type": "boolean"
+                  },
+                  "progress": {
+                    "additionalProperties": false,
+                    "description": "while Docker stops the containers: the seconds passed and the longest wait",
+                    "properties": {
+                      "elapsed_s": {
+                        "description": "seconds since Docker was asked, at most longest_s",
+                        "type": "integer"
+                      },
+                      "longest_s": {
+                        "description": "the longest Docker waits before it ends the containers",
+                        "type": "integer"
+                      },
+                      "over": {
+                        "description": "that time has passed",
+                        "type": "boolean"
+                      }
+                    },
+                    "required": [
+                      "elapsed_s",
+                      "longest_s",
+                      "over"
+                    ],
+                    "type": [
+                      "object",
+                      "null"
+                    ]
                   },
                   "reason": {
                     "description": "why the Stop or the Start failed",
@@ -50299,6 +50830,10 @@
                   "null"
                 ]
               },
+              "clock_offset_s": {
+                "description": "how many seconds the clock of the app's server is ahead of ServerDock's (negative: behind); absent when within 10 seconds or not known",
+                "type": "integer"
+              },
               "command": {
                 "description": "the argv the next deploy runs instead of the image's own command; $(NAME) names one of the service's variables and is filled in at container create (the value is never shown)",
                 "items": {
@@ -50922,6 +51457,14 @@
                     "description": "that deploy is the service's live version (false: a candidate or an older version)",
                     "type": "boolean"
                   },
+                  "logs_from": {
+                    "description": "from when to read the output before the kill, by the clock of the app's server; absent when that clock differs too much or is not known",
+                    "type": "string"
+                  },
+                  "logs_until": {
+                    "description": "until when",
+                    "type": "string"
+                  },
                   "memory_mb": {
                     "description": "the memory limit that deploy ran with; absent when it had none. Only meaningful when deploy is set",
                     "type": "integer"
@@ -51265,6 +51808,33 @@
                   "by_admin": {
                     "description": "an administrator stopped it: only an administrator starts it",
                     "type": "boolean"
+                  },
+                  "progress": {
+                    "additionalProperties": false,
+                    "description": "while Docker stops the containers: the seconds passed and the longest wait",
+                    "properties": {
+                      "elapsed_s": {
+                        "description": "seconds since Docker was asked, at most longest_s",
+                        "type": "integer"
+                      },
+                      "longest_s": {
+                        "description": "the longest Docker waits before it ends the containers",
+                        "type": "integer"
+                      },
+                      "over": {
+                        "description": "that time has passed",
+                        "type": "boolean"
+                      }
+                    },
+                    "required": [
+                      "elapsed_s",
+                      "longest_s",
+                      "over"
+                    ],
+                    "type": [
+                      "object",
+                      "null"
+                    ]
                   },
                   "reason": {
                     "description": "why the Stop or the Start failed",
@@ -51918,6 +52488,10 @@
                   "null"
                 ]
               },
+              "clock_offset_s": {
+                "description": "how many seconds the clock of the app's server is ahead of ServerDock's (negative: behind); absent when within 10 seconds or not known",
+                "type": "integer"
+              },
               "command": {
                 "description": "the argv the next deploy runs instead of the image's own command; $(NAME) names one of the service's variables and is filled in at container create (the value is never shown)",
                 "items": {
@@ -52541,6 +53115,14 @@
                     "description": "that deploy is the service's live version (false: a candidate or an older version)",
                     "type": "boolean"
                   },
+                  "logs_from": {
+                    "description": "from when to read the output before the kill, by the clock of the app's server; absent when that clock differs too much or is not known",
+                    "type": "string"
+                  },
+                  "logs_until": {
+                    "description": "until when",
+                    "type": "string"
+                  },
                   "memory_mb": {
                     "description": "the memory limit that deploy ran with; absent when it had none. Only meaningful when deploy is set",
                     "type": "integer"
@@ -52884,6 +53466,33 @@
                   "by_admin": {
                     "description": "an administrator stopped it: only an administrator starts it",
                     "type": "boolean"
+                  },
+                  "progress": {
+                    "additionalProperties": false,
+                    "description": "while Docker stops the containers: the seconds passed and the longest wait",
+                    "properties": {
+                      "elapsed_s": {
+                        "description": "seconds since Docker was asked, at most longest_s",
+                        "type": "integer"
+                      },
+                      "longest_s": {
+                        "description": "the longest Docker waits before it ends the containers",
+                        "type": "integer"
+                      },
+                      "over": {
+                        "description": "that time has passed",
+                        "type": "boolean"
+                      }
+                    },
+                    "required": [
+                      "elapsed_s",
+                      "longest_s",
+                      "over"
+                    ],
+                    "type": [
+                      "object",
+                      "null"
+                    ]
                   },
                   "reason": {
                     "description": "why the Stop or the Start failed",

@@ -13,6 +13,8 @@
 		autocomplete?: HTMLInputAttributes['autocomplete'];
 		inputmode?: 'numeric' | 'text' | 'decimal';
 		maxlength?: number;
+		/** For a time: 1 shows the seconds. */
+		step?: number;
 		readonly?: boolean;
 		/** id of a <datalist> of suggestions. */
 		list?: string;
@@ -22,7 +24,7 @@
 		/** A token that is not a password of this site: password managers are told to leave it. */
 		noManager?: boolean;
 	};
-	let { id, label, value = $bindable(), type = 'text', hint, error, autocomplete, inputmode, maxlength, readonly, list, describedby: extra, el = $bindable(), noManager = false }: Props = $props();
+	let { id, label, value = $bindable(), type = 'text', hint, error, autocomplete, inputmode, maxlength, step, readonly, list, describedby: extra, el = $bindable(), noManager = false }: Props = $props();
 	const describedBy = $derived([hint ? `${id}-hint` : '', extra ?? '', error ? `${id}-error` : ''].filter(Boolean).join(' ') || undefined);
 </script>
 
@@ -41,6 +43,7 @@
 		data-form-type={noManager ? 'other' : undefined}
 		{inputmode}
 		{maxlength}
+		{step}
 		{readonly}
 		{list}
 		spellcheck="false"

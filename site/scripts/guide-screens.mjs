@@ -73,6 +73,7 @@ const SHOTS = [
 	['first-deploy-new-service', '/services/new', null, panel('Image and name')],
 	['first-deploy-add-domain', '/services/shop/web/domains/new', null, panel('Add domain to web')],
 	['adopting-choose', '/adopt', null, panel('What runs here')],
+	['app-logs-by-time', '/services/shop/web/logs?since=2026-12-26T09:57:00Z&until=2026-12-26T10:02:10Z#search', (p) => p.getByText('Read 6 lines').waitFor(), panel('Read or search output')],
 	['app-protection-apps', '/shield/apps', null, panel('Your apps')],
 	['app-protection-service', '/services/shop/web/protection', null, panel('Protection', 'Under attack')],
 	['app-protection-bans', '/shield/bans', null, panel('Active bans')],

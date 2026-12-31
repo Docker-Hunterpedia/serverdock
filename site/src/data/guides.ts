@@ -19,6 +19,7 @@ const list: [title: string, guides: [slug: string, label: string, text: string][
 		['config-file', 'Configure an app with serverdock.toml', 'Keep the way your app runs in a file in your repository.'],
 	]],
 	['Run your app', [
+		['app-logs', 'Read an app\'s output', 'Follow what an app prints, or read the minutes before something happened.'],
 		['project-page', 'See a project on one page', 'Arrange the services of a project on a canvas, or list them in a grid.'],
 		['project-settings', 'Project settings and environments', 'Give a project a title, add environments, or delete it.'],
 		['shared-variables', 'Share variables between services', 'Set a value once and use it in many services.'],

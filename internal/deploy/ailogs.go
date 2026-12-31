@@ -145,6 +145,14 @@ func (l *LiveLogs) AISearch(ctx context.Context, in AISearch) (AILogs, error) {
 	if span.from.IsZero() && !in.Until.IsZero() {
 		span.from = in.Until.Add(-agent.LogWindowSpan)
 	}
+	// Said also when there are no lines: none in 15 minutes is not "the app never wrote".
+	if !span.from.IsZero() {
+		until := "now"
+		if !in.Until.IsZero() {
+			until = in.Until.UTC().Format(time.RFC3339)
+		}
+		out.note("Time asked for: from %s until %s (UTC).", span.from.UTC().Format(time.RFC3339), until)
+	}
 	lines, err := l.aiOutput(ctx, in.Project, in.App, span, rd, in.Text, &out)
 	if err != nil {
 		return AILogs{}, err
@@ -336,11 +344,18 @@ func (l *LiveLogs) aiOutput(ctx context.Context, project, app string, span aiSpa
 		}
 		got := aiRead(rc, c.label, stamped, &budget)
 		_ = rc.Close()
+		lost := got.broken && ctx.Err() == nil && rctx.Err() == nil
 		if rctx.Err() != nil {
 			got.complete = false
 		}
 		cancel()
 		readLeft -= time.Since(start)
+		if lost && past {
+			out.Lines = nil
+			out.noPast = true
+			out.note("%s: the connection to this server ended, so no lines are given. Try again.", c.label)
+			return nil, nil
+		}
 		if got.full || (win.Until != 0 && !got.complete) {
 			out.Lines = nil
 			suggest := "."
@@ -359,14 +374,22 @@ func (l *LiveLogs) aiOutput(ctx context.Context, project, app string, span aiSpa
 		}
 		out.Containers++
 		out.Read += got.read
-		if !got.complete {
+		if lost {
+			out.note("%s: the connection to this server ended; its newest lines are not there.", c.label)
+		} else if !got.complete {
 			out.note("%s was read in part: its newest lines were not reached.", c.label)
 		}
 		if got.failed {
 			out.note("%s: its output could not be read in full.", c.label)
 		}
+		if got.open {
+			out.note("%s: the app had not finished its last line, which is not there.", c.label)
+		}
 		if got.long > 0 {
 			out.note("%s: %d lines over 64 KiB were dropped.", c.label, got.long)
+		}
+		if got.split > 0 {
+			out.note("%s: %d lines were dropped: a line of the other output stands inside them.", c.label, got.split)
 		}
 		if !got.oldest.IsZero() && (oldest.IsZero() || got.oldest.Before(oldest)) {
 			oldest = got.oldest
@@ -382,7 +405,7 @@ func (l *LiveLogs) aiOutput(ctx context.Context, project, app string, span aiSpa
 			out.note("%s: only its newest %s read%s.", c.label, limit, back)
 		}
 		if got.skipped && got.read == 0 {
-			out.note("%s: the only line read was left out, so nothing of it is shown here. The panel shows it.", c.label)
+			out.note("%s: the only line read was left out, so nothing of it is shown here. The live output in the panel shows it.", c.label)
 		}
 		runtime.GC() // what the read left behind
 		start = time.Now()
@@ -411,12 +434,14 @@ func (l *LiveLogs) aiOutput(ctx context.Context, project, app string, span aiSpa
 // aiGot is one container's part of a read.
 type aiGot struct {
 	lines                  []aiLine
-	read, long             int
+	read, long, split      int
 	pieces, bytes          int // as Docker and the agent count against their limits
 	oldest                 time.Time
 	complete, full, failed bool
 	skipped                bool // the first line was left out
 	keyed                  int  // lines dropped as part of a key
+	broken                 bool // the connection to the server ended first
+	open                   bool // the app had not finished its last line, which is not there
 }
 
 // limit says which limit of one read the container reached, "" for none. Docker's tail
@@ -443,7 +468,7 @@ func (g aiGot) lines1() int {
 // aiRead reads one container's stream, at most *budget bytes of it. A last line without its
 // end is dropped: a cut could leave the start of a secret.
 func aiRead(r io.Reader, where string, stamped bool, budget *int) (got aiGot) {
-	lim := &io.LimitedReader{R: r, N: int64(*budget)}
+	lim := &io.LimitedReader{R: agent.WithoutHalfLine(r), N: int64(*budget)}
 	br := bufio.NewReaderSize(lim, aiLongLine)
 	var buf []byte
 	var pem pemFilter
@@ -462,16 +487,25 @@ func aiRead(r io.Reader, where string, stamped bool, budget *int) (got aiGot) {
 		}
 		if err != nil {
 			got.complete = errors.Is(err, io.EOF) && lim.N > 0 && len(buf) == 0
+			got.broken = errors.Is(err, io.ErrUnexpectedEOF)
 			break
 		}
 		line := strings.TrimRight(string(buf), "\r\n")
 		buf = buf[:0]
 		got.pieces++
 		var at time.Time
+		split := false
 		if stamped {
 			var rest string
 			var ok bool
-			if at, rest, ok = unstamp(line); ok {
+			var broken bool
+			if line == agent.LogWindowOpenLine {
+				got.open = true
+				got.pieces--
+				continue
+			}
+			if at, rest, ok, broken = unstamp(line); ok {
+				split = broken
 				got.pieces += (len(line) - dockerStampLen - len(rest)) / dockerStampLen
 				line = rest
 			} else if strings.HasPrefix(line, "serverdock-agent: ") {
@@ -496,6 +530,11 @@ func aiRead(r io.Reader, where string, stamped bool, budget *int) (got aiGot) {
 			pem.long(line)
 			continue
 		}
+		if split {
+			got.split++
+			pem.long(line)
+			continue
+		}
 		pem.feed(aiLine{at: at, where: where, text: cleanRaw(line)})
 	}
 	got.bytes, *budget = *budget-int(lim.N), int(lim.N)
@@ -505,19 +544,21 @@ func aiRead(r io.Reader, where string, stamped bool, budget *int) (got aiGot) {
 
 // unstamp takes Docker's time off a line. A line longer than 16 KiB comes in parts with a
 // time each: those are taken out too, so that a secret is whole again.
-func unstamp(line string) (time.Time, string, bool) {
-	at, ok := dockerStamp(line)
+// split says that a part did not start with a time: a line of the other stream stands
+// between the parts, a time stayed inside and a secret may not be whole.
+func unstamp(line string) (at time.Time, rest string, ok, split bool) {
+	at, ok = dockerStamp(line)
 	if !ok {
-		return time.Time{}, line, false
+		return time.Time{}, line, false, false
 	}
-	rest := line[dockerStampLen:]
+	rest = line[dockerStampLen:]
 	for pos := dockerPartial; len(rest) > pos; pos += dockerPartial {
 		if _, ok := dockerStamp(rest[pos:]); !ok {
-			break
+			return at, rest, true, true
 		}
 		rest = rest[:pos] + rest[pos+dockerStampLen:]
 	}
-	return at, rest, true
+	return at, rest, true, false
 }
 
 func dockerStamp(s string) (time.Time, bool) {

@@ -30,6 +30,15 @@ All notable changes are listed here. Each release has an honest **Breaking chang
 ### Backups
 - A backup of Postgres or MySQL no longer waits for hours on a locked table. It gives up after 30 minutes, and the reason and the alert name a locked table. [Guide](https://serverdock.oday-bakkour.com/docs/guides/databases/#when-a-backup-waits-for-a-locked-table).
 
+### Logs and stopping
+- A service's output can be read or searched between two times, and the answer says what it left out: a limit of lines, lines that were not reached, lines that could be half of another. Before this, a search could stop early without a word. [Guide](docs/guides/app-logs.md).
+- A crash on the Overview links to the output before it.
+- A failed deploy links to its last output.
+- With a time set, a search with more than 500 matches keeps the newest ones.
+- While a service stops, its page shows the seconds passed and the longest wait.
+- From and To on the Requests tab are in UTC, as the list. Before this they were read as your own time.
+- A line longer than 16 KiB stays in one piece when the app writes to its other output at the same time.
+
 ### Restoring a database
 - A MySQL 9 database can be restored into itself again: a backup no longer sets the server's transaction ids, and a restore of an older backup leaves that step out. Restore tests of those older backups said "passed" although a restore into the same database failed.
 - A restore now checks the whole backup before it touches the database. Before this, a backup that was damaged or cut off near its end was noticed only after part of it had been loaded: a MySQL, MongoDB or Redis database could be left partly restored. The download happens twice. A restore now has 24 hours to finish.

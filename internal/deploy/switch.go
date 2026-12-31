@@ -75,6 +75,8 @@ type RouteControl interface {
 	Rest(ctx context.Context, service int64, ip string) error
 	// RestartProgress records which container a restart is at, for the service's page.
 	RestartProgress(service int64, at, of int, resting string)
+	// StopProgress records that a stop was asked of Docker and how long it may take.
+	StopProgress(service int64, longest time.Duration)
 }
 
 func (rn *run) trace(event string) {

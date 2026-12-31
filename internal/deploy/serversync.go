@@ -124,6 +124,7 @@ type SyncStatus struct {
 	TooOld   bool   // the agent has no server_info
 	Changed  bool   // the instance id differs from the recorded one
 	OffsetMS int64  // the agent's clock minus ours, with ErrMS as its bound
+	Measured bool   // OffsetMS was measured
 	ErrMS    int64
 	Applied  bool // the server's routes were applied and confirmed
 	Saved    bool // the agent's routes are saved on that server
@@ -501,6 +502,7 @@ func (ss *ServerSync) sync(ctx context.Context, s *hub.Session, lease *Lease, st
 	}
 	st.TooOld = false
 	st.OffsetMS = info.NowMS - (t0.UnixMilli()+t1.UnixMilli())/2
+	st.Measured = info.NowMS > 0
 	st.ErrMS = t1.Sub(t0).Milliseconds() / 2
 	st.Saved, st.SaveWhy = info.ProxyState.Saved, info.ProxyState.Reason
 	st.MemBytes, st.CPUs = info.MemBytes, info.CPUs
