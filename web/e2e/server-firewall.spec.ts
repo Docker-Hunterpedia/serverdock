@@ -175,7 +175,7 @@ test.describe('The firewall of the server', () => {
 		await dlg.getByRole('button', { name: 'Turn firewall on' }).click();
 		await dlg.getByRole('button', { name: 'Close' }).click();
 		const tabs = page.getByRole('navigation', { name: 'This server pages' });
-		await tabs.getByRole('link', { name: 'Overview' }).click();
+		await tabs.getByRole('link', { name: 'Services' }).click();
 		await tabs.getByRole('link', { name: 'Firewall' }).click();
 		await expect(page.getByTestId('fw-state')).toContainText('Every open port');
 		state = waiting();
