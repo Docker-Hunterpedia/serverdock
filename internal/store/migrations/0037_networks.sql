@@ -1,4 +1,4 @@
--- 0036: networks of one's own and shared networks (docs/plans/0053, ADR 0056).
+-- 0037: networks of one's own and shared networks (docs/plans/0053, ADR 0056).
 -- Never edited once merged.
 
 -- A network of one project (project_id), or one shared by projects of a server (NULL).
