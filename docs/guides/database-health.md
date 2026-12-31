@@ -29,7 +29,7 @@ Postgres records query times only with the module `pg_stat_statements`, which is
 
 The module uses about 2 MB of the database's memory (measured on PostgreSQL 17). If your database loads it already, nothing restarts.
 
-Turning it on or off is refused while the service has saved changes that are not deployed (deploy them on its service page first), or while a backup, restore, upgrade or deploy of the database is queued or running. It is on only when the database has started with it. **Turn off** is offered whenever the running database was started with it by ServerDock, also when the database does not answer.
+Turning it on or off is refused while the service has saved changes that are not deployed (deploy them on its service page first), or while a backup, restore, upgrade or deploy of the database is queued or running. It is on only when the database has started with it. A stopped database is not read and nothing is turned on or off for it: start it first. **Turn off** is offered whenever the running database was started with it by ServerDock, also when the database does not answer.
 
 If the database's own start command sets `shared_preload_libraries`, ServerDock does not change it: add `pg_stat_statements` there.
 

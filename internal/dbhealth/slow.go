@@ -67,6 +67,10 @@ func (h *Health) slowSet(ctx context.Context, c actions.Call, ref string, on boo
 	if d.engine != "postgres" {
 		return out, actions.Conflict("slow queries are turned on in PostgreSQL only")
 	}
+	if d.stopped {
+		// A deploy would start it again.
+		return out, actions.Conflict("%s", isStopped)
+	}
 	release, err := h.startChange(d.service)
 	if err != nil {
 		return out, err
@@ -163,6 +167,11 @@ func (h *Health) verify(ctx context.Context, d database, before []string) error 
 	}
 }
 
+func (h *Health) stopped(ctx context.Context, service int64) (stopped bool, err error) {
+	err = h.c.DB.R.QueryRowContext(ctx, `SELECT stopped_at IS NOT NULL FROM services WHERE id = ?`, service).Scan(&stopped)
+	return stopped, err
+}
+
 // idle refuses while any work of the service is queued or running: a deploy would wait
 // behind a backup, a restore or an upgrade of it.
 func (h *Health) idle(ctx context.Context, service int64) error {
@@ -241,6 +250,14 @@ func (h *Health) restart(ctx context.Context, c actions.Call, d database, list, 
 	saved, savedErr := deploy.Unapplied(ctx, h.c.DB, d.service)
 	if savedErr != nil {
 		h.c.Log.Warn("database health: the saved changes could not be read", "service", d.ref, "err", savedErr.Error())
+	}
+	// Deploying a database that was stopped meanwhile would start it.
+	switch stopped, serr := h.stopped(ctx, d.service); {
+	case serr != nil:
+		h.c.Log.Warn("database health: the stopped state could not be read", "service", d.ref, "err", serr.Error())
+		return actions.Conflict("%s It could not be checked whether the database was stopped meanwhile, so nothing was deployed again. Look at the database.", started)
+	case stopped:
+		return actions.Conflict("%s The database was stopped meanwhile, so nothing was deployed again. It is still set to load %s: turn it off after you start it.", started, module)
 	}
 	back, err := h.redeploy(ctx, c, d, first.number, before)
 	switch {

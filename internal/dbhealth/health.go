@@ -101,6 +101,8 @@ type database struct {
 	command                 string
 	// deploying: a deploy of it is queued or running, so what is live may change.
 	deploying bool
+	// stopped by a person (plan 0052): nothing here may start it.
+	stopped bool
 }
 
 func (h *Health) find(ctx context.Context, ref string) (database, error) {
@@ -111,9 +113,9 @@ func (h *Health) find(ctx context.Context, ref string) (database, error) {
 	}
 	var server sql.NullString
 	err := h.c.DB.R.QueryRowContext(ctx, `SELECT s.id, d.engine, d.db_user, EXISTS (SELECT 1 FROM deploys y WHERE y.service_id = s.id AND y.status IN ('queued', 'running')),
-		ifnull(s.command_json, ''), p.server_name
+		s.stopped_at IS NOT NULL, ifnull(s.command_json, ''), p.server_name
 		FROM services s JOIN projects p ON p.id = s.project_id JOIN databases d ON d.service_id = s.id
-		WHERE p.name = ? AND s.name = ?`, project, name).Scan(&d.service, &d.engine, &d.user, &d.deploying, &d.command, &server)
+		WHERE p.name = ? AND s.name = ?`, project, name).Scan(&d.service, &d.engine, &d.user, &d.deploying, &d.stopped, &d.command, &server)
 	switch {
 	case errors.Is(err, sql.ErrNoRows):
 		return d, actions.NotFound("no database %s", ref)
@@ -191,6 +193,7 @@ const (
 	noSlowPostgres = "Slow queries are not available: this database has no pg_stat_statements that ServerDock reads."
 
 	beingChanged = "Slow queries are being turned on or off. Read again when it has ended."
+	isStopped    = "This database is stopped: start it first."
 	underWay     = "A deploy of this database is under way: see its deploys."
 	notRecording = "The database is set to load the module, but no query times are recorded. Turn it on to finish, or turn it off."
 )
@@ -261,6 +264,10 @@ func (h *Health) read(ctx context.Context, ref string, texts bool) (Out, error) 
 	case "postgres", "mysql", "redis", "mongodb":
 	default:
 		out.Unavailable = noClickHouse
+		return out, nil
+	}
+	if d.stopped {
+		out.Unread = isStopped
 		return out, nil
 	}
 	if h.isChanging(d.service) {
