@@ -25,9 +25,6 @@ All notable changes are listed here. Each release has an honest **Breaking chang
 ### Lost login
 - `serverdock admin reset-login <name>` gives one person a new password and authenticator, with a code that works once for one hour. Nobody else is touched and no app stops. It ends that person's sessions, passkeys and API tokens. New page `/reset`, and a guide: [Lost login](docs/guides/lost-login.md). `serverdock admin reset`, which removes every account, is now the last resort.
 
-### Breaking changes
-- **Security: two-factor at sign-in now counts for the whole session** (up to 7 days, or 12 hours without use). Deploys, domains, DNS, secrets, app terminals, deletes, new API tokens and invitations no longer ask for a code again. Changing how you sign in (password, authenticator, passkeys, recovery codes), making a person an administrator or a member, changing the panel's domain, setting the backup passphrase and opening a shell on the server still do. Somebody with your open session can now do all the rest, so sign out on shared computers and check Settings › Security. API tokens, AI clients and webhooks can do no more than before, and deleting still asks for the name. A queued job now runs while the sign-in that queued it counts, not only for 5 minutes. A session ended by the 5th wrong code, by the 20-session limit or by a change of the panel's name now cancels its jobs. [Decision](docs/decisions/0052-two-factor-at-sign-in-counts-for-the-session.md).
-
 ### Restore ServerDock from the dashboard
 - **Settings › Backups › Restore ServerDock:** restore from storage, from this server or from an uploaded file. **Try it first** shows what would change and changes nothing. Then ServerDock restarts on the restored data, and goes back by itself if it cannot start on it.
 - **Go back** to how it was before the restore for 7 days, in the dashboard or with `sudo -u serverdock serverdock state back`.
