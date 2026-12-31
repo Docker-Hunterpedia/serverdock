@@ -25,9 +25,12 @@ func SharedDecided(action string) (decided, person bool) {
 }
 
 var sharedRules = map[string]sharedRule{
-	"compose.deploy":              sharedGated,
-	"services.create":             sharedGated,
-	"databases.create":            sharedNone,
+	"compose.deploy":   sharedGated,
+	"services.create":  sharedGated,
+	"databases.create": sharedNone,
+	// Plan 0061: the check reads a repository; it starts no container.
+	"dependencies.check":          sharedNone,
+	"dependencies.set":            sharedNone,
 	"databases.register":          sharedNone,
 	"databases.pooler_set":        sharedNone,
 	"databases.upgrade":           sharedNone,
