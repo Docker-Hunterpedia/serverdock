@@ -104,7 +104,7 @@ func TestIntegrationDBHealthShadowedObjectsRunNothing(t *testing.T) {
 }
 
 func TestIntegrationDBHealthTextsHoldNoPassword(t *testing.T) {
-	for _, image := range []string{"postgres:17.6-alpine", "postgres:18.7-alpine"} {
+	for _, image := range []string{"postgres:14-alpine", "postgres:17.6-alpine", "postgres:18.7-alpine"} {
 		t.Run(image, func(t *testing.T) {
 			// The module was already on, with track_utility = on.
 			r, sql := pg(t, explorerImage(t, image), "-c", "shared_preload_libraries=pg_stat_statements", "-c", "pg_stat_statements.track_utility=on")
@@ -171,7 +171,13 @@ func TestIntegrationDBHealthPostgresRunningAndSecondLibrary(t *testing.T) {
 }
 
 func TestIntegrationDBHealthMySQL(t *testing.T) {
-	r := start(t, explorerImage(t, "mysql:8.4.6"), []string{"MYSQL_ROOT_PASSWORD=root-pw", "MYSQL_DATABASE=app"}, nil, "mysqladmin", "ping", "-h", "127.0.0.1", "--password=root-pw")
+	for _, image := range []string{"mysql:8.4.6", "mysql:9.7.4"} {
+		t.Run(image, func(t *testing.T) { dbHealthMySQL(t, image) })
+	}
+}
+
+func dbHealthMySQL(t *testing.T, image string) {
+	r := start(t, explorerImage(t, image), []string{"MYSQL_ROOT_PASSWORD=root-pw", "MYSQL_DATABASE=app"}, nil, "mysqladmin", "ping", "-h", "127.0.0.1", "--password=root-pw")
 	sql := func(script string) {
 		t.Helper()
 		if out, failed := r.sh(t, `printf '%s\n' "$S" | MYSQL_PWD=root-pw mysql -uroot app`, "S="+script); failed {
