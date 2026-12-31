@@ -190,6 +190,9 @@ func (d *Deps) status(ctx context.Context, a app) (AppStatus, []Finding, error) 
 	s.On = on
 	s.NeverSend = strings.Fields(r.never)
 	switch {
+	case a.repo == "" && on && a.commit != "":
+		s.State, s.Reason = StateUnavailable, "The Git source of this app was removed, but the version built from it still runs. It is not checked any more; its alert stays until you deploy."
+		return s, nil, nil
 	case a.repo == "":
 		s.State, s.Reason = StateUnavailable, "This app is not built from a Git repository, so its lock file cannot be read."
 		return s, nil, nil
@@ -332,7 +335,8 @@ func (d *Deps) closeAlert(ctx context.Context, key string) {
 }
 
 // closeGone closes the episodes of apps that are not checked any more: switched off, gone,
-// or not built from a Git repository now.
+// or running something that was not built from Git. Removing the Git source changes nothing
+// by itself: what was built from it runs until the next deploy.
 func (d *Deps) closeGone(ctx context.Context) {
 	if d.Episodes == nil {
 		return
@@ -349,7 +353,7 @@ func (d *Deps) closeGone(ctx context.Context) {
 		if err == nil && on {
 			var a app
 			if a, err = d.app(ctx, ` AND s.id = ?`, id); err == nil {
-				on = a.repo != ""
+				on = a.repo != "" || a.commit != ""
 			} else if errors.Is(err, errNoApp) {
 				on, err = false, nil
 			}

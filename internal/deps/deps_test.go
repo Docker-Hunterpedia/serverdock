@@ -524,19 +524,31 @@ func TestNamesThatStayHereAreNeverSent(t *testing.T) {
 	}
 }
 
-func TestAnAppThatNoLongerBuildsFromGitClosesItsAlert(t *testing.T) {
+// Setting an image on an app removes its Git source at once, and the version built from Git
+// runs on until the next deploy: so does its alert.
+func TestTheAlertStaysWhileTheGitBuildStillRuns(t *testing.T) {
 	r := newRig(t)
 	r.on()
 	r.run(true)
 	r.exec(`DELETE FROM git_sources`)
-	for range 3 {
-		r.clock = r.clock.Add(24 * time.Hour)
-		if _, err := r.d.Task(context.Background()); err != nil {
-			t.Fatal(err)
+	days := func() int {
+		for range 3 {
+			r.clock = r.clock.Add(24 * time.Hour)
+			if _, err := r.d.Task(context.Background()); err != nil {
+				t.Fatal(err)
+			}
 		}
+		return len(r.d.Episodes.Open())
 	}
-	if n := len(r.d.Episodes.Open()); n != 0 {
-		t.Fatal(n)
+	if n := days(); n != 1 {
+		t.Fatalf("before the new deploy: %d alerts", n)
+	}
+	if s := r.status(); s.State != StateUnavailable || !strings.Contains(s.Reason, "still runs") {
+		t.Fatalf("%+v", s)
+	}
+	r.deploy(2, "")
+	if n := days(); n != 0 {
+		t.Fatalf("after the new deploy: %d alerts", n)
 	}
 }
 

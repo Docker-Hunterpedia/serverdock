@@ -265,5 +265,5 @@ Plan 0059 S2 (shared `fetch`) and S3 (child, limits, unit check) come first. CIS
 | 4: Ubuntu's list could change form silently | the parts must point at each other, and one vulnerability with a CVE must lead to a test of the file; `vuln.TestAListOfAnotherFormIsRefused`. The five releases' real lists were accepted |
 | dialog | one sentence more, Poetry named |
 | recommended: names that are never sent | `dependencies.set` takes `never_send` (at most 20 beginnings), stored in `dependency_checks`, applied before the list is stored, counted as not checked, kept through a restore and a new repository; `deps.TestNamesThatStayHereAreNeverSent` |
-| should | an app that no longer builds from Git closes its alert and can be switched off; tests for the disk reserve, old `read-*` folders, an unread file, unfinished dpkg states and `CISARead`; a pnpm proof ends with its entry |
+| should | an app that no longer builds from Git closes its alert (since the third review: only once a deploy no longer runs what was built from Git) and can be switched off; tests for the disk reserve, old `read-*` folders, an unread file, unfinished dpkg states and `CISARead`; a pnpm proof ends with its entry |
 
