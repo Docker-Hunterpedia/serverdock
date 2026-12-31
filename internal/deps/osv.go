@@ -23,8 +23,11 @@ import (
 const Host = "https://api.osv.dev"
 
 const (
-	batchSize  = 500
-	maxPages   = 20
+	batchSize = 500
+	maxPages  = 20
+	// maxRefs is how many problems one check holds, of all packages together. A normal
+	// app has some hundreds; past this the answer is incomplete and no more is asked.
+	maxRefs    = 5000
 	maxBatch   = 8 << 20
 	maxRecord  = 4 << 20
 	maxSummary = 300
@@ -134,6 +137,7 @@ func (r *batchResult) UnmarshalJSON(b []byte) error {
 // A key that does not pass the check is not sent and makes the answer incomplete.
 func (o *OSV) Query(ctx context.Context, keys []Key, before func(context.Context) error) (refs map[Key][]Ref, complete bool, err error) {
 	refs, complete = map[Key][]Ref{}, true
+	total := 0
 	var send []query
 	var whose []Key
 	seen := map[Key]bool{}
@@ -177,7 +181,11 @@ func (o *OSV) Query(ctx context.Context, keys []Key, before func(context.Context
 						complete = false
 						continue
 					}
+					if total >= maxRefs {
+						return refs, false, nil
+					}
 					refs[k] = append(refs[k], v)
+					total++
 				}
 				if r.Next != "" {
 					q := chunk[j]

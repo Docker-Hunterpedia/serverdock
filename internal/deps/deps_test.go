@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"fmt"
 	"errors"
 	"io"
 	"net/http"
@@ -606,5 +607,40 @@ func TestLeftOverReadFoldersAreRemovedAndAnUnreadFileIsIncomplete(t *testing.T) 
 	}
 	if s := r.status(); s.State != StateIncomplete || !strings.Contains(s.Reason, "go.mod: too large") {
 		t.Fatalf("%+v", s)
+	}
+}
+
+// A lock file, or an answer, made to do harm ends in a part of an answer, not in a panel
+// that holds and writes without end.
+func TestTheProblemsOfOneCheckHaveALimit(t *testing.T) {
+	asked := 0
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, q *http.Request) {
+		asked++
+		var in struct {
+			Queries []query `json:"queries"`
+		}
+		_ = json.NewDecoder(q.Body).Decode(&in)
+		var out []map[string]any
+		for i := range in.Queries {
+			var l []Ref
+			for j := range 500 {
+				l = append(l, Ref{ID: fmt.Sprintf("GHSA-%d-%d", i, j)})
+			}
+			out = append(out, map[string]any{"vulns": l, "next_page_token": "more"})
+		}
+		_ = json.NewEncoder(w).Encode(map[string]any{"results": out})
+	}))
+	defer srv.Close()
+	var keys []Key
+	for i := range 40 {
+		keys = append(keys, Key{Ecosystem: lockfile.NPM, Name: fmt.Sprintf("p%d", i), Version: "1.0.0"})
+	}
+	refs, complete, err := (&OSV{Client: srv.Client(), Base: srv.URL}).Query(context.Background(), keys, func(context.Context) error { return nil })
+	n := 0
+	for _, l := range refs {
+		n += len(l)
+	}
+	if err != nil || complete || n != 5000 || asked != 1 {
+		t.Fatal(n, complete, asked, err)
 	}
 }
