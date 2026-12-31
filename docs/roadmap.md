@@ -129,7 +129,7 @@ Set by the maintainer on 2026-12-28, in four parts, each released by itself: [pl
 
 ### 3A — No SSH, project page, guides
 
-- [ ] **Every server command as a button** ([ADR 0054](decisions/0054-root-helper-for-buttons.md)): a page for each server with system services, logs, check and repair, firewall, updates, disk, terminal and settings. Risky ones ask for a 2FA code. Only the first install and resetting a lost login stay commands
+- [x] **Every server command as a button** ([ADR 0054](decisions/0054-root-helper-for-buttons.md)): a page for each server with system services, logs, check and repair, firewall, updates, disk, terminal and settings. Risky ones ask for a 2FA code. Only the first install and resetting a lost login stay commands
 - [x] **Restore ServerDock from a backup** in the panel, with a try first
 - [ ] Update button in the top bar when a new version is out
 - [ ] **New project page:** canvas and grid, one menu for each service, a service page with sections and a filter

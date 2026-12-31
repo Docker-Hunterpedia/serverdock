@@ -115,8 +115,10 @@ umask 077
 vlt() { awk -v a="$1" -v b="$2" 'function c(s, r) { sub(/-.*/, "", s); split(s, r, "."); return 0 } BEGIN { c(a, x); c(b, y); for (i = 1; i <= 3; i++) { if (x[i] + 0 < y[i] + 0) exit 0; if (x[i] + 0 > y[i] + 0) exit 1 } if (a ~ /-/ && b !~ /-/) exit 0; exit 1 }'; }
 bad() { die "the installed binary does not match a signed manifest; repair with install.sh --reinstall (verify it first: docs/install.md)"; }
 [ -d "$CLI" ] && [ ! -L "$CLI" ] && [ "$(stat -c %u:%a "$CLI")" = 0:700 ] || die "$CLI is not a root-only directory"
-find "$CLI" -maxdepth 1 -name 'tmp.*' -mmin +60 -exec rm -rf {} + 2>/dev/null || true
-T=$(mktemp -d "$CLI/tmp.XXXXXX"); trap 'rm -rf "$T"' EXIT; trap 'exit 130' INT TERM
+find "$CLI" /run -maxdepth 1 \( -name 'tmp.*' -o -name 'serverdock-cli.*' \) -mmin +60 -exec rm -rf {} + 2>/dev/null || true
+B=; T=$(mktemp -d "$CLI/tmp.XXXXXX") || T=; trap 'rm -rf $T $B' EXIT; trap 'exit 130' INT TERM
+# Only with no room left, the two small manifest files go to /run: "serverdock firewall off" must start on a full disk.
+[ -n "$T" ] && head -c 65536 /dev/zero >"$T/room" 2>/dev/null && rm "$T/room" || { rm -rf $T; T=$(mktemp -d /run/serverdock-cli.XXXXXX); }
 floor=0.0.0; [ ! -f /etc/serverdock/floor ] || floor=$(head -c 64 /etc/serverdock/floor | tr -d ' \n')
 hashes=; sizes=; cnt=0; n=0
 for m in "$DATA"/bin/serverdock-release-*.txt; do
@@ -145,15 +147,16 @@ if [ "$cnt" -eq 1 ] && [ -f "$CLI/cache/$first" ] && [ ! -L "$CLI/cache/$first" 
 fi
 [ -f "$BIN" ] && [ ! -L "$BIN" ] || die "no installed binary"
 cap=0; for s in $sizes; do [ "$s" -le "$cap" ] || cap=$s; done
-timeout --foreground 30 head -c $((2 * cap + 1)) "$BIN" >"$T/bin" || bad
-[ "$(wc -c <"$T/bin")" -le $((2 * cap)) ] || bad
-chmod 0700 "$T/bin"
-g=$(sha256sum "$T/bin" | cut -d' ' -f1)
+B=$(mktemp -d "$CLI/tmp.XXXXXX")
+timeout --foreground 30 head -c $((2 * cap + 1)) "$BIN" >"$B/bin" || bad
+[ "$(wc -c <"$B/bin")" -le $((2 * cap)) ] || bad
+chmod 0700 "$B/bin"
+g=$(sha256sum "$B/bin" | cut -d' ' -f1)
 case $g in *[!0-9a-f]*) bad ;; esac
 [ "${#g}" -eq 64 ] || bad
 case "$hashes " in *" $g "*) ;; *) bad ;; esac
 mkdir -m 0700 "$CLI/cache" 2>/dev/null || [ -d "$CLI/cache" ] || die "cannot create the cache"
-mv "$T/bin" "$CLI/cache/$g"
+mv "$B/bin" "$CLI/cache/$g"
 find "$CLI/cache" -type f ! -name "$g" -delete
-rm -rf "$T"; trap - EXIT INT TERM; exec "$CLI/cache/$g" "$@"
+rm -rf "$T" $B; trap - EXIT INT TERM; exec "$CLI/cache/$g" "$@"
 `
