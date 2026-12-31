@@ -83,6 +83,8 @@ type Deps struct {
 	Docker func(context.Context) (string, bool)
 	// Image is what an image of this server says it runs (dockerapi.ImageInfo.Runtimes).
 	Image func(context.Context, string) (map[string]string, error)
+	// ImageWait is the time for all images of one status together; 0: ten seconds.
+	ImageWait time.Duration
 	// Read runs the reader; nil: in a child process.
 	Read  func(context.Context, vuln.Task) (vuln.Answer, error)
 	Paths Paths

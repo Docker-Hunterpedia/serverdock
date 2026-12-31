@@ -3,6 +3,7 @@ package security
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"fmt"
 	"strings"
 	"testing"
@@ -237,5 +238,54 @@ func TestASourceThatCannotBeRenewedIsSaid(t *testing.T) {
 	r.clock = r.clock.Add(24 * time.Hour)
 	if v = r.run(t, true); len(v.SourceErrors) != 1 || !strings.Contains(v.Reason, "The last download failed") {
 		t.Fatalf("%q %q", v.Reason, v.SourceErrors)
+	}
+}
+
+// A Docker that hangs costs one short wait, not one for each image.
+func TestAHungDockerDoesNotHoldTheStatus(t *testing.T) {
+	r := newRig(t)
+	ctx := context.Background()
+	if err := r.d.DB.WriteTx(ctx, func(tx *sql.Tx) error {
+		if _, err := tx.Exec(`INSERT INTO projects(id, name, created_at) VALUES (1, 'shop', 'x')`); err != nil {
+			return err
+		}
+		for i := 1; i <= 5; i++ {
+			if _, err := tx.Exec(`INSERT INTO services(id, project_id, name, image_ref, health_kind, health_timeout_s, health_passes, strategy, drain_s, stop_grace_s, created_at, updated_at)
+				VALUES (?, 1, ?, 'x', 'tcp', 60, 3, 'stop_first', 10, 10, 'x', 'x')`, i, fmt.Sprintf("web%d", i)); err != nil {
+				return err
+			}
+			if _, err := tx.Exec(`INSERT INTO deploys(id, service_id, number, kind, snapshot_json, status, image_id, actor_kind, actor_id, created_at) VALUES (?, ?, 1, 'deploy', '{}', 'succeeded', ?, 'user', '1', 'x')`, i, i, fmt.Sprintf("sha256:%d", i)); err != nil {
+				return err
+			}
+			if _, err := tx.Exec(`UPDATE services SET active_deploy_id = ? WHERE id = ?`, i, i); err != nil {
+				return err
+			}
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	asked := 0
+	r.d.ImageWait = 50 * time.Millisecond
+	r.d.Image = func(ctx context.Context, _ string) (map[string]string, error) {
+		asked++
+		if _, has := ctx.Deadline(); !has {
+			return nil, errors.New("no limit")
+		}
+		<-ctx.Done()
+		return nil, ctx.Err()
+	}
+	s := r.status(t)
+	apps := 0
+	for _, x := range s.Support {
+		if x.Kind == "app" {
+			apps++
+			if x.Reason != "Docker did not answer." {
+				t.Errorf("%+v", x)
+			}
+		}
+	}
+	if apps != 5 || asked != 1 {
+		t.Fatal(apps, asked)
 	}
 }

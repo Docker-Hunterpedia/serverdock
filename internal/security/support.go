@@ -3,10 +3,13 @@ package security
 import (
 	"cmp"
 	"context"
+	"errors"
 	"os"
 	"slices"
 	"sort"
+	"time"
 
+	"github.com/Docker-Hunterpedia/serverdock/internal/agent/dockerapi"
 	"github.com/Docker-Hunterpedia/serverdock/internal/eol"
 	"github.com/Docker-Hunterpedia/serverdock/internal/vuln"
 )
@@ -29,7 +32,10 @@ type Thing struct {
 	cycle    string // the line of releases the version belongs to
 }
 
-const maxImages = 200
+const (
+	maxImages = 200
+	imageWait = 10 * time.Second
+)
 
 // The product each engine and runtime is at endoflife.date, and the words shown for it.
 var (
@@ -145,14 +151,26 @@ func (d *Deps) things(ctx context.Context, dates eol.Dates) ([]Thing, error) {
 		return nil, err
 	}
 	_ = rows.Close()
+	// One limit for all of them: a Docker that hangs must not hold the page for minutes.
+	wait, cancel := context.WithTimeout(ctx, cmp.Or(d.ImageWait, imageWait))
+	defer cancel()
 	seen := map[string]map[string]string{}
+	silent := false
 	for _, a := range apps {
 		engines, ok := seen[a.image]
-		if !ok && a.image != "" {
-			if engines, err = d.Image(ctx, a.image); err != nil {
-				engines = nil
+		if !ok && a.image != "" && !silent {
+			engines, err = d.Image(wait, a.image)
+			switch {
+			case err == nil, errors.Is(err, dockerapi.ErrNotFound):
+				seen[a.image] = engines
+			default:
+				engines, silent = nil, true
 			}
-			seen[a.image] = engines
+			ok = !silent
+		}
+		if !ok && a.image != "" {
+			out = append(out, Thing{Kind: "app", Name: a.name, Project: a.project, State: eol.Unknown, Reason: "Docker did not answer."})
+			continue
 		}
 		found := false
 		for _, rt := range runtimes {

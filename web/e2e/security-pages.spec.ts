@@ -49,6 +49,22 @@ test.describe('The security pages', () => {
 		await noScroll(page);
 	});
 
+	test('The overview does not wait for the card that asks Docker', async ({ page, server, admin }) => {
+		let release = () => {};
+		const hung = new Promise<void>((r) => (release = r));
+		await fake(page, ANSWERS);
+		await page.route(/\/api\/v1\/actions\/security\.status/, async (route) => {
+			await hung;
+			await route.fulfill({ contentType: 'application/json', body: JSON.stringify({ audit: 'recorded', data: ANSWERS['security.status'] }) });
+		});
+		await signIn(page, server, admin);
+		await page.goto(`${server.baseURL}/shield`);
+		await expect(page.getByTestId('host-checks')).toBeVisible();
+		await expect(page.getByTestId('security-lists')).toContainText('Loading');
+		release();
+		await expect(page.getByTestId('security-lists')).toContainText('End of support');
+	});
+
 	test('An unknown answer never reads as no problems', async ({ page, server, admin }) => {
 		const unknown = { on: true, state: 'unknown', reason: 'The list is old.', checking: false, packages: 0, used_known: false, updates_known: false, not_checked_count: 0 };
 		await fake(page, { 'security.vulnerabilities': { vulnerabilities: unknown, more: 0, items: [] } });
