@@ -274,7 +274,7 @@
 	{/if}
 
 	{#each [['project', 'Project variables', 'The same in every environment.'], ['environment', `Environment variables: ${environment}`, `Only for ${environment}.`]] as const as [s, title, explain] (s)}
-		<div class="card">
+		<div class="vars">
 			<Card id="vars-{s}" {title}>
 				{#snippet actions()}
 					{#if isAdmin()}
@@ -366,7 +366,8 @@
 		margin: 0;
 		flex: 1 1 18rem;
 	}
-	.card {
+	/* Not "card": that is the app's centred sign-in card. */
+	.vars {
 		margin-bottom: 1rem;
 	}
 	.hidden {

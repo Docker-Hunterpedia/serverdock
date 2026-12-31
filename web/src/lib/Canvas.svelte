@@ -279,7 +279,7 @@
 		const s = ctx.list.find((x) => x.name === card?.dataset.service);
 		if (s) return openMenu(`Actions for ${s.name}`, menu(s), where, card!.querySelector<HTMLElement>('[data-open]'));
 		const sub: MenuEntry[] = create.length ? [{ label: 'Create...', icon: 'plus', onpick: () => openMenu('Create', create, where, el) }] : [];
-		openMenu('Canvas actions', [...sub, { label: 'Arrange', icon: 'arrange', onpick: arrange }, { label: 'Fit to screen', icon: 'expand', onpick: fit }], where, el);
+		openMenu('Canvas actions', [...sub, { label: 'Arrange', icon: 'arrange', onpick: arrange }, { label: 'Fit to screen', icon: 'fit', onpick: fit }], where, el);
 	}
 	function cardKeys(name: string, e: KeyboardEvent) {
 		const d = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] }[e.key];
@@ -399,7 +399,7 @@
 			<button type="button" onclick={() => zoomBy(1 / 1.2)} title="Zoom out"><span aria-hidden="true">−</span><span class="sr">Zoom out</span></button>
 			<button type="button" class="pct" onclick={() => el && zoomAt(1, el.clientWidth / 2, el.clientHeight / 2)} title="Zoom to 100 %" aria-label="{Math.round(view.k * 100)} %, set zoom to 100 %">{Math.round(view.k * 100)} %</button>
 			<button type="button" onclick={() => zoomBy(1.2)} title="Zoom in"><Icon name="plus" /><span class="sr">Zoom in</span></button>
-			<button type="button" onclick={fit} title="Fit to screen"><Icon name="expand" /><span class="sr">Fit to screen</span></button>
+			<button type="button" onclick={fit} title="Fit to screen"><Icon name="fit" /><span class="sr">Fit to screen</span></button>
 		</div>
 		<div class="box"><button type="button" class="word" onclick={arrange}><Icon name="arrange" /> Arrange</button></div>
 	</div>

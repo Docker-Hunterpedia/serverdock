@@ -34,9 +34,10 @@
 	<p class="note">There is nothing here yet. {isAdmin() ? 'Use Create to add a service.' : 'An administrator creates services.'}</p>
 {:else}
 	<div class="filters">
-		<input type="search" aria-label="Search services" placeholder="Search services" bind:value={q} bind:this={search} />
-		<select aria-label="Type" bind:value={type}><option value="all">All types</option><option value="app">Applications</option><option value="data">Databases</option></select>
-		<select aria-label="Sort by" bind:value={sort}><option value="recent">Recently deployed</option><option value="name">Name</option><option value="state">State</option></select>
+		<!-- .field: the look of the app's fields; the name is on each control. -->
+		<div class="field find"><input type="search" aria-label="Search services" placeholder="Search services" bind:value={q} bind:this={search} /></div>
+		<div class="field"><select aria-label="Type" bind:value={type}><option value="all">All types</option><option value="app">Applications</option><option value="data">Databases</option></select></div>
+		<div class="field sort"><select aria-label="Sort by" bind:value={sort}><option value="recent">Recently deployed</option><option value="name">Name</option><option value="state">State</option></select></div>
 	</div>
 	<p class="sr" role="status">{list.length} of {ctx.list.length} services shown</p>
 	{#if list.length}
@@ -62,12 +63,16 @@
 		gap: 0.5rem;
 		margin-bottom: 1.125rem;
 	}
-	input {
-		flex: 1 1 16rem;
-		min-width: 0;
-	}
-	select {
+	.filters > .field {
 		flex: 0 1 13rem;
+		min-width: 0;
+		margin: 0;
+	}
+	.filters > .find {
+		flex: 1 1 16rem;
+	}
+	.field :is(input, select) {
+		width: 100%;
 	}
 	.grid {
 		display: grid;
@@ -98,8 +103,15 @@
 		text-align: center;
 	}
 	@media (max-width: 56.24rem) {
-		select {
+		.filters > .field {
 			flex: 1 1 8rem;
+		}
+		/* Wide enough for "Recently deployed". */
+		.filters > .sort {
+			flex: 2 1 12rem;
+		}
+		.filters > .find {
+			flex: 1 1 100%;
 		}
 	}
 </style>

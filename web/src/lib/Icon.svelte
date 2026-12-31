@@ -1,5 +1,5 @@
 <script lang="ts" module>
-	export type NavIcon = 'unlock' | 'eye' | 'eyeoff' | 'overview' | 'services' | 'databases' | 'docker' | 'shield' | 'settings' | 'signout' | 'menu' | 'close' | 'sun' | 'moon' | 'monitor' | 'collapse' | 'expand' | 'servers' | 'lockshield' | 'key' | 'globe' | 'lock' | 'cert' | 'bell' | 'pkg' | 'wrench' | 'archive' | 'refresh' | 'disk' | 'people' | 'phone' | 'chevron' | 'plus' | 'search' | 'list' | 'more' | 'book' | 'download' | 'arrange';
+	export type NavIcon = 'unlock' | 'eye' | 'eyeoff' | 'overview' | 'services' | 'databases' | 'docker' | 'shield' | 'settings' | 'signout' | 'menu' | 'close' | 'sun' | 'moon' | 'monitor' | 'collapse' | 'expand' | 'servers' | 'lockshield' | 'key' | 'globe' | 'lock' | 'cert' | 'bell' | 'pkg' | 'wrench' | 'archive' | 'refresh' | 'disk' | 'people' | 'phone' | 'chevron' | 'plus' | 'search' | 'list' | 'more' | 'book' | 'download' | 'arrange' | 'fit' | 'play' | 'stop';
 </script>
 
 <script lang="ts">
@@ -38,6 +38,12 @@
 		<path d="M14 4h5v16h-5M10 8l-4 4 4 4M6 12h10" />
 	{:else if name === 'arrange'}
 		<rect x="3" y="3" width="7" height="7" rx="1" /><rect x="14" y="3" width="7" height="7" rx="1" /><rect x="14" y="14" width="7" height="7" rx="1" /><rect x="3" y="14" width="7" height="7" rx="1" />
+	{:else if name === 'fit'}
+		<path d="M4 9V4h5M15 4h5v5M20 15v5h-5M9 20H4v-5" />
+	{:else if name === 'play'}
+		<path d="M7 5l12 7-12 7z" />
+	{:else if name === 'stop'}
+		<rect x="6" y="6" width="12" height="12" rx="1.5" />
 	{:else if name === 'book'}
 		<path d="M12 6.5C10.5 5 8 4.5 4 4.5v14c4 0 6.5.5 8 2 1.5-1.5 4-2 8-2v-14c-4 0-6.5.5-8 2zM12 6.5v14" />
 	{:else if name === 'download'}

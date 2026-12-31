@@ -169,3 +169,16 @@ test('the smaller points: moves say the way, zoom and card buttons say their sta
 	await page.getByRole('button', { name: 'Clear the filters' }).click();
 	await expect(page.getByRole('searchbox', { name: 'Search services' })).toBeFocused();
 });
+
+test('the filters of the grid look like the app\'s fields, and the variables use the width of the page', async ({ page, server, admin }) => {
+	await fake(page);
+	await mockAction(page, 'projects.variables', { project: 'shop', stale: [], scopes: [{ scope: 'project', version: 1, variables: [] }, { scope: 'environment', version: 0, variables: [] }] });
+	await signIn(page, server, admin);
+	await page.goto(`${server.baseURL}/projects/shop/grid`);
+	for (const control of [page.getByRole('searchbox', { name: 'Search services' }), page.getByLabel('Type'), page.getByLabel('Sort by')]) await expect(control).toHaveCSS('border-top-left-radius', '8px');
+	await page.goto(`${server.baseURL}/projects/shop/variables`);
+	const panel = page.getByRole('region', { name: 'Project variables' });
+	const tabs = page.getByRole('navigation', { name: 'Project pages' });
+	await expect(panel).toBeVisible();
+	expect((await panel.boundingBox())!.width).toBeGreaterThan((await tabs.boundingBox())!.width - 2);
+});
