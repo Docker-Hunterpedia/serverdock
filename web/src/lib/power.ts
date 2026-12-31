@@ -26,6 +26,36 @@ export const wantedStopped = (s: Pick<PowerService, 'stop'> | undefined) => !!s?
  *  nothing is added. */
 export const alsoStarts = (s: (Pick<PowerService, 'stop'> & { state?: string }) | undefined) => (wantedStopped(s) && s?.state !== 'stop_failed' ? ['It is stopped: this also starts it.'] : []);
 
+type Counted = { state: string; stop?: { waiting_for?: string; progress?: { elapsed_s: number; longest_s: number; over: boolean } | null } | null };
+
+/** The words of the banner while a service stops (plan 0069, D9). stale: the page asks no more, so a number would be old. */
+export function stoppingText(s: Counted, stale: boolean, waiting: (job: string) => string): string {
+	if (s.stop?.waiting_for) return `Stopping: waiting for ${waiting(s.stop.waiting_for)} to end. The app still runs.`;
+	const p = s.stop?.progress;
+	if (stale) return 'Stopping. Use Refresh to see how it goes.';
+	if (!p) return 'Stopping. The app may still run.';
+	return p.over ? `Stopping. The ${p.longest_s} s are over; waiting for Docker to end it.` : `Stopping, ${p.elapsed_s} of ${p.longest_s} s`;
+}
+
+/** What the status line says about a stop, at most once each (D10): at the start and when the time is over. The count itself is never spoken. */
+export function stopNews(ref: string, s: Counted | undefined, told: { start: boolean; over: boolean }): string {
+	if (s?.state !== 'stopping') {
+		told.start = told.over = false;
+		return '';
+	}
+	const p = s.stop?.progress;
+	// A wait under 10 s is over before it could be read out: only the end is said.
+	if (!p || p.longest_s < 10) return '';
+	if (p.over) {
+		if (told.over) return '';
+		told.over = told.start = true;
+		return `The ${p.longest_s} seconds are over. Waiting for Docker to end ${ref}.`;
+	}
+	if (told.start) return '';
+	told.start = true;
+	return `Stopping ${ref}. This can take up to ${p.longest_s} seconds.`;
+}
+
 /** A reason as the server gave it, without its full stop: the sentence that quotes it has its own. */
 export const bare = (reason: string | undefined) => (reason ?? '').replace(/[.\s]+$/, '');
 

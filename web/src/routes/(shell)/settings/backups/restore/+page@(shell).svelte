@@ -169,7 +169,7 @@
 			lost = true;
 			silent = Date.now() - goneSince >= SILENT_MS;
 			say(silent ? 'ServerDock does not answer. The restore may be running.' : stepSeen === 'restart' ? 'ServerDock is restarting.' : 'No connection to ServerDock. The restore may be running.');
-			followTimer = setTimeout(follow, 1000);
+			followTimer = setTimeout(follow, silent ? 5000 : 1000);
 			return;
 		}
 		const wasLost = lost;

@@ -56,6 +56,12 @@ type ProjectNetOps interface {
 	NetworkRemove(ctx context.Context, name string) error
 }
 
+// avoidingNetOps is *agentops.Client's way to have an agent pick a range that is not one of
+// the recorded ones.
+type avoidingNetOps interface {
+	ProjectNetworkEnsureAvoiding(ctx context.Context, name string, project int64, avoid []string) (agentops.ProjectNetworkResult, error)
+}
+
 // ProjectNetsConfig configures ProjectNets.
 type ProjectNetsConfig struct {
 	DB       *store.Store
@@ -77,6 +83,8 @@ type ProjectNetsConfig struct {
 	// agent there picks each /25 itself, so the hub sends none the first time and records the
 	// one the agent reports. Docker and Host are not used.
 	Remote bool
+	// Avoid: the server's agent takes the recorded ranges to keep clear of (networks/1).
+	Avoid bool
 }
 
 // ProjectNets owns the per-project networks.
@@ -248,7 +256,18 @@ func (p *ProjectNets) ensureRemote(ctx context.Context, project int64) (netip.Pr
 		}
 		want = pr.String()
 	}
-	res, err := p.cfg.Ops.ProjectNetworkEnsure(ctx, p.Name(project), want, project)
+	var res agentops.ProjectNetworkResult
+	if o, ok := p.cfg.Ops.(avoidingNetOps); ok && p.cfg.Avoid && want == "" {
+		var avoid []string
+		var server sql.NullString
+		if err = p.cfg.DB.R.QueryRowContext(ctx, `SELECT server_name FROM projects WHERE id = ?`, project).Scan(&server); err == nil {
+			if avoid, err = recordedRanges(ctx, p.cfg.DB, server.String); err == nil {
+				res, err = o.ProjectNetworkEnsureAvoiding(ctx, p.Name(project), project, avoid)
+			}
+		}
+	} else {
+		res, err = p.cfg.Ops.ProjectNetworkEnsure(ctx, p.Name(project), want, project)
+	}
 	if err != nil {
 		return netip.Prefix{}, err
 	}
@@ -368,7 +387,8 @@ func (p *ProjectNets) avoidInTx(ctx context.Context, tx *sql.Tx, nets []dockerap
 			avoid = append(avoid, pr)
 		}
 	}
-	rows, err := tx.QueryContext(ctx, `SELECT subnet FROM projects WHERE subnet IS NOT NULL`)
+	// Own and shared networks come from the same pool (plan 0053 D1).
+	rows, err := tx.QueryContext(ctx, `SELECT subnet FROM projects WHERE subnet IS NOT NULL UNION ALL SELECT subnet FROM networks WHERE subnet IS NOT NULL`)
 	if err != nil {
 		return nil, err
 	}

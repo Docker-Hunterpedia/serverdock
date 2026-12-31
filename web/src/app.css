@@ -772,6 +772,10 @@ input[type='file']::file-selector-button,
 [role='tab'] {
 	cursor: pointer;
 }
+/* A chosen file's name does not widen the page on a small phone. */
+input[type='file'] {
+	max-width: 100%;
+}
 /* A select is as wide as its longest option, for example the name of a variable: never wider than the page. */
 select {
 	max-width: 100%;

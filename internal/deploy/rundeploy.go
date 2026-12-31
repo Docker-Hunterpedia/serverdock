@@ -939,6 +939,10 @@ func (rn *run) redactor() (*redact.Redactor, bool) {
 // a secret and keep its start. When the secrets cannot be gathered the text is a
 // fixed one (fail closed).
 func (rn *run) opText(err error, fallback string) string {
+	var ours *refusedStart
+	if errors.As(err, &ours) {
+		return cleanRedactCut(nil, ours.msg, 240) // ServerDock's own refusal says why
+	}
 	if isServerErr(err) {
 		return agent.CleanText(err.Error(), 240) // names the server and the reason; no request text
 	}
@@ -959,6 +963,10 @@ func (rn *run) opText(err error, fallback string) string {
 // versions and the registry passwords of its images). hook nil keeps the M3a
 // behaviour; a hook that fails gives a fixed text (fail closed).
 func serviceOpText(ctx context.Context, hook ServiceSecretsFunc, service int64, err error, fallback string) string {
+	var ours *refusedStart
+	if errors.As(err, &ours) {
+		return cleanRedactCut(nil, ours.msg, 240)
+	}
 	var oe *agent.OpError
 	if !errors.As(err, &oe) || oe.Msg == "" {
 		return fallback
@@ -1272,6 +1280,14 @@ func (rn *run) check(ctx context.Context) *failure {
 	}
 	if f := rn.ensureProjectNetwork(ctx); f != nil {
 		return f
+	}
+	if rn.r.cfg.Nets != nil {
+		if err := rn.r.cfg.Nets.Prepare(ctx, rn.r.server.Name, rn.svc.id); err != nil {
+			if ctx.Err() != nil {
+				return rn.ctxFailure(ctx)
+			}
+			return &failure{code: CodeDocker, msg: rn.opText(err, "the networks of this service could not be made"), retry: rn.canRetry()}
+		}
 	}
 	rep, info, f := rn.judgeImage(ctx)
 	if f != nil {

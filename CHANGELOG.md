@@ -4,88 +4,79 @@ All notable changes are listed here. Each release has an honest **Breaking chang
 
 ## Unreleased
 
+This release brings everyday server work into the dashboard: a firewall, server buttons, updates with one button, and restoring ServerDock itself. Projects get one page, shared variables and their own networks. It also corrects several faults of v0.2.1, so read "Fixed" and "Before you upgrade".
+
+**What you get.**
+- Manage your server with buttons: services, logs, updates, disk, SSH keys and a firewall.
+- Update ServerDock, or restore it from a backup, from the dashboard.
+- One page for each project, with shared variables and networks of its own.
+- Stop and start a service, and see why a deploy failed.
+- Read an app's output between two times, and see which pushes were missed after a restart.
+- Fixes for database backups and restores, and for secrets in very long log lines.
+
+**Known limits.** Not tested with a real S3 storage, restoring on another machine, IPv6 on a real system, the firewall through Cloudflare, real Git hosts after a restart, networks on a real server or after a reboot, or real message delivery for the new deploy messages.
+
+**Release keys.** `current` `0c1792caeeda08e1` (signs this release) and `next` `abaefd7f0b492a7c` (offline). How to verify: [SECURITY.md](SECURITY.md#release-signing-keys).
+
 ### New
-- **A firewall for the server** (This server › Firewall): turn it on, limit who may use SSH and choose which ports stay open. A change that you do not keep within 60 seconds goes back by itself, also when ServerDock is stopped. It can take over from ufw. New command: `serverdock firewall off|enable|status`. [Guide](docs/guides/firewall.md).
+- **Turn on the server's firewall** and choose which ports stay open and who may use SSH. A change you do not keep within 60 seconds goes back by itself. It can take over from ufw. [Guide](https://serverdock.oday-bakkour.com/docs/guides/firewall/).
+- **Look after your server without SSH:** restart services, read logs, install updates, free space, add SSH keys, turn the terminal on or off, check everything and repair ServerDock. For the server ServerDock runs on. [Guide](https://serverdock.oday-bakkour.com/docs/guides/your-server/).
+- **Update ServerDock with one button** and watch each step. A release can tell you what is new in a small signed list, and a full disk during the update is waited out. [Guide](https://serverdock.oday-bakkour.com/docs/guides/update-serverdock/).
+- **Restore ServerDock from the dashboard,** from storage, the server or an uploaded file. Try it first without changing anything, and go back for 7 days. [Guide](https://serverdock.oday-bakkour.com/docs/guides/restore-from-s3/).
+- **See a project on one page,** as a canvas or a list, with its previews. The cards keep the places you give them, for everyone. Create, logs, variables and the terminal open over it. [Guide](https://serverdock.oday-bakkour.com/docs/guides/project-page/).
+- **Give a project a title and a description,** add an empty environment, or delete a whole project. [Guide](https://serverdock.oday-bakkour.com/docs/guides/project-settings/).
+- **Set a value once and use it in many services** with shared variables for a project or an environment. [Guide](https://serverdock.oday-bakkour.com/docs/guides/shared-variables/).
+- **Choose which services reach each other.** Give a project networks of its own, share one between two projects, or cut a service off the internet, without a restart. See who can reach whom and test a connection. Nothing changes until you choose it. [Guide](https://serverdock.oday-bakkour.com/docs/guides/networks/).
+- **Stop a service and start it later.** It keeps its settings, data and domains, and nothing starts it by itself; an API token has to say `start: true` to deploy it. [Guide](https://serverdock.oday-bakkour.com/docs/guides/stop-and-start/).
+- **See why a deploy or a build failed** in plain words, raise the memory limit or deploy again from there, or copy a question for your AI without log text or secrets. [Guide](https://serverdock.oday-bakkour.com/docs/guides/why-a-deploy-failed/).
+- **Get a warning when a memory limit is below what the app used** in the last 7 days, when you save it and before a deploy. [Guide](https://serverdock.oday-bakkour.com/docs/guides/why-a-deploy-failed/#a-limit-below-what-the-app-used).
+- **Read or search an app's output between two times,** and be told what was left out. A crashed app links to its output. [Guide](https://serverdock.oday-bakkour.com/docs/guides/app-logs/).
+- **See which pushes were missed while ServerDock was down,** and deploy them with a button. Nothing is deployed by itself. [Guide](https://serverdock.oday-bakkour.com/docs/guides/missed-pushes/).
+- **Hear when a deploy starts and how it ends,** on the notification channels you choose. [Guide](https://serverdock.oday-bakkour.com/docs/guides/notifications/).
+- **Get back one lost login** with `serverdock admin reset-login <name>`, without touching other people or apps. It ends that person's sessions, passkeys and API tokens. [Guide](https://serverdock.oday-bakkour.com/docs/guides/lost-login/).
+
+### Changed
+- You find Linux updates on the server's **Updates** tab, no longer under Settings. You do not type the server's name any more; a two-factor code is asked when the last one is too old. [Guide](https://serverdock.oday-bakkour.com/docs/guides/safe-server-updates/).
+- You find everything that is set up for a service on its **General** tab, with a filter. It has five tabs. Old Settings links still work. [Guide](https://serverdock.oday-bakkour.com/docs/guides/project-page/).
+- While a service stops, you see the seconds passed and the longest wait. [Guide](https://serverdock.oday-bakkour.com/docs/guides/stop-and-start/).
+- You are told of a second failed deploy of an app within an hour, up to five an hour for each app, and of one that ended with an internal error or with a stop or update of ServerDock. [Guide](https://serverdock.oday-bakkour.com/docs/guides/notifications/).
+- You see the newest matches when a search between two times finds more than 500, and you type and read all times of output and requests in UTC. [Guide](https://serverdock.oday-bakkour.com/docs/guides/request-logs/).
+- A database restore checks the whole backup first, so it downloads it twice, and it has 24 hours to finish. [Guide](https://serverdock.oday-bakkour.com/docs/guides/databases/#restoring-a-backup).
+- You are offered PostgreSQL 17.11 for installed Umami and listmonk templates, on their project's page. [Guide](https://serverdock.oday-bakkour.com/docs/guides/templates/).
+
+### Fixed
+These are faults of v0.2.1.
+- You can trust a database restore again: a damaged or cut-off backup is refused before anything is loaded. Before, a live database could be left partly restored. [Guide](https://serverdock.oday-bakkour.com/docs/guides/databases/#restoring-a-backup).
+- You can restore a Redis that a cut-off restore left stopped. Before, it stayed stopped. [Guide](https://serverdock.oday-bakkour.com/docs/guides/databases/#restoring-a-backup).
+- You can restore a MySQL 9.7 backup into the same database. Before, this failed although the restore test said "passed". [Guide](https://serverdock.oday-bakkour.com/docs/guides/databases/#restoring-a-backup).
+- A backup of Postgres or MySQL no longer waits for hours on a locked table: after 30 minutes you are told, with the table's name. [Guide](https://serverdock.oday-bakkour.com/docs/guides/databases/#when-a-backup-waits-for-a-locked-table).
+- You see "You signed out" only when the server confirmed it. Before, it could be said while the session still lived. [Guide](https://serverdock.oday-bakkour.com/docs/guides/people/).
+- An update that goes back no longer leaves ServerDock and your sites down because systemd stopped trying. An installed server needs **Repair ServerDock** once. [Guide](https://serverdock.oday-bakkour.com/docs/guides/update-serverdock/).
+- A restore of ServerDock that is interrupted no longer leaves a mix of old and new files, and `serverdock state back` returns to what it replaced. [Guide](https://serverdock.oday-bakkour.com/docs/guides/restore-from-s3/#go-back).
+- After a restore of ServerDock, apps added or deployed since the backup keep running until you decide. Before, the first start removed them. [Guide](https://serverdock.oday-bakkour.com/docs/guides/restore-from-s3/#after-the-restore).
+- You are told of a failed deploy also when ServerDock stopped at that moment: the alert is sent at the next start. [Guide](https://serverdock.oday-bakkour.com/docs/guides/notifications/).
+- You no longer see part of a secret in a very long line of live output, and an AI client no longer reads one. [Guide](https://serverdock.oday-bakkour.com/docs/guides/app-logs/).
+- A few rare cases with very long lines stay open; some need a connected server that is not updated. [Which cases](https://github.com/Docker-Hunterpedia/serverdock/blob/main/docs/security.md). [Guide](https://serverdock.oday-bakkour.com/docs/guides/add-a-server/).
 
 ### Security
-- What ServerDock asks a Postgres database runs with a fixed search path. The upgrade check now names tables and functions with their schema.
+- What ServerDock asks a Postgres database runs with a fixed search path, so that an object in the database cannot take a system name's place. [Guide](https://serverdock.oday-bakkour.com/docs/guides/databases/).
+- The server buttons run a short, fixed list of jobs through a helper that runs as root only while a job runs. They are off after an upgrade until you turn them on. [Guide](https://serverdock.oday-bakkour.com/docs/guides/your-server/#turn-on-the-server-buttons).
+- The part of ServerDock that runs as root takes each kind of signed file only as what it is. [Guide](https://serverdock.oday-bakkour.com/docs/guides/update-serverdock/).
 
-### Added
-- **Pushes missed while ServerDock was down are shown.** After a start ServerDock looks once for a newer commit of each watched branch, says so with a Deploy button, and warns when the repository at that address is another one than before. It deploys nothing by itself. [Guide](https://serverdock.oday-bakkour.com/docs/guides/missed-pushes/).
-- **Stop and start a service.** A stopped service keeps its settings, data and domains, answers 503 "This service is stopped", and nothing starts it by itself. An administrator's Stop needs an administrator to start it, and an API token has to say `start: true` to deploy a stopped service. [Guide](https://serverdock.oday-bakkour.com/docs/guides/stop-and-start/).
+### Before you upgrade
+**Breaking changes.**
+- ServerDock 0.2.1 and older do not open the database after this upgrade. To go back you restore the backup made before the upgrade, which also starts services you stopped since. [Guide](https://serverdock.oday-bakkour.com/docs/guides/stop-and-start/#going-back-to-an-earlier-serverdock).
 
-### A limit below what the app used
-- A memory limit lower than what the app used in the last 7 days now gives a warning with both numbers: after saving, in the dialogs for Deploy, Build and deploy and Redeploy, and as a line in the deploy's Check step. Nothing is stopped. ServerDock needs an hour of measurements first, so it says nothing right after this update. [Guide](docs/guides/why-a-deploy-failed.md#a-limit-below-what-the-app-used).
+**After the upgrade.**
+- Reload open pages once: an update from 0.2.1 still runs on 0.2.1's pages. If the update is rolled back, wait 10 minutes before the next try. [Guide](https://serverdock.oday-bakkour.com/docs/guides/update-serverdock/).
+- Run **Check everything > Repair ServerDock** once, or `sudo serverdock upgrade --reinstall`. It brings the new start limit and keeps the panel up when a helper process runs out of memory. [Guide](https://serverdock.oday-bakkour.com/docs/guides/update-serverdock/).
+- Choose **Turn on server buttons**, or run `sudo serverdock host-jobs enable`. [Guide](https://serverdock.oday-bakkour.com/docs/guides/your-server/#turn-on-the-server-buttons).
+- Update the agents of your connected servers: Stop, networks and reading output by time need it. [Guide](https://serverdock.oday-bakkour.com/docs/guides/add-a-server/).
+- The memory limit warning says nothing until ServerDock has measured an app for an hour. [Guide](https://serverdock.oday-bakkour.com/docs/guides/why-a-deploy-failed/#a-limit-below-what-the-app-used).
 
-### Deploy started notifications
-- A notification channel can also be told when a deploy or rollback of its apps starts and how it ends. Off for every channel until you tick it under Settings > Notifications. [Guide](https://serverdock.oday-bakkour.com/docs/guides/notifications/).
-
-### Alerts for failed deploys
-- A second failed deploy of an app within an hour is now sent too. It was held back as a repeat. One app sends at most five such messages in an hour; the fifth says that the rest are only in the panel.
-- A deploy that hit an internal error, or that a stop or update of ServerDock ended, is now alerted (the latter at the next start).
-
-### Breaking changes
-- ServerDock 0.2.1 and older do not open the database after this upgrade. Restoring the backup made before the upgrade also starts services that were stopped since.
-
-### Backups
-- A backup of Postgres or MySQL no longer waits for hours on a locked table. It gives up after 30 minutes, and the reason and the alert name a locked table. [Guide](https://serverdock.oday-bakkour.com/docs/guides/databases/#when-a-backup-waits-for-a-locked-table).
-
-### Restoring a database
-- A MySQL 9 database can be restored into itself again: a backup no longer sets the server's transaction ids, and a restore of an older backup leaves that step out. Restore tests of those older backups said "passed" although a restore into the same database failed.
-- A restore now checks the whole backup before it touches the database. Before this, a backup that was damaged or cut off near its end was noticed only after part of it had been loaded: a MySQL, MongoDB or Redis database could be left partly restored. The download happens twice. A restore now has 24 hours to finish.
-- A Redis that a cut restore left stopped can be restored from the backup taken before it. Before, every try ended with "the database's live container is not running".
-- The backup taken before a restore is kept as long as the database is flagged as possibly half-restored. A ServerDock restart while the backup is still being checked no longer flags the database.
-
-### Projects
-- **A project is one page** with **Canvas**, **Grid**, **Previews**, **Variables** and **Settings** tabs. [Guide](docs/guides/project-page.md).
-- On the canvas the cards can be dragged, or moved with the arrow keys or their menu, and keep their place for everyone who sees the project. Each card has a menu to deploy, restart and open the service. `/services/previews?project=` leads to the Previews tab.
-- **Create, logs, variables and the terminal open over the project's page**, each with a link to its full page.
-- **A service has five tabs** (General, Deploys, Logs, Monitoring, Environment). General holds everything that is set up, with a filter. Old Settings links still work. Terminal is a button.
-- **Shared variables** for a project or an environment, used as `${{project.NAME}}` and `${{environment.NAME}}`. Values are encrypted and hidden. Only a signed-in administrator connects a service to one. [Guide](docs/guides/shared-variables.md).
-- **A project has a title and a description.** You can add an empty environment, and delete a whole project with its name typed. [Guide](docs/guides/project-settings.md).
-
-### When a deploy fails
-- The page of a failed deploy says why in plain words, with **Raise the limit** or **Deploy again** where that helps, and **Ask your AI**, which copies a question without log text or secrets. A failed build shows the same card.
-- New guide: [When a deploy fails](docs/guides/why-a-deploy-failed.md).
-
-### Lost login
-- `serverdock admin reset-login <name>` gives one person a new password and authenticator, with a code that works once for one hour. Nobody else is touched and no app stops. It ends that person's sessions, passkeys and API tokens. New page `/reset`, and a guide: [Lost login](docs/guides/lost-login.md). `serverdock admin reset`, which removes every account, is now the last resort.
-
-### Database health
-- A database has a **Health** page: connections, size, cache hits, long and slow queries, and a plain sentence for what stands out. It is read when you open it, never in the background. [Guide](docs/guides/database-health.md).
-- For PostgreSQL, **Turn on slow queries** adds `pg_stat_statements` to what the database already loads and deploys it again; a database that does not start with it is started as before.
-- Query texts are hidden until an administrator asks, with comments and quoted values removed as far as ServerDock can tell.
-
-### Restore ServerDock from the dashboard
-- **Settings › Backups › Restore ServerDock:** restore from storage, from this server or from an uploaded file. **Try it first** shows what would change and changes nothing. Then ServerDock restarts on the restored data, and goes back by itself if it cannot start on it.
-- **Go back** to how it was before the restore for 7 days, in the dashboard or with `sudo -u serverdock serverdock state back`.
-- A restore keeps apps added or deployed since the backup running. They are listed, and nothing of them is removed until you decide.
-
-### Signing out
-- A sign-out that the server did not confirm is no longer shown as done: the page says that you may still be signed
-  in. When another sign-in has happened in the same browser meanwhile, that session is ended.
-
-### Your server without SSH
-- **The page of a server has tabs:** Overview, Services, Logs, Updates, Disk, Terminal and Settings, with a **Server** and a **Free space** menu. Restart a service, read the system's logs, free space, set the time zone, make a swap file, set automatic security updates, allow a backup folder, and add or remove SSH keys with buttons. For the server ServerDock runs on; other servers follow.
-- **Check everything** looks at ServerDock, Docker, your apps, the network, security and the disk, and has a **Fix** button where a button helps. **Repair ServerDock** puts back its own files from the signed release; **Repair update** finishes an update that was interrupted.
-- The buttons run a short, fixed list of jobs through a helper that runs as root only while a job runs. An upgraded server turns them on once: **Turn on server buttons**, or `sudo serverdock host-jobs enable`. `disable` turns them off.
-- A change whose window you close goes on, also through its later steps, and the server's page says how it ended. The server's pages are easier to use with a screen reader, the keyboard, zoom, a small phone and forced colours.
-- Linux updates moved from Settings › Updates to the server's **Updates** tab. The server's name is not typed any more; a two-factor code is asked instead when the last one is too old.
-- The terminal on the server can be turned on and off in the dashboard, with a code. Turned off at the server, only the server turns it on again.
-- New guide: [Manage your server from the dashboard](docs/guides/your-server.md).
-- The panel stays up when only a helper process of it is stopped for lack of memory (`OOMPolicy=continue`). Installed servers get it with `sudo serverdock upgrade --reinstall`.
-
-### The update button
-- When a newer ServerDock is out, administrators see **Update** in the top bar and in the phone menu. It opens one window with what is new, the steps as the server reports them, and what happened. Settings › Updates uses the same window.
-- A release can carry a small signed list of what is new (`serverdock-news.txt`). Without it the window shows the link to the release notes.
-- API: `system.maintenance` gives `update.news` and `update.job.step`.
-- A full disk during an update is handled: ServerDock sets a little space aside for the way back, waits for free space instead of restarting until systemd gives up (versions before this one do not wait like that), and keeps the new version when it has passed its check. If it cannot record the result of the check, it does not open the new version half-way.
-- A page you had open during an update now shows the version that runs, without a reload. An update from 0.2.1 still runs on 0.2.1's pages: reload them once.
-- Fixed: an update that was rolled back shortly after other restarts could leave ServerDock and every site down, because systemd stopped trying after five starts in 10 minutes. The limit is now ten. An update does not change it on an installed server: afterwards use **Check everything > Repair ServerDock**, or `sudo serverdock upgrade --reinstall`. If the update from 0.2.1 is rolled back, wait 10 minutes before the next try.
-- New guide: [Update ServerDock](docs/guides/update-serverdock.md).
-
-### Templates
-- Umami and listmonk start with PostgreSQL 17.11 instead of 17.6. Installed ones are offered the update on their project's page.
+**Before you go back to an older version.**
+- Turn the firewall off with `sudo serverdock firewall off`. [Guide](https://serverdock.oday-bakkour.com/docs/guides/firewall/#on-the-server).
+- On each project choose **Open project** and allow internet everywhere. [Guide](https://serverdock.oday-bakkour.com/docs/guides/networks/#good-to-know).
 
 ## v0.2.1 — 2026-12-29
 
@@ -111,8 +102,6 @@ The first passkey of an account can sign in, adding a first domain is easier, an
 - A service's page follows a restart or a deploy by itself.
 - Checkboxes line up with their labels.
 - Domains behind Cloudflare's proxy are described correctly.
-- **A restore that is interrupted no longer leaves a mix of old and new files.** The next start finishes it, or returns the earlier state by itself if ServerDock does not start on the restored one. New: `serverdock state back` returns to a state that a restore replaced.
-- **After a state restore, nothing is removed until you decide.** Apps added or deployed since the backup keep their containers: before, the first start removed them. **Deploy** replaces such an app and stops the old container only while the new one starts.
 - Warnings about pending updates, a needed restart and low disk space have a button to the page that fixes them, on ShieldDock and the Projects page. A command shows only when the button cannot be used, with the reason.
 - API: `shield.status` checks and `system.checks` give the command in a new `command` field; it is no longer part of `detail`.
 - Help links in the panel that opened a guide, the install page or the Compose page on GitHub now open the same page on https://serverdock.oday-bakkour.com.
@@ -423,14 +412,12 @@ The first release: ServerDock for one server (Phase 1, "Solo on one server").
 - **New actions:** `certificates.list`, `certificates.get`, `certificates.inspect` (session only), `certificates.add`, `certificates.replace` and `certificates.delete` (destructive, `Confirm` is the name), and `domains.use_certificate`; `settings.summary`. The `domains.set_certificate` action is **removed** (breaking for API clients): use `certificates.add` then `domains.use_certificate`. `domains.get` and `domains.list` gain `certificate_id` and `certificate_name`. Removing a domain or switching it to automatic no longer deletes a key: the certificate stays stored.
 - **Migration 0017** adds `certificates` and `domains.certificate_id`. At the first start after the upgrade each certificate uploaded before is moved, in one step with a check that it opens, into a stored certificate named after its domain (a clash becomes `-2`, `-3`), and its key is sealed again under the new id. The old `domain_certificates` row is deleted in the same step, right after its new copy is checked. A start refuses when the check fails; a row that cannot be read is left in place and its domain is flagged, and the start goes on. The state backup, the bundle and `serverdock admin reset` know the new table.
 - **JS and CSS budget** raised for this plan: see `web/scripts/size-limits.mjs` (JS_TRACKS.settingsCerts).
-
 ### Install page and release readiness (plan 0024)
 
 - **A website page for installing:** `/install/` has the one command, the requirements, what the command does, how to verify the release first, the first ten minutes, and the five most common problems. The README has a quick start near the top.
 - **Friendlier installer output:** it ends with a three-line "Next:" block, says how long the install took, gives the download size in MB, and links to the install page instead of a repository path. `install.sh --help` works without root.
 - **Fixed:** the first-run text no longer says ServerDock has no backups of its own state. The first-deploy guide had the wrong setup-token path, and the install reference said self-update starts at 0.2.
 - **One release switch:** every "not released yet" notice hangs on `release` in the site's `status.json`, and a build gate fails if a notice is left after the release or removed before it.
-
 ### New look (approved by the maintainer 2026-12-12)
 - **Panel colours.** The panel takes the public site's blue-black dark theme and a cool off-white light theme, with one lime accent for the primary button, the usage rings, the Running dot, the current navigation item and focus (deep green in the light theme, where lime fails contrast). New tokens `--accent-mark` and `--accent-border`; the contrast check covers the new pairs. The light `--field` border is `#7A8594`, not the mockup's `#8792A0`, which is 2.8:1 on raised surfaces. The mockups and tokens are in `docs/design/rebrand/`.
 - **Website.** A new home page (centred hero, the install command as selectable text, a framed Overview, a "from a push to a live app" diagram of one server, twelve features, a screenshot strip), a new header (Philosophy, Compare, Changelog, Contact, "Star on GitHub") and a four-column footer. There is no Copy button because the site's Content-Security-Policy allows no script. New pages: **Philosophy** and **Compare** (ServerDock, Coolify and Dokploy, with its sources and method). The "uninstalling leaves your apps running" claim now says the apps keep running but nothing manages them and their domains stop answering, and "no call home" now names the one outbound call ServerDock makes on its own, the daily update check, which can be turned off.
@@ -453,7 +440,6 @@ The first release: ServerDock for one server (Phase 1, "Solo on one server").
 - Migration 0015 adds `auto_update_policies` and rebuilds `backups` to allow the kind `pre_update` (ids and restores are kept).
 - The Housekeeping text no longer says ServerDock never updates an app by itself: it does so only where you turned auto-update on.
 - **JS budget** raised by 4,000 B (measured +3,918 B on the merged build, with the review's accessibility fixes; the plan's cap was 2,500 B, and the maintainer approved the raise 2026-12-12). The CSS allowance goes from 8,100 B to 8,200 B. One system job kind (`autoupdate`), queued at the next due time; no new goroutine or timer at idle.
-
 ### Small items before v0.1.0 (plan 0026)
 - **One notification per ongoing problem.** An alert is sent when it is new or was resolved; while it stays open a loud alert is sent once more after 24 hours as "Still happening: ...", and a quiet one only when its detail changes. The 1-hour flap guard stays. Before, an open problem was sent again every hour.
 - **Webhook body** gains `thread` (the same for every message about one problem) and `repeat` (true for a reminder). Both are additive. E-mail carries `Message-ID`, `In-Reply-To` and `References` built from a hash of the alert key, so mail clients group one problem.
@@ -531,7 +517,6 @@ The first release: ServerDock for one server (Phase 1, "Solo on one server").
 - New actions: `system.maintenance` (read), `state.set_passphrase`, `housekeeping.set_task`, `housekeeping.run_now`, `system.update_check`, `system.update`. New server flag `--release-base-url` (mirrors; https only). `version --json` lists the capability `self-update`, so `install.sh` and `serverdock upgrade` hand over to it. Migration 0007 rebuilds the `jobs` table to add the state `deferred`.
 - **Upgrade from M7a:** once, with `sudo serverdock upgrade`; later versions update themselves. Once an encrypted archive is copied off the server, destroy the raw `DATA` copies made under the early-use rules.
 - No new dependency; no new idle goroutine or timer. The SPA's JS allowance is raised from 12 to 16 KB (plan 0010).
-
 ### M5: git builds and push-to-deploy (plan 0007)
 - **Build from a Dockerfile in a git repository.** A service can build from an https repository (`services.set_git_source`, or `services.create` with `git` instead of `image_ref`). `builds.start` queues a build; when it succeeds, a normal deploy of the built image is queued (blue-green or stop-first, health gate, rollback and snapshots unchanged). A newer build replaces older queued ones. Plain `services.deploy` and image changes are refused for a git service; `services.set_source` switches it back to an image.
 - **Builds run on an on-demand, rootless BuildKit container** (`moby/buildkit:v0.34.2-rootless`, pinned by digest) with memory (no swap), CPU and PID caps, its own bridge network, and a cache capped in size. It starts with the first build (the first build pulls its image) and stops 5 minutes after the last one; nothing runs at idle. Settings › Builds (`builds.settings_get` / `builds.settings_set`): memory 1024 MB, CPU 1.0, cache 5 GB, 1 build at a time, 30-minute timeout by default.
@@ -539,14 +524,12 @@ The first release: ServerDock for one server (Phase 1, "Solo on one server").
 - **Push-to-deploy.** A GitHub App created from the panel with GitHub's manifest flow (`github.manifest`, `github.complete`, `github.status`, `github.disconnect`; needs the panel on its own HTTPS domain) builds and deploys a push to the configured branch and sends commit statuses. Only push events are used, so forks never trigger builds. A per-service generic webhook (`webhooks.create` shows its secret once and needs fresh two-factor confirmation; `webhooks.get`, `webhooks.delete`) builds on a signed POST to `/api/v1/hooks/<id>`. Delivery ids are kept in the database (replays are refused across restarts).
 - **Git tokens for private repositories** (`git_tokens.list`, `git_tokens.set`, `git_tokens.delete`): sealed with the master key, sent only to their own host inside a build, never returned. **The repository's Dockerfile can read the token used to fetch it**, so use read-only tokens limited to the repositories you build; attaching a stored token to a service (`services.set_git_source`) needs fresh two-factor confirmation and API tokens cannot do it. GitHub installation tokens are read-only and limited to the one repository. `admin reset --forget-app-secrets` also clears git tokens, webhooks and the GitHub App.
 - New store migration 0008 (builds), new job kind `build`, new route auth kind `Signature` for the two webhook routes. No new Go dependency. See [ADR 0021](docs/decisions/0021-builds.md) for the BuildKit isolation choices and the documented build-time egress gap.
-
 ### M6: Compose, databases and backups (plan 0008)
 - **Compose stacks.** `compose.check` (admin, read) lists every key ServerDock refuses with its reason; `compose.deploy` (admin, fresh 2FA, tokens denied) creates or updates one service per Compose service in one project by running the existing service actions as the same actor, in `depends_on` order, each with its own audit row. Our own allowlist reader on the already-linked yaml library (ADR 0014): interpolation reads only the variables sent with the request (never the process environment); privileged, host namespaces, `security_opt` other than `no-new-privileges`, `sysctls`, devices, `cap_add`, `cgroup_parent`, host-IP ports, bind mounts and the Docker socket, external networks and volumes, `serverdock.*` labels and every remote `include`/`extends` are refused, on the resolved model. File references need a project directory (git, M5); the hook and its path rule are built. Panel: Services › Compose stack.
 - **Service command.** `services.set_command` (admin) sets an argv the service runs instead of its image's command, never through a shell. `$(NAME)` names one of the service's variables and is filled in at container create, so a secret never sits in the command. The create policy checks the expanded `Cmd` exactly.
 - **One-click databases.** `databases.create` (admin, fresh 2FA) makes PostgreSQL 17.6, MySQL 8.4.6 or Redis 7.4.5 as a service: pinned image, generated password as a secret variable, one named volume, stop-first, no public port, no-new-privileges. `databases.list` shows how to connect (never a password). Panel: Databases.
 - **Encrypted, verified S3 backups and restore.** `backups.target_set` (fresh 2FA) saves one S3 target; its secret key is sealed with the master key. `backups.schedule_set` takes a 5-field cron in an explicit timezone; the next run is a queued job on the existing scheduler timer (no new timer). Each backup is an argv dump in the database's container, gzip, chunked AES-256-GCM with a per-backup key sealed by the master key, an S3 multipart upload with one 8 MiB part in memory, then a full download that authenticates every chunk and checks size and SHA-256. Retention runs after each backup. `backups.restore` is destructive (typed `<project>/<service>`, fresh 2FA, tokens and MCP denied) and takes a verified pre-restore backup first; a restore cut off by a restart flags the database `restore_interrupted`. The S3 endpoint must be https and public unless `allow_http` or `allow_private` (audited) says otherwise; the rule is checked on every dial. Panel: a database's page, Settings › Backups.
 - **Upgrade notes.** Store migration 0009 (additive). New local-only agent ops `backup_run`, `backup_verify`, `backup_restore`. No new dependency; binary +205 KiB gzip; package init +4 KB, +70 allocations; no new idle goroutine or timer. Losing the master key loses every backup: keep a copy off the server.
-
 ### ShieldDock (plan 0015 Phase 1)
 - **Host checks on the Overview and a new ShieldDock page.** The read action `shield.status` (read scope, kept for 60 seconds on read, no timer) returns four checks (SSH password sign-in, system updates, open ports, firewall), whether the panel IP allowlist is on, and the open alerts. The service reads files only (`sshd_config` and its drop-ins, Ubuntu's update-notifier and `20auto-upgrades`, `/proc/net/tcp{,6}`); a file it cannot read gives "unknown", never "off". It carries no address.
 - **`serverdock doctor`** gains the checks `ssh-password` (from `sshd -T`) and `host-firewall` (ufw, firewalld). Run as root, it also writes `/var/lib/serverdock-host/status.json` (root 0755/0644, temp file then rename), which the panel reads strictly. Run as another user it writes nothing.
@@ -554,7 +537,6 @@ The first release: ServerDock for one server (Phase 1, "Solo on one server").
 - **`sudo -u serverdock serverdock access reset --data /var/lib/serverdock`** clears the list from the console without stopping the server: with the data directory free it writes the database; while the server runs it leaves `DATA/run/access-reset`, acted on at the next refused request.
 - **Alerts once per episode** for a host check turning bad, 50 failed sign-ins in 10 minutes, and an allowlist that reverted or was reset. They show on the Overview and in the audit log (`shield.alert_opened`, `shield.alert_closed`); each opening episode is also sent once through the M8 notification channels (Phase 1 integration).
 - No migration (the allowlist and the open alerts are JSON meta rows), no new dependency, no new goroutine or timer. The panel's JS grows by 7.0 KB gzip (the size baseline is raised by that, pending the `footprint` review).
-
 ### Phase 1 completion: M4b passkeys, M9 MCP, M8 observability (track p1-m4b-m9)
 - **Passkeys on the panel domain (M4b, plan 0013, ADR 0020).** Settings › Security has a Passkeys section: add one (fresh two-factor) on the panel's domain, see where each works, remove one from any address (fresh two-factor). The sign-in page offers "Sign in with a passkey" (user verification required) and the two-factor page "Use a passkey instead", **only on the panel domain**. Your password, authenticator app and recovery codes keep working. Passkeys made for an old panel domain are kept but not used, and Settings › Panel warns before a change. `serverdock admin reset` deletes every passkey (`passkeys_deleted` in its output). New routes: `POST /api/v1/auth/passkey/begin`, `POST /api/v1/auth/passkey/login`, `POST /api/v1/auth/2fa/passkey/begin`, and a `passkey` field on `POST /api/v1/auth/2fa`; `GET /api/v1/setup/status` adds `passkey_sign_in`. New actions: `auth.passkeys_list`, `auth.passkey_register_begin`, `auth.passkey_register`, `auth.passkey_remove`. No new dependency (verified with the Go standard library); no background work.
 - **Read-only MCP endpoint (M9, plan 0012).** `POST /mcp` speaks MCP over Streamable HTTP (protocol 2025-06-18 and 2025-03-26, JSON responses, no event stream, no sessions). Its tools are the plain read actions with read scope (`system_info`, `services_list`, ...). It accepts **only a bearer API token with read scope**: a session, or a write or admin token, is refused with the fix in the message. Every tool call is audited (actor kind `mcp`, intent first: if the audit log cannot be written, nothing is read), limited to 60 calls a minute per token, and its output has control and bidi characters removed, passes a pattern redactor and is framed as untrusted data. `GET` and `DELETE /mcp` answer 405. No new dependency; no background work. Guide: `docs/guides/mcp.md`.

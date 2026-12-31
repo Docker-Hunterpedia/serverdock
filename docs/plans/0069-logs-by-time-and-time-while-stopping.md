@@ -58,7 +58,7 @@ A timed answer keeps the **newest** 500 lines, sorted by time over all services.
 | 8 MiB, or 20 s ended in this container, without `until`; also in a search without times | "Read in part: the **newest** lines were not reached. Set a time in To, or read fewer lines." Docker gives the oldest first |
 | 5 s, or what is left of the 20 s, ended with `until` | "Not read: too much output before that time. Choose a later start." No other lines take their place |
 | 20 s ended before a service was reached | "Not searched: the time was used up." |
-| A line was left out (D3) | "1 line at 13:58:07 UTC was left out: it can be the second half of a longer one. Live output shows it." One sentence per reason, with the number. **Never "no line" when lines were left out** |
+| A line was left out (D3) | "1 line at 13:58:07 UTC was left out: it can be the second half of a longer one. Live output shows it if it is among the newest 1,000 lines." One sentence per reason, with the number. **Never "no line" when lines were left out** |
 | Lines read, none matched | "Read 240 lines; none matched." |
 | Over 20 services | "Only the first 20 services were searched." |
 | Older agent | "Not read: the agent on this server cannot look at a past time yet. Update it, or leave both times empty." **Never the untimed lines instead** |
@@ -125,7 +125,7 @@ Elapsed time is `time.Since` in ServerDock's own process, which a clock change d
 
 **The number changes only with an answer of the server.** The page has no timer for it and guesses nothing. The follow of plan 0052 asks after 2 s in the first 10 s, then every 4 s, 6 s and 10 s (`followDelay`), so the count goes in such steps. A Compose app is several services; each has its own count.
 
-**D10. Screen readers.** The count is plain text **outside** any live region. The status line speaks three times at most, and never holds the count: at the start ("Stopping shop/web. This takes up to 30 seconds."), once when `over` first comes, and at the end (exists). This holds also when a deploy is followed at the same time. With a longest wait under 10 s only the end. Focus never moves. Text that updates by itself has no five-second exception in WCAG 2.2.2, so the number is only renewed together with the state, as the accessibility review decided.
+**D10. Screen readers.** The count is plain text **outside** any live region. The status line speaks three times at most, and never holds the count: at the start ("Stopping shop/web. This can take up to 30 seconds."), once when `over` first comes, and at the end (exists). This holds also when a deploy is followed at the same time. With a longest wait under 10 s only the end. Focus never moves. Text that updates by itself has no five-second exception in WCAG 2.2.2, so the number is only renewed together with the state, as the accessibility review decided.
 
 ## Data, roles, threats
 
@@ -141,7 +141,7 @@ No migration, no new action, no new setting. `logs.search` stays an audited read
 
 ## Footprint
 
-Idle RAM and CPU: 0; no goroutine, no polling, no dependency. One map entry while a service stops. A timed read holds at most 1,000 trimmed lines of 4 KB beside the container in work (about 1 MiB in the panel, the same in the agent). Program ≤ 15 KB and panel JavaScript ≤ 2.5 KB gzip; measured in S2 and S4.
+Idle RAM and CPU: 0; no goroutine, no polling, no dependency. One map entry while a service stops. A timed read holds at most 1,000 trimmed lines of 4 KB beside the container in work (about 1 MiB with `until`, about 4 MB when only `since` is given; the agent holds about 1 MiB). Program ≤ 15 KB and panel JavaScript ≤ 2.5 KB gzip; measured in S2 and S4.
 
 ## Steps
 
@@ -194,3 +194,16 @@ UTC in the two fields, with the person's own time under them. The count follows 
 | 11 Count after decision A | D8 (one object), D9, D10; S4 |
 | Should: Requests tab in UTC | S6, own commit |
 | Should: "oldest line" only over a minute; long lines; `aiGot.limit`; clock by the fields | D4; D3; D4; D5 |
+
+## What the build found
+
+- **A line of the other output inside a long line.** Where Docker cuts a line at 16 KiB, the other output's line could stand between the parts. When it landed right at the cut, the reader could not tell, the second part read as a line of its own, and a secret across the cut was not recognised. So the plan's "no agent change" does not hold: the agent now keeps the parts of one line together (`dockerapi/loglines.go`), for live output, search and the AI read. It holds at most about 65 KiB for each output; a longer line is cut there, as readers drop it anyway. The protocol is the same. An older agent does not do this: the hub still says "a line of the other output stands inside it" when it can see it, and cannot see the case at the cut. For the security review.
+- Still so, as before: Docker's `tail` can begin in the middle of a long line, and when the other output's line comes before the rest of it, that rest is not the first line and is not left out.
+- "Deploy N went live" is said only when an earlier version had gone live: a first deploy has nothing that is missing.
+- S3 and S4 are `TestIntegrationLogsByTimeAndStop` (real Docker). The window of the kill came from a server with one clock; other clocks are tested with a given difference.
+- S6: the guide's picture of the request search has the filters closed, so it did not change.
+- Size, measured against `c6ac2bc3` with `make build` (not the release container): panel JavaScript +2.4 KB gzip (723.3 to 725.7 KB), inside the 2.5 KB; the program +23 KB `gzip -9` (28,441,414 to 28,464,786 bytes), **over the 15 KB named above** by about 8 KB and far inside the 40 MB budget. No new dependency, goroutine or timer.
+- Measured again after the reviews, against `d766709c` with `make build`: panel JavaScript +2.65 KB (sum of the `.js.gz` files, 827,745 to 830,396 bytes); the program +35 KB `gzip -9` (28,602,516 to 28,638,396 bytes).
+- After the reviews: the agent no longer cuts a long line in a read that ends; a follow still cuts it at 65 KiB, as nothing may wait for a line that never ends, and the live reader shows only its start. After a broken read the agent writes nothing without its line end.
+- Every reader leaves out half a line that an older agent joined to "log stream failed" (`agent.WithoutHalfLine`), and no read gives a long line (up to 64 KiB) the app has not finished (a read with an end says so; a kept deploy log also leaves out the end of one from an older agent) (checked with real Docker: a short unfinished line is not in Docker's log before the app ends it). The trace of a request says when its read was cut.
+- Open, each needs a long line (over 16 KiB) with a secret at a cut: an agent that is not updated (both outputs writing, and with one output an unfinished long line in a read with an end); Docker's `tail` beginning inside such a line with the other output before the rest; the first line of live output, which can be the second half of one; more than 65 KiB of the other output arriving while such a line is unfinished, also with an updated agent (a read that ends then splits the line); Docker's stream breaking, or the app not having finished, inside a line over 64 KiB whose start is already kept in a deploy log. Also open: a secret with spaces can be cut between its words in a backup tool's message.

@@ -236,6 +236,16 @@ test('a person who may not start the stopped app is offered nothing that deploys
 	assert.deepEqual(again({ ...i, startRefused: why }), { note: why, link: ['/services/shop/api', 'Open shop/api'], why: true, pending: [] });
 });
 
+test('the last output is linked on the same page only when the kept log holds some (plan 0069, D7)', () => {
+	const links = (code, over) => whyFailed(input(code, over)).links.filter((l) => l.href === '#log-title');
+	for (const code of ['oom', 'exited', 'health_timeout']) {
+		assert.deepEqual(links(code, { hasOutput: true }), [{ href: '#log-title', label: 'Go to its last output' }], code);
+		assert.deepEqual(links(code, {}), [], code);
+	}
+	assert.deepEqual(links('pull_failed', { hasOutput: true }), []);
+	assert.deepEqual(links('build_failed', { hasOutput: true }), []);
+});
+
 test('an app that ran out of its limit says how much it used lately, and only when that is known', () => {
 	const with_ = { ...service, recent_memory_mb: 1412 };
 	assert.equal(whyFailed(input('oom', { service: with_ })).used, 'The most measured in the last 7 days was 1,412 MB.');

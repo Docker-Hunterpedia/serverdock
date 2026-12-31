@@ -6,6 +6,17 @@ Branch: `wip/dbhealth`. It ships after v0.3.0, so it is not merged into `feat/ph
 
 Part A is built, with its guide and pictures. `feat/phase-3a` at `cc51bae1` is merged in. The second reviews: systems approved; security asked for two points about query texts, done with the minors of both in `a8464a3d`. Waiting for that commit to be looked at and the maintainer's yes on the screens.
 
+## CHANGELOG text
+
+Add this under the release that ships it (it is not in `CHANGELOG.md`, so that v0.3.0 does not list it):
+
+```markdown
+### Database health
+- A database has a **Health** page: connections, size, cache hits, long and slow queries, and a plain sentence for what stands out. It is read when you open it, never in the background. [Guide](docs/guides/database-health.md).
+- For PostgreSQL, **Turn on slow queries** adds `pg_stat_statements` to what the database already loads and deploys it again; a database that does not start with it is started as before.
+- Query texts are hidden until an administrator asks, with comments and quoted values removed as far as ServerDock can tell.
+```
+
 ## Tested on `a8464a3d`
 
 - Integration, `TestIntegrationDBHealth`: PostgreSQL 14, 17, 18, MySQL 8.4 and 9.7, Redis, MongoDB: pass, none skipped. Without the MySQL fix it fails on both versions.

@@ -222,7 +222,7 @@
 	</form>
 </Dialog>
 
-<Dialog bind:this={totpDlg} title="Replace the authenticator" onclose={() => ((enrolling = undefined), (reCode = ''), (keepTokensTotp = false), (reErrors = {}), clearDlg())}>
+<Dialog bind:this={totpDlg} title="Replace the authenticator" headingFirst onclose={() => ((enrolling = undefined), (reCode = ''), (keepTokensTotp = false), (reErrors = {}), clearDlg())}>
 	<Alerts error={dlgError} links={dlgLinks} status={dlgStatus} bind:this={dlgAlerts} />
 	{#if enrolling}
 		<form onsubmit={confirmReenroll} novalidate data-hold={sending}>

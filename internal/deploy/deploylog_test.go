@@ -1382,3 +1382,19 @@ func TestWithoutFirstOutput(t *testing.T) {
 		t.Errorf("no output: %q %q", kept, first)
 	}
 }
+
+// The connection to the server ends while the log is read: what came is kept and marked,
+// not taken for all of it.
+func TestDeployLogKeptWhenTheConnectionEnds(t *testing.T) {
+	g := newLogRig(t)
+	d := addDeploy(t, g.st, g.svc, 1, "failed", "10.250.0.2")
+	g.src.gen = func(string) io.Reader {
+		return io.MultiReader(strings.NewReader("the app started\nand then"), readerFunc(func([]byte) (int, error) { return 0, io.ErrUnexpectedEOF }))
+	}
+	if err := g.dl.Keep(context.Background(), d, "c1"); err != nil {
+		t.Fatal(err)
+	}
+	if text := g.text(d); !strings.Contains(text, "the app started\n") || !strings.Contains(text, logBrokenNote) {
+		t.Errorf("kept: %q", text)
+	}
+}
