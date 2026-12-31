@@ -167,7 +167,7 @@ func problemWords(problem, dir string) string {
 	case "elsewhere":
 		return "This app is built on another server, which is not checked yet."
 	case "git":
-		return "The repository could not be read."
+		return "The repository could not be read, or its server did not answer."
 	case "disk":
 		return "The working files could not be written. Is the disk full?"
 	case "osv":
@@ -229,7 +229,8 @@ func (d *Deps) status(ctx context.Context, a app) (AppStatus, []Finding, error) 
 	s.Counts = d.count(ctx, list)
 	current := a.commit != "" && a.commit == r.resultCommit && a.dir == r.resultFolder
 	asked, _ := time.Parse(time.RFC3339Nano, r.askedAt)
-	old := r.askedAt != "" && d.now().Sub(asked) > stale
+	// A time well ahead was stamped by a clock that was wrong.
+	old := r.askedAt != "" && (d.now().Sub(asked) > stale || asked.Sub(d.now()) > 24*time.Hour)
 	switch {
 	case !current && running:
 		s.State = StateOutdated

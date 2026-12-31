@@ -5,6 +5,9 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"os"
+	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -287,5 +290,41 @@ func TestAHungDockerDoesNotHoldTheStatus(t *testing.T) {
 	}
 	if apps != 5 || asked != 1 {
 		t.Fatal(apps, asked)
+	}
+}
+
+// A clock that was ahead once must not make what it stamped fresh until it catches up.
+func TestATimeAheadOfTheClockIsOld(t *testing.T) {
+	now := time.Date(2026, 12, 29, 0, 0, 0, 0, time.UTC)
+	if !older(stamp(now.Add(60*24*time.Hour)), now, maxFetchAge) || older(stamp(now.Add(time.Hour)), now, maxFetchAge) {
+		t.Fatal("a time more than a day ahead counts as old")
+	}
+	r := newRig(t)
+	r.on(t)
+	r.run(t, true)
+	if err := r.d.DB.WriteTx(context.Background(), func(tx *sql.Tx) error {
+		_, err := tx.Exec(`UPDATE security_sources SET last_good = '2027-06-01T00:00:00Z', last_modified = '' WHERE source = 'eol'`)
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	r.hits = nil
+	r.run(t, true)
+	if !slices.Contains(r.hits, "/eol") {
+		t.Fatal("the dates were not fetched again", r.hits)
+	}
+}
+
+// A list that cannot be stored is said, and does not stop the others.
+func TestAListThatCannotBeStoredIsSaid(t *testing.T) {
+	r := newRig(t)
+	r.on(t)
+	if err := os.MkdirAll(filepath.Join(r.d.path(fileCISA), "in the way"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	v := r.run(t, true)
+	s, err := r.d.source(context.Background(), sourceCISA)
+	if err != nil || s.err != whyNotStored || v.State != StateOK {
+		t.Fatalf("%q %v %s %s", s.err, err, v.State, v.Reason)
 	}
 }

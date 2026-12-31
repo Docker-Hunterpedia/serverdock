@@ -250,7 +250,12 @@ func (d *Deps) reread(ctx context.Context, sys system) error {
 	if err != nil {
 		return nil // recorded
 	}
-	return d.keep(ctx, sys, a, s.contentDate, hash)
+	if err := d.keep(ctx, sys, a, s.contentDate, hash); err != nil {
+		d.log().Warn("security: the result was not stored", "err", err.Error())
+		s.err = whyNotStored
+		return d.save(ctx, s)
+	}
+	return nil
 }
 
 // shorter: a list with under half the entries of the last good one of the same release. It
@@ -262,6 +267,8 @@ const (
 	whyShorter = "refused: the list is much shorter than the one before. If this stays so, turn the daily check off and on to accept the new list"
 	whyOlder   = "refused: the list is older than the one before"
 	whyFuture  = "refused: the list is dated in the future"
+	// A failed write is this source's alone: the others are fetched all the same.
+	whyNotStored = "the list could not be stored. Is the disk full?"
 )
 
 func (d *Deps) get(ctx context.Context, s source, url, file string, max int64) (tmp, modified string, err error) {
@@ -331,12 +338,14 @@ func (d *Deps) fetchList(ctx context.Context, sys system) (fresh bool, err error
 		return false, d.save(ctx, s)
 	}
 	if err := os.Rename(tmp, d.path(fileList)); err != nil {
-		s.lastTry, s.err = now, "the list could not be stored"
+		s.lastTry, s.err = now, whyNotStored
 		return false, d.save(ctx, s)
 	}
 	tmp = ""
 	if err := d.keep(ctx, sys, a, content, hash); err != nil {
-		return false, err
+		d.log().Warn("security: the result was not stored", "err", err.Error())
+		s.lastTry, s.err = now, whyNotStored
+		return false, d.save(ctx, s)
 	}
 	s.lastTry, s.lastGood, s.lastModified, s.contentDate, s.entries, s.err = now, now, modified, content, a.Entries, ""
 	return true, d.save(ctx, s)
@@ -386,7 +395,8 @@ func (d *Deps) small(ctx context.Context, name, url, file string, reduce func(io
 		return fail(whyShorter)
 	}
 	if err := d.writeJSON(file, v); err != nil {
-		return err
+		d.log().Warn("security: a list was not stored", "err", err.Error())
+		return fail(whyNotStored)
 	}
 	s.lastTry, s.lastGood, s.lastModified, s.contentDate, s.entries, s.err = now, now, modified, content, n, ""
 	return d.save(ctx, s)
@@ -429,7 +439,7 @@ func (d *Deps) fetchEOL(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	if _, serr := os.Stat(d.path(fileDates)); serr == nil && d.now().Sub(s.lastGood) < eolEvery {
+	if _, serr := os.Stat(d.path(fileDates)); serr == nil && !older(stamp(s.lastGood), d.now(), eolEvery) {
 		return nil
 	}
 	return d.small(ctx, sourceEOL, d.URLs.EOL, fileDates, func(r io.Reader) (any, string, int, error) {

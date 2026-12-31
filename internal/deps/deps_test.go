@@ -4,8 +4,8 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
-	"fmt"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -216,6 +216,17 @@ func TestAnAnswerWithAnotherWordForProblemsIsNotAnAnswer(t *testing.T) {
 	r.on()
 	r.renamed = true
 	r.run(true)
+	if s := r.status(); s.State == StateOK {
+		t.Fatalf("%+v", s)
+	}
+}
+
+// An answer stamped by a clock that was far ahead is not current.
+func TestAnAnswerFromAheadOfTheClockIsOld(t *testing.T) {
+	r := newRig(t)
+	r.on()
+	r.run(true)
+	r.clock = r.clock.Add(-60 * 24 * time.Hour)
 	if s := r.status(); s.State == StateOK {
 		t.Fatalf("%+v", s)
 	}

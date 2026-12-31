@@ -23,4 +23,6 @@ ServerDock carries dates with it. With the [daily check](vulnerabilities.md) on,
 - **Database**: see [Upgrade a database](database-upgrades.md).
 - **App**: raise the runtime version in your repository (for example the image your Dockerfile starts from) and deploy.
 
-You get an alert for the system, Docker and databases. Apps are listed on the page only.
+You get an alert for the system, one for Docker and one for each database product and version, which says how many databases use it (for example "PostgreSQL 14: support has ended (3 databases)"). Apps are listed on the page only.
+
+For apps, ServerDock asks Docker what each image runs. If Docker does not answer within a few seconds, the rows say so; refresh the page later.

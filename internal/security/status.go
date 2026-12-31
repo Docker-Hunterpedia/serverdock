@@ -177,7 +177,8 @@ func waiting(f vuln.Finding, pending map[string]string) bool {
 
 func older(at string, now time.Time, max time.Duration) bool {
 	t := unstamp(at)
-	return t.IsZero() || now.Sub(t) > max
+	// A time well ahead was stamped by a clock that was wrong: it says nothing.
+	return t.IsZero() || now.Sub(t) > max || t.Sub(now) > 24*time.Hour
 }
 
 func day(at string) string {

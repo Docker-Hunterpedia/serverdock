@@ -6,7 +6,9 @@ Software has mistakes, and many of them are published. ServerDock can compare wh
 
 Open **ShieldDock › Vulnerabilities** and click **Turn on the daily check**. It needs a signed-in administrator.
 
-You get an alert when a problem is used in attacks, or is high or critical and a fix is published (not one that needs Ubuntu Pro). The alert stays until a check finds the problem gone, or you turn the check off.
+You get one alert while a problem is used in attacks, and another while a different problem is high or critical and a fix is published (not one that needs Ubuntu Pro). An alert stays until a check finds its problems gone, or you turn the check off. If the check has had no current answer for more than three days, a quiet alert says so.
+
+On Debian the list gives few problems a priority of high together with a fix, so there the alert comes in practice from CISA's list of problems used in attacks. A fix is shown only when Debian's list says your release has one: a problem that is fixed only in Debian unstable reads **No fix yet**.
 
 Once a day ServerDock downloads public lists and compares them on your server. These hosts see your server's address:
 
@@ -35,7 +37,7 @@ Only the system's own packages are checked. Packages from other sources (for exa
 
 "No known problems" means nothing is published for your versions. It does not mean the server is safe.
 
-A downloaded list that is not in the expected form, or has fewer than half the entries of the one before, is refused. The last good list stays, no alert is closed, and the page says why. If a publisher really did shorten a list that much, turn the daily check off and on: ServerDock then forgets the old one and takes the new one.
+A downloaded list that is not in the expected form, or has fewer than half the entries of the one before, is refused. The last good list stays, no alert is closed, and the page says why. If a publisher really did shorten a list that much, turn the daily check off and on: ServerDock then forgets the old one and takes the new one. This holds for each list: the page also says when CISA's list or the end of support dates could not be renewed, and from which date the one in use is.
 
 ## 4. Turn it off
 

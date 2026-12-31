@@ -40,7 +40,7 @@ Some files do not always name the source: pnpm, Yarn 2 and later, `requirements.
 
 Click **Details**. Each problem shows the package, your version and the versions that fix it. **Known to be harmful** means the package itself is malicious: remove it at once, then change the passwords and keys this app can read.
 
-**No known problems** appears only when something was checked, every question was answered and the answer is current. It always says how many packages were not checked. It does not mean your app is safe. **Incomplete** stays until a whole check has run.
+**No known problems** appears only when something was checked, every question was answered and the answer is current. It always says how many packages were not checked. It does not mean your app is safe. **Incomplete** stays until a whole check has run. One check keeps at most 5,000 problems; past that the app reads **Incomplete**.
 
 ## 5. Fix a problem
 

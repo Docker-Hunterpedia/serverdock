@@ -115,7 +115,7 @@ Small readers of our own in `internal/lockfile`, no new dependency, run in the c
 | Off | "Not checked", never "No problems" |
 | No lock file | "No lock file in <folder>. Commit one to use this" |
 | File not readable or of an unknown version | "Could not be read", with the file's name and no content |
-| Git refuses | "The repository could not be read", with the time of the last good check |
+| Git refuses | "The repository could not be read, or its server did not answer", with the time of the last good check |
 | OSV not reachable | Last findings, "Last asked 2 days ago" |
 | Last good answer over 3 days old | "Unknown", old findings marked old |
 | A newer deploy is not checked yet | "These results are for deploy 41. Deploy 42 is being checked" |
