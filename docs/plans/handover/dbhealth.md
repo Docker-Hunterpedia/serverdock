@@ -1,31 +1,38 @@
 # Handover: database health (plan 0064, part A)
 
-Branch: `wip/dbhealth`. The maintainer closed the scope of v0.3.0: database health belongs to a later version and is not merged now. Part B of the plan (staging with data) was not started.
+Branch: `wip/dbhealth`. It ships after v0.3.0, so it is not merged into `feat/phase-3a`. Part B of the plan (staging with data) was not started. This branch adds no migration.
 
 ## State
 
-Part A is built and approved by the third review (security and systems). The review's three "should" points are done in `9b42234b`, each with a test seen failing first; that commit itself was not reviewed. No open review point. The branch adds no migration.
+Part A is built, with its guide and pictures. `feat/phase-3a` at `cc51bae1` is merged in. Waiting for two short second reviews and the maintainer's yes on the screens.
 
-Built: a Health page per database (PostgreSQL, MySQL, Redis, MongoDB) with a reading on request and slow queries; turning slow queries on and off (PostgreSQL) and clearing the record; guide `docs/guides/database-health.md`; API and tests. Nothing runs in the background and nothing is stored: the live deploy's snapshot says what a database loads.
+To review: `9b42234b` (the third review's three "should" points), `6eb021f0` (conflicts of the merge), `aa21ebcb` (a stopped database is never deployed), `39eed3da` (two actions decided for shared variables).
 
-## Tested on 9b42234b
+New with the merge:
 
-- `make build` (the web build was made just before, and no web file changed after it): OK.
-- `go vet ./...`, the integration-tag vet of `cmd/serverdock` and `internal/localops`, `gofmt`: clean.
+- Stop and start: a deploy starts a stopped service, so a stopped database is not read and not changed, and a Stop during a try is not undone.
+- Postgres search path: the health questions already run with an empty `search_path` and schema-qualified names, which is stricter.
+
+## Tested
+
+On the tree of `8e9efc42`:
+
+- `go test -tags integration ./internal/localops -run TestIntegrationDBHealth`: pass, none skipped. PostgreSQL 14, 17, 18, MySQL 8.4 and 9.7, Redis 7.4, MongoDB 8.0.
 - `go test -tags integration ./cmd/serverdock -run '^TestIntegrationDatabaseSlowQueries$'`: pass.
-- `go test -tags integration ./internal/localops -run TestIntegrationDBHealth`: pass.
-- `web/e2e/database-health.spec.ts` on desktop, phone-390 and dark: 24 passed.
-- `go test ./internal/dbhealth`: pass.
+- `web/e2e/database-health.spec.ts`, desktop, phone-390 and dark: 24 passed.
+- `npm run build`, `make build`, `npm run check` (194 node tests), `npm run check:e2e`, `go vet`, `gofmt`: clean.
+- Website type check, build and gates (`site-check.sh`): pass.
+- `go test` of the touched packages (`actions`, `agent`, `agentops`, `api`, `dbhealth`, `deploy`, `localops`): pass. `cmd/serverdock`: the 8 tests that fail only as root, the shared-variables gate (fixed in `39eed3da`, rerun: pass, with `internal/deploy -run Shared`) and `TestStageBHangupRemovesItsRootCopy` (failed once under load, passed four times alone; this branch does not touch that code).
 
-Just before that commit (same web files): `npm run check` (147 node tests pass), `npm run check:e2e`, JS 703.1 KB of 800 KB gzip.
+Sizes: JS 751.4 KB of 800 KB gzip; program 28.68 MB gzip of 40 MB, of which this branch's Go code is 61 KB.
 
-## Left
+## Not tested
 
-- The full `go test ./...` on `9b42234b` did not finish (stopped while the first part, `./cmd/...`, was waiting or running). Run it all. Known failures here: 8 tests of `cmd/serverdock` that fail only as root, and `netpolicy` `TestDialerJudgesTheDialledAddress` without IPv6.
-- Then merge the branch the release is made from again and repeat the checks above.
+- The full `go test ./...` (only the touched packages).
+- Rollback and major upgrade on a real server (snapshot tests only). Wait ends and cancel with fakes only.
+- A stopped database on a real server (tests with fakes).
 
 ## Notes
 
-- Development or lab data made by an earlier build of this branch must be made again.
-- Rollback and major upgrade are tested on the snapshot only, not on a real server. Wait ends and cancel are tested with fakes only.
-- Screenshots of the web UI for the website come from CI only.
+- Development or lab data made by an early build of this branch must be made again.
+- The pictures for the public website come from CI only.
