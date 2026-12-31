@@ -141,6 +141,8 @@ jobs:
           # the update button on a full disk (plan 0054)
           - TestE2EUpdateOnAFullDiskOfABadVersion
           - TestE2EUpdateOnAFullDiskOfAGoodVersion
+          # a rollback after other starts, and a crash loop that still ends (the unit's start limit)
+          - TestE2ERollbackAfterOtherStarts
           - TestE2EFloorLoweredOnlyByAllowBelowFloor
           - TestE2EMigrationCapReachedExit78
           - TestE2ELostTOTPAdminResetNewSetupToken

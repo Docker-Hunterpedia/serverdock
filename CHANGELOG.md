@@ -36,6 +36,8 @@ All notable changes are listed here. Each release has an honest **Breaking chang
 - A release can carry a small signed list of what is new (`serverdock-news.txt`). Without it the window shows the link to the release notes.
 - API: `system.maintenance` gives `update.news` and `update.job.step`.
 - A full disk during an update is handled: ServerDock sets a little space aside for the way back, waits for free space instead of restarting until systemd gives up (versions before this one do not wait like that), and keeps the new version when it has passed its check. If it cannot record the result of the check, it does not open the new version half-way.
+- A page you had open during an update now shows the version that runs, without a reload. An update from 0.2.1 still runs on 0.2.1's pages: reload them once.
+- Fixed: an update that was rolled back shortly after other restarts could leave ServerDock and every site down, because systemd stopped trying after five starts in 10 minutes. The limit is now ten. An update does not change it on an installed server: afterwards use **Check everything > Repair ServerDock**, or `sudo serverdock upgrade --reinstall`. If the update from 0.2.1 is rolled back, wait 10 minutes before the next try.
 - New guide: [Update ServerDock](docs/guides/update-serverdock.md).
 
 ### Templates
