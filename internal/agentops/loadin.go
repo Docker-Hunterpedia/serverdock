@@ -220,6 +220,10 @@ func (h *handlers) run(ctx context.Context, a LoadArgs, user string, argv, env [
 const (
 	pgPath   = "-c search_path=pg_catalog"
 	dumpPath = "-c search_path=public"
+	// An error of that session quotes rows, and the database's log is read by members and AI
+	// clients: it logs nothing of it. psql still says the line. A hostile dump can switch the
+	// log on again.
+	dumpQuiet = "-c log_min_messages=fatal -c log_min_error_statement=panic -c log_statement=none -c log_min_duration_statement=-1"
 )
 
 // psql runs a script of ServerDock's own, connected to database db.
@@ -896,7 +900,7 @@ func (h *handlers) databaseLoadIn(ctx context.Context, raw json.RawMessage, out 
 		src, dropped := loadInput(a, fr, before)
 		env = append(env, "PGAPPNAME=serverdock-load-"+a.ID)
 		if a.Engine == "postgres" {
-			env = append(env, "PGOPTIONS=-c statement_timeout=0 "+dumpPath)
+			env = append(env, "PGOPTIONS=-c statement_timeout=0 "+dumpPath+" "+dumpQuiet)
 		}
 		code, _, stderr, err := h.run(ctx, a, user, argv, env, src)
 		if err != nil {

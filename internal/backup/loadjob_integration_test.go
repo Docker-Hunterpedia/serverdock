@@ -118,6 +118,7 @@ func TestIntegrationLoadJob(t *testing.T) {
 
 // jobBox is a live database as ServerDock runs it, with the frame of a load around it.
 type jobBox struct {
+	name string // the container's
 	g    *loadRig
 	in   func(argv []string) (string, error)
 	wait func()
@@ -202,7 +203,7 @@ func newJobBox(t *testing.T, engine string, extra ...string) jobBox {
 		}
 	}
 	wait()
-	return jobBox{g: g, in: in, wait: wait}
+	return jobBox{name: "sd-it-job-" + inst[:8], g: g, in: in, wait: wait}
 }
 
 // rdbOf is the RDB file of a Redis that was given these commands.

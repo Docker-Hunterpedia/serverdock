@@ -197,6 +197,10 @@ func TestIntegrationLoadLeaksNoRow(t *testing.T) {
 			if strings.Contains(all, planted) {
 				t.Error("a value of the dump was kept or said")
 			}
+			// The container's log is shown to members and given to AI clients.
+			if logs := itDocker(t, "logs", box.name); strings.Contains(logs, planted) {
+				t.Error("the database's own log holds a value of the dump")
+			}
 		})
 	}
 }
