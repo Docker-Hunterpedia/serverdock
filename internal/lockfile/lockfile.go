@@ -60,6 +60,7 @@ var (
 	ErrTooMany     = errors.New("too large")
 	ErrOtherSource = errors.New("uses another package source")
 	ErrNotYet      = errors.New("not read yet")
+	ErrUnsafe      = errors.New("cannot read this file safely")
 )
 
 type found struct {
@@ -185,7 +186,7 @@ func Run(t Task) Answer {
 				a.LeftOut += got.leftOut
 			default:
 				r.Why = ErrForm.Error()
-				for _, known := range []error{ErrOldNPM, ErrTooMany, ErrOtherSource} {
+				for _, known := range []error{ErrOldNPM, ErrTooMany, ErrOtherSource, ErrUnsafe} {
 					if errors.Is(err, known) {
 						r.Why = known.Error()
 					}

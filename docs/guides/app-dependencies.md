@@ -28,7 +28,11 @@ The app must be built from a Git repository, on a branch. If the app's repositor
 
 ServerDock looks in the app's folder first, then at the root of the repository. `Gemfile.lock` is not read yet, and the page says so.
 
-A package is checked only when ServerDock can read where it comes from and that is the public registry. Everything else is left out and counted as "not checked": folders of your repository, Git addresses, other registries, npm and classic Yarn entries without an address, and lines it does not understand. A `requirements.txt` that names another package source sends nothing. For Go, your own modules and modules of the same owner are not sent.
+A package is checked only when ServerDock can read where it comes from and that is the public registry. Everything else is left out and counted as "not checked": folders of your repository, Git addresses, other registries, npm and classic Yarn entries without an address, and lines it does not understand. A `requirements.txt` that names another package source sends nothing.
+
+pip understands far more in `requirements.txt` than ServerDock reads: quoted options, backslashes, variables, other kinds of line ends and encodings. ServerDock reads only the plain form that `pip freeze` and `pip-compile` write. With anything else in the file it says that it cannot read it safely, and sends nothing of it. A file that pulls in another one with `-r` or `-c` is different: ServerDock does not open the second file, so it cannot see a private package index named there, and the names in the first file are sent. In that case leave the check off, or use **Never send names that begin with**.
+
+For Go, your own modules and modules of the same owner are not sent.
 
 Some files do not always name the source: pnpm, Yarn 2 and later, `requirements.txt`, Poetry and `go.mod`. A private package in them that looks like a public one is sent. So are private packages on the public npm registry. If this app uses private packages in such a file and their names must stay secret, leave the check off, or name their beginnings in **Never send names that begin with**.
 

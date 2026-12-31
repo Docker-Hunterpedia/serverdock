@@ -2,11 +2,14 @@ package lockfile
 
 import (
 	"bufio"
+	"errors"
 	"io"
 	"net/url"
 	"regexp"
 	"strings"
 	"sync"
+	"unicode"
+	"unicode/utf8"
 )
 
 // eachLine gives each line without its end; a longer one than maxLine ends the reading.
@@ -364,60 +367,166 @@ func comment(line string) string {
 	return line
 }
 
+// The forms of a requirements.txt that are read. Anything else could be read by pip in a
+// way this reader does not know, so it makes the whole file unreadable.
+type forms struct {
+	// hash: the line pip-compile writes below a requirement it continued.
+	hash,
+	// other: a requirement without one exact version, an address or a folder.
+	other,
+	coding *regexp.Regexp
+}
+
+var requirementForms = sync.OnceValue(func() forms {
+	const extras = `(\[[A-Za-z0-9._, -]*\])?`
+	const version = `\s*(===|==|~=|!=|<=|>=|<|>)\s*[A-Za-z0-9.*+_!-]+`
+	const marker = `(\s*;[^\\]*)?`
+	const address = `([a-z]+\+)?[a-z]+://[^\s"'\\]+`
+	return forms{
+		hash: regexp.MustCompile(`^--hash=[a-z0-9]+:[0-9a-fA-F]+(\s+--hash=[a-z0-9]+:[0-9a-fA-F]+)*$`),
+		other: regexp.MustCompile(`^([A-Za-z0-9][A-Za-z0-9._-]*\s*` + extras + `(` + version + `(\s*,` + version + `)*)?` + marker +
+			`|([A-Za-z0-9][A-Za-z0-9._-]*\s*` + extras + `\s*@\s*)?` + address + marker +
+			`|\.{0,2}/[^\s"'\\]*` + marker + `|\.` + extras + `)$`),
+		coding: regexp.MustCompile(`^[ \t\f]*#.*?coding[:=][ \t]*([-_.A-Za-z0-9]+)`),
+	}
+})
+
+// oneByteLines: every line ends in "\n" or "\r\n" for pip too. pip ends one at each
+// character Python's splitlines knows, and reads the file in the encoding a comment names.
+func oneByteLines(line string, top bool) bool {
+	if !utf8.ValidString(line) {
+		return false
+	}
+	for _, c := range line {
+		if c != '\t' && unicode.IsControl(c) || c == '\u2028' || c == '\u2029' {
+			return false
+		}
+	}
+	if m := requirementForms().coding.FindStringSubmatch(line); top && m != nil {
+		switch strings.ReplaceAll(strings.ToLower(m[1]), "_", "-") {
+		case "utf-8", "utf8", "us-ascii", "ascii":
+		default:
+			return false
+		}
+	}
+	return true
+}
+
+// optionLine reads a line of options. leftOut: it names more requirements, which are not
+// read. ok: every option and value is one that is known to name no other source.
+func optionLine(words []string) (leftOut, ok bool) {
+	for i := 0; i < len(words); i++ {
+		w := words[i]
+		name, value, has := strings.Cut(w, "=")
+		if len(w) > 2 && w[0] == '-' && w[1] != '-' { // "-rfile.txt"
+			name, value, has = w[:2], w[2:], true
+		}
+		switch name {
+		case "--pre", "--prefer-binary", "--require-hashes":
+			if has {
+				return false, false
+			}
+			continue
+		case "-r", "-c", "-e", "--requirement", "--constraint", "--editable":
+			leftOut = true
+		case "-i", "--index-url", "--extra-index-url", "--no-binary", "--only-binary", "--trusted-host", "--use-feature":
+		default:
+			return false, false
+		}
+		if !has {
+			if i++; i == len(words) || strings.HasPrefix(words[i], "-") {
+				return false, false
+			}
+			value = words[i]
+		}
+		if strings.ContainsAny(value, `"'\$`) {
+			return false, false
+		}
+		if (name == "-i" || strings.HasSuffix(name, "index-url")) && strings.TrimSuffix(value, "/") != "https://pypi.org/simple" {
+			return false, false
+		}
+	}
+	return leftOut, true
+}
+
 // requirements is not a lock file: only the lines with "==" count. With another package
-// source in it, nothing is sent at all, and the address is never kept: it may hold a
-// password. Where pip's joining of lines could be read two ways, every line is also looked
-// at by itself.
+// source in it, or with anything outside the forms below, nothing is sent at all. The
+// address of a source is never kept: it may hold a password.
 func requirements(r io.Reader, out *found) error {
-	logical := ""
-	first, other := true, false
-	one := func(line string) error {
-		line = strings.TrimSpace(comment(line))
-		if line == "" || line[0] == '#' {
+	f := requirementForms()
+	n, continued, other, unsafe := 0, false, false, false
+	err := eachLine(r, func(line string) error {
+		if n++; n == 1 {
+			line = strings.TrimPrefix(line, "\ufeff") // Windows editors write it
+		}
+		if !oneByteLines(line, n <= 2) {
+			unsafe = true
+		}
+		whole := strings.Trim(line, " \t")
+		// A comment is never continued, and ends the line before it.
+		if whole == "" || whole[0] == '#' {
+			continued = false
 			return nil
 		}
-		if otherSource(line) {
+		code := strings.TrimRight(comment(whole), " \t")
+		commented := len(code) != len(strings.TrimRight(whole, " \t"))
+		// A continued line ends in a space and "\", and has no comment.
+		next := false
+		if v, ok := strings.CutSuffix(line, `\`); ok && !commented && (strings.HasSuffix(v, " ") || strings.HasSuffix(v, "\t")) {
+			code, next = strings.TrimRight(strings.TrimSuffix(code, `\`), " \t"), true
+		}
+		if otherSource(code) {
 			other = true
 			return nil
 		}
-		line, _, _ = strings.Cut(line, " --hash")
-		m := pinned().FindStringSubmatch(strings.TrimSpace(line))
-		if m == nil {
-			if !strings.HasPrefix(line, "--") || strings.HasPrefix(line, "--requirement") || strings.HasPrefix(line, "--constraint") || strings.HasPrefix(line, "--ed") {
+		for _, c := range code {
+			if c > unicode.MaxASCII {
+				unsafe = true
+			}
+		}
+		if continued { // only the checksums of the requirement above
+			continued = next
+			unsafe = unsafe || !f.hash.MatchString(code)
+			return nil
+		}
+		continued = next
+		if strings.HasPrefix(code, "-") {
+			leftOut, ok := optionLine(strings.Fields(code))
+			unsafe = unsafe || !ok || next
+			if leftOut {
 				out.leftOut++
 			}
 			return nil
 		}
-		return out.add(Package{Ecosystem: PyPI, Name: PyPIName(m[1]), Version: m[3]})
-	}
-	err := eachLine(r, func(line string) error {
-		if first {
-			line, first = strings.TrimPrefix(line, "\ufeff"), false // Windows editors write it
+		// The checksums may stand on the line of the requirement.
+		if i := strings.Index(code, " --hash="); i >= 0 {
+			unsafe = unsafe || !f.hash.MatchString(code[i+1:])
+			code = strings.TrimRight(code[:i], " \t")
 		}
-		// A comment is never continued, and ends the line before it.
-		isComment := strings.HasPrefix(strings.TrimSpace(line), "#")
-		if !isComment && otherSource(strings.TrimSuffix(strings.TrimSpace(comment(line)), `\`)) {
-			other = true
-		}
-		if v, ok := strings.CutSuffix(line, `\`); ok && !isComment {
-			if len(logical)+len(v) > maxLine {
-				return ErrForm
+		// pip reads an option wherever a word begins with "-".
+		for _, w := range strings.Split(code, " ") {
+			if strings.HasPrefix(w, "-") {
+				unsafe = true
 			}
-			logical += v + " "
-			return nil
 		}
-		if isComment {
-			line = ""
+		if m := pinned().FindStringSubmatch(code); m != nil {
+			return out.add(Package{Ecosystem: PyPI, Name: PyPIName(m[1]), Version: m[3]})
 		}
-		line, logical = logical+line, ""
-		return one(line)
+		if !f.other.MatchString(code) {
+			unsafe = true
+		}
+		out.leftOut++
+		return nil
 	})
-	if err == nil && logical != "" {
-		err = one(logical) // the file ends in a continued line
-	}
-	if err == nil && other {
-		out.list = nil
+	switch {
+	case err != nil:
+	case other:
 		err = ErrOtherSource
+	case unsafe:
+		err = ErrUnsafe
+	}
+	if errors.Is(err, ErrOtherSource) || errors.Is(err, ErrUnsafe) {
+		out.list = nil
 	}
 	return err
 }

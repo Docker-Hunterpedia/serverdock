@@ -360,6 +360,9 @@ func fileProblem(name, why string) string {
 	if why == lockfile.ErrOtherSource.Error() {
 		return name + " uses another package source; nothing of it was sent"
 	}
+	if why == lockfile.ErrUnsafe.Error() {
+		return "cannot read " + name + " safely; nothing of it was sent"
+	}
 	return name + ": " + why
 }
 
