@@ -90,6 +90,9 @@ func adminRekey(args []string, stdin io.Reader, tty bool, euid int, stdout, stde
 		fmt.Fprintln(stderr, "serverdock admin rekey-master:", err)
 		return 1
 	}
+	if refuseUnfinishedRestore("admin rekey-master", *data, stderr) {
+		return 1
+	}
 	// An ADR 0018 update trial that is not over: its rollback would bring back a database
 	// sealed with the old key.
 	if s, err := update.Read(*data); err != nil {

@@ -41,6 +41,17 @@ func installTestHook(e *installEnv) {
 	}
 }
 
+// restoreTrialDiesFile, when it exists as killAfterFile must, ends every start of a restored
+// state that is on trial, just before it would be called passed: the end-to-end job cannot hit
+// that moment from outside.
+var restoreTrialDiesFile = "/etc/serverdock-e2e/restore-trial-dies"
+
+func testDieOnRestoreTrial() {
+	if _, ok := readKillAfter(restoreTrialDiesFile); ok {
+		_ = syscall.Kill(syscall.Getpid(), syscall.SIGKILL)
+	}
+}
+
 // readKillAfter returns the step named in the file, or false when the file is missing, a symbolic link, not a
 // regular file, not owned by root, writable by group or others, or larger than 64 bytes.
 func readKillAfter(path string) (string, bool) {

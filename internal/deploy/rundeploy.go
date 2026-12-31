@@ -202,38 +202,40 @@ type run struct {
 	ip      string // container 1's address
 	imageID string
 	// shellImage: the image was built by Railpack (CreateInput.ShellImage).
-	shellImage   bool
-	digest       string
-	subnet       string
-	cid          string // the container being worked on, once known (putFiles)
-	reused       bool   // a create found this attempt's container
-	createSent   bool   // a create was sent: candidates may exist that no id is known of
-	cands        []*member
-	failedOne    *member // the container a failure is about, nil: none in particular
-	memoryNote   string  // memoryWarning, for the check stage's detail
-	archNote     string  // that the image runs here only through emulation, for the same detail
-	started      bool
-	failedDB     bool // a database write failed (logged once)
-	stopFirst    bool // the snapshot's strategy is stop_first (stopfirst.go)
-	moveBack     bool // the deploy is a way back (plan 0046)
-	gap          bool // the maintenance override was set (stop-first): finish takes the page down again
-	stopSent     bool // a stop of the previous container was sent: finish starts it again on any failure (stopfirst.go)
-	oldDown      bool // every stop of the previous version was confirmed (stopfirst.go)
-	old          *oldVersion
-	switched     bool // the switch was started: the routes may point at the candidate
-	reverted     bool // the routes were put back (revert ran)
-	committed    bool // the commit transaction succeeded: from here the candidate is the live version and is never removed
-	warnings     []string
-	noLogs       bool   // a panic happened: finish keeps no log
-	logNote      string // "log not kept: <reason>" when the candidate's log could not be written (it goes in the failed stage's detail)
-	switchDetail string // the switch stage's detail, written in the commit transaction
-	incomplete   bool   // a write after the commit failed ("record incomplete")
-	jobCtx       context.Context
-	snapErr      error
-	rd           *redact.Redactor // the deploy's secrets, loaded on first use (redactor)
-	rdLoaded     bool
-	rdFailed     bool
-	input        CreateInput // what container 1 was built from: a command around the deploy runs in the same
+	shellImage bool
+	digest     string
+	subnet     string
+	cid        string // the container being worked on, once known (putFiles)
+	reused     bool   // a create found this attempt's container
+	createSent bool   // a create was sent: candidates may exist that no id is known of
+	cands      []*member
+	failedOne  *member // the container a failure is about, nil: none in particular
+	memoryNote string  // memoryWarning, for the check stage's detail
+	archNote   string  // that the image runs here only through emulation, for the same detail
+	started    bool
+	failedDB   bool // a database write failed (logged once)
+	stopFirst  bool // the snapshot's strategy is stop_first (stopfirst.go)
+	moveBack   bool // the deploy is a way back (plan 0046)
+	gap        bool // the maintenance override was set (stop-first): finish takes the page down again
+	stopSent   bool // a stop of the previous container was sent: finish starts it again on any failure (stopfirst.go)
+	oldDown    bool // every stop of the previous version was confirmed (stopfirst.go)
+	old        *oldVersion
+	switched   bool // the switch was started: the routes may point at the candidate
+	reverted   bool // the routes were put back (revert ran)
+	committed  bool // the commit transaction succeeded: from here the candidate is the live version and is never removed
+	// stoppedOutside: stopOutside stopped containers (plan 0054).
+	stoppedOutside bool
+	warnings       []string
+	noLogs         bool   // a panic happened: finish keeps no log
+	logNote        string // "log not kept: <reason>" when the candidate's log could not be written (it goes in the failed stage's detail)
+	switchDetail   string // the switch stage's detail, written in the commit transaction
+	incomplete     bool   // a write after the commit failed ("record incomplete")
+	jobCtx         context.Context
+	snapErr        error
+	rd             *redact.Redactor // the deploy's secrets, loaded on first use (redactor)
+	rdLoaded       bool
+	rdFailed       bool
+	input          CreateInput // what container 1 was built from: a command around the deploy runs in the same
 
 	// srvErr is the last resolver refusal an op returned (the server dropped or was revoked).
 	srvErr error
@@ -508,6 +510,13 @@ func (rn *run) execute(ctx context.Context) *failure {
 		// started, stopped or routed. Fail closed: a database error refuses the deploy
 		// too (before the pull), because the flag cannot be ruled out.
 		kept, err := rn.versionsKept(ctx)
+		if err == nil && kept {
+			// Unless a restore is all there is to it (plan 0054, outside.go).
+			var restored bool
+			if restored, err = rn.keptByRestore(ctx); restored {
+				kept = false
+			}
+		}
 		switch {
 		case err != nil && ctx.Err() != nil:
 			return rn.ctxFailure(ctx)
@@ -563,6 +572,11 @@ func (rn *run) execute(ctx context.Context) *failure {
 	}
 	pausePoint("check:after")
 	bound -= time.Since(began)
+	// Plan 0054: what runs outside ServerDock since a restore stops before anything of the new
+	// version starts, the command before a deploy included.
+	if f := rn.stopOutside(pctx); f != nil {
+		return f
+	}
 	if rn.snap.Before != nil {
 		// The command has its own time limit: the shared bound does not count while it runs.
 		pausePoint("before_deploy:before")
@@ -2184,6 +2198,9 @@ func (rn *run) finish(f *failure) error {
 		} else {
 			f = rn.restoreOld(f)
 		}
+	}
+	if rn.stoppedOutside && !f.keep && !left {
+		rn.startOutsideAgain(f)
 	}
 	if f.noRecord {
 		return errors.New(rn.errText(f))

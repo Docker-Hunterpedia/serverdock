@@ -193,6 +193,14 @@ func (r *Runner) runRestart(ctx context.Context, c actions.Call, jobID int64) (R
 		// container now would run both. Nothing is touched.
 		return RunRestartOut{}, errors.New(versionsKeptMessage)
 	}
+	// Plan 0054: restarting the restored version would start it beside the newer one.
+	cs, err := serviceContainers(ctx, r.cfg.Ops, r.cfg.DB.R, p.Service)
+	if err != nil {
+		return RunRestartOut{}, errors.New("Docker could not look for the app's containers, so nothing was restarted")
+	}
+	if slices.ContainsFunc(cs, func(c serviceContainer) bool { return c.outside }) {
+		return RunRestartOut{}, errors.New(outsideMessage)
+	}
 
 	var (
 		project, name, raw string

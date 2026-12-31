@@ -99,6 +99,7 @@ var previewRules = map[string]previewRule{
 	"previews.remove_closed":      previewAllowed,
 	"jobs.run_move_cleanup":       previewAllowed,
 	"reconciler.finish_deploy":    previewAllowed,
+	"reconciler.start_outside":    previewAllowed,
 	"reconciler.stop_stopped":     previewAllowed,
 	"jobs.run_stop":               previewAllowed,
 	"jobs.run_start":              previewAllowed,

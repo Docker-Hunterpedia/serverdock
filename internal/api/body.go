@@ -24,6 +24,9 @@ const smallBody = 64<<10 + 1024
 // uploadPattern is the one route whose body is a file; it paces its own reads.
 const uploadPattern = "/api/v1/uploads/{id}"
 
+// statePattern is the other: a state backup.
+const statePattern = "/api/v1/state-archive/{id}"
+
 // How many bodies are received at once from clients that showed no credential: anybody can open
 // such a request, and the control listener takes 256 connections. A sign-in or a delivery takes
 // its place for a moment; only a client that holds bodies back notices. A delivery over
@@ -167,7 +170,7 @@ func (f failedRead) Read([]byte) (int, error) { return 0, f.err }
 // leave is called when the route has answered.
 func (s *Server) receive(w http.ResponseWriter, r *http.Request, rt Route, p *Principal) (_ *Principal, leave func(), ok bool) {
 	leave = func() {}
-	if !unsafeMethod(r.Method) || rt.Pattern == uploadPattern || r.Body == nil || r.Body == http.NoBody {
+	if !unsafeMethod(r.Method) || rt.Pattern == uploadPattern || rt.Pattern == statePattern || r.Body == nil || r.Body == http.NoBody {
 		return p, leave, true
 	}
 	rc := http.NewResponseController(w)
