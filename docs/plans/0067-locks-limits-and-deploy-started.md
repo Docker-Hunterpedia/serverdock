@@ -102,6 +102,8 @@ Each table counts once, also when one session holds it and another waits. The qu
 
 **Footprint:** nothing while idle. One short query after a failed dump. No dependency. A failing backup now holds the service's lock for 30 minutes and not for 6 hours.
 
+**Found while building part 1 (L2).** MySQL 8.4 can end a dump at once with a deadlock (error 1213) when an `ALTER TABLE` waits for a table the dump has already looked at: no 30 minutes, and today's error, so D2 is unchanged. MySQL 9.7 waited and named the table. A temporary table of an `ALTER TABLE` (`#sql...`) was named first there, so the query leaves those out (D3).
+
 # Part 2 — A limit below what the app used
 
 ## What exists
