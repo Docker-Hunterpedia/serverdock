@@ -125,7 +125,7 @@
 				</ul>
 				<a class="add" href="/services/environments?project={encodeURIComponent(info.project)}" onclick={close}>Compare and promote</a>
 				{#if isAdmin() && !info.production_missing}
-					<a class="add" href="/services/clone?project={encodeURIComponent(info.project)}&as=environment" onclick={close}><Icon name="plus" /> New environment</a>
+					<a class="add" href="/projects/{encodeURIComponent(info.project)}/settings#environments-title" onclick={close}><Icon name="plus" /> New environment</a>
 				{/if}
 			{/if}
 		</div>

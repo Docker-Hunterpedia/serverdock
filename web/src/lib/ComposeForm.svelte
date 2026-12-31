@@ -17,7 +17,7 @@
 	import { listNotice } from './flow.svelte';
 
 	type Var = { key: number; name: string; value: string; secret: boolean };
-	let { inProject, dialog = false }: { inProject?: string; dialog?: boolean } = $props();
+	let { inProject, dialog = false, done }: { inProject?: string; dialog?: boolean; done?: (name: string, said: string) => void } = $props();
 	let project = $state(untrack(() => inProject) || page.url.searchParams.get('project') || '');
 	let file = $state('');
 	let vars: Var[] = $state([]);
@@ -159,7 +159,9 @@
 		try {
 			const out = await runAction<StackDeploy>('compose.deploy', { ...input(), deploy: deployNow, digest: check!.digest, choices: choosable.filter((c) => choices[c.key]).map((c) => ({ service: c.service, setting: c.setting, use: choices[c.key] })) });
 			const notes = out.services.filter((s) => s.note).map((s) => `${s.service}: ${s.note}.`);
-			listNotice.message = [`Stack ${project.trim()}: ${out.notice}`, ...notes].join(' ');
+			const said = [`Stack ${project.trim()}: ${out.notice}`, ...notes].join(' ');
+			if (done) return done(out.services[0]?.service.split('/').pop() ?? '', said);
+			listNotice.message = said;
 			await goto('/services');
 		} catch (err) {
 			status = '';

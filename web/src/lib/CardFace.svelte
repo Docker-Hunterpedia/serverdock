@@ -4,7 +4,8 @@
 	import Mark from './Mark.svelte';
 	import StateBadge from './StateBadge.svelte';
 	import StatusIcon from './StatusIcon.svelte';
-	import { menuAsked, openMenu } from './popmenu.svelte';
+	import { engineOf } from './gridfilter';
+	import { menuAsked, openMenu, popmenu } from './popmenu.svelte';
 	import type { Link } from './projectgraph';
 	import type { MenuEntry } from './MenuButton.svelte';
 	import { appAddress, deployStatusInfo, servicePath, type Service } from './services';
@@ -27,12 +28,13 @@
 	};
 	let { s, uses, now, menu, onkeydown, onclick, quiet = false }: Props = $props();
 	const l = $derived(s.last_deploy);
-	const kind = $derived(s.database ? 'Database' : s.static ? 'Static site' : s.git ? 'Built from Git' : builtHere(s.image_ref) ? 'Uploaded folder' : s.image_ref);
+	const kind = $derived(s.database ? engineOf(s.image_ref) : s.static ? 'Static site' : s.git ? 'Built from Git' : builtHere(s.image_ref) ? 'Uploaded folder' : s.image_ref);
 	const address = $derived.by(() => {
 		const d = s.domains?.find((x) => x.primary) ?? s.domains?.[0];
 		return d ? d.unicode || d.name : s.public_port ? appAddress(s.public_port) : '';
 	});
 	const uid = $props.id();
+	let dots: HTMLButtonElement | undefined = $state();
 
 	const show = (at: HTMLElement | { x: number; y: number }, from: HTMLElement | null) => openMenu(`Actions for ${s.name}`, menu(s), at, from);
 	function keys(e: KeyboardEvent) {
@@ -48,7 +50,7 @@
 		<h3><a href={servicePath(s)} draggable="false" data-open aria-describedby={uses.length && quiet ? `${uid}-uses` : undefined} onkeydown={keys} {onclick}>{s.name}</a></h3>
 		<span class="kind">{kind}</span>
 	</div>
-	<button type="button" class="dots" aria-haspopup="menu" onclick={(e) => show(e.currentTarget, e.currentTarget)}><Icon name="more" /><span class="sr">Actions for {s.name}</span></button>
+	<button type="button" class="dots" bind:this={dots} aria-haspopup="menu" aria-expanded={popmenu.open && popmenu.from === dots} onclick={(e) => show(e.currentTarget, e.currentTarget)}><Icon name="more" /><span class="sr">Actions for {s.name}</span></button>
 </div>
 <p class={['addr', { none: !address }]}>{#if address}<Icon name="globe" /><span>{address}</span>{:else}<span>{s.database ? 'Reached by the project’s services' : 'Not exposed'}</span>{/if}</p>
 <div class="st"><StateBadge state={s.state} instances={s.instances} /> <span class="asof">as of <time datetime={new Date(now).toISOString()}>{absolute(new Date(now)).slice(11)}</time></span></div>

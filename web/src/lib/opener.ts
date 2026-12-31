@@ -17,5 +17,5 @@ export function currentOpener(): HTMLElement | null {
 	// button, and a click may focus an ancestor with tabindex="-1" instead) it is the
 	// last control that was clicked.
 	const a = document.activeElement as HTMLElement | null;
-	return a && a.matches('button, a[href], input, select, textarea, [role="button"]') && !a.closest('dialog') ? a : last;
+	return a && a.matches('button, a[href], input, select, textarea, [role="button"], [tabindex="0"]') && !a.closest('dialog') ? a : last;
 }

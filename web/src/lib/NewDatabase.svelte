@@ -21,7 +21,7 @@
 	let links: { id: string; text: string }[] = $state([]);
 	let alerts: Alerts | undefined = $state();
 
-	let { inProject, dialog = false }: { inProject?: string; dialog?: boolean } = $props();
+	let { inProject, dialog = false, done }: { inProject?: string; dialog?: boolean; done?: (name: string, said: string) => void } = $props();
 	let project = $state(untrack(() => inProject) || page.url.searchParams.get('project') || '');
 	let refs: ProjectRef[] = $state([]);
 	let name = $state('');
@@ -91,6 +91,7 @@
 			const out = await runAction<CreateDatabaseOutput>('databases.create', input);
 			dbCreated.service = out.database.service;
 			dbCreated.notice = [out.notice, ...(out.warnings ?? [])].join(' ');
+			if (done) return done(out.database.service.split('/')[1], [`${out.database.service.split('/')[1]} created.`, dbCreated.notice].filter(Boolean).join(' '));
 			await goto(`/databases/${out.database.service}`);
 		} catch (err) {
 			status = '';

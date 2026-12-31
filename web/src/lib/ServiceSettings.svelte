@@ -5,7 +5,8 @@
 	import { docUrl } from './site';
 	import { canStart, canStop, stopWord, wantedStopped } from './power';
 	import { goto } from '$app/navigation';
-	import { onMount, tick } from 'svelte';
+	import { page } from '$app/state';
+	import { onMount, tick, untrack } from 'svelte';
 	import { ApiError, changedSince, runAction } from './api';
 	import Alerts from './Alerts.svelte';
 	import AutoUpdateSection from './AutoUpdateSection.svelte';
@@ -26,6 +27,7 @@
 	import { lastServiceLines } from './sharedvars';
 	import type { components } from './api-types';
 	import { isAdmin } from './me.svelte';
+	import ReachList from './ReachList.svelte';
 	import { useService } from './servicectx.svelte';
 	import MoveSection from './MoveSection.svelte';
 	import {
@@ -68,6 +70,10 @@
 	const from = (key: string) => mark(config, key);
 	let root: HTMLElement | undefined = $state();
 	let query = $state('');
+	// A jump from the list of sections shows everything again: a hidden section cannot be jumped to.
+	$effect(() => {
+		if (page.url.hash) untrack(() => (query = ''));
+	});
 	let matches = $state(0);
 	/** Only kept: Delete is all there is to set. */
 	const kept = $derived(isKept(ctx.service));
@@ -577,6 +583,7 @@
 			{:else}
 				<p class="note">No domain yet.</p>
 			{/if}
+			<ReachList svc={svc} name={ctx.name} />
 			<p><a href="{servicePath(svc)}/domains">Domains and DNS check</a>{#if !svc.database}{' · '}<a href="{servicePath(svc)}/protection">Protection</a>{/if}</p>
 		</section>
 		<section aria-labelledby="h-port" id="port">

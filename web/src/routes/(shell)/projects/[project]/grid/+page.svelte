@@ -3,7 +3,8 @@
 	import CardFace from '../../../../../lib/CardFace.svelte';
 	import { menuAsked, openMenu } from '../../../../../lib/popmenu.svelte';
 	import { getProject } from '../../../../../lib/project.svelte';
-	import { filterServices, type Sort, type Type } from '../../../../../lib/gridfilter';
+	import { tick } from 'svelte';
+	import { filterServices, hasFailed, type Sort, type Type } from '../../../../../lib/gridfilter';
 	import { isAdmin } from '../../../../../lib/me.svelte';
 	import type { Service } from '../../../../../lib/services';
 
@@ -11,6 +12,13 @@
 	let q = $state('');
 	let type: Type = $state('all');
 	let sort: Sort = $state('recent');
+	let search: HTMLInputElement | undefined = $state();
+	/** The button goes with the filters, so the search field takes its focus. */
+	async function clear() {
+		[q, type] = ['', 'all'];
+		await tick();
+		search?.focus();
+	}
 	const list = $derived(filterServices(ctx.list, q, type, sort));
 	const usesOf = (name: string) => ctx.links.filter((l) => l.from === name);
 
@@ -26,7 +34,7 @@
 	<p class="note">There is nothing here yet. {isAdmin() ? 'Use Create to add a service.' : 'An administrator creates services.'}</p>
 {:else}
 	<div class="filters">
-		<input type="search" aria-label="Search services" placeholder="Search services" bind:value={q} />
+		<input type="search" aria-label="Search services" placeholder="Search services" bind:value={q} bind:this={search} />
 		<select aria-label="Type" bind:value={type}><option value="all">All types</option><option value="app">Applications</option><option value="data">Databases</option></select>
 		<select aria-label="Sort by" bind:value={sort}><option value="recent">Recently deployed</option><option value="name">Name</option><option value="state">State</option></select>
 	</div>
@@ -34,7 +42,7 @@
 	{#if list.length}
 		<ul class="grid" role="list" data-testid="project-grid">
 			{#each list as s (s.service)}
-				<li data-service={s.name} oncontextmenu={(e) => context(e, s)}>
+				<li data-service={s.name} class={{ failed: hasFailed(s) }} oncontextmenu={(e) => context(e, s)}>
 					<CardFace {s} uses={usesOf(s.name)} now={ctx.loadedAt} menu={ctx.menu!} />
 				</li>
 			{/each}
@@ -42,7 +50,7 @@
 	{:else}
 		<div class="none">
 			<p><b>No service matches.</b> Try another word or type.</p>
-			<button type="button" onclick={() => ([q, type] = ['', 'all'])}>Clear the filters</button>
+			<button type="button" onclick={clear}>Clear the filters</button>
 		</div>
 	{/if}
 {/if}
@@ -79,6 +87,9 @@
 	}
 	li:hover {
 		border-color: var(--field);
+	}
+	li.failed {
+		border-color: var(--red);
 	}
 	.none {
 		padding: 2rem 1rem;

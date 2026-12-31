@@ -75,29 +75,38 @@
 	let name = $state('');
 	let value = $state('');
 	let formError = $state('');
+	/** What the server refused, when it is not about the name. */
+	let formRefused = $state('');
 	/** The version the form was opened on: a change made meanwhile is refused, not overwritten. */
 	let base = 0;
 	function edit(s: Scope, v = '') {
-		[scope, editing, name, value, formError] = [s, v, v, '', ''];
+		[scope, editing, name, value, formError, formRefused] = [s, v, v, '', '', ''];
 		base = of(s)?.version ?? 0;
 		editDialog?.open();
+	}
+	/** A problem with the name: the field takes the focus, so its description is read. */
+	async function nameProblem(message: string) {
+		formError = message;
+		await tick();
+		document.getElementById('v-name')?.focus();
 	}
 	const short = (v: string) => v.length > 0 && new TextEncoder().encode(v).length < 8;
 	async function save(e: SubmitEvent) {
 		e.preventDefault();
 		const n = name.trim();
-		if (!/^[A-Za-z_][A-Za-z0-9_]{0,127}$/.test(n)) return void (formError = 'Use letters, digits and underscores, not starting with a digit.');
-		if (!editing && of(scope)?.variables.some((v) => v.name === n)) return void (formError = `${n} is already there.`);
+		if (!/^[A-Za-z_][A-Za-z0-9_]{0,127}$/.test(n)) return void nameProblem('Use letters, digits and underscores, not starting with a digit.');
+		if (!editing && of(scope)?.variables.some((v) => v.name === n)) return void nameProblem(`${n} is already there.`);
 		if (editing && value === '') return void editDialog?.close();
 		if (busy) return;
 		busy = true;
+		[formError, formRefused] = ['', ''];
 		try {
 			await send(scope, editing ? base : (of(scope)?.version ?? 0), [{ name: n, value }], []);
 			editDialog?.close();
 			value = '';
 			await said(`${n} saved. Services get it when they are deployed.`);
 		} catch (err) {
-			formError = await refused(err);
+			formRefused = await refused(err);
 		} finally {
 			busy = false;
 		}
@@ -136,7 +145,11 @@
 	}
 	async function reveal(e: SubmitEvent) {
 		e.preventDefault();
-		if (code.length !== 6) return void (codeError = 'Enter the 6 digits from your authenticator app.');
+		if (code.length !== 6) {
+			codeError = 'Enter the 6 digits from your authenticator app.';
+			await tick();
+			return void document.getElementById('var-code')?.focus();
+		}
 		if (busy) return;
 		busy = true;
 		try {
@@ -147,6 +160,8 @@
 		} catch (err) {
 			code = '';
 			codeError = await refused(err);
+			await tick();
+			document.getElementById('var-code')?.focus();
 		} finally {
 			busy = false;
 		}
@@ -204,6 +219,7 @@
 		if (built.length) lines.push(`${listed(built)} is built again from the newest commit, because a value is part of the build.`);
 		if (!(await confirmDialog?.ask({ title: `Deploy ${wanted.length} ${wanted.length === 1 ? 'service' : 'services'}?`, lines, confirm: 'Deploy' }))) return;
 		busy = true;
+		[error, status] = ['', 'Sending the deploy requests…'];
 		const queued: string[] = [];
 		const failed: string[] = [];
 		for (const s of wanted) {
@@ -253,13 +269,17 @@
 		</div>
 	{/if}
 
+	{#if !stale.length && sets.scopes.some((s) => s.variables.length)}
+		<p class="note"><StatusIcon name="ok" /> All services run with the current values.</p>
+	{/if}
+
 	{#each [['project', 'Project variables', 'The same in every environment.'], ['environment', `Environment variables: ${environment}`, `Only for ${environment}.`]] as const as [s, title, explain] (s)}
 		<div class="card">
 			<Card id="vars-{s}" {title}>
 				{#snippet actions()}
 					{#if isAdmin()}
-						{#if of(s)?.variables.length}<button type="button" onclick={() => (shown[s] ? (shown = { ...shown, [s]: undefined }) : withCode(s))}>{shown[s] ? 'Hide values' : 'Reveal values'}</button>{/if}
-						<button type="button" onclick={() => asText(s)}>Edit as .env</button>
+						{#if of(s)?.variables.length}<button type="button" onclick={() => (shown[s] ? (shown = { ...shown, [s]: undefined }) : withCode(s))}>{shown[s] ? 'Hide values' : 'Reveal values'}<span class="sr"> of {s} variables</span></button>{/if}
+						<button type="button" onclick={() => asText(s)}>Edit as .env<span class="sr">, {s} variables</span></button>
 					{/if}
 				{/snippet}
 				<p class="note">{explain} Write <code>{ref(s, 'NAME')}</code> to use one.</p>
@@ -280,7 +300,7 @@
 
 <ConfirmDialog bind:this={confirmDialog} />
 
-<Dialog bind:this={codeDialog} title="Show the values?" headingFirst onclose={() => (code = '')}>
+<Dialog bind:this={codeDialog} title="Show the values?" onclose={() => (code = '')}>
 	<form onsubmit={reveal} novalidate>
 		<p>The values of the {scope} variables are shown on this page until you hide them or leave.</p>
 		<OtpInput id="var-code" label="6-digit code" bind:value={code} invalid={!!codeError} describedby="var-code-msg" />
@@ -303,6 +323,7 @@
 		<Field id="v-name" label="Name" bind:value={name} error={formError} readonly={!!editing} />
 		<Field id="v-value" label="Value" type="password" bind:value noManager hint={editing ? 'Leave empty to keep the value.' : 'Kept encrypted and hidden.'} describedby="v-short" />
 		<p class="hint" id="v-short" role="status">{short(value) ? 'A value under 8 characters is not hidden in logs.' : ''}</p>
+		<p class="error" role="alert">{formRefused}</p>
 		<div class="actions"><button type="button" onclick={() => editDialog?.close()}>Cancel</button><button type="submit" class="primary" aria-disabled={busy ? 'true' : undefined}>Save variable</button></div>
 	</form>
 </Dialog>

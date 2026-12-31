@@ -6,11 +6,11 @@
 	// What opens over a project's page (plan 0051 D14): the create forms, and a service's logs, variables and terminal.
 	// Each is the page's own component, loaded when it is opened, and each has a link to the full page.
 	import type { Component } from 'svelte';
-	import { afterNavigate } from '$app/navigation';
+	import { afterNavigate, beforeNavigate, goto } from '$app/navigation';
 	import ConfirmDialog from './ConfirmDialog.svelte';
 	import Dialog from './Dialog.svelte';
 
-	let { project, onclose }: { project: string; onclose?: () => void } = $props();
+	let { project, onclose, onmade }: { project: string; onclose?: () => void; onmade?: (name: string, said: string) => void } = $props();
 	// eslint-disable-next-line @typescript-eslint/no-explicit-any -- each body has its own props
 	type Body = Component<any>;
 	const BODIES: Record<Shown['kind'], () => Promise<{ default: Body }>> = {
@@ -62,14 +62,39 @@
 		return shown?.kind === 'database' ? `/databases/new${q}` : `/compose${q}`;
 	});
 
-	/** Escape and Close: a shell that runs and text that is not saved are asked about first. */
-	async function close() {
-		if (body?.mayClose && !(await body.mayClose())) return;
-		const lose = shown && 'name' in shown ? body?.unsaved?.() : typed;
-		if (lose && !(await confirm?.ask({ title: 'Close and lose what you typed?', lines: ['It is not saved.'], confirm: 'Close', danger: true }))) return;
+	const losing = (): boolean => !!(shown && 'name' in shown ? body?.unsaved?.() : typed);
+	/** Escape, Close and Back: a shell that runs and text that is not saved are asked about first. */
+	async function close(): Promise<boolean> {
+		if (body?.mayClose && !(await body.mayClose())) return false;
+		if (losing() && !(await confirm?.ask({ title: 'Close and lose what you typed?', lines: ['It is not saved.'], confirm: 'Close', danger: true }))) return false;
+		dialog?.close();
+		done();
+		return true;
+	}
+	/** A create form that has made its service: the dialog goes, and the page shows the new card. */
+	export function created() {
+		typed = false;
 		dialog?.close();
 		done();
 	}
+	// Back closes the dialog, and the page under it stays. A link that leads away asks first when something would be
+	// lost. A running terminal asks by itself (TerminalView), so it is not asked about twice.
+	beforeNavigate((nav) => {
+		if (!shown) return;
+		const terminal = shown.kind === 'terminal';
+		if (nav.type === 'popstate') {
+			if (terminal) return;
+			nav.cancel();
+			void close();
+		} else if (!terminal && losing()) {
+			const to = nav.to?.url;
+			nav.cancel();
+			if (nav.willUnload || !to) return;
+			void close().then((closed) => {
+				if (closed) void goto(to);
+			});
+		}
+	});
 	function done() {
 		if (!shown) return;
 		shown = Loaded = undefined;
@@ -88,16 +113,17 @@
 		<a href={full}>Open full page</a>
 		<button type="button" onclick={close}>Close</button>
 	</div>
+	<!-- Outside what counts as typed: choosing a kind loses nothing. -->
+	{#if shown?.kind === 'application'}
+		<fieldset>
+			<legend>Runs from</legend>
+			<div class="choices">
+				{#each KINDS as [id, label] (id)}<label class="choice"><input type="radio" name="from" value={id} bind:group={from} /> {label}</label>{/each}
+			</div>
+		</fieldset>
+	{/if}
 	<!-- svelte-ignore a11y_no_static_element_interactions (only notes that something was typed) -->
 	<div oninput={() => (typed = true)}>
-		{#if shown?.kind === 'application'}
-			<fieldset>
-				<legend>Runs from</legend>
-				<div class="choices">
-					{#each KINDS as [id, label] (id)}<label class="choice"><input type="radio" name="from" value={id} bind:group={from} /> {label}</label>{/each}
-				</div>
-			</fieldset>
-		{/if}
 		{#if failed}
 			<p class="note">This could not be loaded. Use Open full page.</p>
 		{:else if !Loaded}
@@ -105,15 +131,20 @@
 		{:else if shown && 'name' in shown}
 			{#key shown}<Loaded bind:this={body} {project} name={shown.name} Page={ServicePage} />{/key}
 		{:else if shown?.kind === 'application'}
-			<Loaded dialog inProject={project} {from} />
+			<Loaded dialog inProject={project} {from} done={onmade} />
 		{:else}
-			<Loaded dialog inProject={project} />
+			<Loaded dialog inProject={project} done={onmade} />
 		{/if}
 	</div>
 </Dialog>
 <ConfirmDialog bind:this={confirm} />
 
 <style>
+	.bar a {
+		display: inline-flex;
+		align-items: center;
+		min-height: var(--target);
+	}
 	.bar {
 		display: flex;
 		flex-wrap: wrap;

@@ -2,13 +2,14 @@
 	// The board of a project (plan 0051 D2): cards that can be dragged or moved with keys or the menu, a ground that pans
 	// and zooms, and lines from each service to those it uses. Everything moves by transforms. No graph library.
 	// Plan 0053 adds its network frames as a second layer under the lines.
-	import { onDestroy, onMount, untrack } from 'svelte';
+	import { onDestroy, onMount, tick, untrack } from 'svelte';
 	import CardFace from './CardFace.svelte';
 	import ConfirmDialog from './ConfirmDialog.svelte';
 	import Icon from './Icon.svelte';
 	import type { MenuEntry } from './MenuButton.svelte';
 	import { ApiError, runAction } from './api';
 	import { CARD_H, CARD_W, place, type Point } from './canvaslayout';
+	import { hasFailed } from './gridfilter';
 	import { openMenu } from './popmenu.svelte';
 	import type { ProjectCtx } from './project.svelte';
 	import { loadErrorMessage, mutationMessage, type Service } from './services';
@@ -28,6 +29,17 @@
 		ro.observe(el);
 		return () => ro.disconnect();
 	};
+
+	// The cards are in the page in reading order (by place), so Tab goes across the board. The order is taken when
+	// the services change and after Arrange, not on each move: a card that has focus must not be moved in the page.
+	let arranged = $state(0);
+	const names = $derived(ctx.list.map((s) => s.name).join('/'));
+	const order = $derived.by(() => {
+		void arranged;
+		const all = names ? names.split('/') : [];
+		return untrack(() => all.toSorted((a, b) => at(a).x - at(b).x || at(a).y - at(b).y));
+	});
+	const cards = $derived(order.map((n) => ctx.list.find((s) => s.name === n)).filter((s) => !!s));
 
 	let said = $state('');
 	let failed = $state('');
@@ -78,6 +90,7 @@
 			ctx.positions = [];
 			moved = new Map();
 			failed = '';
+			arranged++;
 			said = 'Arranged.';
 			fit();
 		} catch (e) {
@@ -131,6 +144,7 @@
 		if (w * k > el.clientWidth) view.x = 16 - x * k;
 		if (h * k > el.clientHeight) view.y = 16 - y * k;
 	}
+	const HUD = 72;
 	/** A card that took the focus is brought into view. */
 	function reveal(name: string) {
 		if (!el) return;
@@ -140,7 +154,8 @@
 		if (l < 8) view.x += 16 - l;
 		else if (l + w > el.clientWidth - 8) view.x -= l + w - el.clientWidth + 16;
 		if (t < 8) view.y += 16 - t;
-		else if (t + h > el.clientHeight - 8) view.y -= t + h - el.clientHeight + 16;
+		// The zoom and Arrange buttons lie over the bottom of the board.
+		else if (t + h > el.clientHeight - HUD) view.y -= t + h - el.clientHeight + HUD + 8;
 	}
 	// Fit once the cards are there, and again when a service appears.
 	let count = 0;
@@ -243,7 +258,10 @@
 	function step(name: string, by: readonly [number, number], wait: number) {
 		put(name, { x: at(name).x + by[0], y: at(name).y + by[1] }, wait);
 		reveal(name);
-		said = `${name} moved.`;
+		const way = by[0] < 0 ? 'left' : by[0] > 0 ? 'right' : by[1] < 0 ? 'up' : 'down';
+		// Emptied first: the same words twice in a row are read once.
+		said = '';
+		void tick().then(() => (said = `${name} moved ${way}.`));
 	}
 	/** The card's menu also moves it, for a pointer that cannot drag (WCAG 2.5.7). */
 	const menu = (s: Service): MenuEntry[] => [
@@ -260,12 +278,8 @@
 		const where = e.clientX || e.clientY ? { x: e.clientX, y: e.clientY } : (card ?? el!);
 		const s = ctx.list.find((x) => x.name === card?.dataset.service);
 		if (s) return openMenu(`Actions for ${s.name}`, menu(s), where, card!.querySelector<HTMLElement>('[data-open]'));
-		openMenu(
-			'Canvas actions',
-			[...(create.length ? [...create, 'separator' as const] : []), { label: 'Arrange', icon: 'list', onpick: arrange }, { label: 'Fit to screen', icon: 'expand', onpick: fit }],
-			where,
-			el
-		);
+		const sub: MenuEntry[] = create.length ? [{ label: 'Create...', icon: 'plus', onpick: () => openMenu('Create', create, where, el) }] : [];
+		openMenu('Canvas actions', [...sub, { label: 'Arrange', icon: 'arrange', onpick: arrange }, { label: 'Fit to screen', icon: 'expand', onpick: fit }], where, el);
 	}
 	function cardKeys(name: string, e: KeyboardEvent) {
 		const d = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] }[e.key];
@@ -312,7 +326,23 @@
 		root.addEventListener('wheel', wheel, { passive: false });
 		root.addEventListener('gesturestart', gesture);
 		root.addEventListener('gesturechange', gesture);
-		return stopListening;
+
+		// The board takes what is left of the window, so the page does not scroll. A zoomed or lying window keeps
+		// some of the page above it.
+		const size = () => {
+			const below = document.querySelector<HTMLElement>('aside.status')?.offsetHeight ?? 0;
+			const least = Math.min(360, innerHeight * 0.8);
+			root.style.height = `${Math.max(least, innerHeight - (root.getBoundingClientRect().top + scrollY) - below)}px`;
+		};
+		size();
+		addEventListener('resize', size);
+		const late = new ResizeObserver(size);
+		late.observe(document.body);
+		return () => {
+			removeEventListener('resize', size);
+			late.disconnect();
+			stopListening();
+		};
 	});
 </script>
 
@@ -327,6 +357,7 @@
 	aria-label="Canvas of {ctx.project}. Tab reaches the services, arrow keys move them, plus, minus and 0 zoom."
 	tabindex="0"
 	data-testid="project-map"
+	data-canvas
 	bind:this={el}
 	style:background-position="{view.x}px {view.y}px"
 	style:background-size="{20 * view.k}px {20 * view.k}px"
@@ -343,10 +374,10 @@
 			{/each}
 		</svg>
 		<ul role="list">
-			{#each ctx.list as s (s.service)}
+			{#each cards as s (s.service)}
 				<li
 					data-service={s.name}
-					class={{ lifted: dragging === s.name }}
+					class={{ lifted: dragging === s.name, failed: hasFailed(s) }}
 					style:transform="translate({at(s.name).x}px, {at(s.name).y}px)"
 					{@attach measure(s.name)}
 					onpointerenter={() => (hot = s.name)}
@@ -366,31 +397,38 @@
 	<div class="hud left">
 		<div class="box" role="group" aria-label="Zoom">
 			<button type="button" onclick={() => zoomBy(1 / 1.2)} title="Zoom out"><span aria-hidden="true">−</span><span class="sr">Zoom out</span></button>
-			<button type="button" class="pct" onclick={() => el && zoomAt(1, el.clientWidth / 2, el.clientHeight / 2)} title="Zoom to 100 %">{Math.round(view.k * 100)} %</button>
+			<button type="button" class="pct" onclick={() => el && zoomAt(1, el.clientWidth / 2, el.clientHeight / 2)} title="Zoom to 100 %" aria-label="{Math.round(view.k * 100)} %, set zoom to 100 %">{Math.round(view.k * 100)} %</button>
 			<button type="button" onclick={() => zoomBy(1.2)} title="Zoom in"><Icon name="plus" /><span class="sr">Zoom in</span></button>
 			<button type="button" onclick={fit} title="Fit to screen"><Icon name="expand" /><span class="sr">Fit to screen</span></button>
 		</div>
-		<div class="box"><button type="button" class="word" onclick={arrange}>Arrange</button></div>
+		<div class="box"><button type="button" class="word" onclick={arrange}><Icon name="arrange" /> Arrange</button></div>
 	</div>
+	<p class="hud hint">
+		{#if ctx.linksFailed}The connections between the services could not be read.{:else if links.length || ctx.unread.length}Lines are read from each app's variables.{#if ctx.unread.length}{' '}Not known for {ctx.unread.join(', ')}.{/if}{/if}
+		<span class="mouse">Drag to move. Ctrl or ⌘ + scroll to zoom. Right click or Shift+F10 for actions. Arrow keys move a focused card.</span>
+		<span class="touch">Drag to move. Pinch to zoom. Use ⋯ for actions.</span>
+	</p>
 </div>
-<p class="hint">
-	{#if ctx.linksFailed}The connections between the services could not be read.{:else if links.length || ctx.unread.length}Lines are read from each app's variables.{#if ctx.unread.length}{' '}Not known for {ctx.unread.join(', ')}.{/if}{/if}
-	Drag to move. Ctrl or ⌘ + scroll, or pinch, to zoom. The Grid tab shows the same as a list.
-</p>
 
 <style>
+	/* The board runs to the edges of the window's content area. */
+	:global(.page:has(#main [data-canvas])) {
+		max-width: none;
+	}
 	.canvas {
 		position: relative;
-		height: max(22.5rem, calc(100dvh - 22rem));
+		min-height: min(22.5rem, 80dvh);
+		margin: -1.25rem -1.5rem -3rem;
 		overflow: clip;
-		border: 1px solid var(--line);
-		border-radius: 0.75rem;
 		background-color: var(--bg);
 		background-image: radial-gradient(var(--line-2) 1px, transparent 1.5px);
 		cursor: grab;
 		touch-action: none;
 		user-select: none;
 		-webkit-user-select: none;
+	}
+	.canvas:focus-visible {
+		outline-offset: -3px;
 	}
 	.panning,
 	.dragging,
@@ -422,6 +460,9 @@
 	li:hover,
 	li:focus-within {
 		border-color: var(--field);
+	}
+	li.failed {
+		border-color: var(--red);
 	}
 	li.lifted {
 		z-index: 2;
@@ -458,14 +499,16 @@
 	}
 	.hud {
 		position: absolute;
+		z-index: 3;
+		cursor: default;
+	}
+	.left {
 		left: 0.75rem;
 		bottom: 0.75rem;
-		z-index: 3;
 		display: flex;
 		flex-wrap: wrap;
 		gap: 0.5rem;
 		max-width: calc(100% - 1.5rem);
-		cursor: default;
 	}
 	.box {
 		display: flex;
@@ -486,9 +529,51 @@
 	.pct {
 		font-variant-numeric: tabular-nums;
 	}
+	.word {
+		display: inline-flex;
+		align-items: center;
+		gap: 0.5rem;
+		padding: 0 0.75rem;
+	}
 	.hint {
-		margin-top: 0.5rem;
+		right: 1rem;
+		bottom: 0.75rem;
+		max-width: min(34rem, 45%);
+		margin: 0;
 		color: var(--faint);
 		font-size: 0.8125rem;
+		text-align: right;
+		pointer-events: none;
+	}
+	.touch {
+		display: none;
+	}
+	@media (pointer: coarse), (max-width: 56.24rem) {
+		.mouse {
+			display: none;
+		}
+		.touch {
+			display: inline;
+		}
+	}
+	@media (max-width: 75rem) {
+		.hint {
+			top: 0.75rem;
+			bottom: auto;
+			right: auto;
+			left: 1rem;
+			max-width: calc(100% - 2rem);
+			text-align: left;
+		}
+	}
+	@media (max-width: 56.24rem) {
+		.canvas {
+			margin: -1.25rem calc(-1 * min(1rem, 5vw)) -2.5rem;
+		}
+	}
+	@media (forced-colors: active) {
+		.canvas {
+			background-image: none;
+		}
 	}
 </style>

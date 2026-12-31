@@ -321,7 +321,7 @@
 			<button type="button" class="eye" id="env-eye" aria-pressed={!hidden} aria-label="Show values" title={hidden ? 'Show the values' : 'Hide the values'} onclick={() => (hidden = !hidden)}><Icon name={hidden ? 'eye' : 'eyeoff'} /></button>
 		{/if}{/snippet}
 		{#if loadError}
-			<p class="note" data-testid="env-load-error"><span aria-hidden="true">◌</span> Status unknown: could not load the variables. {loadError} Use Refresh above, then reopen this page.</p>
+			<p class="note" data-testid="env-load-error"><span aria-hidden="true">◌</span> Status unknown: could not load the variables. {loadError} Open this again to retry.</p>
 		{:else if !env}
 			<p class="note">Loading the variables…</p>
 		{:else}

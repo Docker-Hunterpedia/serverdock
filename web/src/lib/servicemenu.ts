@@ -26,17 +26,21 @@ export function serviceEntries(s: Service, on: ServiceDo): MenuEntry[] {
 	const out: MenuEntry[] = [];
 	const at = servicePath(s);
 	const kept = isKept(s);
+	// Start takes Restart's place at the top; Stop stands at the bottom, above Delete.
+	const power = kept ? [] : powerEntries(s, on.admin, { stop: () => on.stop(s), start: () => on.start(s) });
+	const stop = power.filter((e) => e !== 'separator' && e.danger);
 	if (!kept && !cannotStart(s, on.admin)) {
 		out.push({ label: 'Deploy', icon: 'download', onpick: () => on.deploy(s) });
 		if (!wantedStopped(s) && (s.state === 'running' || s.state === 'restarting' || s.state === 'exited')) out.push({ label: 'Restart', icon: 'refresh', onpick: () => on.restart(s) });
 	}
-	if (!kept) out.push(...powerEntries(s, on.admin, { stop: () => on.stop(s), start: () => on.start(s) }));
+	out.push(...power.filter((e) => !stop.includes(e)));
 	if (!kept && !s.static) out.push({ label: 'View logs', icon: 'list', onpick: () => on.show('logs', s) });
 	if (!kept) out.push({ label: 'Variables', icon: 'key', onpick: () => on.show('environment', s) });
 	if (!kept && !s.static && on.admin) out.push({ label: 'Terminal', icon: 'monitor', onpick: () => on.show('terminal', s) });
 	const site = websiteOf(s);
 	if (site && !kept) out.push({ label: 'Open website', icon: 'globe', href: site });
 	out.push({ label: 'Open', icon: 'services', href: at });
-	if (on.admin) out.push('separator', { label: 'Delete', icon: 'archive', danger: true, href: settingsHref(s, 'delete') });
+	if (on.admin || stop.length) out.push('separator', ...stop);
+	if (on.admin) out.push({ label: 'Delete', icon: 'archive', danger: true, href: settingsHref(s, 'delete') });
 	return out;
 }

@@ -6,7 +6,7 @@ import type { ProjectRef } from './environments';
 import type { MenuEntry } from './MenuButton.svelte';
 import type { Link } from './projectgraph';
 import type { CardPosition } from './canvaslayout';
-import { listProjectRefs, listServices, loadErrorMessage, type Service } from './services';
+import { listProjectRefs, listServices, loadErrorMessage, stateInfo, type Service } from './services';
 
 const KEY = Symbol('project');
 const EVERY_MS = 4000;
@@ -53,13 +53,14 @@ export class ProjectCtx {
 		try {
 			const [list, refs] = await Promise.all([listServices(c.signal), listProjectRefs(c.signal)]);
 			if (c !== this.ctrl) return;
-			this.services = list.filter((s) => s.project === this.project);
+			const ended = this.ended(list.filter((s) => s.project === this.project));
 			this.refs = refs;
 			this.ref = refs.find((r) => r.name === this.project);
 			this.known = !!this.ref || this.list.length > 0;
 			this.loadedAt = Date.now();
 			this.error = null;
 			if (announce) this.status = `Updated. ${this.list.length} ${this.list.length === 1 ? 'service' : 'services'}.`;
+			if (ended) this.status = ended;
 			void this.loadLinks(c);
 			this.follow();
 		} catch (e) {
@@ -71,6 +72,16 @@ export class ProjectCtx {
 		} finally {
 			if (c === this.ctrl) this.loading = false;
 		}
+	}
+
+	/** Takes the services just read, and says how each one that was at work has ended. */
+	private ended(next: Service[]): string {
+		const was = new Set(this.list.filter(working).map((s) => s.service));
+		this.services = next;
+		return next
+			.filter((s) => was.has(s.service) && !working(s))
+			.map((s) => (s.last_deploy?.status === 'failed' ? `${s.name}: deploy #${s.last_deploy.number} failed.` : `${s.name}: ${stateInfo(s.state).word.toLowerCase()}.`))
+			.join(' ');
 	}
 
 	/** The lines are an extra: when they cannot be read the page says so, and is there all the same. */
@@ -99,7 +110,8 @@ export class ProjectCtx {
 			try {
 				const all = await listServices(c.signal);
 				if (c !== this.ctrl) return;
-				this.services = all.filter((s) => s.project === this.project);
+				const ended = this.ended(all.filter((s) => s.project === this.project));
+				if (ended) this.status = ended;
 				this.loadedAt = Date.now();
 			} catch {
 				if (c !== this.ctrl) return;

@@ -34,7 +34,7 @@
 	} from './services';
 
 	// In a dialog over a project (plan 0051 D14) the project and the kind are given, not read from the address.
-	let { inProject, dialog = false, from }: { inProject?: string; dialog?: boolean; from?: string } = $props();
+	let { inProject, dialog = false, from, done }: { inProject?: string; dialog?: boolean; from?: string; done?: (name: string, said: string) => void } = $props();
 	const kind = $derived(dialog ? (from ?? 'image') : page.url.searchParams.get('from'));
 	let project = $state(untrack(() => inProject) || page.url.searchParams.get('project') || 'default');
 	let name = $state('');
@@ -288,6 +288,7 @@
 			created.applied = out.applied;
 			created.notice = out.notice;
 			status = '';
+			if (done) return done(out.service.name, [d ? `${out.service.name} created. Deploy #${d.deploy} is queued.` : out.build ? `${out.service.name} created. Its first build is queued.` : `${out.service.name} created.`, out.notice, ...(out.service.warnings ?? []).map((w) => w.message)].filter(Boolean).join(' '));
 			await goto(d ? deployPath(out.service.project, out.service.name, d.deploy) : `${servicePath(out.service)}${out.build ? '/builds' : ''}`);
 		} catch (err) {
 			status = '';

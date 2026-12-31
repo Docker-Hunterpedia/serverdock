@@ -51,8 +51,8 @@
 	const TABS = [
 		['', 'Canvas'],
 		['grid', 'Grid'],
-		['previews', 'Previews'],
 		['variables', 'Variables'],
+		['previews', 'Previews'],
 		['settings', 'Settings']
 	];
 	const create: MenuEntry[] = [
@@ -116,6 +116,17 @@
 	};
 	ctx.menu = (s) => serviceEntries(s, todo);
 	ctx.create = () => (isAdmin() ? createEntries(project, show) : []);
+
+	/** A service made in a dialog: the page stays, and the new card has focus. */
+	async function made(name: string, said: string) {
+		over?.created();
+		await ctx.load();
+		ctx.status = said;
+		await tick();
+		const card = document.querySelector<HTMLElement>(`#main [data-service="${CSS.escape(name)}"] [data-open]`);
+		if (card) card.focus();
+		else alerts?.focusStatus();
+	}
 
 	/** One request at a time, shared with deploy and restart. */
 	function begin(label: string) {
@@ -184,7 +195,7 @@
 <PopMenu />
 <PowerDialog bind:this={power} queued={powerQueued} failed={heldFailed} {begin} say={(message) => (ctx.status = message)} />
 <!-- Read again on close: a dialog may have changed what the services are. -->
-<ProjectDialog bind:this={over} {project} onclose={() => void ctx.load()} />
+<ProjectDialog bind:this={over} {project} onclose={() => void ctx.load()} onmade={made} />
 
 {#if ctx.error && !ctx.services}
 	<p class="note"><span aria-hidden="true">◌</span> Status unknown: could not load the project. Use Refresh to try again.</p>
@@ -210,7 +221,9 @@
 	.tabs a {
 		display: inline-flex;
 		align-items: center;
+		justify-content: center;
 		flex: none;
+		min-width: var(--target);
 		min-height: var(--target);
 		padding: 0 0.125rem;
 		border-bottom: 2px solid transparent;
@@ -227,5 +240,13 @@
 	}
 	.tabs a:focus-visible {
 		outline-offset: -3px;
+	}
+	@media (forced-colors: active) {
+		.tabs a {
+			border-bottom-color: Canvas;
+		}
+		.tabs a[aria-current] {
+			border-bottom-color: CanvasText;
+		}
 	}
 </style>

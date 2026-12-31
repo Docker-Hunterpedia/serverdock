@@ -1,6 +1,6 @@
 <script lang="ts">
 	// The settings of one project (plan 0051 D13): its labels and its environments. The name in addresses cannot change.
-	import { goto } from '$app/navigation';
+	import { goto, beforeNavigate } from '$app/navigation';
 	import { onDestroy, tick, untrack } from 'svelte';
 	import Card from '../../../../../lib/Card.svelte';
 	import ConfirmDialog from '../../../../../lib/ConfirmDialog.svelte';
@@ -70,7 +70,7 @@
 			busy = false;
 		}
 		await tick();
-		document.getElementById('settings-said')?.focus();
+		(document.getElementById('settings-error') ?? document.getElementById('settings-said'))?.focus();
 	}
 
 	function save(e: SubmitEvent) {
@@ -111,15 +111,17 @@
 	// ---- delete the project (plan 0051 D13) ----------------------------------
 	const others = $derived(envs.filter((e) => e.project !== ctx.project));
 	let left = $state('');
-	/** Waits until the delete job of one service has run: true when the service is gone. */
-	async function gone(ref: string, stop: AbortSignal) {
+	/** Said beside the button while the delete runs. */
+	let progress = $state('');
+	/** Waits until the delete job of one service has run. 'waiting': it did not say either way in 5 minutes. */
+	async function gone(ref: string, stop: AbortSignal): Promise<'gone' | 'failed' | 'waiting'> {
 		for (let i = 0; i < 150; i++) {
 			await new Promise((r) => setTimeout(r, 2000));
 			const s = (await listServices(stop)).find((x) => x.service === ref);
-			if (!s) return true;
-			if (s.needs_attention?.startsWith('delete_')) return false;
+			if (!s) return 'gone';
+			if (s.needs_attention?.startsWith('delete_')) return 'failed';
 		}
-		return false;
+		return 'waiting';
 	}
 	async function deleteProject() {
 		if (busy) return;
@@ -170,9 +172,11 @@
 		let done = 0;
 		try {
 			for (const [i, s] of services.entries()) {
-				status = `Deleting ${s.name}, ${i + 1} of ${services.length}. Stay on this page.`;
+				progress = `Deleting ${s.name}, ${i + 1} of ${services.length}. Stay on this page.`;
 				await runAction('services.delete', { service: s.service, of_project: true, ...(r.checked ? { delete_volumes: true, volumes: volumes[i] } : {}), ...(r.option ? { keep_dns: true } : {}) }, stop.signal, s.service);
-				if (!(await gone(s.service, stop.signal))) throw new Error(`${s.name} was not deleted: open it to see why.`);
+				const end = await gone(s.service, stop.signal);
+				if (end === 'failed') throw new Error(`${s.name} was not deleted: open it to see why.`);
+				if (end === 'waiting') throw new Error(`ServerDock has not confirmed that ${s.name} is deleted. It may still be running. Open it to check.`);
 				done++;
 			}
 			// The row goes with its last service, unless something of it still matters.
@@ -182,6 +186,7 @@
 				status = `${name} is deleted. ${notice}`;
 				return;
 			}
+			progress = '';
 			await goto('/');
 		} catch (e) {
 			if (stop.signal.aborted) return;
@@ -192,15 +197,28 @@
 			left = rest.length ? `Deleted ${done} of ${services.length}. Still there: ${rest.join(', ')}.` : 'The services are deleted; the project is still there.';
 			await ctx.load();
 		} finally {
-			busy = false;
+			[busy, progress] = [false, ''];
 		}
 	}
+	/** Leaving stops the services that are not asked for yet from being deleted, so it is asked about. */
+	beforeNavigate((nav) => {
+		if (!progress || nav.to?.url.pathname.startsWith('/signed-out')) return;
+		const to = nav.to?.url;
+		nav.cancel();
+		if (nav.willUnload || !to) return;
+		void confirm?.ask({ title: 'Leave while the project is being deleted?', lines: ['The services that are left are not deleted.'], confirm: 'Leave', danger: true }).then((ok) => {
+			if (!ok) return;
+			progress = '';
+			leaving?.abort();
+			void goto(to);
+		});
+	});
 
 	const count = (n: number) => (n === 0 ? 'No services yet' : `${n} ${n === 1 ? 'service' : 'services'}`);
 </script>
 
 <div class="page-col">
-	{#if error}<p class="note" role="alert">{error}</p>{/if}
+	{#if error}<p class="note" role="alert" id="settings-error" tabindex="-1">{error}</p>{/if}
 	<p class="note" id="settings-said" role="status" tabindex="-1">{status}</p>
 
 	<Card id="general" title="General">
@@ -245,6 +263,7 @@
 			{const closed = $derived(base !== ctx.project ? `This is an environment of ${base}: delete it in the list above.` : others.length ? 'Delete its other environments first.' : '')}
 			<p class="note" id="del-why">{closed || 'This removes the project, its services and its shared variables. It cannot be undone.'}</p>
 			<button type="button" class="danger-confirm" aria-disabled={closed || busy ? 'true' : undefined} aria-describedby="del-why" onclick={() => !closed && deleteProject()}>Delete project</button>
+			<p role="status">{progress}</p>
 		</section>
 	{/if}
 </div>

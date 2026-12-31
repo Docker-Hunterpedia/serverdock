@@ -5,6 +5,7 @@
 	import { page } from '$app/state';
 	import { onDestroy, tick, untrack } from 'svelte';
 	import { bar } from '../../../../../../lib/bar.svelte';
+	import Icon from '../../../../../../lib/Icon.svelte';
 	import Alerts from '../../../../../../lib/Alerts.svelte';
 	import GuideLink from '../../../../../../lib/GuideLink.svelte';
 	import { docUrl } from '../../../../../../lib/site';
@@ -28,27 +29,8 @@
 	import { ApiError, changedSince, runAction } from '../../../../../../lib/api';
 	import { projectPath } from '../../../../../../lib/nav';
 	import { ServiceCtx, provideService, queuedMessage } from '../../../../../../lib/servicectx.svelte';
-	import {
-		DATABASE_OPEN,
-		DATABASE_UNCHECKED,
-		SEC6_DOCS_URL,
-		breakable,
-		isKept,
-		appAddress,
-		healthText,
-		mutationMessage,
-		notDone,
-		pendingText,
-		repositoryOf,
-		servicePath,
-		stateInfo,
-		sharesPanelText,
-		strategyConsequence,
-		strategyWord,
-		type QueuedDeploy,
-		type Service
-	} from '../../../../../../lib/services';
-	import { absolute } from '../../../../../../lib/time';
+	import { DATABASE_OPEN, DATABASE_UNCHECKED, SEC6_DOCS_URL, breakable, isKept, appAddress, healthText, mutationMessage, notDone, pendingText, repositoryOf, servicePath, stateInfo, sharesPanelText, strategyConsequence, strategyWord, type QueuedDeploy, type Service, deployStatusInfo } from '../../../../../../lib/services';
+	import { absolute, relative } from '../../../../../../lib/time';
 	import { METRICS_TEXT, getServer, refusalText, serverPath } from '../../../../../../lib/servers';
 	import { FOLDER_REASON, isAdmin, usesServerFolder } from '../../../../../../lib/me.svelte';
 	import { COMPOSE_APPLIED_URL } from '../../../../../../lib/databases';
@@ -442,12 +424,19 @@
 		</ol>
 	</nav>
 	<div class="head">
+		<div class="who">
+			{#if svc}<span class="sq" aria-hidden="true"><Icon name={svc.database ? 'databases' : svc.static ? 'globe' : 'services'} /></span>{/if}
 		<div>
 			<PageHeading>{ctx.name} {#if svc}<StateBadge state={svc.state} instances={svc.instances} />{/if}</PageHeading>
 			<div class="subline">
 				{#if svc}<p class="sub">{svc.git ? 'Git build' : builtHere(svc.image_ref) ? 'Built from an upload' : 'Docker image'} · {svc.static ? 'Static site' : strategyWord(svc.effective_strategy ?? svc.strategy)}{#if remote}{' · '}<span data-testid="on-server">on {#if isAdmin()}<a href={serverPath(svc.server)}>{svc.server}</a>{:else}{svc.server}{/if}</span>{/if}</p>{/if}
 				{#if svc && !previewNo && !screen.wide}<EnvironmentSwitcher project={ctx.project} app={ctx.name} current={svc.environment ?? ''} />{/if}
 			</div>
+			{#if svc?.last_deploy}
+				{const at = $derived(svc.last_deploy.finished_at ?? svc.last_deploy.created_at)}
+				<p class="sub lastdeploy">Deploy #{svc.last_deploy.number}, {svc.last_deploy.status === 'running' ? 'deploying' : deployStatusInfo(svc.last_deploy.status).word.toLowerCase()}, <time datetime={at} title={absolute(at)}>{relative(at, Date.now())}</time></p>
+			{/if}
+		</div>
 		</div>
 		<div class="actions">
 			<button type="button" onclick={() => {
@@ -565,8 +554,10 @@
 
 		<div class={{ split: !!setItems }}>
 			<div class={{ two: !!setItems }}>
-				{#if setItems}<SideMenu label="Settings of {ctx.name}" items={setItems} current={page.url.hash ? `${sectionHref('')}${page.url.hash}` : ''} />{/if}
+				<!-- On a wide screen the list stands at the right, so it comes after the page in reading order too. -->
+				{#if setItems && !screen.wide}<SideMenu label="Settings of {ctx.name}" items={setItems} current={page.url.hash ? `${sectionHref('')}${page.url.hash}` : ''} />{/if}
 				<div class="pagebody">{#if !goneHere}{@render children()}{/if}</div>
+				{#if setItems && screen.wide}<SideMenu label="Settings of {ctx.name}" items={setItems} current={page.url.hash ? `${sectionHref('')}${page.url.hash}` : ''} />{/if}
 			</div>
 		</div>
 	{/if}
@@ -576,6 +567,26 @@
 	.pagebody {
 		min-width: 0;
 	}
+	.who {
+		display: flex;
+		align-items: flex-start;
+		gap: 0.875rem;
+		min-width: 0;
+	}
+	.sq {
+		display: grid;
+		place-items: center;
+		flex: none;
+		width: 3rem;
+		height: 3rem;
+		border: 1px solid var(--line-2);
+		border-radius: 0.5rem;
+		background: var(--surface-soft);
+		color: var(--muted);
+	}
+	.lastdeploy {
+		margin-top: 0.25rem;
+	}
 	.split {
 		container-type: inline-size;
 	}
@@ -583,7 +594,7 @@
 		@container (min-width: 35rem) {
 			.two {
 				display: grid;
-				grid-template-columns: 13rem minmax(0, 1fr);
+				grid-template-columns: minmax(0, 1fr) 13rem;
 				gap: 2rem;
 			}
 		}
