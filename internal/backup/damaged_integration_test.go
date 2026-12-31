@@ -7,13 +7,18 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"errors"
+	"net"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"os/exec"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
+	"github.com/Docker-Hunterpedia/serverdock/internal/backup/stream"
 	"github.com/Docker-Hunterpedia/serverdock/internal/backup/stream/s3test"
 	"github.com/Docker-Hunterpedia/serverdock/internal/databases"
 	"github.com/Docker-Hunterpedia/serverdock/internal/deploy"
@@ -29,6 +34,8 @@ type liveDB struct {
 	engine string
 	cid    string
 	env    map[string]string
+	// fault, when set, may answer a request to the storage in its place.
+	fault atomic.Pointer[func(http.ResponseWriter, *http.Request) bool]
 }
 
 func newLiveDB(t *testing.T, engine string, ready []string) *liveDB {
@@ -41,6 +48,17 @@ func newLiveDB(t *testing.T, engine string, ready []string) *liveDB {
 	l := &liveDB{t: t, g: g, engine: engine}
 	l.bucket = g.bucketTarget()
 	g.ops.onRun = nil
+	front := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if f := l.fault.Load(); f == nil || !(*f)(w, r) {
+			l.bucket.ServeHTTP(w, r)
+		}
+	}))
+	t.Cleanup(front.Close)
+	g.deps.S3Dial = func(bool) stream.DialFunc {
+		return func(ctx context.Context, n, _ string) (net.Conn, error) {
+			return (&net.Dialer{}).DialContext(ctx, n, front.Listener.Addr().String())
+		}
+	}
 	l.ops = &itOps{Client: itAgent(t, inst, g.deps.S3Dial), t: t, inst: inst}
 	g.deps.Ops = l.ops
 	g.run.openKeyFn = nil
@@ -57,7 +75,7 @@ func newLiveDB(t *testing.T, engine string, ready []string) *liveDB {
 		t.Fatal(err)
 	}
 	l.env = live.Env
-	args := []string{"run", "-d", "--network", "none", "--cap-drop", "NET_RAW", "--name", "sd-rt-" + engine + "-" + inst[:8]} // as ServerDock makes it
+	args := []string{"run", "-d", "--network", "none", "--cap-drop", "NET_RAW", "--restart", "unless-stopped", "--name", "sd-rt-" + engine + "-" + inst[:8]} // as ServerDock makes it
 	for _, label := range []string{"managed=1", "instance=" + inst, "project=1", "service=1", "deploy=7", "attempt=1"} {
 		args = append(args, "--label", "serverdock."+label)
 	}
@@ -115,7 +133,12 @@ func (l *liveDB) started() string {
 // restore asks for and runs a restore of backup 1.
 func (l *liveDB) restore() error {
 	l.t.Helper()
-	out, err := l.g.call(admin(), "backups.restore", map[string]any{"service": "shop/db", "backup": 1}, "shop/db")
+	return l.restoreOf(1)
+}
+
+func (l *liveDB) restoreOf(backup int64) error {
+	l.t.Helper()
+	out, err := l.g.call(admin(), "backups.restore", map[string]any{"service": "shop/db", "backup": backup}, "shop/db")
 	if err != nil {
 		l.t.Fatal(err)
 	}
