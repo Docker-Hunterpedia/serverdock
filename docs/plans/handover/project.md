@@ -17,15 +17,17 @@ Security and systems reviewed S1, S2 and S6 to S9 at commit 2117b6b and required
 made and have tests, and nobody has checked them. S10 to S12, S3 to S5 and the merge with Stop and
 Start have had no review. Needed: security, systems, accessibility, footprint, reviewer.
 
-## After the accessibility review
+## After the three reviews of 4a4ced24
 
-Its seven required changes and the cheaper points are made (`web/e2e/project-a11y.spec.ts`), and
-the approved screens are followed where nothing is lost. Not reviewed again. Security, systems and
-footprint have not answered yet; no Go code changed.
+Accessibility: its seven required changes and the cheaper points (`web/e2e/project-a11y.spec.ts`);
+the approved screens are followed where nothing is lost. Security: its two required changes and the
+minors. Systems: its four required changes, the missing tests, and the two smaller points;
+`projects.delete` now queues the whole delete itself, and migration 0036 also adds two columns to
+`builds`. None of these changes has been reviewed again. Footprint has not answered.
 
 ## Not tested
 
-`golangci-lint`, the website build, delete project against a real engine, a browser test of the
+`golangci-lint`, the website build, a browser test of the
 delete dialog, the Docker browser specs (`*.docker.spec.ts`), and no test is only about the
 railpack and adopted writers keeping the shared mark.
 
