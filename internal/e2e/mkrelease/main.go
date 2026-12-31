@@ -17,6 +17,7 @@ func main() {
 	repo := fs.String("repo", ".", "the repository root")
 	out := fs.String("out", "", "the directory to write (made if missing)")
 	only := fs.String("only", "", "comma-separated versions to build (default: all)")
+	spa := fs.Bool("spa", false, "embed the dashboard (needs npm); for TestWatchedUpdate")
 	_ = fs.Parse(os.Args[1:])
 	if *out == "" || fs.NArg() != 0 {
 		fmt.Fprintln(os.Stderr, "usage: mkrelease --out DIR [--repo .] [--only 0.1.0,0.2.0]")
@@ -26,7 +27,7 @@ func main() {
 	if *only != "" {
 		o = strings.Split(*only, ",")
 	}
-	set, err := relset.Build(relset.Options{Repo: *repo, Out: *out, Log: os.Stderr, Only: o})
+	set, err := relset.Build(relset.Options{Repo: *repo, Out: *out, Log: os.Stderr, Only: o, SPA: *spa})
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "mkrelease:", err)
 		os.Exit(1)

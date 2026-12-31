@@ -454,14 +454,22 @@ func (p *Pooler) set(ctx context.Context, c actions.Call, in PoolerSetIn) (Poole
 	}}, ""); err != nil {
 		return fail("writing its files", err)
 	}
-	res, err = p.call(ctx, c, "services.deploy", map[string]any{"service": ref}, "")
+	stopped, err := deploy.IsStopped(ctx, p.d.DB.R, ref)
 	if err != nil {
-		return fail("queuing its deploy", err)
+		return fail("reading whether it is stopped", err)
 	}
-	if dep, ok := res.Out.(deploy.DeployOut); ok {
-		out.Job = dep.Job
+	if stopped {
+		out.Notice = "Saved. The pooler is stopped, so it was not deployed and stays stopped."
+	} else {
+		res, err = p.call(ctx, c, "services.deploy", map[string]any{"service": ref}, "")
+		if err != nil {
+			return fail("queuing its deploy", err)
+		}
+		if dep, ok := res.Out.(deploy.DeployOut); ok {
+			out.Job = dep.Job
+		}
+		out.Notice = "Saved, and the pooler's deploy is queued. Apps keep the address they have: change them to the pooled one yourself."
 	}
-	out.Notice = "Saved, and the pooler's deploy is queued. Apps keep the address they have: change them to the pooled one yourself."
 	if out.Pooler, err = p.get(ctx, in.Service); err != nil {
 		return out, err
 	}

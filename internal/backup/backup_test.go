@@ -60,6 +60,8 @@ type fakeOps struct {
 	stopped   bool // the database's container does not run
 	// onRun, if set, is told each uploaded key (the fake ops upload nothing themselves).
 	onRun func(key string)
+	// during, if set, runs while a dump runs.
+	during func()
 	fakeTests
 }
 
@@ -67,6 +69,9 @@ func (f *fakeOps) BackupRun(_ context.Context, a agentops.BackupArgs) (agentops.
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.runs = append(f.runs, a)
+	if f.during != nil {
+		f.during()
+	}
 	if f.onRun != nil {
 		f.onRun(a.Key)
 	}

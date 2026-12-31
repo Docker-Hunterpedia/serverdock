@@ -260,6 +260,7 @@ func (in SetGitSourceIn) Validate() error {
 
 // BuildStartIn is the input of builds.start.
 type BuildStartIn struct {
+	Start   bool   `json:"start,omitempty" doc:"of a stopped service: also start it. An API token has to say true; what an administrator stopped needs an administrator"`
 	Service string `json:"service" doc:"<project>/<service>"`
 	Commit  string `json:"commit,omitempty" doc:"a full 40-character commit id to build; default: the branch's newest commit"`
 }
@@ -712,6 +713,10 @@ func (e *BuildEngine) start(ctx context.Context, c actions.Call, d *svcDeps, in 
 	} else {
 		err = mayRun(ctx, d.DB.R, d.Hooks, r.id, 0, &c.Actor)
 	}
+	if err == nil {
+		// The build ends in a deploy (plan 0052).
+		err = mayStart(ctx, d.DB.R, r.id, c.Actor, saidStart(ctx))
+	}
 	if err != nil {
 		return BuildStartOut{}, err
 	}
@@ -734,6 +739,10 @@ func (e *BuildEngine) start(ctx context.Context, c actions.Call, d *svcDeps, in 
 			nb.StatusRepo = strings.TrimSuffix(strings.Trim(repo.Path, "/"), ".git")
 		}
 	}
+	// Asked again with the write: a Stop may have come in since, and the deploy this build
+	// ends in takes start: true as judged here.
+	said := saidStart(ctx)
+	nb.InTx = func(ctx context.Context, tx *sql.Tx) error { return mayStart(ctx, tx, r.id, c.Actor, said) }
 	q, err := e.Jobs.EnqueueBuild(ctx, nb)
 	switch {
 	case errors.Is(err, jobs.ErrHeld):
@@ -1023,7 +1032,7 @@ func registerBuildActions(r *actions.Registry, d *svcDeps, e *BuildEngine) {
 					trigger = jobs.TriggerGitHub
 				}
 			}
-			return e.start(ctx, c, d, in, trigger)
+			return e.start(withStart(ctx, in.Start), c, d, in, trigger)
 		},
 	})
 	actions.Register(r, actions.Def[ServiceRefIn, BuildsListOut]{
