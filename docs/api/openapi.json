@@ -1331,7 +1331,7 @@
                   "type": "boolean"
                 },
                 "kind": {
-                  "description": "deploy_failed, service_unhealthy, high_memory, high_cpu, disk_low, cert_expiring, cleanup_failed, update_available, backup_failed, restore_test_failed, task_failed, shield, host_restart, host_update, server_offline, server_instance_changed, server_cert_expiring, server_session_takeover, server_old_cert_in_use, person_joined, admin_added, auto_update, auto_update_policy, dns_token_failed, dns_revoked_server, dns01_refused, tunnel_down, server_certs_unchecked, internal_ca_ending, internal_ca_confirm, dns_restore_hold or server_access (host_restart: the check after a Docker or server restart; host_update: a server update from the panel failed)",
+                  "description": "deploy_failed, service_unhealthy, high_memory, high_cpu, disk_low, cert_expiring, cleanup_failed, update_available, backup_failed, restore_test_failed, task_failed, shield, host_restart, host_update, server_offline, server_instance_changed, server_cert_expiring, server_session_takeover, server_old_cert_in_use, person_joined, admin_added, auto_update, auto_update_policy, dns_token_failed, dns_revoked_server, dns01_refused, tunnel_down, server_certs_unchecked, internal_ca_ending, internal_ca_confirm, dns_restore_hold, server_access or networks_not_applied (host_restart: the check after a Docker or server restart; host_update: a server update from the panel failed)",
                   "type": "string"
                 },
                 "last_at": {
@@ -10574,6 +10574,110 @@
           "volumes_info",
           "networks_info",
           "cleanup"
+        ],
+        "type": "object"
+      },
+      "DockerNetworksInput": {
+        "additionalProperties": false,
+        "properties": {
+          "server": {
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "DockerNetworksOutput": {
+        "additionalProperties": false,
+        "properties": {
+          "doubt": {
+            "description": "why separation cannot be promised on this server, in words",
+            "type": "string"
+          },
+          "networks": {
+            "items": {
+              "additionalProperties": false,
+              "properties": {
+                "docker_name": {
+                  "type": "string"
+                },
+                "id": {
+                  "type": "integer"
+                },
+                "kind": {
+                  "type": "string"
+                },
+                "members": {
+                  "items": {
+                    "additionalProperties": false,
+                    "properties": {
+                      "project": {
+                        "type": "string"
+                      },
+                      "service": {
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "project",
+                      "service"
+                    ],
+                    "type": "object"
+                  },
+                  "type": "array"
+                },
+                "name": {
+                  "type": "string"
+                },
+                "pending": {
+                  "description": "members (project/service) whose saved networks are not applied yet",
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": "array"
+                },
+                "project": {
+                  "type": "string"
+                },
+                "subnet": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "docker_name",
+                "kind",
+                "members"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "services": {
+            "description": "what can join a shared network of this server",
+            "items": {
+              "additionalProperties": false,
+              "properties": {
+                "project": {
+                  "type": "string"
+                },
+                "service": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "project",
+                "service"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "unsupported": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "networks",
+          "services"
         ],
         "type": "object"
       },
@@ -22405,7 +22509,7 @@
             "type": "boolean"
           },
           "query": {
-            "description": "an RE2 regular expression (or plain text), at most 200 characters",
+            "description": "an RE2 regular expression (or plain text), at most 200 characters; may be empty with since or until, to read",
             "type": "string"
           },
           "services": {
@@ -22415,6 +22519,10 @@
             },
             "type": "array"
           },
+          "since": {
+            "description": "only output from this time on (RFC 3339)",
+            "type": "string"
+          },
           "sources": {
             "description": "output (the containers' output, the default) and/or requests (the request log; not for AI clients)",
             "items": {
@@ -22423,8 +22531,12 @@
             "type": "array"
           },
           "tail": {
-            "description": "how many of each container's most recent lines to search, 1 to 5000 (default 1000)",
+            "description": "how many of each container's most recent lines to search, 1 to 5000 (default 1000); with until the last 1,000 before it are read",
             "type": "integer"
+          },
+          "until": {
+            "description": "the last lines before this time (RFC 3339), from 15 minutes before it unless since is given",
+            "type": "string"
           }
         },
         "required": [
@@ -22448,6 +22560,10 @@
                 "source": {
                   "description": "requests for a line of the request log; empty for the container's output",
                   "type": "string"
+                },
+                "time": {
+                  "description": "when the line was written, by the clock of the app's server; only in a search with since or until",
+                  "type": "string"
                 }
               },
               "required": [
@@ -22458,12 +22574,20 @@
             },
             "type": "array"
           },
+          "note": {
+            "description": "what holds for the whole search",
+            "type": "string"
+          },
           "services": {
             "items": {
               "additionalProperties": false,
               "properties": {
                 "note": {
                   "description": "why it was not searched or was searched in part",
+                  "type": "string"
+                },
+                "oldest": {
+                  "description": "the time of the oldest line read; only in a search with since or until",
                   "type": "string"
                 },
                 "searched": {
@@ -22487,7 +22611,7 @@
             "type": "array"
           },
           "truncated": {
-            "description": "more lines matched than the 500 returned",
+            "description": "more lines matched than the 500 returned: with since or until the newest are given",
             "type": "boolean"
           }
         },
@@ -23988,6 +24112,449 @@
         },
         "required": [
           "entries"
+        ],
+        "type": "object"
+      },
+      "NetworksDeleteInput": {
+        "additionalProperties": false,
+        "properties": {
+          "confirm": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "network": {
+            "type": "integer"
+          },
+          "project": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "project",
+          "network"
+        ],
+        "type": "object"
+      },
+      "NetworksDeleteOutput": {
+        "additionalProperties": false,
+        "properties": {
+          "pending": {
+            "items": {
+              "additionalProperties": false,
+              "properties": {
+                "message": {
+                  "type": "string"
+                },
+                "project": {
+                  "type": "string"
+                },
+                "service": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "project",
+                "service",
+                "message"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "pending"
+        ],
+        "type": "object"
+      },
+      "NetworksPresetInput": {
+        "additionalProperties": false,
+        "properties": {
+          "confirm": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "preset": {
+            "type": "string"
+          },
+          "project": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "project",
+          "preset"
+        ],
+        "type": "object"
+      },
+      "NetworksPresetOutput": {
+        "additionalProperties": false,
+        "properties": {
+          "pending": {
+            "items": {
+              "additionalProperties": false,
+              "properties": {
+                "message": {
+                  "type": "string"
+                },
+                "project": {
+                  "type": "string"
+                },
+                "service": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "project",
+                "service",
+                "message"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "pending"
+        ],
+        "type": "object"
+      },
+      "NetworksSaveInput": {
+        "additionalProperties": false,
+        "properties": {
+          "confirm": {
+            "description": "what the refusal confirm_reach listed, sent back unchanged",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "create": {
+            "items": {
+              "additionalProperties": false,
+              "properties": {
+                "name": {
+                  "type": "string"
+                },
+                "services": {
+                  "description": "services of the project",
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": "array"
+                }
+              },
+              "required": [
+                "name"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "internet": {
+            "items": {
+              "additionalProperties": false,
+              "properties": {
+                "on": {
+                  "type": "boolean"
+                },
+                "service": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "service",
+                "on"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "join": {
+            "items": {
+              "additionalProperties": false,
+              "properties": {
+                "network": {
+                  "type": "integer"
+                },
+                "project": {
+                  "description": "of the service; empty: the project",
+                  "type": "string"
+                },
+                "service": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "network",
+                "service"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "leave": {
+            "items": {
+              "additionalProperties": false,
+              "properties": {
+                "network": {
+                  "type": "integer"
+                },
+                "project": {
+                  "description": "of the service; empty: the project",
+                  "type": "string"
+                },
+                "service": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "network",
+                "service"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "project": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "project"
+        ],
+        "type": "object"
+      },
+      "NetworksSaveOutput": {
+        "additionalProperties": false,
+        "properties": {
+          "pending": {
+            "items": {
+              "additionalProperties": false,
+              "properties": {
+                "message": {
+                  "type": "string"
+                },
+                "project": {
+                  "type": "string"
+                },
+                "service": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "project",
+                "service",
+                "message"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "pending"
+        ],
+        "type": "object"
+      },
+      "NetworksSharedCreateInput": {
+        "additionalProperties": false,
+        "properties": {
+          "confirm": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "members": {
+            "items": {
+              "additionalProperties": false,
+              "properties": {
+                "project": {
+                  "type": "string"
+                },
+                "service": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "project",
+                "service"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "name": {
+            "type": "string"
+          },
+          "server": {
+            "description": "empty for this server",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name"
+        ],
+        "type": "object"
+      },
+      "NetworksSharedCreateOutput": {
+        "additionalProperties": false,
+        "properties": {
+          "pending": {
+            "items": {
+              "additionalProperties": false,
+              "properties": {
+                "message": {
+                  "type": "string"
+                },
+                "project": {
+                  "type": "string"
+                },
+                "service": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "project",
+                "service",
+                "message"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "pending"
+        ],
+        "type": "object"
+      },
+      "NetworksSharedDeleteInput": {
+        "additionalProperties": false,
+        "properties": {
+          "confirm": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "network": {
+            "type": "integer"
+          },
+          "server": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "network"
+        ],
+        "type": "object"
+      },
+      "NetworksSharedDeleteOutput": {
+        "additionalProperties": false,
+        "properties": {
+          "pending": {
+            "items": {
+              "additionalProperties": false,
+              "properties": {
+                "message": {
+                  "type": "string"
+                },
+                "project": {
+                  "type": "string"
+                },
+                "service": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "project",
+                "service",
+                "message"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "pending"
+        ],
+        "type": "object"
+      },
+      "NetworksTestInput": {
+        "additionalProperties": false,
+        "properties": {
+          "from": {
+            "additionalProperties": false,
+            "properties": {
+              "project": {
+                "type": "string"
+              },
+              "service": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "project",
+              "service"
+            ],
+            "type": "object"
+          },
+          "to": {
+            "additionalProperties": false,
+            "properties": {
+              "project": {
+                "type": "string"
+              },
+              "service": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "project",
+              "service"
+            ],
+            "type": "object"
+          }
+        },
+        "required": [
+          "from",
+          "to"
+        ],
+        "type": "object"
+      },
+      "NetworksTestOutput": {
+        "additionalProperties": false,
+        "properties": {
+          "detail": {
+            "type": "string"
+          },
+          "ms": {
+            "type": "integer"
+          },
+          "name": {
+            "description": "the name that was asked",
+            "type": "string"
+          },
+          "port": {
+            "type": "integer"
+          },
+          "result": {
+            "type": "string"
+          },
+          "through": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "result",
+          "ms"
         ],
         "type": "object"
       },
@@ -27333,6 +27900,188 @@
         ],
         "type": "object"
       },
+      "ProjectsNetworksInput": {
+        "additionalProperties": false,
+        "properties": {
+          "project": {
+            "description": "the project's name",
+            "type": "string"
+          }
+        },
+        "required": [
+          "project"
+        ],
+        "type": "object"
+      },
+      "ProjectsNetworksOutput": {
+        "additionalProperties": false,
+        "properties": {
+          "doubt": {
+            "description": "why separation cannot be promised on this server, in words",
+            "type": "string"
+          },
+          "elsewhere": {
+            "description": "the services of the server's other projects that can join a shared network",
+            "items": {
+              "additionalProperties": false,
+              "properties": {
+                "project": {
+                  "type": "string"
+                },
+                "service": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "project",
+                "service"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "held": {
+            "description": "why pending networks of this server are not applied by themselves, and what to do",
+            "type": "string"
+          },
+          "networks": {
+            "description": "the project's own networks, and every shared network of its server",
+            "items": {
+              "additionalProperties": false,
+              "properties": {
+                "foreign": {
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": "array"
+                },
+                "id": {
+                  "type": "integer"
+                },
+                "members": {
+                  "items": {
+                    "additionalProperties": false,
+                    "properties": {
+                      "project": {
+                        "type": "string"
+                      },
+                      "service": {
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "project",
+                      "service"
+                    ],
+                    "type": "object"
+                  },
+                  "type": "array"
+                },
+                "name": {
+                  "type": "string"
+                },
+                "shared": {
+                  "type": "boolean"
+                }
+              },
+              "required": [
+                "id",
+                "name",
+                "shared",
+                "members",
+                "foreign"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "preset": {
+            "description": "open or database when the saved networks are exactly that preset",
+            "type": "string"
+          },
+          "preview": {
+            "type": "boolean"
+          },
+          "project": {
+            "type": "string"
+          },
+          "server": {
+            "description": "the server's name, empty for this one",
+            "type": "string"
+          },
+          "services": {
+            "items": {
+              "additionalProperties": false,
+              "properties": {
+                "database": {
+                  "description": "of a connection pooler: the database whose networks it follows",
+                  "type": "string"
+                },
+                "doubt": {
+                  "description": "why a separation of this service is not certain, in words",
+                  "type": "string"
+                },
+                "internet": {
+                  "type": "string"
+                },
+                "kind": {
+                  "type": "string"
+                },
+                "name": {
+                  "type": "string"
+                },
+                "no_internet": {
+                  "type": "boolean"
+                },
+                "pending": {
+                  "type": "boolean"
+                },
+                "port": {
+                  "type": "integer"
+                },
+                "public": {
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": "array"
+                },
+                "through": {
+                  "type": "string"
+                },
+                "warnings": {
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": "array"
+                }
+              },
+              "required": [
+                "name",
+                "kind",
+                "no_internet",
+                "internet",
+                "pending",
+                "public",
+                "warnings"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "unsupported": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "project",
+          "server",
+          "preview",
+          "services",
+          "networks",
+          "elsewhere"
+        ],
+        "type": "object"
+      },
       "ProjectsVariablesInput": {
         "additionalProperties": false,
         "properties": {
@@ -28352,6 +29101,10 @@
                 },
                 "source": {
                   "description": "requests for a line of the request log; empty for the container's output",
+                  "type": "string"
+                },
+                "time": {
+                  "description": "when the line was written, by the clock of the app's server; only in a search with since or until",
                   "type": "string"
                 }
               },
@@ -30708,6 +31461,10 @@
                   "null"
                 ]
               },
+              "clock_offset_s": {
+                "description": "how many seconds the clock of the app's server is ahead of ServerDock's (negative: behind); absent when within 10 seconds or not known",
+                "type": "integer"
+              },
               "command": {
                 "description": "the argv the next deploy runs instead of the image's own command; $(NAME) names one of the service's variables and is filled in at container create (the value is never shown)",
                 "items": {
@@ -31331,6 +32088,14 @@
                     "description": "that deploy is the service's live version (false: a candidate or an older version)",
                     "type": "boolean"
                   },
+                  "logs_from": {
+                    "description": "from when to read the output before the kill, by the clock of the app's server; absent when that clock differs too much or is not known",
+                    "type": "string"
+                  },
+                  "logs_until": {
+                    "description": "until when",
+                    "type": "string"
+                  },
                   "memory_mb": {
                     "description": "the memory limit that deploy ran with; absent when it had none. Only meaningful when deploy is set",
                     "type": "integer"
@@ -31674,6 +32439,33 @@
                   "by_admin": {
                     "description": "an administrator stopped it: only an administrator starts it",
                     "type": "boolean"
+                  },
+                  "progress": {
+                    "additionalProperties": false,
+                    "description": "while Docker stops the containers: the seconds passed and the longest wait",
+                    "properties": {
+                      "elapsed_s": {
+                        "description": "seconds since Docker was asked, at most longest_s",
+                        "type": "integer"
+                      },
+                      "longest_s": {
+                        "description": "the longest Docker waits before it ends the containers",
+                        "type": "integer"
+                      },
+                      "over": {
+                        "description": "that time has passed",
+                        "type": "boolean"
+                      }
+                    },
+                    "required": [
+                      "elapsed_s",
+                      "longest_s",
+                      "over"
+                    ],
+                    "type": [
+                      "object",
+                      "null"
+                    ]
                   },
                   "reason": {
                     "description": "why the Stop or the Start failed",
@@ -32557,6 +33349,10 @@
               "null"
             ]
           },
+          "clock_offset_s": {
+            "description": "how many seconds the clock of the app's server is ahead of ServerDock's (negative: behind); absent when within 10 seconds or not known",
+            "type": "integer"
+          },
           "command": {
             "description": "the argv the next deploy runs instead of the image's own command; $(NAME) names one of the service's variables and is filled in at container create (the value is never shown)",
             "items": {
@@ -33180,6 +33976,14 @@
                 "description": "that deploy is the service's live version (false: a candidate or an older version)",
                 "type": "boolean"
               },
+              "logs_from": {
+                "description": "from when to read the output before the kill, by the clock of the app's server; absent when that clock differs too much or is not known",
+                "type": "string"
+              },
+              "logs_until": {
+                "description": "until when",
+                "type": "string"
+              },
               "memory_mb": {
                 "description": "the memory limit that deploy ran with; absent when it had none. Only meaningful when deploy is set",
                 "type": "integer"
@@ -33524,6 +34328,33 @@
                 "description": "an administrator stopped it: only an administrator starts it",
                 "type": "boolean"
               },
+              "progress": {
+                "additionalProperties": false,
+                "description": "while Docker stops the containers: the seconds passed and the longest wait",
+                "properties": {
+                  "elapsed_s": {
+                    "description": "seconds since Docker was asked, at most longest_s",
+                    "type": "integer"
+                  },
+                  "longest_s": {
+                    "description": "the longest Docker waits before it ends the containers",
+                    "type": "integer"
+                  },
+                  "over": {
+                    "description": "that time has passed",
+                    "type": "boolean"
+                  }
+                },
+                "required": [
+                  "elapsed_s",
+                  "longest_s",
+                  "over"
+                ],
+                "type": [
+                  "object",
+                  "null"
+                ]
+              },
               "reason": {
                 "description": "why the Stop or the Start failed",
                 "type": "string"
@@ -33846,6 +34677,10 @@
                     "object",
                     "null"
                   ]
+                },
+                "clock_offset_s": {
+                  "description": "how many seconds the clock of the app's server is ahead of ServerDock's (negative: behind); absent when within 10 seconds or not known",
+                  "type": "integer"
                 },
                 "command": {
                   "description": "the argv the next deploy runs instead of the image's own command; $(NAME) names one of the service's variables and is filled in at container create (the value is never shown)",
@@ -34470,6 +35305,14 @@
                       "description": "that deploy is the service's live version (false: a candidate or an older version)",
                       "type": "boolean"
                     },
+                    "logs_from": {
+                      "description": "from when to read the output before the kill, by the clock of the app's server; absent when that clock differs too much or is not known",
+                      "type": "string"
+                    },
+                    "logs_until": {
+                      "description": "until when",
+                      "type": "string"
+                    },
                     "memory_mb": {
                       "description": "the memory limit that deploy ran with; absent when it had none. Only meaningful when deploy is set",
                       "type": "integer"
@@ -34814,6 +35657,33 @@
                       "description": "an administrator stopped it: only an administrator starts it",
                       "type": "boolean"
                     },
+                    "progress": {
+                      "additionalProperties": false,
+                      "description": "while Docker stops the containers: the seconds passed and the longest wait",
+                      "properties": {
+                        "elapsed_s": {
+                          "description": "seconds since Docker was asked, at most longest_s",
+                          "type": "integer"
+                        },
+                        "longest_s": {
+                          "description": "the longest Docker waits before it ends the containers",
+                          "type": "integer"
+                        },
+                        "over": {
+                          "description": "that time has passed",
+                          "type": "boolean"
+                        }
+                      },
+                      "required": [
+                        "elapsed_s",
+                        "longest_s",
+                        "over"
+                      ],
+                      "type": [
+                        "object",
+                        "null"
+                      ]
+                    },
                     "reason": {
                       "description": "why the Stop or the Start failed",
                       "type": "string"
@@ -34918,6 +35788,68 @@
         },
         "required": [
           "services"
+        ],
+        "type": "object"
+      },
+      "ServicesNetworksSetInput": {
+        "additionalProperties": false,
+        "properties": {
+          "confirm": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "internet": {
+            "type": "boolean"
+          },
+          "networks": {
+            "items": {
+              "type": "integer"
+            },
+            "type": "array"
+          },
+          "service": {
+            "description": "\u003cproject\u003e/\u003cservice\u003e",
+            "type": "string"
+          }
+        },
+        "required": [
+          "service",
+          "networks",
+          "internet"
+        ],
+        "type": "object"
+      },
+      "ServicesNetworksSetOutput": {
+        "additionalProperties": false,
+        "properties": {
+          "pending": {
+            "items": {
+              "additionalProperties": false,
+              "properties": {
+                "message": {
+                  "type": "string"
+                },
+                "project": {
+                  "type": "string"
+                },
+                "service": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "project",
+                "service",
+                "message"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "pending"
         ],
         "type": "object"
       },
@@ -35580,6 +36512,10 @@
                   "null"
                 ]
               },
+              "clock_offset_s": {
+                "description": "how many seconds the clock of the app's server is ahead of ServerDock's (negative: behind); absent when within 10 seconds or not known",
+                "type": "integer"
+              },
               "command": {
                 "description": "the argv the next deploy runs instead of the image's own command; $(NAME) names one of the service's variables and is filled in at container create (the value is never shown)",
                 "items": {
@@ -36203,6 +37139,14 @@
                     "description": "that deploy is the service's live version (false: a candidate or an older version)",
                     "type": "boolean"
                   },
+                  "logs_from": {
+                    "description": "from when to read the output before the kill, by the clock of the app's server; absent when that clock differs too much or is not known",
+                    "type": "string"
+                  },
+                  "logs_until": {
+                    "description": "until when",
+                    "type": "string"
+                  },
                   "memory_mb": {
                     "description": "the memory limit that deploy ran with; absent when it had none. Only meaningful when deploy is set",
                     "type": "integer"
@@ -36546,6 +37490,33 @@
                   "by_admin": {
                     "description": "an administrator stopped it: only an administrator starts it",
                     "type": "boolean"
+                  },
+                  "progress": {
+                    "additionalProperties": false,
+                    "description": "while Docker stops the containers: the seconds passed and the longest wait",
+                    "properties": {
+                      "elapsed_s": {
+                        "description": "seconds since Docker was asked, at most longest_s",
+                        "type": "integer"
+                      },
+                      "longest_s": {
+                        "description": "the longest Docker waits before it ends the containers",
+                        "type": "integer"
+                      },
+                      "over": {
+                        "description": "that time has passed",
+                        "type": "boolean"
+                      }
+                    },
+                    "required": [
+                      "elapsed_s",
+                      "longest_s",
+                      "over"
+                    ],
+                    "type": [
+                      "object",
+                      "null"
+                    ]
                   },
                   "reason": {
                     "description": "why the Stop or the Start failed",
@@ -37240,6 +38211,10 @@
                   "null"
                 ]
               },
+              "clock_offset_s": {
+                "description": "how many seconds the clock of the app's server is ahead of ServerDock's (negative: behind); absent when within 10 seconds or not known",
+                "type": "integer"
+              },
               "command": {
                 "description": "the argv the next deploy runs instead of the image's own command; $(NAME) names one of the service's variables and is filled in at container create (the value is never shown)",
                 "items": {
@@ -37863,6 +38838,14 @@
                     "description": "that deploy is the service's live version (false: a candidate or an older version)",
                     "type": "boolean"
                   },
+                  "logs_from": {
+                    "description": "from when to read the output before the kill, by the clock of the app's server; absent when that clock differs too much or is not known",
+                    "type": "string"
+                  },
+                  "logs_until": {
+                    "description": "until when",
+                    "type": "string"
+                  },
                   "memory_mb": {
                     "description": "the memory limit that deploy ran with; absent when it had none. Only meaningful when deploy is set",
                     "type": "integer"
@@ -38206,6 +39189,33 @@
                   "by_admin": {
                     "description": "an administrator stopped it: only an administrator starts it",
                     "type": "boolean"
+                  },
+                  "progress": {
+                    "additionalProperties": false,
+                    "description": "while Docker stops the containers: the seconds passed and the longest wait",
+                    "properties": {
+                      "elapsed_s": {
+                        "description": "seconds since Docker was asked, at most longest_s",
+                        "type": "integer"
+                      },
+                      "longest_s": {
+                        "description": "the longest Docker waits before it ends the containers",
+                        "type": "integer"
+                      },
+                      "over": {
+                        "description": "that time has passed",
+                        "type": "boolean"
+                      }
+                    },
+                    "required": [
+                      "elapsed_s",
+                      "longest_s",
+                      "over"
+                    ],
+                    "type": [
+                      "object",
+                      "null"
+                    ]
                   },
                   "reason": {
                     "description": "why the Stop or the Start failed",
@@ -38810,6 +39820,10 @@
                   "null"
                 ]
               },
+              "clock_offset_s": {
+                "description": "how many seconds the clock of the app's server is ahead of ServerDock's (negative: behind); absent when within 10 seconds or not known",
+                "type": "integer"
+              },
               "command": {
                 "description": "the argv the next deploy runs instead of the image's own command; $(NAME) names one of the service's variables and is filled in at container create (the value is never shown)",
                 "items": {
@@ -39433,6 +40447,14 @@
                     "description": "that deploy is the service's live version (false: a candidate or an older version)",
                     "type": "boolean"
                   },
+                  "logs_from": {
+                    "description": "from when to read the output before the kill, by the clock of the app's server; absent when that clock differs too much or is not known",
+                    "type": "string"
+                  },
+                  "logs_until": {
+                    "description": "until when",
+                    "type": "string"
+                  },
                   "memory_mb": {
                     "description": "the memory limit that deploy ran with; absent when it had none. Only meaningful when deploy is set",
                     "type": "integer"
@@ -39776,6 +40798,33 @@
                   "by_admin": {
                     "description": "an administrator stopped it: only an administrator starts it",
                     "type": "boolean"
+                  },
+                  "progress": {
+                    "additionalProperties": false,
+                    "description": "while Docker stops the containers: the seconds passed and the longest wait",
+                    "properties": {
+                      "elapsed_s": {
+                        "description": "seconds since Docker was asked, at most longest_s",
+                        "type": "integer"
+                      },
+                      "longest_s": {
+                        "description": "the longest Docker waits before it ends the containers",
+                        "type": "integer"
+                      },
+                      "over": {
+                        "description": "that time has passed",
+                        "type": "boolean"
+                      }
+                    },
+                    "required": [
+                      "elapsed_s",
+                      "longest_s",
+                      "over"
+                    ],
+                    "type": [
+                      "object",
+                      "null"
+                    ]
                   },
                   "reason": {
                     "description": "why the Stop or the Start failed",
@@ -40250,6 +41299,10 @@
                   "null"
                 ]
               },
+              "clock_offset_s": {
+                "description": "how many seconds the clock of the app's server is ahead of ServerDock's (negative: behind); absent when within 10 seconds or not known",
+                "type": "integer"
+              },
               "command": {
                 "description": "the argv the next deploy runs instead of the image's own command; $(NAME) names one of the service's variables and is filled in at container create (the value is never shown)",
                 "items": {
@@ -40873,6 +41926,14 @@
                     "description": "that deploy is the service's live version (false: a candidate or an older version)",
                     "type": "boolean"
                   },
+                  "logs_from": {
+                    "description": "from when to read the output before the kill, by the clock of the app's server; absent when that clock differs too much or is not known",
+                    "type": "string"
+                  },
+                  "logs_until": {
+                    "description": "until when",
+                    "type": "string"
+                  },
                   "memory_mb": {
                     "description": "the memory limit that deploy ran with; absent when it had none. Only meaningful when deploy is set",
                     "type": "integer"
@@ -41216,6 +42277,33 @@
                   "by_admin": {
                     "description": "an administrator stopped it: only an administrator starts it",
                     "type": "boolean"
+                  },
+                  "progress": {
+                    "additionalProperties": false,
+                    "description": "while Docker stops the containers: the seconds passed and the longest wait",
+                    "properties": {
+                      "elapsed_s": {
+                        "description": "seconds since Docker was asked, at most longest_s",
+                        "type": "integer"
+                      },
+                      "longest_s": {
+                        "description": "the longest Docker waits before it ends the containers",
+                        "type": "integer"
+                      },
+                      "over": {
+                        "description": "that time has passed",
+                        "type": "boolean"
+                      }
+                    },
+                    "required": [
+                      "elapsed_s",
+                      "longest_s",
+                      "over"
+                    ],
+                    "type": [
+                      "object",
+                      "null"
+                    ]
                   },
                   "reason": {
                     "description": "why the Stop or the Start failed",
@@ -41926,6 +43014,10 @@
                   "null"
                 ]
               },
+              "clock_offset_s": {
+                "description": "how many seconds the clock of the app's server is ahead of ServerDock's (negative: behind); absent when within 10 seconds or not known",
+                "type": "integer"
+              },
               "command": {
                 "description": "the argv the next deploy runs instead of the image's own command; $(NAME) names one of the service's variables and is filled in at container create (the value is never shown)",
                 "items": {
@@ -42549,6 +43641,14 @@
                     "description": "that deploy is the service's live version (false: a candidate or an older version)",
                     "type": "boolean"
                   },
+                  "logs_from": {
+                    "description": "from when to read the output before the kill, by the clock of the app's server; absent when that clock differs too much or is not known",
+                    "type": "string"
+                  },
+                  "logs_until": {
+                    "description": "until when",
+                    "type": "string"
+                  },
                   "memory_mb": {
                     "description": "the memory limit that deploy ran with; absent when it had none. Only meaningful when deploy is set",
                     "type": "integer"
@@ -42892,6 +43992,33 @@
                   "by_admin": {
                     "description": "an administrator stopped it: only an administrator starts it",
                     "type": "boolean"
+                  },
+                  "progress": {
+                    "additionalProperties": false,
+                    "description": "while Docker stops the containers: the seconds passed and the longest wait",
+                    "properties": {
+                      "elapsed_s": {
+                        "description": "seconds since Docker was asked, at most longest_s",
+                        "type": "integer"
+                      },
+                      "longest_s": {
+                        "description": "the longest Docker waits before it ends the containers",
+                        "type": "integer"
+                      },
+                      "over": {
+                        "description": "that time has passed",
+                        "type": "boolean"
+                      }
+                    },
+                    "required": [
+                      "elapsed_s",
+                      "longest_s",
+                      "over"
+                    ],
+                    "type": [
+                      "object",
+                      "null"
+                    ]
                   },
                   "reason": {
                     "description": "why the Stop or the Start failed",
@@ -43320,6 +44447,10 @@
                   "null"
                 ]
               },
+              "clock_offset_s": {
+                "description": "how many seconds the clock of the app's server is ahead of ServerDock's (negative: behind); absent when within 10 seconds or not known",
+                "type": "integer"
+              },
               "command": {
                 "description": "the argv the next deploy runs instead of the image's own command; $(NAME) names one of the service's variables and is filled in at container create (the value is never shown)",
                 "items": {
@@ -43943,6 +45074,14 @@
                     "description": "that deploy is the service's live version (false: a candidate or an older version)",
                     "type": "boolean"
                   },
+                  "logs_from": {
+                    "description": "from when to read the output before the kill, by the clock of the app's server; absent when that clock differs too much or is not known",
+                    "type": "string"
+                  },
+                  "logs_until": {
+                    "description": "until when",
+                    "type": "string"
+                  },
                   "memory_mb": {
                     "description": "the memory limit that deploy ran with; absent when it had none. Only meaningful when deploy is set",
                     "type": "integer"
@@ -44286,6 +45425,33 @@
                   "by_admin": {
                     "description": "an administrator stopped it: only an administrator starts it",
                     "type": "boolean"
+                  },
+                  "progress": {
+                    "additionalProperties": false,
+                    "description": "while Docker stops the containers: the seconds passed and the longest wait",
+                    "properties": {
+                      "elapsed_s": {
+                        "description": "seconds since Docker was asked, at most longest_s",
+                        "type": "integer"
+                      },
+                      "longest_s": {
+                        "description": "the longest Docker waits before it ends the containers",
+                        "type": "integer"
+                      },
+                      "over": {
+                        "description": "that time has passed",
+                        "type": "boolean"
+                      }
+                    },
+                    "required": [
+                      "elapsed_s",
+                      "longest_s",
+                      "over"
+                    ],
+                    "type": [
+                      "object",
+                      "null"
+                    ]
                   },
                   "reason": {
                     "description": "why the Stop or the Start failed",
@@ -44854,6 +46020,10 @@
                   "null"
                 ]
               },
+              "clock_offset_s": {
+                "description": "how many seconds the clock of the app's server is ahead of ServerDock's (negative: behind); absent when within 10 seconds or not known",
+                "type": "integer"
+              },
               "command": {
                 "description": "the argv the next deploy runs instead of the image's own command; $(NAME) names one of the service's variables and is filled in at container create (the value is never shown)",
                 "items": {
@@ -45477,6 +46647,14 @@
                     "description": "that deploy is the service's live version (false: a candidate or an older version)",
                     "type": "boolean"
                   },
+                  "logs_from": {
+                    "description": "from when to read the output before the kill, by the clock of the app's server; absent when that clock differs too much or is not known",
+                    "type": "string"
+                  },
+                  "logs_until": {
+                    "description": "until when",
+                    "type": "string"
+                  },
                   "memory_mb": {
                     "description": "the memory limit that deploy ran with; absent when it had none. Only meaningful when deploy is set",
                     "type": "integer"
@@ -45820,6 +46998,33 @@
                   "by_admin": {
                     "description": "an administrator stopped it: only an administrator starts it",
                     "type": "boolean"
+                  },
+                  "progress": {
+                    "additionalProperties": false,
+                    "description": "while Docker stops the containers: the seconds passed and the longest wait",
+                    "properties": {
+                      "elapsed_s": {
+                        "description": "seconds since Docker was asked, at most longest_s",
+                        "type": "integer"
+                      },
+                      "longest_s": {
+                        "description": "the longest Docker waits before it ends the containers",
+                        "type": "integer"
+                      },
+                      "over": {
+                        "description": "that time has passed",
+                        "type": "boolean"
+                      }
+                    },
+                    "required": [
+                      "elapsed_s",
+                      "longest_s",
+                      "over"
+                    ],
+                    "type": [
+                      "object",
+                      "null"
+                    ]
                   },
                   "reason": {
                     "description": "why the Stop or the Start failed",
@@ -46305,6 +47510,10 @@
                   "null"
                 ]
               },
+              "clock_offset_s": {
+                "description": "how many seconds the clock of the app's server is ahead of ServerDock's (negative: behind); absent when within 10 seconds or not known",
+                "type": "integer"
+              },
               "command": {
                 "description": "the argv the next deploy runs instead of the image's own command; $(NAME) names one of the service's variables and is filled in at container create (the value is never shown)",
                 "items": {
@@ -46928,6 +48137,14 @@
                     "description": "that deploy is the service's live version (false: a candidate or an older version)",
                     "type": "boolean"
                   },
+                  "logs_from": {
+                    "description": "from when to read the output before the kill, by the clock of the app's server; absent when that clock differs too much or is not known",
+                    "type": "string"
+                  },
+                  "logs_until": {
+                    "description": "until when",
+                    "type": "string"
+                  },
                   "memory_mb": {
                     "description": "the memory limit that deploy ran with; absent when it had none. Only meaningful when deploy is set",
                     "type": "integer"
@@ -47271,6 +48488,33 @@
                   "by_admin": {
                     "description": "an administrator stopped it: only an administrator starts it",
                     "type": "boolean"
+                  },
+                  "progress": {
+                    "additionalProperties": false,
+                    "description": "while Docker stops the containers: the seconds passed and the longest wait",
+                    "properties": {
+                      "elapsed_s": {
+                        "description": "seconds since Docker was asked, at most longest_s",
+                        "type": "integer"
+                      },
+                      "longest_s": {
+                        "description": "the longest Docker waits before it ends the containers",
+                        "type": "integer"
+                      },
+                      "over": {
+                        "description": "that time has passed",
+                        "type": "boolean"
+                      }
+                    },
+                    "required": [
+                      "elapsed_s",
+                      "longest_s",
+                      "over"
+                    ],
+                    "type": [
+                      "object",
+                      "null"
+                    ]
                   },
                   "reason": {
                     "description": "why the Stop or the Start failed",
@@ -47693,6 +48937,10 @@
                   "null"
                 ]
               },
+              "clock_offset_s": {
+                "description": "how many seconds the clock of the app's server is ahead of ServerDock's (negative: behind); absent when within 10 seconds or not known",
+                "type": "integer"
+              },
               "command": {
                 "description": "the argv the next deploy runs instead of the image's own command; $(NAME) names one of the service's variables and is filled in at container create (the value is never shown)",
                 "items": {
@@ -48316,6 +49564,14 @@
                     "description": "that deploy is the service's live version (false: a candidate or an older version)",
                     "type": "boolean"
                   },
+                  "logs_from": {
+                    "description": "from when to read the output before the kill, by the clock of the app's server; absent when that clock differs too much or is not known",
+                    "type": "string"
+                  },
+                  "logs_until": {
+                    "description": "until when",
+                    "type": "string"
+                  },
                   "memory_mb": {
                     "description": "the memory limit that deploy ran with; absent when it had none. Only meaningful when deploy is set",
                     "type": "integer"
@@ -48659,6 +49915,33 @@
                   "by_admin": {
                     "description": "an administrator stopped it: only an administrator starts it",
                     "type": "boolean"
+                  },
+                  "progress": {
+                    "additionalProperties": false,
+                    "description": "while Docker stops the containers: the seconds passed and the longest wait",
+                    "properties": {
+                      "elapsed_s": {
+                        "description": "seconds since Docker was asked, at most longest_s",
+                        "type": "integer"
+                      },
+                      "longest_s": {
+                        "description": "the longest Docker waits before it ends the containers",
+                        "type": "integer"
+                      },
+                      "over": {
+                        "description": "that time has passed",
+                        "type": "boolean"
+                      }
+                    },
+                    "required": [
+                      "elapsed_s",
+                      "longest_s",
+                      "over"
+                    ],
+                    "type": [
+                      "object",
+                      "null"
+                    ]
                   },
                   "reason": {
                     "description": "why the Stop or the Start failed",
@@ -49090,6 +50373,10 @@
                   "null"
                 ]
               },
+              "clock_offset_s": {
+                "description": "how many seconds the clock of the app's server is ahead of ServerDock's (negative: behind); absent when within 10 seconds or not known",
+                "type": "integer"
+              },
               "command": {
                 "description": "the argv the next deploy runs instead of the image's own command; $(NAME) names one of the service's variables and is filled in at container create (the value is never shown)",
                 "items": {
@@ -49713,6 +51000,14 @@
                     "description": "that deploy is the service's live version (false: a candidate or an older version)",
                     "type": "boolean"
                   },
+                  "logs_from": {
+                    "description": "from when to read the output before the kill, by the clock of the app's server; absent when that clock differs too much or is not known",
+                    "type": "string"
+                  },
+                  "logs_until": {
+                    "description": "until when",
+                    "type": "string"
+                  },
                   "memory_mb": {
                     "description": "the memory limit that deploy ran with; absent when it had none. Only meaningful when deploy is set",
                     "type": "integer"
@@ -50056,6 +51351,33 @@
                   "by_admin": {
                     "description": "an administrator stopped it: only an administrator starts it",
                     "type": "boolean"
+                  },
+                  "progress": {
+                    "additionalProperties": false,
+                    "description": "while Docker stops the containers: the seconds passed and the longest wait",
+                    "properties": {
+                      "elapsed_s": {
+                        "description": "seconds since Docker was asked, at most longest_s",
+                        "type": "integer"
+                      },
+                      "longest_s": {
+                        "description": "the longest Docker waits before it ends the containers",
+                        "type": "integer"
+                      },
+                      "over": {
+                        "description": "that time has passed",
+                        "type": "boolean"
+                      }
+                    },
+                    "required": [
+                      "elapsed_s",
+                      "longest_s",
+                      "over"
+                    ],
+                    "type": [
+                      "object",
+                      "null"
+                    ]
                   },
                   "reason": {
                     "description": "why the Stop or the Start failed",
@@ -50507,6 +51829,10 @@
                   "null"
                 ]
               },
+              "clock_offset_s": {
+                "description": "how many seconds the clock of the app's server is ahead of ServerDock's (negative: behind); absent when within 10 seconds or not known",
+                "type": "integer"
+              },
               "command": {
                 "description": "the argv the next deploy runs instead of the image's own command; $(NAME) names one of the service's variables and is filled in at container create (the value is never shown)",
                 "items": {
@@ -51130,6 +52456,14 @@
                     "description": "that deploy is the service's live version (false: a candidate or an older version)",
                     "type": "boolean"
                   },
+                  "logs_from": {
+                    "description": "from when to read the output before the kill, by the clock of the app's server; absent when that clock differs too much or is not known",
+                    "type": "string"
+                  },
+                  "logs_until": {
+                    "description": "until when",
+                    "type": "string"
+                  },
                   "memory_mb": {
                     "description": "the memory limit that deploy ran with; absent when it had none. Only meaningful when deploy is set",
                     "type": "integer"
@@ -51473,6 +52807,33 @@
                   "by_admin": {
                     "description": "an administrator stopped it: only an administrator starts it",
                     "type": "boolean"
+                  },
+                  "progress": {
+                    "additionalProperties": false,
+                    "description": "while Docker stops the containers: the seconds passed and the longest wait",
+                    "properties": {
+                      "elapsed_s": {
+                        "description": "seconds since Docker was asked, at most longest_s",
+                        "type": "integer"
+                      },
+                      "longest_s": {
+                        "description": "the longest Docker waits before it ends the containers",
+                        "type": "integer"
+                      },
+                      "over": {
+                        "description": "that time has passed",
+                        "type": "boolean"
+                      }
+                    },
+                    "required": [
+                      "elapsed_s",
+                      "longest_s",
+                      "over"
+                    ],
+                    "type": [
+                      "object",
+                      "null"
+                    ]
                   },
                   "reason": {
                     "description": "why the Stop or the Start failed",
@@ -52126,6 +53487,10 @@
                   "null"
                 ]
               },
+              "clock_offset_s": {
+                "description": "how many seconds the clock of the app's server is ahead of ServerDock's (negative: behind); absent when within 10 seconds or not known",
+                "type": "integer"
+              },
               "command": {
                 "description": "the argv the next deploy runs instead of the image's own command; $(NAME) names one of the service's variables and is filled in at container create (the value is never shown)",
                 "items": {
@@ -52749,6 +54114,14 @@
                     "description": "that deploy is the service's live version (false: a candidate or an older version)",
                     "type": "boolean"
                   },
+                  "logs_from": {
+                    "description": "from when to read the output before the kill, by the clock of the app's server; absent when that clock differs too much or is not known",
+                    "type": "string"
+                  },
+                  "logs_until": {
+                    "description": "until when",
+                    "type": "string"
+                  },
                   "memory_mb": {
                     "description": "the memory limit that deploy ran with; absent when it had none. Only meaningful when deploy is set",
                     "type": "integer"
@@ -53092,6 +54465,33 @@
                   "by_admin": {
                     "description": "an administrator stopped it: only an administrator starts it",
                     "type": "boolean"
+                  },
+                  "progress": {
+                    "additionalProperties": false,
+                    "description": "while Docker stops the containers: the seconds passed and the longest wait",
+                    "properties": {
+                      "elapsed_s": {
+                        "description": "seconds since Docker was asked, at most longest_s",
+                        "type": "integer"
+                      },
+                      "longest_s": {
+                        "description": "the longest Docker waits before it ends the containers",
+                        "type": "integer"
+                      },
+                      "over": {
+                        "description": "that time has passed",
+                        "type": "boolean"
+                      }
+                    },
+                    "required": [
+                      "elapsed_s",
+                      "longest_s",
+                      "over"
+                    ],
+                    "type": [
+                      "object",
+                      "null"
+                    ]
                   },
                   "reason": {
                     "description": "why the Stop or the Start failed",
@@ -77704,6 +79104,188 @@
         "x-sd-session-only": false
       }
     },
+    "/api/v1/actions/docker.networks": {
+      "post": {
+        "operationId": "docker.networks",
+        "parameters": [
+          {
+            "description": "1: report what the action would do, run nothing (only for actions with a dry run)",
+            "in": "header",
+            "name": "SD-Dry-Run",
+            "required": false,
+            "schema": {
+              "enum": [
+                "1"
+              ],
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DockerNetworksInput"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "audit": {
+                      "enum": [
+                        "recorded",
+                        "unrecorded",
+                        "not_audited"
+                      ],
+                      "type": "string"
+                    },
+                    "data": {
+                      "$ref": "#/components/schemas/DockerNetworksOutput"
+                    },
+                    "plan": {
+                      "properties": {
+                        "steps": {
+                          "items": {
+                            "type": "string"
+                          },
+                          "type": "array"
+                        },
+                        "summary": {
+                          "type": "string"
+                        }
+                      },
+                      "type": "object"
+                    },
+                    "request_id": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "request_id",
+                    "audit"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "The action ran (or, with SD-Dry-Run, its plan)."
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (invalid_input)."
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (unauthenticated, token_expired, idle_expired, absolute_expired or revoked)."
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (denied, mfa_required, confirm, csrf or origin)."
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (unknown_action or not_found)."
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (conflict or needs_ack)."
+          },
+          "421": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (misdirected)."
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (rate_limited)."
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (action_failed)."
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (audit_unavailable, busy or unavailable)."
+          }
+        },
+        "security": [
+          {
+            "cookieAuth": []
+          },
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "The networks ServerDock made on a server: what each is for, its range and who is in it.",
+        "tags": [
+          "docker"
+        ],
+        "x-sd-removes-access": false,
+        "x-sd-risk": "read",
+        "x-sd-scope": "admin",
+        "x-sd-sensitive": false,
+        "x-sd-session-only": false
+      }
+    },
     "/api/v1/actions/docker.prune": {
       "post": {
         "operationId": "docker.prune",
@@ -99373,6 +100955,1080 @@
         "x-sd-session-only": true
       }
     },
+    "/api/v1/actions/networks.delete": {
+      "post": {
+        "operationId": "networks.delete",
+        "parameters": [
+          {
+            "description": "1: report what the action would do, run nothing (only for actions with a dry run)",
+            "in": "header",
+            "name": "SD-Dry-Run",
+            "required": false,
+            "schema": {
+              "enum": [
+                "1"
+              ],
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NetworksDeleteInput"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "audit": {
+                      "enum": [
+                        "recorded",
+                        "unrecorded",
+                        "not_audited"
+                      ],
+                      "type": "string"
+                    },
+                    "data": {
+                      "$ref": "#/components/schemas/NetworksDeleteOutput"
+                    },
+                    "plan": {
+                      "properties": {
+                        "steps": {
+                          "items": {
+                            "type": "string"
+                          },
+                          "type": "array"
+                        },
+                        "summary": {
+                          "type": "string"
+                        }
+                      },
+                      "type": "object"
+                    },
+                    "request_id": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "request_id",
+                    "audit"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "The action ran (or, with SD-Dry-Run, its plan)."
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (invalid_input)."
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (unauthenticated, token_expired, idle_expired, absolute_expired or revoked)."
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (denied, mfa_required, confirm, csrf or origin)."
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (unknown_action or not_found)."
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (conflict or needs_ack)."
+          },
+          "421": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (misdirected)."
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (rate_limited)."
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (action_failed)."
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (audit_unavailable, busy or unavailable)."
+          }
+        },
+        "security": [
+          {
+            "cookieAuth": []
+          }
+        ],
+        "summary": "Take every service out of a project's network and remove it.",
+        "tags": [
+          "networks"
+        ],
+        "x-sd-removes-access": false,
+        "x-sd-risk": "mutate",
+        "x-sd-scope": "admin",
+        "x-sd-sensitive": false,
+        "x-sd-session-only": true
+      }
+    },
+    "/api/v1/actions/networks.preset": {
+      "post": {
+        "operationId": "networks.preset",
+        "parameters": [
+          {
+            "description": "1: report what the action would do, run nothing (only for actions with a dry run)",
+            "in": "header",
+            "name": "SD-Dry-Run",
+            "required": false,
+            "schema": {
+              "enum": [
+                "1"
+              ],
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NetworksPresetInput"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "audit": {
+                      "enum": [
+                        "recorded",
+                        "unrecorded",
+                        "not_audited"
+                      ],
+                      "type": "string"
+                    },
+                    "data": {
+                      "$ref": "#/components/schemas/NetworksPresetOutput"
+                    },
+                    "plan": {
+                      "properties": {
+                        "steps": {
+                          "items": {
+                            "type": "string"
+                          },
+                          "type": "array"
+                        },
+                        "summary": {
+                          "type": "string"
+                        }
+                      },
+                      "type": "object"
+                    },
+                    "request_id": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "request_id",
+                    "audit"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "The action ran (or, with SD-Dry-Run, its plan)."
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (invalid_input)."
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (unauthenticated, token_expired, idle_expired, absolute_expired or revoked)."
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (denied, mfa_required, confirm, csrf or origin)."
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (unknown_action or not_found)."
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (conflict or needs_ack)."
+          },
+          "421": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (misdirected)."
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (rate_limited)."
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (action_failed)."
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (audit_unavailable, busy or unavailable)."
+          }
+        },
+        "security": [
+          {
+            "cookieAuth": []
+          }
+        ],
+        "summary": "Open the project (no network of its own) or protect its database (the data and its users apart from the rest).",
+        "tags": [
+          "networks"
+        ],
+        "x-sd-removes-access": false,
+        "x-sd-risk": "mutate",
+        "x-sd-scope": "admin",
+        "x-sd-sensitive": false,
+        "x-sd-session-only": true
+      }
+    },
+    "/api/v1/actions/networks.save": {
+      "post": {
+        "operationId": "networks.save",
+        "parameters": [
+          {
+            "description": "1: report what the action would do, run nothing (only for actions with a dry run)",
+            "in": "header",
+            "name": "SD-Dry-Run",
+            "required": false,
+            "schema": {
+              "enum": [
+                "1"
+              ],
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NetworksSaveInput"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "audit": {
+                      "enum": [
+                        "recorded",
+                        "unrecorded",
+                        "not_audited"
+                      ],
+                      "type": "string"
+                    },
+                    "data": {
+                      "$ref": "#/components/schemas/NetworksSaveOutput"
+                    },
+                    "plan": {
+                      "properties": {
+                        "steps": {
+                          "items": {
+                            "type": "string"
+                          },
+                          "type": "array"
+                        },
+                        "summary": {
+                          "type": "string"
+                        }
+                      },
+                      "type": "object"
+                    },
+                    "request_id": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "request_id",
+                    "audit"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "The action ran (or, with SD-Dry-Run, its plan)."
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (invalid_input)."
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (unauthenticated, token_expired, idle_expired, absolute_expired or revoked)."
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (denied, mfa_required, confirm, csrf or origin)."
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (unknown_action or not_found)."
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (conflict or needs_ack)."
+          },
+          "421": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (misdirected)."
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (rate_limited)."
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (action_failed)."
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (audit_unavailable, busy or unavailable)."
+          }
+        },
+        "security": [
+          {
+            "cookieAuth": []
+          }
+        ],
+        "summary": "Add networks, change who is in them, and turn a service's internet on or off; applies at once, without a restart.",
+        "tags": [
+          "networks"
+        ],
+        "x-sd-removes-access": false,
+        "x-sd-risk": "mutate",
+        "x-sd-scope": "admin",
+        "x-sd-sensitive": false,
+        "x-sd-session-only": true
+      }
+    },
+    "/api/v1/actions/networks.shared_create": {
+      "post": {
+        "operationId": "networks.shared_create",
+        "parameters": [
+          {
+            "description": "1: report what the action would do, run nothing (only for actions with a dry run)",
+            "in": "header",
+            "name": "SD-Dry-Run",
+            "required": false,
+            "schema": {
+              "enum": [
+                "1"
+              ],
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NetworksSharedCreateInput"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "audit": {
+                      "enum": [
+                        "recorded",
+                        "unrecorded",
+                        "not_audited"
+                      ],
+                      "type": "string"
+                    },
+                    "data": {
+                      "$ref": "#/components/schemas/NetworksSharedCreateOutput"
+                    },
+                    "plan": {
+                      "properties": {
+                        "steps": {
+                          "items": {
+                            "type": "string"
+                          },
+                          "type": "array"
+                        },
+                        "summary": {
+                          "type": "string"
+                        }
+                      },
+                      "type": "object"
+                    },
+                    "request_id": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "request_id",
+                    "audit"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "The action ran (or, with SD-Dry-Run, its plan)."
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (invalid_input)."
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (unauthenticated, token_expired, idle_expired, absolute_expired or revoked)."
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (denied, mfa_required, confirm, csrf or origin)."
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (unknown_action or not_found)."
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (conflict or needs_ack)."
+          },
+          "421": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (misdirected)."
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (rate_limited)."
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (action_failed)."
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (audit_unavailable, busy or unavailable)."
+          }
+        },
+        "security": [
+          {
+            "cookieAuth": []
+          }
+        ],
+        "summary": "Make a network that projects of one server share.",
+        "tags": [
+          "networks"
+        ],
+        "x-sd-removes-access": false,
+        "x-sd-risk": "mutate",
+        "x-sd-scope": "admin",
+        "x-sd-sensitive": false,
+        "x-sd-session-only": true
+      }
+    },
+    "/api/v1/actions/networks.shared_delete": {
+      "post": {
+        "operationId": "networks.shared_delete",
+        "parameters": [
+          {
+            "description": "1: report what the action would do, run nothing (only for actions with a dry run)",
+            "in": "header",
+            "name": "SD-Dry-Run",
+            "required": false,
+            "schema": {
+              "enum": [
+                "1"
+              ],
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NetworksSharedDeleteInput"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "audit": {
+                      "enum": [
+                        "recorded",
+                        "unrecorded",
+                        "not_audited"
+                      ],
+                      "type": "string"
+                    },
+                    "data": {
+                      "$ref": "#/components/schemas/NetworksSharedDeleteOutput"
+                    },
+                    "plan": {
+                      "properties": {
+                        "steps": {
+                          "items": {
+                            "type": "string"
+                          },
+                          "type": "array"
+                        },
+                        "summary": {
+                          "type": "string"
+                        }
+                      },
+                      "type": "object"
+                    },
+                    "request_id": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "request_id",
+                    "audit"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "The action ran (or, with SD-Dry-Run, its plan)."
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (invalid_input)."
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (unauthenticated, token_expired, idle_expired, absolute_expired or revoked)."
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (denied, mfa_required, confirm, csrf or origin)."
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (unknown_action or not_found)."
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (conflict or needs_ack)."
+          },
+          "421": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (misdirected)."
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (rate_limited)."
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (action_failed)."
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (audit_unavailable, busy or unavailable)."
+          }
+        },
+        "security": [
+          {
+            "cookieAuth": []
+          }
+        ],
+        "summary": "Take every service out of a shared network and remove it.",
+        "tags": [
+          "networks"
+        ],
+        "x-sd-removes-access": false,
+        "x-sd-risk": "mutate",
+        "x-sd-scope": "admin",
+        "x-sd-sensitive": false,
+        "x-sd-session-only": true
+      }
+    },
+    "/api/v1/actions/networks.test": {
+      "post": {
+        "operationId": "networks.test",
+        "parameters": [
+          {
+            "description": "1: report what the action would do, run nothing (only for actions with a dry run)",
+            "in": "header",
+            "name": "SD-Dry-Run",
+            "required": false,
+            "schema": {
+              "enum": [
+                "1"
+              ],
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NetworksTestInput"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "audit": {
+                      "enum": [
+                        "recorded",
+                        "unrecorded",
+                        "not_audited"
+                      ],
+                      "type": "string"
+                    },
+                    "data": {
+                      "$ref": "#/components/schemas/NetworksTestOutput"
+                    },
+                    "plan": {
+                      "properties": {
+                        "steps": {
+                          "items": {
+                            "type": "string"
+                          },
+                          "type": "array"
+                        },
+                        "summary": {
+                          "type": "string"
+                        }
+                      },
+                      "type": "object"
+                    },
+                    "request_id": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "request_id",
+                    "audit"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "The action ran (or, with SD-Dry-Run, its plan)."
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (invalid_input)."
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (unauthenticated, token_expired, idle_expired, absolute_expired or revoked)."
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (denied, mfa_required, confirm, csrf or origin)."
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (unknown_action or not_found)."
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (conflict or needs_ack)."
+          },
+          "421": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (misdirected)."
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (rate_limited)."
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (action_failed)."
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (audit_unavailable, busy or unavailable)."
+          }
+        },
+        "security": [
+          {
+            "cookieAuth": []
+          }
+        ],
+        "summary": "Try, from one service, to resolve another's name and open one connection to its port.",
+        "tags": [
+          "networks"
+        ],
+        "x-sd-removes-access": false,
+        "x-sd-risk": "mutate",
+        "x-sd-scope": "write",
+        "x-sd-sensitive": false,
+        "x-sd-session-only": true
+      }
+    },
     "/api/v1/actions/notify.delete": {
       "post": {
         "operationId": "notify.delete",
@@ -104438,6 +107094,188 @@
           }
         ],
         "summary": "List the projects and how many services each has.",
+        "tags": [
+          "projects"
+        ],
+        "x-sd-removes-access": false,
+        "x-sd-risk": "read",
+        "x-sd-scope": "read",
+        "x-sd-sensitive": false,
+        "x-sd-session-only": false
+      }
+    },
+    "/api/v1/actions/projects.networks": {
+      "post": {
+        "operationId": "projects.networks",
+        "parameters": [
+          {
+            "description": "1: report what the action would do, run nothing (only for actions with a dry run)",
+            "in": "header",
+            "name": "SD-Dry-Run",
+            "required": false,
+            "schema": {
+              "enum": [
+                "1"
+              ],
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ProjectsNetworksInput"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "audit": {
+                      "enum": [
+                        "recorded",
+                        "unrecorded",
+                        "not_audited"
+                      ],
+                      "type": "string"
+                    },
+                    "data": {
+                      "$ref": "#/components/schemas/ProjectsNetworksOutput"
+                    },
+                    "plan": {
+                      "properties": {
+                        "steps": {
+                          "items": {
+                            "type": "string"
+                          },
+                          "type": "array"
+                        },
+                        "summary": {
+                          "type": "string"
+                        }
+                      },
+                      "type": "object"
+                    },
+                    "request_id": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "request_id",
+                    "audit"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "The action ran (or, with SD-Dry-Run, its plan)."
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (invalid_input)."
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (unauthenticated, token_expired, idle_expired, absolute_expired or revoked)."
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (denied, mfa_required, confirm, csrf or origin)."
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (unknown_action or not_found)."
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (conflict or needs_ack)."
+          },
+          "421": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (misdirected)."
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (rate_limited)."
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (action_failed)."
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (audit_unavailable, busy or unavailable)."
+          }
+        },
+        "security": [
+          {
+            "cookieAuth": []
+          },
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "Which services of a project can reach each other: its networks, the shared ones of its server, and what is not applied yet.",
         "tags": [
           "projects"
         ],
@@ -112233,6 +115071,185 @@
         "x-sd-scope": "read",
         "x-sd-sensitive": false,
         "x-sd-session-only": false
+      }
+    },
+    "/api/v1/actions/services.networks_set": {
+      "post": {
+        "operationId": "services.networks_set",
+        "parameters": [
+          {
+            "description": "1: report what the action would do, run nothing (only for actions with a dry run)",
+            "in": "header",
+            "name": "SD-Dry-Run",
+            "required": false,
+            "schema": {
+              "enum": [
+                "1"
+              ],
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ServicesNetworksSetInput"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "audit": {
+                      "enum": [
+                        "recorded",
+                        "unrecorded",
+                        "not_audited"
+                      ],
+                      "type": "string"
+                    },
+                    "data": {
+                      "$ref": "#/components/schemas/ServicesNetworksSetOutput"
+                    },
+                    "plan": {
+                      "properties": {
+                        "steps": {
+                          "items": {
+                            "type": "string"
+                          },
+                          "type": "array"
+                        },
+                        "summary": {
+                          "type": "string"
+                        }
+                      },
+                      "type": "object"
+                    },
+                    "request_id": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "request_id",
+                    "audit"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "The action ran (or, with SD-Dry-Run, its plan)."
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (invalid_input)."
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (unauthenticated, token_expired, idle_expired, absolute_expired or revoked)."
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (denied, mfa_required, confirm, csrf or origin)."
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (unknown_action or not_found)."
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (conflict or needs_ack)."
+          },
+          "421": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (misdirected)."
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (rate_limited)."
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (action_failed)."
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (audit_unavailable, busy or unavailable)."
+          }
+        },
+        "security": [
+          {
+            "cookieAuth": []
+          }
+        ],
+        "summary": "Set the networks one service is in, and whether it reaches the internet.",
+        "tags": [
+          "services"
+        ],
+        "x-sd-removes-access": false,
+        "x-sd-risk": "mutate",
+        "x-sd-scope": "admin",
+        "x-sd-sensitive": false,
+        "x-sd-session-only": true
       }
     },
     "/api/v1/actions/services.promote": {

@@ -105,6 +105,8 @@ type RunnerConfig struct {
 	// check stage ensures it and the container joins it at create with its service name
 	// as the alias. Nil keeps the M3a behaviour (only the app network).
 	Projects *ProjectNets
+	// Nets removes a gone project's own networks (plan 0053); nil: the resync does.
+	Nets *Nets
 	// ProjectLocks is the per-project lock (see locks.go): a deploy holds it shared until
 	// its container is created, a delete and reconciler.remove_network hold it exclusively.
 	// It must be the one the Reconciler is given. Nil means the Runner makes its own.

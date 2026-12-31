@@ -53,6 +53,10 @@ Only an administrator sees it. It is not offered when the limit comes from `serv
 
 If the limit was saved but the server refused the deploy, ServerDock puts the old limit back and says so.
 
+## The last output
+
+A failed deploy's container is removed, and its log is kept on the deploy's page. When the app ran out of memory, stopped by itself or did not answer its health check, **Go to its last output** moves there. To read a running app's output around a time, see [Read an app's output](app-logs.md).
+
 ## A limit below what the app used
 
 ServerDock warns when you set a memory limit that is lower than what the app used in the last 7 days:

@@ -229,6 +229,15 @@ const READS = {
 		containers_info: { total: 10 }, images_info: { total: 9 }, volumes_info: { total: 2 }, networks_info: { total: 2 }, cleanup: { containers: 1 }
 	}),
 	'updates.list': () => ({ services: [] }),
+	'projects.networks': (b) => networksOf(b.project),
+	'docker.networks': () => dockerNetworks(),
+	// A test reads and changes nothing, so the demo answers it, by the same groups the page shows.
+	'networks.test': (b) => {
+		const together = b.from.project === b.to.project ? networksOf(b.from.project).networks.some((n) => [b.from.service, b.to.service].every((x) => n.members.some((m) => m.project === b.from.project && m.service === x))) || b.from.project !== 'shop' : networksOf(b.from.project).elsewhere.some((m) => m.project === b.to.project && m.service === b.to.service);
+		const port = find(`${b.to.project}/${b.to.service}`)?.container_port ?? 8080;
+		const name = b.from.project === b.to.project ? b.to.service : `${b.to.service}.${b.to.project}.internal`;
+		return together ? { result: 'reached', name, port, ms: 2, through: b.from.project === 'shop' && b.to.service === 'db' ? 'database' : '' } : { result: 'not_found', name, port, ms: 3 };
+	},
 	'builds.list': () => ({ builds: [] }),
 	'builds.settings_get': () => ({ image: 'moby/buildkit:v0.27', settings: { cache_mb: 2048, concurrency: 1, cpus_milli: 1000, memory_mb: 1024, timeout_s: 1800 } }),
 	'github.status': () => ({ connected: false }),
@@ -246,8 +255,53 @@ const READS = {
 	'auth.passkeys_list': () => ({ available: true, panel_domain: 'panel.example.com', passkeys: [{ id: 'demo-passkey', name: 'Laptop', created_at: ago(30 * DAY), last_used_at: ago(125) }] }),
 	'tokens.list': () => ({ tokens: [{ id: 1, name: 'ci', prefix: 'sd_demo', scope: 'deploy', created_at: ago(30 * DAY), expires_at: ahead(60), last_used_at: ago(42), revoked: false }] }),
 	'logs.live': (b) => ({ ready: true, service: b.service }),
-	'logs.search': (b) => ({ matches: [], services: [{ service: b.service, searched: 0 }], truncated: false })
+	'logs.search': (b) => {
+		const ref = b.services?.[0] ?? 'shop/web';
+		const start = Date.parse(b.since ?? b.until ?? ago(10));
+		const end = b.until ? Date.parse(b.until) : start + 60_000;
+		const at = (i) => new Date(Math.min(start + i * 7000, end - 1000)).toISOString();
+		const lines = ['GET /healthz 200 1ms', 'GET /products 200 22ms', 'POST /import 202 8ms', 'import: 40000 rows read', 'warning: import holds 231 MB', 'import: 90000 rows read'];
+		const timed = !!(b.since || b.until);
+		const matches = timed ? lines.map((line, i) => ({ service: ref, line, time: at(i) })) : [];
+		return { matches, services: [{ service: ref, searched: matches.length }], truncated: false };
+	}
 };
+// The networks of the demo: shop keeps its database apart from the website, the worker has no way
+// out, and a network "reports" lets blog/site read shop's database. Every other project is as
+// ServerDock makes it.
+const member = (project, ...services) => services.map((service) => ({ project, service }));
+function networksOf(project) {
+	const shop = project === 'shop';
+	const services = SERVICES.filter((s) => s.project === project).map((s) => {
+		const database = shop && s.name === 'db';
+		const offline = shop && (s.name === 'db' || s.name === 'worker');
+		return { name: s.name, kind: database ? 'database' : 'app', port: s.container_port ?? 0, no_internet: offline, internet: offline ? 'no' : 'yes', pending: false, public: (s.domains ?? []).map((d) => d.name), warnings: [] };
+	});
+	const shared = { id: 3, name: 'reports', shared: true, members: [...member('shop', 'db'), ...member('blog', 'site')], foreign: [] };
+	const own = [
+		{ id: 1, name: 'app', shared: false, members: member('shop', 'web', 'api', 'worker'), foreign: [] },
+		{ id: 2, name: 'database', shared: false, members: member('shop', 'api', 'worker', 'db'), foreign: [] }
+	];
+	return {
+		project, server: '', preview: false, preset: shop ? 'database' : 'open', services,
+		networks: shop ? [...own, shared] : [shared],
+		elsewhere: shop ? member('blog', 'site') : project === 'blog' ? member('shop', 'db') : []
+	};
+}
+function dockerNetworks() {
+	const app = 'serverdock-demo0000';
+	return {
+		networks: [
+			{ docker_name: app, kind: 'web', members: member('shop', 'web', 'api') },
+			{ docker_name: `${app}-off`, kind: 'web_off', members: member('shop', 'db', 'worker') },
+			{ docker_name: `${app}-p2`, kind: 'project', project: 'blog', subnet: '10.90.0.0/25', members: member('blog', 'site', 'cache') },
+			{ docker_name: `${app}-n1`, kind: 'own', id: 1, name: 'app', project: 'shop', subnet: '10.90.1.0/25', members: member('shop', 'web', 'api', 'worker') },
+			{ docker_name: `${app}-n2`, kind: 'own', id: 2, name: 'database', project: 'shop', subnet: '10.90.1.128/25', members: member('shop', 'api', 'worker', 'db') },
+			{ docker_name: `${app}-n3`, kind: 'shared', id: 3, name: 'reports', subnet: '10.90.2.0/25', members: [...member('shop', 'db'), ...member('blog', 'site')] }
+		],
+		services: SERVICES.filter((s) => s.active_deploy).map((s) => ({ project: s.project, service: s.name }))
+	};
+}
 const LOG = ['GET /healthz 200 1ms', 'GET / 200 14ms', 'GET /products 200 22ms', 'POST /cart 201 31ms', 'cache hit products:list', 'GET /products/42 200 18ms'];
 
 const server = createServer(async (req, res) => {

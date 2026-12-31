@@ -1789,6 +1789,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/actions/docker.networks": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** The networks ServerDock made on a server: what each is for, its range and who is in it. */
+        post: operations["docker.networks"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/actions/docker.prune": {
         parameters: {
             query?: never;
@@ -3829,6 +3846,108 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/actions/networks.delete": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Take every service out of a project's network and remove it. */
+        post: operations["networks.delete"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/actions/networks.preset": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Open the project (no network of its own) or protect its database (the data and its users apart from the rest). */
+        post: operations["networks.preset"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/actions/networks.save": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Add networks, change who is in them, and turn a service's internet on or off; applies at once, without a restart. */
+        post: operations["networks.save"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/actions/networks.shared_create": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Make a network that projects of one server share. */
+        post: operations["networks.shared_create"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/actions/networks.shared_delete": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Take every service out of a shared network and remove it. */
+        post: operations["networks.shared_delete"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/actions/networks.test": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Try, from one service, to resolve another's name and open one connection to its port. */
+        post: operations["networks.test"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/actions/notify.delete": {
         parameters: {
             query?: never;
@@ -4299,6 +4418,23 @@ export interface paths {
         put?: never;
         /** List the projects and how many services each has. */
         post: operations["projects.list"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/actions/projects.networks": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Which services of a project can reach each other: its networks, the shared ones of its server, and what is not applied yet. */
+        post: operations["projects.networks"];
         delete?: never;
         options?: never;
         head?: never;
@@ -5030,6 +5166,23 @@ export interface paths {
         put?: never;
         /** List the services with their state, live deploy, route problems and warnings. */
         post: operations["services.list"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/actions/services.networks_set": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Set the networks one service is in, and whether it reaches the internet. */
+        post: operations["services.networks_set"];
         delete?: never;
         options?: never;
         head?: never;
@@ -7118,7 +7271,7 @@ export interface components {
                 first_at: string;
                 /** @description the alert healed itself: it is not sent on its own and goes into the daily digest */
                 handled: boolean;
-                /** @description deploy_failed, service_unhealthy, high_memory, high_cpu, disk_low, cert_expiring, cleanup_failed, update_available, backup_failed, restore_test_failed, task_failed, shield, host_restart, host_update, server_offline, server_instance_changed, server_cert_expiring, server_session_takeover, server_old_cert_in_use, person_joined, admin_added, auto_update, auto_update_policy, dns_token_failed, dns_revoked_server, dns01_refused, tunnel_down, server_certs_unchecked, internal_ca_ending, internal_ca_confirm, dns_restore_hold or server_access (host_restart: the check after a Docker or server restart; host_update: a server update from the panel failed) */
+                /** @description deploy_failed, service_unhealthy, high_memory, high_cpu, disk_low, cert_expiring, cleanup_failed, update_available, backup_failed, restore_test_failed, task_failed, shield, host_restart, host_update, server_offline, server_instance_changed, server_cert_expiring, server_session_takeover, server_old_cert_in_use, person_joined, admin_added, auto_update, auto_update_policy, dns_token_failed, dns_revoked_server, dns01_refused, tunnel_down, server_certs_unchecked, internal_ca_ending, internal_ca_confirm, dns_restore_hold, server_access or networks_not_applied (host_restart: the check after a Docker or server restart; host_update: a server update from the panel failed) */
                 kind: string;
                 last_at: string;
                 /** @description when it was last sent on a channel; absent: never sent (no channel, or all failed) */
@@ -10095,6 +10248,33 @@ export interface components {
                 /** @description the page keeps the newest only */
                 truncated?: boolean;
             };
+        };
+        DockerNetworksInput: {
+            server?: string;
+        };
+        DockerNetworksOutput: {
+            /** @description why separation cannot be promised on this server, in words */
+            doubt?: string;
+            networks: {
+                docker_name: string;
+                id?: number;
+                kind: string;
+                members: {
+                    project: string;
+                    service: string;
+                }[];
+                name?: string;
+                /** @description members (project/service) whose saved networks are not applied yet */
+                pending?: string[];
+                project?: string;
+                subnet?: string;
+            }[];
+            /** @description what can join a shared network of this server */
+            services: {
+                project: string;
+                service: string;
+            }[];
+            unsupported?: string;
         };
         DockerPruneInput: {
             /** @description build_cache only: the preview's cutoff */
@@ -13877,14 +14057,18 @@ export interface components {
             literal?: boolean;
             /** @description case-sensitive; the default ignores case */
             match_case?: boolean;
-            /** @description an RE2 regular expression (or plain text), at most 200 characters */
+            /** @description an RE2 regular expression (or plain text), at most 200 characters; may be empty with since or until, to read */
             query: string;
             /** @description <project>/<service> names; empty means every service (at most 20) */
             services?: string[];
+            /** @description only output from this time on (RFC 3339) */
+            since?: string;
             /** @description output (the containers' output, the default) and/or requests (the request log; not for AI clients) */
             sources?: string[];
-            /** @description how many of each container's most recent lines to search, 1 to 5000 (default 1000) */
+            /** @description how many of each container's most recent lines to search, 1 to 5000 (default 1000); with until the last 1,000 before it are read */
             tail?: number;
+            /** @description the last lines before this time (RFC 3339), from 15 minutes before it unless since is given */
+            until?: string;
         };
         LogsSearchOutput: {
             matches: {
@@ -13892,17 +14076,23 @@ export interface components {
                 service: string;
                 /** @description requests for a line of the request log; empty for the container's output */
                 source?: string;
+                /** @description when the line was written, by the clock of the app's server; only in a search with since or until */
+                time?: string;
             }[];
+            /** @description what holds for the whole search */
+            note?: string;
             services: {
                 /** @description why it was not searched or was searched in part */
                 note?: string;
+                /** @description the time of the oldest line read; only in a search with since or until */
+                oldest?: string;
                 /** @description lines read */
                 searched: number;
                 service: string;
                 /** @description requests for the request log */
                 source?: string;
             }[];
-            /** @description more lines matched than the 500 returned */
+            /** @description more lines matched than the 500 returned: with since or until the newest are given */
             truncated: boolean;
         };
         MembersInviteCancelInput: {
@@ -14357,6 +14547,111 @@ export interface components {
         };
         NetdataTorAcceptOutput: {
             entries: number;
+        };
+        NetworksDeleteInput: {
+            confirm?: string[];
+            network: number;
+            project: string;
+        };
+        NetworksDeleteOutput: {
+            pending: {
+                message: string;
+                project: string;
+                service: string;
+            }[];
+        };
+        NetworksPresetInput: {
+            confirm?: string[];
+            preset: string;
+            project: string;
+        };
+        NetworksPresetOutput: {
+            pending: {
+                message: string;
+                project: string;
+                service: string;
+            }[];
+        };
+        NetworksSaveInput: {
+            /** @description what the refusal confirm_reach listed, sent back unchanged */
+            confirm?: string[];
+            create?: {
+                name: string;
+                /** @description services of the project */
+                services?: string[];
+            }[];
+            internet?: {
+                on: boolean;
+                service: string;
+            }[];
+            join?: {
+                network: number;
+                /** @description of the service; empty: the project */
+                project?: string;
+                service: string;
+            }[];
+            leave?: {
+                network: number;
+                /** @description of the service; empty: the project */
+                project?: string;
+                service: string;
+            }[];
+            project: string;
+        };
+        NetworksSaveOutput: {
+            pending: {
+                message: string;
+                project: string;
+                service: string;
+            }[];
+        };
+        NetworksSharedCreateInput: {
+            confirm?: string[];
+            members?: {
+                project: string;
+                service: string;
+            }[];
+            name: string;
+            /** @description empty for this server */
+            server?: string;
+        };
+        NetworksSharedCreateOutput: {
+            pending: {
+                message: string;
+                project: string;
+                service: string;
+            }[];
+        };
+        NetworksSharedDeleteInput: {
+            confirm?: string[];
+            network: number;
+            server?: string;
+        };
+        NetworksSharedDeleteOutput: {
+            pending: {
+                message: string;
+                project: string;
+                service: string;
+            }[];
+        };
+        NetworksTestInput: {
+            from: {
+                project: string;
+                service: string;
+            };
+            to: {
+                project: string;
+                service: string;
+            };
+        };
+        NetworksTestOutput: {
+            detail?: string;
+            ms: number;
+            /** @description the name that was asked */
+            name?: string;
+            port?: number;
+            result: string;
+            through?: string;
         };
         NotifyDeleteInput: {
             name: string;
@@ -15408,6 +15703,54 @@ export interface components {
                 title: string;
             }[];
         };
+        ProjectsNetworksInput: {
+            /** @description the project's name */
+            project: string;
+        };
+        ProjectsNetworksOutput: {
+            /** @description why separation cannot be promised on this server, in words */
+            doubt?: string;
+            /** @description the services of the server's other projects that can join a shared network */
+            elsewhere: {
+                project: string;
+                service: string;
+            }[];
+            /** @description why pending networks of this server are not applied by themselves, and what to do */
+            held?: string;
+            /** @description the project's own networks, and every shared network of its server */
+            networks: {
+                foreign: string[];
+                id: number;
+                members: {
+                    project: string;
+                    service: string;
+                }[];
+                name: string;
+                shared: boolean;
+            }[];
+            /** @description open or database when the saved networks are exactly that preset */
+            preset?: string;
+            preview: boolean;
+            project: string;
+            /** @description the server's name, empty for this one */
+            server: string;
+            services: {
+                /** @description of a connection pooler: the database whose networks it follows */
+                database?: string;
+                /** @description why a separation of this service is not certain, in words */
+                doubt?: string;
+                internet: string;
+                kind: string;
+                name: string;
+                no_internet: boolean;
+                pending: boolean;
+                port?: number;
+                public: string[];
+                through?: string;
+                warnings: string[];
+            }[];
+            unsupported?: string;
+        };
         ProjectsVariablesInput: {
             /** @description the project's name */
             project: string;
@@ -15731,6 +16074,8 @@ export interface components {
                 service: string;
                 /** @description requests for a line of the request log; empty for the container's output */
                 source?: string;
+                /** @description when the line was written, by the clock of the app's server; only in a search with since or until */
+                time?: string;
             }[];
             service?: string;
         };
@@ -16502,6 +16847,8 @@ export interface components {
                     /** @description how long it may run, 10 to 3600 seconds (default 600); it is stopped then, and that is a failure */
                     timeout_s?: number;
                 } | null;
+                /** @description how many seconds the clock of the app's server is ahead of ServerDock's (negative: behind); absent when within 10 seconds or not known */
+                clock_offset_s?: number;
                 /** @description the argv the next deploy runs instead of the image's own command; $(NAME) names one of the service's variables and is filled in at container create (the value is never shown) */
                 command?: string[];
                 /** @description the port the app listens on; null for a worker */
@@ -16730,6 +17077,10 @@ export interface components {
                     deploy?: number;
                     /** @description that deploy is the service's live version (false: a candidate or an older version) */
                     live?: boolean;
+                    /** @description from when to read the output before the kill, by the clock of the app's server; absent when that clock differs too much or is not known */
+                    logs_from?: string;
+                    /** @description until when */
+                    logs_until?: string;
                     /** @description the memory limit that deploy ran with; absent when it had none. Only meaningful when deploy is set */
                     memory_mb?: number;
                 } | null;
@@ -16854,6 +17205,15 @@ export interface components {
                     at?: string;
                     /** @description an administrator stopped it: only an administrator starts it */
                     by_admin?: boolean;
+                    /** @description while Docker stops the containers: the seconds passed and the longest wait */
+                    progress?: {
+                        /** @description seconds since Docker was asked, at most longest_s */
+                        elapsed_s: number;
+                        /** @description the longest Docker waits before it ends the containers */
+                        longest_s: number;
+                        /** @description that time has passed */
+                        over: boolean;
+                    } | null;
                     /** @description why the Stop or the Start failed */
                     reason?: string;
                     /** @description while stopping: the kind of job the Stop waits for (backup, deploy, build, ...); the app still runs */
@@ -17131,6 +17491,8 @@ export interface components {
                 /** @description how long it may run, 10 to 3600 seconds (default 600); it is stopped then, and that is a failure */
                 timeout_s?: number;
             } | null;
+            /** @description how many seconds the clock of the app's server is ahead of ServerDock's (negative: behind); absent when within 10 seconds or not known */
+            clock_offset_s?: number;
             /** @description the argv the next deploy runs instead of the image's own command; $(NAME) names one of the service's variables and is filled in at container create (the value is never shown) */
             command?: string[];
             /** @description the port the app listens on; null for a worker */
@@ -17359,6 +17721,10 @@ export interface components {
                 deploy?: number;
                 /** @description that deploy is the service's live version (false: a candidate or an older version) */
                 live?: boolean;
+                /** @description from when to read the output before the kill, by the clock of the app's server; absent when that clock differs too much or is not known */
+                logs_from?: string;
+                /** @description until when */
+                logs_until?: string;
                 /** @description the memory limit that deploy ran with; absent when it had none. Only meaningful when deploy is set */
                 memory_mb?: number;
             } | null;
@@ -17483,6 +17849,15 @@ export interface components {
                 at?: string;
                 /** @description an administrator stopped it: only an administrator starts it */
                 by_admin?: boolean;
+                /** @description while Docker stops the containers: the seconds passed and the longest wait */
+                progress?: {
+                    /** @description seconds since Docker was asked, at most longest_s */
+                    elapsed_s: number;
+                    /** @description the longest Docker waits before it ends the containers */
+                    longest_s: number;
+                    /** @description that time has passed */
+                    over: boolean;
+                } | null;
                 /** @description why the Stop or the Start failed */
                 reason?: string;
                 /** @description while stopping: the kind of job the Stop waits for (backup, deploy, build, ...); the app still runs */
@@ -17581,6 +17956,8 @@ export interface components {
                     /** @description how long it may run, 10 to 3600 seconds (default 600); it is stopped then, and that is a failure */
                     timeout_s?: number;
                 } | null;
+                /** @description how many seconds the clock of the app's server is ahead of ServerDock's (negative: behind); absent when within 10 seconds or not known */
+                clock_offset_s?: number;
                 /** @description the argv the next deploy runs instead of the image's own command; $(NAME) names one of the service's variables and is filled in at container create (the value is never shown) */
                 command?: string[];
                 /** @description the port the app listens on; null for a worker */
@@ -17809,6 +18186,10 @@ export interface components {
                     deploy?: number;
                     /** @description that deploy is the service's live version (false: a candidate or an older version) */
                     live?: boolean;
+                    /** @description from when to read the output before the kill, by the clock of the app's server; absent when that clock differs too much or is not known */
+                    logs_from?: string;
+                    /** @description until when */
+                    logs_until?: string;
                     /** @description the memory limit that deploy ran with; absent when it had none. Only meaningful when deploy is set */
                     memory_mb?: number;
                 } | null;
@@ -17933,6 +18314,15 @@ export interface components {
                     at?: string;
                     /** @description an administrator stopped it: only an administrator starts it */
                     by_admin?: boolean;
+                    /** @description while Docker stops the containers: the seconds passed and the longest wait */
+                    progress?: {
+                        /** @description seconds since Docker was asked, at most longest_s */
+                        elapsed_s: number;
+                        /** @description the longest Docker waits before it ends the containers */
+                        longest_s: number;
+                        /** @description that time has passed */
+                        over: boolean;
+                    } | null;
                     /** @description why the Stop or the Start failed */
                     reason?: string;
                     /** @description while stopping: the kind of job the Stop waits for (backup, deploy, build, ...); the app still runs */
@@ -17958,6 +18348,20 @@ export interface components {
                     code: string;
                     message: string;
                 }[];
+            }[];
+        };
+        ServicesNetworksSetInput: {
+            confirm?: string[];
+            internet: boolean;
+            networks: number[];
+            /** @description <project>/<service> */
+            service: string;
+        };
+        ServicesNetworksSetOutput: {
+            pending: {
+                message: string;
+                project: string;
+                service: string;
             }[];
         };
         ServicesPromoteInput: {
@@ -18173,6 +18577,8 @@ export interface components {
                     /** @description how long it may run, 10 to 3600 seconds (default 600); it is stopped then, and that is a failure */
                     timeout_s?: number;
                 } | null;
+                /** @description how many seconds the clock of the app's server is ahead of ServerDock's (negative: behind); absent when within 10 seconds or not known */
+                clock_offset_s?: number;
                 /** @description the argv the next deploy runs instead of the image's own command; $(NAME) names one of the service's variables and is filled in at container create (the value is never shown) */
                 command?: string[];
                 /** @description the port the app listens on; null for a worker */
@@ -18401,6 +18807,10 @@ export interface components {
                     deploy?: number;
                     /** @description that deploy is the service's live version (false: a candidate or an older version) */
                     live?: boolean;
+                    /** @description from when to read the output before the kill, by the clock of the app's server; absent when that clock differs too much or is not known */
+                    logs_from?: string;
+                    /** @description until when */
+                    logs_until?: string;
                     /** @description the memory limit that deploy ran with; absent when it had none. Only meaningful when deploy is set */
                     memory_mb?: number;
                 } | null;
@@ -18525,6 +18935,15 @@ export interface components {
                     at?: string;
                     /** @description an administrator stopped it: only an administrator starts it */
                     by_admin?: boolean;
+                    /** @description while Docker stops the containers: the seconds passed and the longest wait */
+                    progress?: {
+                        /** @description seconds since Docker was asked, at most longest_s */
+                        elapsed_s: number;
+                        /** @description the longest Docker waits before it ends the containers */
+                        longest_s: number;
+                        /** @description that time has passed */
+                        over: boolean;
+                    } | null;
                     /** @description why the Stop or the Start failed */
                     reason?: string;
                     /** @description while stopping: the kind of job the Stop waits for (backup, deploy, build, ...); the app still runs */
@@ -18749,6 +19168,8 @@ export interface components {
                     /** @description how long it may run, 10 to 3600 seconds (default 600); it is stopped then, and that is a failure */
                     timeout_s?: number;
                 } | null;
+                /** @description how many seconds the clock of the app's server is ahead of ServerDock's (negative: behind); absent when within 10 seconds or not known */
+                clock_offset_s?: number;
                 /** @description the argv the next deploy runs instead of the image's own command; $(NAME) names one of the service's variables and is filled in at container create (the value is never shown) */
                 command?: string[];
                 /** @description the port the app listens on; null for a worker */
@@ -18977,6 +19398,10 @@ export interface components {
                     deploy?: number;
                     /** @description that deploy is the service's live version (false: a candidate or an older version) */
                     live?: boolean;
+                    /** @description from when to read the output before the kill, by the clock of the app's server; absent when that clock differs too much or is not known */
+                    logs_from?: string;
+                    /** @description until when */
+                    logs_until?: string;
                     /** @description the memory limit that deploy ran with; absent when it had none. Only meaningful when deploy is set */
                     memory_mb?: number;
                 } | null;
@@ -19101,6 +19526,15 @@ export interface components {
                     at?: string;
                     /** @description an administrator stopped it: only an administrator starts it */
                     by_admin?: boolean;
+                    /** @description while Docker stops the containers: the seconds passed and the longest wait */
+                    progress?: {
+                        /** @description seconds since Docker was asked, at most longest_s */
+                        elapsed_s: number;
+                        /** @description the longest Docker waits before it ends the containers */
+                        longest_s: number;
+                        /** @description that time has passed */
+                        over: boolean;
+                    } | null;
                     /** @description why the Stop or the Start failed */
                     reason?: string;
                     /** @description while stopping: the kind of job the Stop waits for (backup, deploy, build, ...); the app still runs */
@@ -19288,6 +19722,8 @@ export interface components {
                     /** @description how long it may run, 10 to 3600 seconds (default 600); it is stopped then, and that is a failure */
                     timeout_s?: number;
                 } | null;
+                /** @description how many seconds the clock of the app's server is ahead of ServerDock's (negative: behind); absent when within 10 seconds or not known */
+                clock_offset_s?: number;
                 /** @description the argv the next deploy runs instead of the image's own command; $(NAME) names one of the service's variables and is filled in at container create (the value is never shown) */
                 command?: string[];
                 /** @description the port the app listens on; null for a worker */
@@ -19516,6 +19952,10 @@ export interface components {
                     deploy?: number;
                     /** @description that deploy is the service's live version (false: a candidate or an older version) */
                     live?: boolean;
+                    /** @description from when to read the output before the kill, by the clock of the app's server; absent when that clock differs too much or is not known */
+                    logs_from?: string;
+                    /** @description until when */
+                    logs_until?: string;
                     /** @description the memory limit that deploy ran with; absent when it had none. Only meaningful when deploy is set */
                     memory_mb?: number;
                 } | null;
@@ -19640,6 +20080,15 @@ export interface components {
                     at?: string;
                     /** @description an administrator stopped it: only an administrator starts it */
                     by_admin?: boolean;
+                    /** @description while Docker stops the containers: the seconds passed and the longest wait */
+                    progress?: {
+                        /** @description seconds since Docker was asked, at most longest_s */
+                        elapsed_s: number;
+                        /** @description the longest Docker waits before it ends the containers */
+                        longest_s: number;
+                        /** @description that time has passed */
+                        over: boolean;
+                    } | null;
                     /** @description why the Stop or the Start failed */
                     reason?: string;
                     /** @description while stopping: the kind of job the Stop waits for (backup, deploy, build, ...); the app still runs */
@@ -19790,6 +20239,8 @@ export interface components {
                     /** @description how long it may run, 10 to 3600 seconds (default 600); it is stopped then, and that is a failure */
                     timeout_s?: number;
                 } | null;
+                /** @description how many seconds the clock of the app's server is ahead of ServerDock's (negative: behind); absent when within 10 seconds or not known */
+                clock_offset_s?: number;
                 /** @description the argv the next deploy runs instead of the image's own command; $(NAME) names one of the service's variables and is filled in at container create (the value is never shown) */
                 command?: string[];
                 /** @description the port the app listens on; null for a worker */
@@ -20018,6 +20469,10 @@ export interface components {
                     deploy?: number;
                     /** @description that deploy is the service's live version (false: a candidate or an older version) */
                     live?: boolean;
+                    /** @description from when to read the output before the kill, by the clock of the app's server; absent when that clock differs too much or is not known */
+                    logs_from?: string;
+                    /** @description until when */
+                    logs_until?: string;
                     /** @description the memory limit that deploy ran with; absent when it had none. Only meaningful when deploy is set */
                     memory_mb?: number;
                 } | null;
@@ -20142,6 +20597,15 @@ export interface components {
                     at?: string;
                     /** @description an administrator stopped it: only an administrator starts it */
                     by_admin?: boolean;
+                    /** @description while Docker stops the containers: the seconds passed and the longest wait */
+                    progress?: {
+                        /** @description seconds since Docker was asked, at most longest_s */
+                        elapsed_s: number;
+                        /** @description the longest Docker waits before it ends the containers */
+                        longest_s: number;
+                        /** @description that time has passed */
+                        over: boolean;
+                    } | null;
                     /** @description why the Stop or the Start failed */
                     reason?: string;
                     /** @description while stopping: the kind of job the Stop waits for (backup, deploy, build, ...); the app still runs */
@@ -20359,6 +20823,8 @@ export interface components {
                     /** @description how long it may run, 10 to 3600 seconds (default 600); it is stopped then, and that is a failure */
                     timeout_s?: number;
                 } | null;
+                /** @description how many seconds the clock of the app's server is ahead of ServerDock's (negative: behind); absent when within 10 seconds or not known */
+                clock_offset_s?: number;
                 /** @description the argv the next deploy runs instead of the image's own command; $(NAME) names one of the service's variables and is filled in at container create (the value is never shown) */
                 command?: string[];
                 /** @description the port the app listens on; null for a worker */
@@ -20587,6 +21053,10 @@ export interface components {
                     deploy?: number;
                     /** @description that deploy is the service's live version (false: a candidate or an older version) */
                     live?: boolean;
+                    /** @description from when to read the output before the kill, by the clock of the app's server; absent when that clock differs too much or is not known */
+                    logs_from?: string;
+                    /** @description until when */
+                    logs_until?: string;
                     /** @description the memory limit that deploy ran with; absent when it had none. Only meaningful when deploy is set */
                     memory_mb?: number;
                 } | null;
@@ -20711,6 +21181,15 @@ export interface components {
                     at?: string;
                     /** @description an administrator stopped it: only an administrator starts it */
                     by_admin?: boolean;
+                    /** @description while Docker stops the containers: the seconds passed and the longest wait */
+                    progress?: {
+                        /** @description seconds since Docker was asked, at most longest_s */
+                        elapsed_s: number;
+                        /** @description the longest Docker waits before it ends the containers */
+                        longest_s: number;
+                        /** @description that time has passed */
+                        over: boolean;
+                    } | null;
                     /** @description why the Stop or the Start failed */
                     reason?: string;
                     /** @description while stopping: the kind of job the Stop waits for (backup, deploy, build, ...); the app still runs */
@@ -20843,6 +21322,8 @@ export interface components {
                     /** @description how long it may run, 10 to 3600 seconds (default 600); it is stopped then, and that is a failure */
                     timeout_s?: number;
                 } | null;
+                /** @description how many seconds the clock of the app's server is ahead of ServerDock's (negative: behind); absent when within 10 seconds or not known */
+                clock_offset_s?: number;
                 /** @description the argv the next deploy runs instead of the image's own command; $(NAME) names one of the service's variables and is filled in at container create (the value is never shown) */
                 command?: string[];
                 /** @description the port the app listens on; null for a worker */
@@ -21071,6 +21552,10 @@ export interface components {
                     deploy?: number;
                     /** @description that deploy is the service's live version (false: a candidate or an older version) */
                     live?: boolean;
+                    /** @description from when to read the output before the kill, by the clock of the app's server; absent when that clock differs too much or is not known */
+                    logs_from?: string;
+                    /** @description until when */
+                    logs_until?: string;
                     /** @description the memory limit that deploy ran with; absent when it had none. Only meaningful when deploy is set */
                     memory_mb?: number;
                 } | null;
@@ -21195,6 +21680,15 @@ export interface components {
                     at?: string;
                     /** @description an administrator stopped it: only an administrator starts it */
                     by_admin?: boolean;
+                    /** @description while Docker stops the containers: the seconds passed and the longest wait */
+                    progress?: {
+                        /** @description seconds since Docker was asked, at most longest_s */
+                        elapsed_s: number;
+                        /** @description the longest Docker waits before it ends the containers */
+                        longest_s: number;
+                        /** @description that time has passed */
+                        over: boolean;
+                    } | null;
                     /** @description why the Stop or the Start failed */
                     reason?: string;
                     /** @description while stopping: the kind of job the Stop waits for (backup, deploy, build, ...); the app still runs */
@@ -21370,6 +21864,8 @@ export interface components {
                     /** @description how long it may run, 10 to 3600 seconds (default 600); it is stopped then, and that is a failure */
                     timeout_s?: number;
                 } | null;
+                /** @description how many seconds the clock of the app's server is ahead of ServerDock's (negative: behind); absent when within 10 seconds or not known */
+                clock_offset_s?: number;
                 /** @description the argv the next deploy runs instead of the image's own command; $(NAME) names one of the service's variables and is filled in at container create (the value is never shown) */
                 command?: string[];
                 /** @description the port the app listens on; null for a worker */
@@ -21598,6 +22094,10 @@ export interface components {
                     deploy?: number;
                     /** @description that deploy is the service's live version (false: a candidate or an older version) */
                     live?: boolean;
+                    /** @description from when to read the output before the kill, by the clock of the app's server; absent when that clock differs too much or is not known */
+                    logs_from?: string;
+                    /** @description until when */
+                    logs_until?: string;
                     /** @description the memory limit that deploy ran with; absent when it had none. Only meaningful when deploy is set */
                     memory_mb?: number;
                 } | null;
@@ -21722,6 +22222,15 @@ export interface components {
                     at?: string;
                     /** @description an administrator stopped it: only an administrator starts it */
                     by_admin?: boolean;
+                    /** @description while Docker stops the containers: the seconds passed and the longest wait */
+                    progress?: {
+                        /** @description seconds since Docker was asked, at most longest_s */
+                        elapsed_s: number;
+                        /** @description the longest Docker waits before it ends the containers */
+                        longest_s: number;
+                        /** @description that time has passed */
+                        over: boolean;
+                    } | null;
                     /** @description why the Stop or the Start failed */
                     reason?: string;
                     /** @description while stopping: the kind of job the Stop waits for (backup, deploy, build, ...); the app still runs */
@@ -21878,6 +22387,8 @@ export interface components {
                     /** @description how long it may run, 10 to 3600 seconds (default 600); it is stopped then, and that is a failure */
                     timeout_s?: number;
                 } | null;
+                /** @description how many seconds the clock of the app's server is ahead of ServerDock's (negative: behind); absent when within 10 seconds or not known */
+                clock_offset_s?: number;
                 /** @description the argv the next deploy runs instead of the image's own command; $(NAME) names one of the service's variables and is filled in at container create (the value is never shown) */
                 command?: string[];
                 /** @description the port the app listens on; null for a worker */
@@ -22106,6 +22617,10 @@ export interface components {
                     deploy?: number;
                     /** @description that deploy is the service's live version (false: a candidate or an older version) */
                     live?: boolean;
+                    /** @description from when to read the output before the kill, by the clock of the app's server; absent when that clock differs too much or is not known */
+                    logs_from?: string;
+                    /** @description until when */
+                    logs_until?: string;
                     /** @description the memory limit that deploy ran with; absent when it had none. Only meaningful when deploy is set */
                     memory_mb?: number;
                 } | null;
@@ -22230,6 +22745,15 @@ export interface components {
                     at?: string;
                     /** @description an administrator stopped it: only an administrator starts it */
                     by_admin?: boolean;
+                    /** @description while Docker stops the containers: the seconds passed and the longest wait */
+                    progress?: {
+                        /** @description seconds since Docker was asked, at most longest_s */
+                        elapsed_s: number;
+                        /** @description the longest Docker waits before it ends the containers */
+                        longest_s: number;
+                        /** @description that time has passed */
+                        over: boolean;
+                    } | null;
                     /** @description why the Stop or the Start failed */
                     reason?: string;
                     /** @description while stopping: the kind of job the Stop waits for (backup, deploy, build, ...); the app still runs */
@@ -22360,6 +22884,8 @@ export interface components {
                     /** @description how long it may run, 10 to 3600 seconds (default 600); it is stopped then, and that is a failure */
                     timeout_s?: number;
                 } | null;
+                /** @description how many seconds the clock of the app's server is ahead of ServerDock's (negative: behind); absent when within 10 seconds or not known */
+                clock_offset_s?: number;
                 /** @description the argv the next deploy runs instead of the image's own command; $(NAME) names one of the service's variables and is filled in at container create (the value is never shown) */
                 command?: string[];
                 /** @description the port the app listens on; null for a worker */
@@ -22588,6 +23114,10 @@ export interface components {
                     deploy?: number;
                     /** @description that deploy is the service's live version (false: a candidate or an older version) */
                     live?: boolean;
+                    /** @description from when to read the output before the kill, by the clock of the app's server; absent when that clock differs too much or is not known */
+                    logs_from?: string;
+                    /** @description until when */
+                    logs_until?: string;
                     /** @description the memory limit that deploy ran with; absent when it had none. Only meaningful when deploy is set */
                     memory_mb?: number;
                 } | null;
@@ -22712,6 +23242,15 @@ export interface components {
                     at?: string;
                     /** @description an administrator stopped it: only an administrator starts it */
                     by_admin?: boolean;
+                    /** @description while Docker stops the containers: the seconds passed and the longest wait */
+                    progress?: {
+                        /** @description seconds since Docker was asked, at most longest_s */
+                        elapsed_s: number;
+                        /** @description the longest Docker waits before it ends the containers */
+                        longest_s: number;
+                        /** @description that time has passed */
+                        over: boolean;
+                    } | null;
                     /** @description why the Stop or the Start failed */
                     reason?: string;
                     /** @description while stopping: the kind of job the Stop waits for (backup, deploy, build, ...); the app still runs */
@@ -22844,6 +23383,8 @@ export interface components {
                     /** @description how long it may run, 10 to 3600 seconds (default 600); it is stopped then, and that is a failure */
                     timeout_s?: number;
                 } | null;
+                /** @description how many seconds the clock of the app's server is ahead of ServerDock's (negative: behind); absent when within 10 seconds or not known */
+                clock_offset_s?: number;
                 /** @description the argv the next deploy runs instead of the image's own command; $(NAME) names one of the service's variables and is filled in at container create (the value is never shown) */
                 command?: string[];
                 /** @description the port the app listens on; null for a worker */
@@ -23072,6 +23613,10 @@ export interface components {
                     deploy?: number;
                     /** @description that deploy is the service's live version (false: a candidate or an older version) */
                     live?: boolean;
+                    /** @description from when to read the output before the kill, by the clock of the app's server; absent when that clock differs too much or is not known */
+                    logs_from?: string;
+                    /** @description until when */
+                    logs_until?: string;
                     /** @description the memory limit that deploy ran with; absent when it had none. Only meaningful when deploy is set */
                     memory_mb?: number;
                 } | null;
@@ -23196,6 +23741,15 @@ export interface components {
                     at?: string;
                     /** @description an administrator stopped it: only an administrator starts it */
                     by_admin?: boolean;
+                    /** @description while Docker stops the containers: the seconds passed and the longest wait */
+                    progress?: {
+                        /** @description seconds since Docker was asked, at most longest_s */
+                        elapsed_s: number;
+                        /** @description the longest Docker waits before it ends the containers */
+                        longest_s: number;
+                        /** @description that time has passed */
+                        over: boolean;
+                    } | null;
                     /** @description why the Stop or the Start failed */
                     reason?: string;
                     /** @description while stopping: the kind of job the Stop waits for (backup, deploy, build, ...); the app still runs */
@@ -23336,6 +23890,8 @@ export interface components {
                     /** @description how long it may run, 10 to 3600 seconds (default 600); it is stopped then, and that is a failure */
                     timeout_s?: number;
                 } | null;
+                /** @description how many seconds the clock of the app's server is ahead of ServerDock's (negative: behind); absent when within 10 seconds or not known */
+                clock_offset_s?: number;
                 /** @description the argv the next deploy runs instead of the image's own command; $(NAME) names one of the service's variables and is filled in at container create (the value is never shown) */
                 command?: string[];
                 /** @description the port the app listens on; null for a worker */
@@ -23564,6 +24120,10 @@ export interface components {
                     deploy?: number;
                     /** @description that deploy is the service's live version (false: a candidate or an older version) */
                     live?: boolean;
+                    /** @description from when to read the output before the kill, by the clock of the app's server; absent when that clock differs too much or is not known */
+                    logs_from?: string;
+                    /** @description until when */
+                    logs_until?: string;
                     /** @description the memory limit that deploy ran with; absent when it had none. Only meaningful when deploy is set */
                     memory_mb?: number;
                 } | null;
@@ -23688,6 +24248,15 @@ export interface components {
                     at?: string;
                     /** @description an administrator stopped it: only an administrator starts it */
                     by_admin?: boolean;
+                    /** @description while Docker stops the containers: the seconds passed and the longest wait */
+                    progress?: {
+                        /** @description seconds since Docker was asked, at most longest_s */
+                        elapsed_s: number;
+                        /** @description the longest Docker waits before it ends the containers */
+                        longest_s: number;
+                        /** @description that time has passed */
+                        over: boolean;
+                    } | null;
                     /** @description why the Stop or the Start failed */
                     reason?: string;
                     /** @description while stopping: the kind of job the Stop waits for (backup, deploy, build, ...); the app still runs */
@@ -23887,6 +24456,8 @@ export interface components {
                     /** @description how long it may run, 10 to 3600 seconds (default 600); it is stopped then, and that is a failure */
                     timeout_s?: number;
                 } | null;
+                /** @description how many seconds the clock of the app's server is ahead of ServerDock's (negative: behind); absent when within 10 seconds or not known */
+                clock_offset_s?: number;
                 /** @description the argv the next deploy runs instead of the image's own command; $(NAME) names one of the service's variables and is filled in at container create (the value is never shown) */
                 command?: string[];
                 /** @description the port the app listens on; null for a worker */
@@ -24115,6 +24686,10 @@ export interface components {
                     deploy?: number;
                     /** @description that deploy is the service's live version (false: a candidate or an older version) */
                     live?: boolean;
+                    /** @description from when to read the output before the kill, by the clock of the app's server; absent when that clock differs too much or is not known */
+                    logs_from?: string;
+                    /** @description until when */
+                    logs_until?: string;
                     /** @description the memory limit that deploy ran with; absent when it had none. Only meaningful when deploy is set */
                     memory_mb?: number;
                 } | null;
@@ -24239,6 +24814,15 @@ export interface components {
                     at?: string;
                     /** @description an administrator stopped it: only an administrator starts it */
                     by_admin?: boolean;
+                    /** @description while Docker stops the containers: the seconds passed and the longest wait */
+                    progress?: {
+                        /** @description seconds since Docker was asked, at most longest_s */
+                        elapsed_s: number;
+                        /** @description the longest Docker waits before it ends the containers */
+                        longest_s: number;
+                        /** @description that time has passed */
+                        over: boolean;
+                    } | null;
                     /** @description why the Stop or the Start failed */
                     reason?: string;
                     /** @description while stopping: the kind of job the Stop waits for (backup, deploy, build, ...); the app still runs */
@@ -38224,6 +38808,123 @@ export interface operations {
                         /** @enum {string} */
                         audit: "recorded" | "unrecorded" | "not_audited";
                         data?: components["schemas"]["DockerInventoryOutput"];
+                        plan?: {
+                            steps?: string[];
+                            summary?: string;
+                        };
+                        request_id: string;
+                    };
+                };
+            };
+            /** @description Error (invalid_input). */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (unauthenticated, token_expired, idle_expired, absolute_expired or revoked). */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (denied, mfa_required, confirm, csrf or origin). */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (unknown_action or not_found). */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (conflict or needs_ack). */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (misdirected). */
+            421: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (rate_limited). */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (action_failed). */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (audit_unavailable, busy or unavailable). */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    "docker.networks": {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description 1: report what the action would do, run nothing (only for actions with a dry run) */
+                "SD-Dry-Run"?: "1";
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["DockerNetworksInput"];
+            };
+        };
+        responses: {
+            /** @description The action ran (or, with SD-Dry-Run, its plan). */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @enum {string} */
+                        audit: "recorded" | "unrecorded" | "not_audited";
+                        data?: components["schemas"]["DockerNetworksOutput"];
                         plan?: {
                             steps?: string[];
                             summary?: string;
@@ -52371,6 +53072,708 @@ export interface operations {
             };
         };
     };
+    "networks.delete": {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description 1: report what the action would do, run nothing (only for actions with a dry run) */
+                "SD-Dry-Run"?: "1";
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["NetworksDeleteInput"];
+            };
+        };
+        responses: {
+            /** @description The action ran (or, with SD-Dry-Run, its plan). */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @enum {string} */
+                        audit: "recorded" | "unrecorded" | "not_audited";
+                        data?: components["schemas"]["NetworksDeleteOutput"];
+                        plan?: {
+                            steps?: string[];
+                            summary?: string;
+                        };
+                        request_id: string;
+                    };
+                };
+            };
+            /** @description Error (invalid_input). */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (unauthenticated, token_expired, idle_expired, absolute_expired or revoked). */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (denied, mfa_required, confirm, csrf or origin). */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (unknown_action or not_found). */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (conflict or needs_ack). */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (misdirected). */
+            421: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (rate_limited). */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (action_failed). */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (audit_unavailable, busy or unavailable). */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    "networks.preset": {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description 1: report what the action would do, run nothing (only for actions with a dry run) */
+                "SD-Dry-Run"?: "1";
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["NetworksPresetInput"];
+            };
+        };
+        responses: {
+            /** @description The action ran (or, with SD-Dry-Run, its plan). */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @enum {string} */
+                        audit: "recorded" | "unrecorded" | "not_audited";
+                        data?: components["schemas"]["NetworksPresetOutput"];
+                        plan?: {
+                            steps?: string[];
+                            summary?: string;
+                        };
+                        request_id: string;
+                    };
+                };
+            };
+            /** @description Error (invalid_input). */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (unauthenticated, token_expired, idle_expired, absolute_expired or revoked). */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (denied, mfa_required, confirm, csrf or origin). */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (unknown_action or not_found). */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (conflict or needs_ack). */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (misdirected). */
+            421: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (rate_limited). */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (action_failed). */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (audit_unavailable, busy or unavailable). */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    "networks.save": {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description 1: report what the action would do, run nothing (only for actions with a dry run) */
+                "SD-Dry-Run"?: "1";
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["NetworksSaveInput"];
+            };
+        };
+        responses: {
+            /** @description The action ran (or, with SD-Dry-Run, its plan). */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @enum {string} */
+                        audit: "recorded" | "unrecorded" | "not_audited";
+                        data?: components["schemas"]["NetworksSaveOutput"];
+                        plan?: {
+                            steps?: string[];
+                            summary?: string;
+                        };
+                        request_id: string;
+                    };
+                };
+            };
+            /** @description Error (invalid_input). */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (unauthenticated, token_expired, idle_expired, absolute_expired or revoked). */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (denied, mfa_required, confirm, csrf or origin). */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (unknown_action or not_found). */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (conflict or needs_ack). */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (misdirected). */
+            421: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (rate_limited). */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (action_failed). */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (audit_unavailable, busy or unavailable). */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    "networks.shared_create": {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description 1: report what the action would do, run nothing (only for actions with a dry run) */
+                "SD-Dry-Run"?: "1";
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["NetworksSharedCreateInput"];
+            };
+        };
+        responses: {
+            /** @description The action ran (or, with SD-Dry-Run, its plan). */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @enum {string} */
+                        audit: "recorded" | "unrecorded" | "not_audited";
+                        data?: components["schemas"]["NetworksSharedCreateOutput"];
+                        plan?: {
+                            steps?: string[];
+                            summary?: string;
+                        };
+                        request_id: string;
+                    };
+                };
+            };
+            /** @description Error (invalid_input). */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (unauthenticated, token_expired, idle_expired, absolute_expired or revoked). */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (denied, mfa_required, confirm, csrf or origin). */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (unknown_action or not_found). */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (conflict or needs_ack). */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (misdirected). */
+            421: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (rate_limited). */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (action_failed). */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (audit_unavailable, busy or unavailable). */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    "networks.shared_delete": {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description 1: report what the action would do, run nothing (only for actions with a dry run) */
+                "SD-Dry-Run"?: "1";
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["NetworksSharedDeleteInput"];
+            };
+        };
+        responses: {
+            /** @description The action ran (or, with SD-Dry-Run, its plan). */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @enum {string} */
+                        audit: "recorded" | "unrecorded" | "not_audited";
+                        data?: components["schemas"]["NetworksSharedDeleteOutput"];
+                        plan?: {
+                            steps?: string[];
+                            summary?: string;
+                        };
+                        request_id: string;
+                    };
+                };
+            };
+            /** @description Error (invalid_input). */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (unauthenticated, token_expired, idle_expired, absolute_expired or revoked). */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (denied, mfa_required, confirm, csrf or origin). */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (unknown_action or not_found). */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (conflict or needs_ack). */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (misdirected). */
+            421: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (rate_limited). */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (action_failed). */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (audit_unavailable, busy or unavailable). */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    "networks.test": {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description 1: report what the action would do, run nothing (only for actions with a dry run) */
+                "SD-Dry-Run"?: "1";
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["NetworksTestInput"];
+            };
+        };
+        responses: {
+            /** @description The action ran (or, with SD-Dry-Run, its plan). */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @enum {string} */
+                        audit: "recorded" | "unrecorded" | "not_audited";
+                        data?: components["schemas"]["NetworksTestOutput"];
+                        plan?: {
+                            steps?: string[];
+                            summary?: string;
+                        };
+                        request_id: string;
+                    };
+                };
+            };
+            /** @description Error (invalid_input). */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (unauthenticated, token_expired, idle_expired, absolute_expired or revoked). */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (denied, mfa_required, confirm, csrf or origin). */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (unknown_action or not_found). */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (conflict or needs_ack). */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (misdirected). */
+            421: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (rate_limited). */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (action_failed). */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (audit_unavailable, busy or unavailable). */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
     "notify.delete": {
         parameters: {
             query?: never;
@@ -55560,6 +56963,123 @@ export interface operations {
                         /** @enum {string} */
                         audit: "recorded" | "unrecorded" | "not_audited";
                         data?: components["schemas"]["ProjectsListOutput"];
+                        plan?: {
+                            steps?: string[];
+                            summary?: string;
+                        };
+                        request_id: string;
+                    };
+                };
+            };
+            /** @description Error (invalid_input). */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (unauthenticated, token_expired, idle_expired, absolute_expired or revoked). */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (denied, mfa_required, confirm, csrf or origin). */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (unknown_action or not_found). */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (conflict or needs_ack). */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (misdirected). */
+            421: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (rate_limited). */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (action_failed). */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (audit_unavailable, busy or unavailable). */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    "projects.networks": {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description 1: report what the action would do, run nothing (only for actions with a dry run) */
+                "SD-Dry-Run"?: "1";
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ProjectsNetworksInput"];
+            };
+        };
+        responses: {
+            /** @description The action ran (or, with SD-Dry-Run, its plan). */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @enum {string} */
+                        audit: "recorded" | "unrecorded" | "not_audited";
+                        data?: components["schemas"]["ProjectsNetworksOutput"];
                         plan?: {
                             steps?: string[];
                             summary?: string;
@@ -60595,6 +62115,123 @@ export interface operations {
                         /** @enum {string} */
                         audit: "recorded" | "unrecorded" | "not_audited";
                         data?: components["schemas"]["ServicesListOutput"];
+                        plan?: {
+                            steps?: string[];
+                            summary?: string;
+                        };
+                        request_id: string;
+                    };
+                };
+            };
+            /** @description Error (invalid_input). */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (unauthenticated, token_expired, idle_expired, absolute_expired or revoked). */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (denied, mfa_required, confirm, csrf or origin). */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (unknown_action or not_found). */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (conflict or needs_ack). */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (misdirected). */
+            421: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (rate_limited). */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (action_failed). */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (audit_unavailable, busy or unavailable). */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    "services.networks_set": {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description 1: report what the action would do, run nothing (only for actions with a dry run) */
+                "SD-Dry-Run"?: "1";
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ServicesNetworksSetInput"];
+            };
+        };
+        responses: {
+            /** @description The action ran (or, with SD-Dry-Run, its plan). */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @enum {string} */
+                        audit: "recorded" | "unrecorded" | "not_audited";
+                        data?: components["schemas"]["ServicesNetworksSetOutput"];
                         plan?: {
                             steps?: string[];
                             summary?: string;

@@ -13,4 +13,4 @@ The code and security reviews are answered, the points of the second security re
 3. The maintainer has not seen the dialogs.
 4. WebKit and Firefox: the specs have not run there.
 5. No test for the wiring `OnDone` to `JobEnded` in `cmd/serverdock/server.go`. MongoDB's container log after a failed load is not checked for rows.
-6. Migration `0040_loads.sql`: networks takes 0040 too; give this one the next free number at the merge. Then `make openapi web-types` and CI screenshots.
+6. CI screenshots after the merge (migration is `0041_loads.sql`).

@@ -125,7 +125,7 @@ func (h *handlers) projectNetworkEnsure(ctx context.Context, raw json.RawMessage
 	if h.Remote {
 		h.netMu.Lock()
 		defer h.netMu.Unlock()
-		picked, err := h.pickProjectSubnet(ctx, a.Name, a.Subnet)
+		picked, err := h.pickProjectSubnet(ctx, a.Name, a.Subnet, a.Avoid)
 		if err != nil {
 			return nil, err
 		}
@@ -155,6 +155,12 @@ func (h *handlers) networkRemove(ctx context.Context, raw json.RawMessage, _ *ag
 	var a NetworkRemoveArgs
 	if err := decode(raw, &a); err != nil {
 		return nil, err
+	}
+	if _, own := policy.ParseOwnNetworkName(h.Instance, a.Name); own {
+		if err := h.removeOwnNetwork(ctx, a.Name); err != nil {
+			return nil, h.fail(ctx, agent.OpNetworkRemove, err)
+		}
+		return Empty{}, nil
 	}
 	project, ok := policy.ParseProjectNetworkName(h.Instance, a.Name)
 	if !ok {

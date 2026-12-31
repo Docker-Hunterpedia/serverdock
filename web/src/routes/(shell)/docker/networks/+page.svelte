@@ -2,10 +2,14 @@
 	import DockerPane from '../../../../lib/DockerPane.svelte';
 	import ManagedCell from '../../../../lib/ManagedCell.svelte';
 	import UsedBy from '../../../../lib/UsedBy.svelte';
+	import ServerNetworks from '../../../../lib/networks/ServerNetworks.svelte';
 	import { useDocker } from '../../../../lib/dockerdata.svelte';
 
-	const inv = $derived(useDocker().inv!);
+	const docker = useDocker();
+	const inv = $derived(docker.inv!);
 </script>
+
+{#key docker.server}<ServerNetworks server={docker.server} />{/key}
 
 <DockerPane
 	id="networks"

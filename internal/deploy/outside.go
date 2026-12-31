@@ -506,6 +506,11 @@ func (r *Runner) removeOutside(ctx context.Context, service int64, confirm strin
 			return 0, nil, errOutsideName
 		}
 	}
+	if r.cfg.Nets != nil {
+		for _, server := range servers {
+			r.cfg.Nets.repairIfRestored(ctx, server)
+		}
+	}
 	return removed, unchecked, nil
 }
 

@@ -113,6 +113,7 @@
 	}
 	@media (max-width: 56.1875rem) {
 		dialog {
+			scroll-padding-bottom: 8rem; /* the bar's buttons can take two rows here */
 			width: 100vw !important;
 			max-width: none;
 			height: 100dvh !important;

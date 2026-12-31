@@ -27,7 +27,9 @@ var copyColumns = map[string]map[string]string{
 		"file_version_id": reset, "files_lost": reset,
 		// Plan 0042: the copy has its own, new database, and the check after a switch is about the data that was switched.
 		"database_open": reset,
-		"run_json":      copied,
+		// Plan 0053: the setting goes along; the revisions are the copy's own.
+		"no_internet": copied, "network_rev": reset, "network_applied_rev": reset,
+		"run_json": copied,
 		// Plan 0046: only a state restore holds an app, and a push refused was refused on the original.
 		"restore_hold": reset, "refused_push_stopped": reset,
 		// Plan 0052: a copy was never stopped.
@@ -84,6 +86,8 @@ var copyTables = map[string]string{
 	// Plan 0045: a CI job holds the original's secret. Domains, with served_by_id, are noted above.
 	"image_hooks": noted,
 	// Plan 0047: a terminal belongs to the containers it ran in, and the copy's new database has no reader account.
+	// Plan 0053: own networks are copied by name; shared ones never, and the answer says so.
+	"network_members":   copied,
 	"terminal_sessions": reset, "database_readers": reset,
 	// Plan 0057: a load was of the original's database or volume; nothing of it is the copy's.
 	"loads":             reset,

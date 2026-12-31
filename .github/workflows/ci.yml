@@ -609,7 +609,7 @@ jobs:
     needs: [changes]
     if: needs.changes.outputs.full == 'true'
     runs-on: ubuntu-latest
-    timeout-minutes: 55 # about 30 min with the Railpack step (2026-12-25); each go test has its own limit
+    timeout-minutes: 70 # the real-container cases of plan 0053 add about 10 min to internal/deploy; each go test has its own limit
     permissions:
       contents: read
     env:
@@ -676,7 +676,18 @@ jobs:
         # Also TestRealDeployFromAConfigFile (plan 0044): a deploy from serverdock.toml on the real
         # BuildKit, with the profile loaded above.
         if: ${{ !cancelled() }} # like the steps below: one failure must not hide the next
-        run: .github/scripts/split-tests.sh ./internal/deploy 0 integration
+        run: |
+          set -euo pipefail
+          # Plan 0053: the connection test runs ServerDock's own program in a helper.
+          CGO_ENABLED=0 go build -trimpath -o "$RUNNER_TEMP/sd-probe-program" ./cmd/serverdock
+          SD_TEST_BINARY="$RUNNER_TEMP/sd-probe-program" .github/scripts/split-tests.sh ./internal/deploy 0 integration
+      - name: networks on real containers, checked to have run (plan 0053)
+        if: ${{ !cancelled() }}
+        run: |
+          set -euo pipefail
+          CGO_ENABLED=0 go build -trimpath -o "$RUNNER_TEMP/sd-probe-program" ./cmd/serverdock
+          SD_TEST_BINARY="$RUNNER_TEMP/sd-probe-program" go test -tags integration -count=1 -timeout 20m -v -run '^Test(SeparatedAppsCannotReachEachOther|NoInternetCutsTheWayOut|ConnectionTestSaysWhatItFinds)$' ./internal/deploy 2>&1 | grep -v '^{' | tee networks.log
+          .github/scripts/pass-check.sh networks.log TestSeparatedAppsCannotReachEachOther TestNoInternetCutsTheWayOut TestConnectionTestSaysWhatItFinds
       - name: adoption on real containers, checked to have run (plan 0044)
         if: ${{ !cancelled() }}
         run: |
@@ -919,9 +930,9 @@ jobs:
     needs: [changes]
     if: needs.changes.outputs.full == 'true'
     runs-on: ubuntu-latest
-    # Its steps' own -timeout add up to 80 minutes: the job must outlast them, so that
+    # Its steps' own -timeout add up to 95 minutes: the job must outlast them, so that
     # a test that hangs is named by go test and not lost when the job is cut.
-    timeout-minutes: 90
+    timeout-minutes: 110
     permissions:
       contents: read
     env:
@@ -968,8 +979,9 @@ jobs:
           # MySQL's restores on MySQL 9, whose server numbers its transactions; `integration` runs them on 8.4.
           SD_IT_MYSQL_IMAGE=mysql:9.7.4 go test -race -tags integration -count=1 -timeout 15m -v -run '^TestIntegration(DamagedCopyNeverTouchesLive|MySQLBinaryRoundTrip|CutRestoreHasAWayBack|MySQLOldCopyRestores)$/mysql' ./internal/backup 2>&1 | grep -v '^{' | tee -a db.log
           go test -race -tags integration -count=1 -timeout 15m -v -run '^TestIntegration' ./internal/databases 2>&1 | grep -v '^{' | tee -a db.log
+          go test -race -tags integration -count=1 -timeout 10m -v -run '^TestIntegrationLogsByTimeAndStop$' ./cmd/serverdock 2>&1 | grep -v '^\s*{' | tee -a db.log
           mapfile -t names < <(grep -hoE '^func TestIntegration[A-Za-z0-9_]+' internal/localops/*_integration_test.go internal/databases/*_integration_test.go | awk '{print $2}')
-          .github/scripts/pass-check.sh db.log TestIntegrationDumpScripts TestIntegrationDumpWaitsForALock TestIntegrationDamagedCopyNeverTouchesLive TestIntegrationMySQLBinaryRoundTrip TestIntegrationCutRestoreHasAWayBack TestIntegrationMySQLOldCopyRestores "${names[@]}"
+          .github/scripts/pass-check.sh db.log TestIntegrationLogsByTimeAndStop TestIntegrationDumpScripts TestIntegrationDumpWaitsForALock TestIntegrationDamagedCopyNeverTouchesLive TestIntegrationMySQLBinaryRoundTrip TestIntegrationCutRestoreHasAWayBack TestIntegrationMySQLOldCopyRestores "${names[@]}"
       - name: go test -race -tags integration, MongoDB, ClickHouse and PgBouncer end to end, and a preview's copy of data
         if: ${{ !cancelled() }}
         env:
@@ -1047,7 +1059,7 @@ jobs:
     needs: [changes]
     if: needs.changes.outputs.full == 'true'
     runs-on: ubuntu-latest
-    timeout-minutes: 55
+    timeout-minutes: 70 # the real-container cases of plan 0053 add about 10 min to internal/deploy; each go test has its own limit
     continue-on-error: true # never a required check, and a red RC does not fail the run
     permissions:
       contents: read
@@ -1180,7 +1192,11 @@ jobs:
           .github/scripts/pass-check.sh uploads-share.log TestRealBuildsOfTwoAppsShareNothing TestRealUploadsNeverShareTheirFiles TestRealUploadsShareNoCacheWithGitBuilds TestRealCancelledGitBuildStops TestRealPreviewCachesAndSource TestRealPreviewBuildsOnlyItsRefsCommit
       - name: go test -race -tags integration, internal/deploy
         if: ${{ !cancelled() }} # like the steps below: one failure must not hide the next
-        run: .github/scripts/split-tests.sh ./internal/deploy 0 integration
+        run: |
+          set -euo pipefail
+          # Plan 0053: the connection test runs ServerDock's own program in a helper.
+          CGO_ENABLED=0 go build -trimpath -o "$RUNNER_TEMP/sd-probe-program" ./cmd/serverdock
+          SD_TEST_BINARY="$RUNNER_TEMP/sd-probe-program" .github/scripts/split-tests.sh ./internal/deploy 0 integration
       - name: app network isolation over IPv6, checked to have run (plan 0043)
         # Its own step, so that a test that is skipped, renamed or lost does not look like a pass.
         if: ${{ !cancelled() }}
