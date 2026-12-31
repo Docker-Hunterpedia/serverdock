@@ -33,9 +33,11 @@ app networks.test
 app previews.compose_diff
 app previews.list
 app previews.rebuild
+app projects.layout_set
 app projects.links
 app projects.list
 app projects.networks
+app projects.variables
 app requests.search
 app requests.trace
 app services.command_output

@@ -1603,9 +1603,24 @@ func (rn *run) panelEnv(ctx context.Context) ([]policy.EnvVar, *failure) {
 	if err != nil {
 		return nil, &failure{code: CodeEnvUnreadable, msg: "the variables cannot be read right now (the master key or the stored version)"}
 	}
+	if hasRefs(doc.Vars) {
+		_, preview, err := currentSharedIDs(ctx, rn.r.cfg.DB.R, rn.svc.id)
+		if err != nil {
+			return nil, rn.dbFailure(ctx, err)
+		}
+		if doc.Vars, err = resolveShared(ctx, rn.r.cfg.DB.R, rn.r.cfg.Box, doc.Vars, preview, rn.snap.sharedIDs()); err != nil {
+			var ue *actions.UserError
+			if !errors.As(err, &ue) {
+				return nil, rn.dbFailure(ctx, err)
+			}
+			return nil, &failure{code: CodeEnvGone, msg: agent.CleanText(ue.Msg, 240)}
+		}
+	}
 	env := make([]policy.EnvVar, len(doc.Vars))
 	for i, v := range doc.Vars {
-		env[i] = policy.EnvVar{Name: v.Name, Value: v.Value, Secret: v.Secret}
+		// A short shared value is allowed and is not searched for (ADR 0065): the rule that a
+		// secret has 8 bytes is for what env_set takes.
+		env[i] = policy.EnvVar{Name: v.Name, Value: v.Value, Secret: v.Secret && !(v.Ref && len(v.Value) < policy.MinSecretLen)}
 	}
 	return env, nil
 }

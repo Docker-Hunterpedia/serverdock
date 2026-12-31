@@ -31,6 +31,8 @@ A website whose variables point at the database keeps reaching it: it is one of 
 
 The services in it reach each other both ways, on every port. From another project, use the long name: `db.shop.internal` (service `db`, project `shop`).
 
+A [shared variable](project-page.md) that names `db` works only for a service that can reach `db`. From another project it needs the long name and a shared network.
+
 A copy of a project, a new environment and a preview are never put in a shared network.
 
 A database or app that another project can reach must run without the `NET_RAW` right. ServerDock refuses one that keeps it. Deploy it again with the standard settings, then add it.

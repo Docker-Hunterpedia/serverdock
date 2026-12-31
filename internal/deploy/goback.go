@@ -445,5 +445,27 @@ func savedAgain(ctx context.Context, q jobs.RowQuerier, service int64, snap *Sna
 		}
 		*v.number, *v.id = int(number.Int64), id.Int64
 	}
+	if snap.SharedProjectID == 0 && snap.SharedEnvironmentID == 0 {
+		return nil
+	}
+	now, _, err := currentSharedIDs(ctx, q, service)
+	if err != nil {
+		return err
+	}
+	for _, v := range []struct {
+		id  *int64
+		now int64
+	}{{&snap.SharedProjectID, now.project}, {&snap.SharedEnvironmentID, now.environment}} {
+		if *v.id == 0 {
+			continue
+		}
+		var there bool
+		if err := q.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM shared_env_versions WHERE id = ?)`, *v.id).Scan(&there); err != nil {
+			return err
+		}
+		if !there {
+			*v.id = v.now
+		}
+	}
 	return nil
 }

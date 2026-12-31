@@ -67,7 +67,12 @@ func (c *cfgRig) envVersion(version int, vars ...envDocVar) int64 {
 	if err != nil {
 		c.t.Fatal(err)
 	}
-	mustExec(c.t, c.st, `INSERT INTO service_env_versions(service_id, version, ciphertext, names_json, actor_kind, actor_id, created_at) VALUES (?, ?, ?, '[]', 'user', '1', 'x')`, c.svc, version, ct)
+	flags := []nameFlag{}
+	for _, v := range vars {
+		flags = append(flags, nameFlag{Name: v.Name, Secret: v.Secret, Ref: v.Ref})
+	}
+	names, _ := json.Marshal(flags)
+	mustExec(c.t, c.st, `INSERT INTO service_env_versions(service_id, version, ciphertext, names_json, actor_kind, actor_id, created_at) VALUES (?, ?, ?, ?, 'user', '1', 'x')`, c.svc, version, ct, string(names))
 	var id int64
 	c.st.R.QueryRow(`SELECT id FROM service_env_versions WHERE service_id = ? AND version = ?`, c.svc, version).Scan(&id)
 	return id

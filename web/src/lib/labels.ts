@@ -74,6 +74,7 @@ const KINDS: Record<string, string> = {
 	environment_added: 'environment added',
 	environment_set: 'environment changed for a project',
 	environment_deleted: 'environment deleted',
+	project_deleted: 'project deleted',
 	person_invited: 'person invited',
 	terminal_opened: 'terminal opened in an app',
 	server_shell_opened: 'shell opened on the server',

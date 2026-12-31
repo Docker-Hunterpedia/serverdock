@@ -5,10 +5,12 @@ package actions
 // refuses another one. Since plan 0047 it also pins who may call at all, and the actions that
 // change something are pinned as well. None of them is in member.go, so members are refused all.
 var pinnedReads = map[string]pinned{
-	"backups.targets":         {scope: ScopeAdmin}, // shows addresses
-	"databases.upgrade_check": {scope: ScopeAdmin}, // signs in to the live database and lists its users
-	"volumes.list":            {scope: ScopeRead},  // no addresses, no raw error text
-	"volumes.backups":         {scope: ScopeRead},
+	// Plan 0051: the values of shared variables, for a signed-in admin with a one-time code.
+	"projects.variables_reveal": {scope: ScopeAdmin, sensitive: true, sessionOnly: true, auditRead: true, ownCode: true},
+	"backups.targets":           {scope: ScopeAdmin}, // shows addresses
+	"databases.upgrade_check":   {scope: ScopeAdmin}, // signs in to the live database and lists its users
+	"volumes.list":              {scope: ScopeRead},  // no addresses, no raw error text
+	"volumes.backups":           {scope: ScopeRead},
 	// Plan 0047, all for a signed-in person only: who had a shell; a database's tables; and
 	// its rows and keys, which are secrets and other people's data, so they are
 	// Sensitive too. What is read of a database is in the audit log.
@@ -35,6 +37,8 @@ var pinnedReads = map[string]pinned{
 
 // pinnedChanges is the same for the actions of plan 0047 that change something.
 var pinnedChanges = map[string]pinned{
+	// Plan 0051: one write changes what many services run.
+	"projects.variables_set": {risk: RiskMutate, scope: ScopeAdmin, sensitive: true, sessionOnly: true},
 	// Plan 0054: removes containers that nothing else describes. The name is typed.
 	"state.outside_remove": {risk: RiskDestructive, scope: ScopeAdmin, sensitive: true, sessionOnly: true},
 	// Plan 0054: the restore of ServerDock's own state. The restore and going back take a code
@@ -61,6 +65,12 @@ var pinnedChanges = map[string]pinned{
 	"host.firewall_back": {risk: RiskMutate, scope: ScopeAdmin, sensitive: true, sessionOnly: true},
 }
 
+// pinnedMerged are the changes whose repeats share one audit row (MergeAudit). Members and
+// tokens may make them: they change layout only (plan 0051 D12).
+var pinnedMerged = map[string]pinned{
+	"projects.layout_set": {risk: RiskMutate, scope: ScopeWrite, mergeAudit: true},
+}
+
 type pinned struct {
 	risk        Risk // changes only
 	scope       Scope
@@ -69,6 +79,7 @@ type pinned struct {
 	auditRead   bool
 	ownCode     bool
 	recentCode  bool
+	mergeAudit  bool
 }
 
 // pinnedRecentCode are the actions that change how a person signs in, who administers, or who
@@ -127,6 +138,9 @@ func pinnedOf(name string) (pinned, bool) {
 		return p, true
 	}
 	if p, ok := pinnedChanges[name]; ok {
+		return p, true
+	}
+	if p, ok := pinnedMerged[name]; ok {
 		return p, true
 	}
 	p, ok := pinnedRecentCode[name]

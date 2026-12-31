@@ -1156,7 +1156,7 @@ func runServer(ctx context.Context, cfg serverConfig, log *slog.Logger, ready fu
 	// text a deploy records. All of them decrypt per call and cache nothing.
 	secrets := &deploy.Secrets{DB: st, Box: box}
 	registries := &deploy.RegistryResolver{DB: st, Box: box, AllowLoopback: cfg.AllowLoopbackRegistry}
-	deploy.RegisterEnvActions(reg, deploy.EnvDeps{DB: st, Box: box, Log: log})
+	deploy.RegisterEnvActions(reg, deploy.EnvDeps{DB: st, Box: box, Log: log, Codes: authStore})
 	deploy.RegisterRegistryActions(reg, deploy.RegistryDeps{Resolver: registries, Log: log, Servers: serverReg})
 	// Notifications and alerts (plan 0011 step 2): channels sealed with the master key,
 	// sends dialled through netpolicy, alerts raised where the facts arrive (no timer).

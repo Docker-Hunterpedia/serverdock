@@ -1,0 +1,253 @@
+<script lang="ts">
+	// The frame of one project's pages (plan 0051): its name, what can be created, the tabs, and the menu of a service.
+	// The services are read on load, on return to the tab, on Refresh and after an action; no polling unless one is deploying.
+	import { page } from '$app/state';
+	import { onDestroy, onMount, tick, type Snippet } from 'svelte';
+	import Alerts from '../../../../lib/Alerts.svelte';
+	import ConfirmDialog from '../../../../lib/ConfirmDialog.svelte';
+	import EnvironmentSwitcher from '../../../../lib/EnvironmentSwitcher.svelte';
+	import GuideLink from '../../../../lib/GuideLink.svelte';
+	import MenuButton, { type MenuEntry } from '../../../../lib/MenuButton.svelte';
+	import PageHeading from '../../../../lib/PageHeading.svelte';
+	import ProjectDialog, { type Shown } from '../../../../lib/ProjectDialog.svelte';
+	import PowerDialog from '../../../../lib/PowerDialog.svelte';
+	import { alsoStarts } from '../../../../lib/power';
+	import PopMenu from '../../../../lib/PopMenu.svelte';
+	import RestoreHold from '../../../../lib/RestoreHold.svelte';
+	import { ApiError, runAction } from '../../../../lib/api';
+	import { isAdmin } from '../../../../lib/me.svelte';
+	import { previewNumber } from '../../../../lib/previews';
+	import { createEntries } from '../../../../lib/projectcreate';
+	import { ProjectCtx, setProject } from '../../../../lib/project.svelte';
+	import { screen } from '../../../../lib/screen.svelte';
+	import { docUrl } from '../../../../lib/site';
+	import { loadErrorMessage, mutationMessage, type Service } from '../../../../lib/services';
+	import { serviceEntries, type ServiceDo } from '../../../../lib/servicemenu';
+	import { builtHere } from '../../../../lib/versions';
+
+	let { children }: { children: Snippet } = $props();
+	const project = page.params.project ?? '';
+	const ctx = setProject(new ProjectCtx(project));
+	let alerts: Alerts | undefined = $state();
+	let confirmDialog: ConfirmDialog | undefined = $state();
+	let busy = false;
+	let power: PowerDialog | undefined = $state();
+	let over: ProjectDialog | undefined = $state();
+	const show = (what: Shown) => void over?.open(what);
+
+	onMount(() => {
+		ctx.focusAlert = () => void tick().then(() => alerts?.focus());
+		void ctx.load();
+	});
+	onDestroy(() => ctx.stop());
+	const back = () => document.visibilityState === 'visible' && !ctx.loading && void ctx.load();
+
+	const base = $derived(ctx.ref?.environment_of || project);
+	const server = $derived(ctx.list[0]?.server && ctx.list[0].server !== 'local' ? ctx.list[0].server : '');
+	const fresh = $derived(!ctx.known && isAdmin() && page.url.searchParams.has('new') && /^[a-z][a-z0-9-]{0,29}$/.test(project));
+	const held = $derived(ctx.list.filter((s) => s.restore_held).map((s) => s.service));
+	const root = $derived(`/projects/${encodeURIComponent(project)}`);
+	const TABS = [
+		['', 'Canvas'],
+		['grid', 'Grid'],
+		['variables', 'Variables'],
+		['networks', 'Networks'],
+		['previews', 'Previews'],
+		['settings', 'Settings']
+	];
+	const create: MenuEntry[] = [
+		...createEntries(project, show),
+		'separator',
+		{ label: 'Copy project', icon: 'archive', href: `/services/clone?project=${encodeURIComponent(project)}` }
+	];
+
+	/** Asks, sends one action, reads the services again and says what was queued. */
+	async function act(title: string, lines: string[], confirm: string, send: () => Promise<string>) {
+		if (busy) return void (ctx.status = 'Another action is running. Try again when it finishes.');
+		if (!(await confirmDialog?.ask({ title, lines, confirm }))) return;
+		busy = true;
+		ctx.error = null;
+		ctx.status = 'Request sent, waiting for the answer…';
+		try {
+			const said = await send();
+			await ctx.load();
+			ctx.status = said;
+			await tick();
+			alerts?.focusStatus();
+		} catch (e) {
+			if (!(e instanceof ApiError)) throw e;
+			const msg = (await loadErrorMessage(e)) === undefined ? undefined : mutationMessage(e);
+			await ctx.load();
+			if (msg !== undefined) await ctx.alert(msg);
+		} finally {
+			busy = false;
+		}
+	}
+	const after = ' It runs in the background.';
+	const todo: ServiceDo = {
+		get admin() {
+			return isAdmin();
+		},
+		deploy: (s: Service) => {
+			const ref = s.service;
+			if (s.git)
+				return void act(`Build and deploy ${ref}?`, [`Builds the newest commit of ${s.git.branch}, then deploys it when the build succeeds.`, ...alsoStarts(s)], 'Build and deploy', async () => {
+					const out = await runAction<{ build: number; status: string }>('builds.start', { service: ref });
+					return out.status === 'duplicate' ? `That commit was already built or queued: build #${out.build}.` : `Build #${out.build} queued. It builds, then deploys.${after}`;
+				});
+			const line = builtHere(s.image_ref)
+				? "Runs the image of the newest upload that built. To deploy new code, run serverdock up again in the app's folder."
+				: `Starts a new deploy. It pulls ${s.image_ref} again, so a moving tag such as latest may bring a newer version.`;
+			void act(`Deploy ${ref}?`, [line, ...alsoStarts(s)], 'Deploy', async () => {
+				const out = await runAction<{ deploy: number }>('services.deploy', { service: ref });
+				return `Deploy queued as deploy #${out.deploy}.${after}`;
+			});
+		},
+		restart: (s: Service) => {
+			const ref = s.service;
+			void act(`Restart ${ref}?`, ['Its containers restart. An app with one copy is down while it restarts.'], 'Restart now', async () => {
+				await runAction('services.restart', { service: ref });
+				return `Restart queued.${after}`;
+			});
+		},
+		stop: (s: Service) => void power?.stop(s),
+		start: (s: Service) => void power?.start(s),
+		show: (kind, s: Service) => show({ kind, name: s.name })
+	};
+	ctx.menu = (s) => serviceEntries(s, todo);
+	ctx.create = () => (isAdmin() ? createEntries(project, show) : []);
+
+	/** A service made in a dialog: the page stays, and the new card has focus. */
+	async function made(name: string, said: string) {
+		over?.created();
+		await ctx.load();
+		ctx.status = said;
+		await tick();
+		const card = document.querySelector<HTMLElement>(`#main [data-service="${CSS.escape(name)}"] [data-open]`);
+		if (card) card.focus();
+		else alerts?.focusStatus();
+	}
+
+	/** One request at a time, shared with deploy and restart. */
+	function begin(label: string) {
+		if (busy) return void (ctx.status = 'Another action is running. Try again when it finishes.'), null;
+		busy = true;
+		ctx.error = null;
+		ctx.status = label;
+		return () => void (busy = false);
+	}
+	async function powerQueued(message: string) {
+		await ctx.load();
+		ctx.status = message;
+		await tick();
+		alerts?.focusStatus();
+	}
+
+	async function heldDone(message: string) {
+		await ctx.load();
+		ctx.status = message;
+		await tick();
+		alerts?.focusStatus();
+	}
+	async function heldFailed(e: unknown) {
+		const msg = await loadErrorMessage(e);
+		if (msg !== undefined) await ctx.alert(msg);
+	}
+	// Previews and Networks have their own messages and Refresh.
+	const ownPage = $derived(/\/(previews|networks)\/?$/.test(page.url.pathname));
+	const tabName = $derived(TABS.find(([seg]) => seg && page.url.pathname.replace(/\/$/, '').endsWith(`${root}/${seg}`))?.[1] ?? '');
+</script>
+
+<svelte:head>
+	<title>{tabName ? `${tabName} · ` : ''}{project} · Projects · ServerDock</title>
+</svelte:head>
+<svelte:document onvisibilitychange={back} />
+
+<div class="head">
+	<div>
+		<p class="eyebrow"><a href="/">Projects</a>{#if ctx.ref?.environment_of}{' '}/ {base}{/if}</p>
+		<PageHeading>{ctx.known || fresh ? ctx.title || project : 'Project not found'}</PageHeading>
+		{#if ctx.title}<p class="sub">Address name: {base}</p>{/if}
+		{#if ctx.services && fresh}<p class="sub">New project. It is saved with its first service.</p>{/if}
+		{#if ctx.services && ctx.known}<p class="sub">{ctx.list.length} {ctx.list.length === 1 ? 'service' : 'services'}{#if ctx.ref?.environment}{' · '}{ctx.ref.environment}{#if ctx.ref.environment_of}{' '}of {base}{/if}{/if}{#if server}{' · '}on {server}{/if}</p>{/if}
+		{#if !screen.wide && ctx.ref?.environment && !previewNumber(ctx.ref.environment)}<EnvironmentSwitcher {project} current={ctx.ref.environment} />{/if}
+	</div>
+	{#if ctx.known}
+		<div class="actions">
+			<GuideLink href={docUrl('guides/project-page/')} about="the project page" />
+			{#if !ownPage}<button type="button" onclick={() => !ctx.loading && ctx.load(true)} aria-disabled={ctx.loading ? 'true' : undefined}>Refresh</button>{/if}
+			{#if isAdmin()}<div class="create"><MenuButton label="Create" icon="plus" items={create} /></div>{/if}
+		</div>
+	{/if}
+</div>
+
+{#if ctx.known}
+	<nav aria-label="Project pages" class="tabs">
+		{#each TABS as [seg, label] (seg)}
+			{const href = $derived(seg ? `${root}/${seg}` : root)}
+			<a {href} aria-current={page.url.pathname.replace(/\/$/, '') === href ? 'page' : undefined}>{label}</a>
+		{/each}
+	</nav>
+{/if}
+
+<!-- One of each on a page. -->
+{#if !ownPage}<Alerts error={ctx.error} status={ctx.status} bind:this={alerts} />{/if}
+<ConfirmDialog bind:this={confirmDialog} />
+<PopMenu />
+<PowerDialog bind:this={power} queued={powerQueued} failed={heldFailed} {begin} say={(message) => (ctx.status = message)} />
+<!-- Read again on close: a dialog may have changed what the services are. -->
+<ProjectDialog bind:this={over} {project} onclose={() => void ctx.load()} onmade={made} />
+
+{#if ctx.error && !ctx.services}
+	<p class="note"><span aria-hidden="true">◌</span> Status unknown: could not load the project. Use Refresh to try again.</p>
+{:else if !ctx.services}
+	<p class="note">Loading the project…</p>
+{:else if !ctx.known && !fresh}
+	<p>There is no project called <code>{project}</code>. It may have been deleted.</p>
+	<p><a class="button" href="/">Back to your projects</a></p>
+{:else}
+	{#if held.length}<RestoreHold refs={held} done={heldDone} failed={heldFailed} />{/if}
+	{@render children()}
+{/if}
+
+<style>
+	.tabs {
+		display: flex;
+		gap: 1.5rem;
+		margin-bottom: 1.25rem;
+		overflow-x: auto;
+		border-bottom: 1px solid var(--line);
+		scrollbar-width: none;
+	}
+	.tabs a {
+		display: inline-flex;
+		align-items: center;
+		justify-content: center;
+		flex: none;
+		min-width: var(--target);
+		min-height: var(--target);
+		padding: 0 0.125rem;
+		border-bottom: 2px solid transparent;
+		color: var(--muted);
+		font-weight: 500;
+		text-decoration: none;
+	}
+	.tabs a:hover,
+	.tabs a[aria-current] {
+		color: var(--text);
+	}
+	.tabs a[aria-current] {
+		border-bottom-color: var(--text);
+	}
+	.tabs a:focus-visible {
+		outline-offset: -3px;
+	}
+	@media (forced-colors: active) {
+		.tabs a {
+			border-bottom-color: Canvas;
+		}
+		.tabs a[aria-current] {
+			border-bottom-color: CanvasText;
+		}
+	}
+</style>

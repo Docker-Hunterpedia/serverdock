@@ -619,6 +619,9 @@ test('A new environment from the switcher, its name chosen with a button, and th
 	await open(page, server, admin, '/services/shop/web');
 	await button(page, 'web').click();
 	await switcher(page).getByRole('link', { name: 'New environment' }).click();
+	// It leads to the project's settings (plan 0051), where an environment is added empty or as a copy.
+	await expect(page).toHaveURL(/\/projects\/shop\/settings#environments-title$/);
+	await page.getByRole('link', { name: 'Copy production into a new environment' }).click();
 	const quick = page.getByRole('group', { name: 'Quick choices for the name' });
 	await expect(quick.getByRole('button')).toHaveText(['dev', 'test']);
 	await quick.getByRole('button', { name: 'dev' }).click();

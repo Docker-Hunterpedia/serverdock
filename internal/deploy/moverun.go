@@ -150,6 +150,10 @@ func (d *svcDeps) queueMove(ctx context.Context, tx *sql.Tx, c actions.Call, que
 		if project, err = res.LastInsertId(); err != nil {
 			return err
 		}
+		// The app deploys before any swap of names, so a new project gets both sets now.
+		if err := d.copyShared(ctx, tx, c.Actor, s.projectID, project, sharedScopes, s.secrets, nil, func(string, ...any) {}); err != nil {
+			return err
+		}
 	}
 	// A move ends with one app less, so it may stand one over the limit while it runs; a
 	// copy adds one for good.
@@ -166,6 +170,12 @@ func (d *svcDeps) queueMove(ctx context.Context, tx *sql.Tx, c actions.Call, que
 	id, err := d.copyApp(ctx, tx, c, s, project, now)
 	if err != nil {
 		return err
+	}
+	// The card of a move that keeps the name stands where it stood.
+	if in.KeepName {
+		if _, err := tx.ExecContext(ctx, `INSERT INTO service_positions(service_id, x, y) SELECT ?, x, y FROM service_positions WHERE service_id = ?`, id, s.app); err != nil {
+			return err
+		}
 	}
 	ref := s.newName + "/" + s.name
 	choices, err := json.Marshal(struct {
@@ -1063,7 +1073,7 @@ func (r *Runner) moveCommit(ctx context.Context, tx *sql.Tx, d DataDeploy) error
 			_, err := tx.ExecContext(ctx, `UPDATE app_moves SET reason = ? WHERE id = ?`, stay+" kept its name, as was chosen", back.id)
 			return err
 		}
-		skipped, err := swapNames(ctx, tx, back.id, d.Job, false)
+		skipped, err := swapNames(ctx, tx, r.cfg.Box, back.id, d.Job, false)
 		if err != nil || skipped == "" {
 			return err
 		}
@@ -1108,7 +1118,7 @@ func (r *Runner) moveCommit(ctx context.Context, tx *sql.Tx, d DataDeploy) error
 	if err := tx.QueryRowContext(ctx, `SELECT swap_names FROM app_moves WHERE id = ?`, m.id).Scan(&keep); err != nil || !keep {
 		return err
 	}
-	skipped, err := swapNames(ctx, tx, m.id, d.Job, true)
+	skipped, err := swapNames(ctx, tx, r.cfg.Box, m.id, d.Job, true)
 	if err != nil || skipped == "" {
 		return err
 	}

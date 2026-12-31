@@ -182,6 +182,7 @@ type ProjectOut struct {
 	Environment   string `json:"environment" doc:"production, or the name of the environment this project is"`
 	EnvironmentOf string `json:"environment_of" doc:"the production project this is an environment of; empty for production"`
 	Services      int    `json:"services"`
+	Title         string `json:"title" doc:"the production project's title; empty when it has none"`
 	CreatedAt     string `json:"created_at"`
 }
 
@@ -282,7 +283,7 @@ type ServiceOut struct {
 	// PendingChanges names what was changed since the live deploy and applies at the
 	// next deploy: environment, storage, memory, cpus, no_new_privileges. Empty when
 	// nothing is live.
-	PendingChanges []string `json:"pending_changes,omitempty" doc:"what changed since the live deploy and applies at the next deploy: environment, files, storage, memory, cpus, no_new_privileges, command, run_options"`
+	PendingChanges []string `json:"pending_changes,omitempty" doc:"what changed since the live deploy and applies at the next deploy: environment, files, storage, memory, cpus, no_new_privileges, command, run_options, shared variables"`
 	// The limits as saved (the next deploy uses them; 0 is no limit) and the OOM entry.
 	MemoryMB        int  `json:"memory_mb,omitempty" doc:"the memory limit the next deploy uses, in MB; absent when there is none"`
 	CPUsMilli       int  `json:"cpus_milli,omitempty" doc:"the CPU limit the next deploy uses, in thousandths of a CPU (500 is half a CPU); absent when there is none"`
@@ -827,6 +828,7 @@ func RegisterServiceActions(r *actions.Registry, deps ServiceDeps) CreateEnviron
 	registerInvestigate(r, d)
 	registerPromoteActions(r, d)
 	registerEnvironmentActions(r, d)
+	registerProjectDelete(r, d)
 	actions.Register(r, actions.Def[ServiceCreateIn, ServiceChangeOut]{
 		Name: "services.create", Summary: "Create a service from an image (creates the project if it is new). With deploy:true it also queues the first deploy.",
 		Risk: actions.RiskMutate, Scope: actions.ScopeAdmin, Target: ServiceCreateIn.target,
@@ -1180,6 +1182,9 @@ func (d *svcDeps) outWith(ctx context.Context, r svcRow, mounts []SnapMount) Ser
 	f := frozenOf(r, mounts)
 	o.EffectiveStrategy, _ = effectiveStrategy(r.strategy, f.mounts)
 	o.PendingChanges = pendingChanges(d.asTheFileSays(ctx, r.id, f, r.activeSnap), r.activeSnap)
+	if pending, _ := sharedPending(ctx, d.DB.R, d.Box, r.id, r.activeSnap); pending {
+		o.PendingChanges = append(o.PendingChanges, "shared variables")
+	}
 	o.MemoryMB, o.CPUsMilli, o.NoNewPrivileges = f.memoryMB, f.cpusMilli, f.nnp
 	if f.replicas > 1 {
 		o.Replicas = f.replicas
@@ -1410,7 +1415,8 @@ func stateFromMap(routes *Routes, r svcRow) string {
 
 func (d *svcDeps) projects(ctx context.Context) (ProjectsOut, error) {
 	rs, err := d.DB.R.QueryContext(ctx, `SELECT p.name, p.environment, COALESCE(p.environment_of, ''), p.created_at,
-		(SELECT COUNT(*) FROM services s WHERE s.project_id = p.id) FROM projects p ORDER BY p.name`)
+		(SELECT COUNT(*) FROM services s WHERE s.project_id = p.id),
+		COALESCE((SELECT title FROM projects b WHERE b.name = p.environment_of), p.title) FROM projects p ORDER BY p.name`)
 	if err != nil {
 		return ProjectsOut{}, err
 	}
@@ -1418,7 +1424,7 @@ func (d *svcDeps) projects(ctx context.Context) (ProjectsOut, error) {
 	out := ProjectsOut{Projects: []ProjectOut{}}
 	for rs.Next() {
 		var p ProjectOut
-		if err := rs.Scan(&p.Name, &p.Environment, &p.EnvironmentOf, &p.CreatedAt, &p.Services); err != nil {
+		if err := rs.Scan(&p.Name, &p.Environment, &p.EnvironmentOf, &p.CreatedAt, &p.Services, &p.Title); err != nil {
 			return ProjectsOut{}, err
 		}
 		out.Projects = append(out.Projects, p)
@@ -1692,6 +1698,11 @@ func (d *svcDeps) create(ctx context.Context, c actions.Call, in ServiceCreateIn
 			vars := make([]envDocVar, len(in.Env))
 			for i, v := range in.Env {
 				vars[i] = envDocVar{Name: v.Name, Value: v.Value, Secret: v.Secret}
+			}
+			// As services.env_set: a value with the syntax is a reference, which only a signed-in
+			// administrator adds. Unmarked, the app would run the text itself.
+			if markRefs(nil, vars) && !signedInAdmin(c.Actor) {
+				return actions.Conflict("a value that refers to a shared variable is set by a signed-in administrator; a token cannot add or change one")
 			}
 			vid, err := insertEnvVersion(ctx, tx, d.Box, id, 1, vars, c.Actor, now)
 			if err != nil {

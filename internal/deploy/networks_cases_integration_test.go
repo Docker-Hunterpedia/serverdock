@@ -12,6 +12,7 @@ import (
 	"net"
 	"os"
 	"os/exec"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -497,5 +498,49 @@ func TestNetworksAContainerJoinedByHandIsNotPromisedApart(t *testing.T) {
 	}
 	if d := doubt(view(), "web"); !strings.Contains(d, "back") {
 		t.Errorf("web reaches db and is not in doubt: %q", d)
+	}
+}
+
+// Delete project (plan 0051) with networks of its own and a member of a shared one: its own
+// networks leave Docker, and the other project keeps running in the shared one.
+func TestNetworksDeleteProjectWithItsOwnNetworks(t *testing.T) {
+	n := newIsoRig(t)
+	n.separate()
+	n.call("networks.shared_create", map[string]any{"server": "", "name": "bridge", "members": []map[string]any{
+		{"project": "p", "service": "web"}, {"project": "other", "service": "worker"}}})
+	own := []int64{n.network("front"), n.network("back")}
+	shared := policy.OwnNetworkName(n.x.g.inst, n.network("bridge"))
+	worker := n.container("other/worker")
+	log := slog.New(slog.NewTextHandler(io.Discard, nil))
+	sched, err := jobs.NewScheduler(jobs.Config{Store: n.x.js, Run: func(context.Context, jobs.Job) error { return nil }})
+	if err != nil {
+		t.Fatal(err)
+	}
+	box := testBox(t, 7)
+	RegisterServiceActions(n.x.reg, ServiceDeps{DB: n.x.st, Routes: n.x.rt, Jobs: sched, Box: box, Log: log})
+	admin := seedSession(t, &svcRig{t: t, st: n.x.st, reg: n.x.reg}, "netdelete")
+	if _, err := n.x.reg.Invoke(n.x.g.ctx, admin, "projects.delete", []byte(`{"project":"p","services":["web","api","db"]}`), actions.Options{Confirm: "p"}); err != nil {
+		t.Fatal(err)
+	}
+	for range 3 {
+		j, ok, err := n.x.js.Pick(n.x.g.ctx, "it-boot")
+		if err != nil || !ok {
+			t.Fatalf("pick: %v %v", ok, err)
+		}
+		if _, err := n.x.r.runDelete(n.x.g.ctx, actions.Call{}, j.ID); err != nil {
+			t.Fatal(err)
+		}
+		if err := n.x.js.Finish(n.x.g.ctx, j.ID, jobs.StateSucceeded, ""); err != nil {
+			t.Fatal(err)
+		}
+	}
+	left := itDocker(t, "network", "ls", "--format", "{{.Name}}", "--filter", "label=serverdock.instance="+n.x.g.inst)
+	for _, id := range own {
+		if slices.Contains(strings.Fields(left), policy.OwnNetworkName(n.x.g.inst, id)) {
+			t.Errorf("an own network of the deleted project is left: %s", left)
+		}
+	}
+	if !slices.Contains(strings.Fields(left), shared) || itDocker(t, "inspect", "-f", "{{.State.Running}}", worker) != "true" {
+		t.Errorf("the shared network or the other project's app is gone: %s", left)
 	}
 }

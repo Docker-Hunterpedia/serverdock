@@ -49,7 +49,20 @@ func (s *Secrets) For(ctx context.Context, deploy int64) (*redact.Redactor, erro
 	if err != nil {
 		return nil, ErrSecretsUnavailable // the cause (a key, a row) is never part of the error
 	}
-	return redact.ForSecrets(vals...), nil
+	var service int64
+	if err := s.DB.R.QueryRowContext(ctx, `SELECT service_id FROM deploys WHERE id = ?`, deploy).Scan(&service); err != nil {
+		return nil, ErrSecretsUnavailable
+	}
+	return s.redactor(ctx, service, vals)
+}
+
+// redactor hides vals and what the service's shared variables add to them.
+func (s *Secrets) redactor(ctx context.Context, service int64, vals []string) (*redact.Redactor, error) {
+	pieces, exact, err := Composed(ctx, s.DB.R, s.Box, service)
+	if err != nil {
+		return nil, ErrSecretsUnavailable
+	}
+	return redact.ForSecrets(append(vals, pieces...)...).Plus(exact...), nil
 }
 
 // hubAliases are the names under which Docker Hub's registry credential may be
@@ -100,7 +113,7 @@ func (s *Secrets) ForService(ctx context.Context, service int64) (*redact.Redact
 	if err != nil {
 		return nil, ErrSecretsUnavailable
 	}
-	return redact.ForSecrets(vals...), nil
+	return s.redactor(ctx, service, vals)
 }
 
 func (s *Secrets) serviceValues(ctx context.Context, service int64) ([]string, error) {
@@ -144,11 +157,29 @@ func (s *Secrets) ForProject(ctx context.Context, project string) (*redact.Redac
 	if err != nil {
 		return nil, ErrSecretsUnavailable
 	}
+	var services []int64
+	err = queryEach(ctx, s.DB.R, `SELECT s.id FROM services s JOIN projects p ON p.id = s.project_id WHERE p.name = ?`, []any{project}, func(rows *sql.Rows) error {
+		var id int64
+		err := rows.Scan(&id)
+		services = append(services, id)
+		return err
+	})
+	if err != nil {
+		return nil, ErrSecretsUnavailable
+	}
+	var exact []string
+	for _, id := range services {
+		pieces, filled, err := Composed(ctx, s.DB.R, s.Box, id)
+		if err != nil {
+			return nil, ErrSecretsUnavailable
+		}
+		values, exact = append(values, pieces...), append(exact, filled...)
+	}
 	rd, ok := redact.ForOutside(values, files)
 	if !ok {
 		return nil, ErrTooManySecrets
 	}
-	return rd, nil
+	return rd.Plus(exact...), nil
 }
 
 func (s *Secrets) projectValues(ctx context.Context, project string) (values, files []string, err error) {

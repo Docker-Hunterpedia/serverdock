@@ -37,6 +37,11 @@ type CloneIn struct {
 	// server, set by previews only, is where the copy is made ("" this server) instead of
 	// where its source is. A project never changes its server after that.
 	server *string
+	// environment, set by createEnvironment, says the copy stays an environment of the source's
+	// production: it shares the project variables, and acceptShared names those that may hold a
+	// source database's password.
+	environment  bool
+	acceptShared []string
 }
 
 // Validate implements actions.Validator.
@@ -339,6 +344,19 @@ func (d *svcDeps) cloneProject(ctx context.Context, tx *sql.Tx, c actions.Call, 
 		if template != "" {
 			resets = d.TemplateResets(template)
 		}
+	}
+	scopes := sharedScopes
+	if in.environment {
+		scopes = []string{policy.ScopeEnvironment}
+		if err := d.sharedPasswords(ctx, tx, pid, sources, swaps, in.acceptShared); err != nil {
+			return out, err
+		}
+	}
+	err = d.copyShared(ctx, tx, c.Actor, pid, npid, scopes, in.Secrets, swaps, func(format string, args ...any) {
+		out.Notes = append(out.Notes, CloneNote{Service: in.To, Text: fmt.Sprintf(format, args...)})
+	})
+	if err != nil {
+		return out, err
 	}
 	for _, s := range sources {
 		s.reset = resets[s.name]
@@ -725,7 +743,7 @@ func cloneVars(in CloneIn, s cloneSource, swaps []swap, note func(string, ...any
 			value = first
 			note("variable %s is %q again: nobody has an account in the copy yet, so claim it", v.Name, first)
 		}
-		out = append(out, envDocVar{Name: v.Name, Value: value, Secret: v.Secret})
+		out = append(out, envDocVar{Name: v.Name, Value: value, Secret: v.Secret, Ref: v.Ref})
 		set = append(set, policy.EnvVar{Name: v.Name, Value: value})
 	}
 	if err := policy.ValidateEnvSet(set); err != nil {

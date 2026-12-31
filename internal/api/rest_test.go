@@ -214,7 +214,7 @@ func registerServiceActions(reg *actions.Registry, st *store.Store, now func() t
 	deploy.RegisterSystemHost(reg, deploy.SystemHostDeps{FS: checks.OSFS{}, Data: os.TempDir(), Now: now})
 	deploy.RegisterActivityRecent(reg, deploy.ActivityDeps{DB: st, Now: now})
 	deploy.RegisterDeployReadActions(reg, deploy.DeployReadDeps{DB: st})
-	deploy.RegisterEnvActions(reg, deploy.EnvDeps{DB: st, Box: box, Now: now})
+	deploy.RegisterEnvActions(reg, deploy.EnvDeps{DB: st, Box: box, Now: now, Codes: anyCode{}})
 	deploy.RegisterRegistryActions(reg, deploy.RegistryDeps{Resolver: &deploy.RegistryResolver{DB: st, Box: box}, Now: now})
 	housekeeping.RegisterActions(reg, housekeeping.StubDeps())
 	terminal.RegisterActions(reg, terminal.New(terminal.Config{DB: st, Registry: &terminal.Registry{}, Now: now, Log: slogDiscard(),
@@ -489,8 +489,16 @@ func validInput(name string) string {
 	// The service actions: bodies that validate, against the fixture's service p/x.
 	case "services.get", "services.runtime", "services.retry_port", "services.deploy", "services.redeploy", "services.restart", "services.stop", "services.start", "services.delete", "services.env_get", "services.files_get", "services.auto_update_off":
 		return `{"service":"p/x"}`
-	case "projects.links":
+	case "projects.links", "projects.variables":
 		return `{"project":"p"}`
+	case "projects.about_set", "projects.delete":
+		return `{"project":"p"}`
+	case "projects.layout_set":
+		return `{"project":"p","arrange":true}`
+	case "projects.variables_set":
+		return `{"project":"p","scope":"project","base_version":0,"set":[{"name":"A","value":"b"}]}`
+	case "projects.variables_reveal":
+		return `{"project":"p","scope":"project","code":"000000"}`
 	case "services.env_set":
 		return `{"service":"p/x","base_version":0,"vars":[]}`
 	case "services.files_set":
@@ -1335,3 +1343,8 @@ func TestRESTRevokeThatCannotCancelJobsIsReportedAndRolledBack(t *testing.T) {
 		}
 	}
 }
+
+// anyCode takes every one-time code: the matrix asks who may, not which code.
+type anyCode struct{}
+
+func (anyCode) UseCode(context.Context, string, string) error { return nil }

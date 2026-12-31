@@ -407,7 +407,7 @@ func checkFileRow(ctx context.Context, tx *sql.Tx, service int64, snap Snapshot)
 	return nil
 }
 
-const noPortMessage = "this app has a domain or a public port, but this version names no port: put `port` in serverdock.toml, or set one in the app's Settings"
+const noPortMessage = "this app has a domain or a public port, but this version names no port: put `port` in serverdock.toml, or set one on the app's page"
 
 // portNeeded refuses a version that names no port while a domain or a public port sends
 // visitors to the app and it has no saved port, which the routes fall back to: they would

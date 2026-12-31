@@ -43,7 +43,9 @@ test.describe('Networks', () => {
 		await fake(page);
 		await signIn(page, server, admin);
 		await page.goto(`${server.baseURL}/projects/shop/networks`);
-		await expect(page.getByRole('heading', { name: 'Networks', level: 1 })).toBeVisible();
+		// A tab of the project's page, with one message line and one Refresh.
+		await expect(page.getByRole('navigation', { name: 'Project pages' }).getByRole('link', { name: 'Networks' })).toHaveAttribute('aria-current', 'page');
+		await expect(page.getByRole('button', { name: 'Refresh' })).toHaveCount(1);
 		if ((page.viewportSize()?.width ?? 0) > 640) {
 			const matrix = page.getByRole('group', { name: 'Who can reach whom' });
 			const row = (from: string) => matrix.getByRole('row', { name: new RegExp(`^${from}`) }).getByRole('cell');

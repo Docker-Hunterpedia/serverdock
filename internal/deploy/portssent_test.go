@@ -30,3 +30,24 @@ func TestPortsSentAfterAPublicPortWithDomains(t *testing.T) {
 		t.Fatalf("closed: told %d times", told)
 	}
 }
+
+// Plan 0051: a delete (of a project too: one per service) takes the public port with the
+// service's rows, and the firewall is told, so it is not left open.
+func TestPortsSentAfterADelete(t *testing.T) {
+	g := newDomRig(t)
+	told := 0
+	g.routes.PortsSent = func() { told++ }
+	g.routes.ports.told = true
+	if err := g.routes.ApplyRoutes(context.Background(), func() error {
+		mustExec(t, g.st, `UPDATE services SET public_port = 9000, container_port = 8080 WHERE id = ?`, g.svc)
+		return nil
+	}); err != nil || told != 1 {
+		t.Fatal("opened", told, err)
+	}
+	if err := g.routes.DeleteRoutes(context.Background(), g.svc, func() error {
+		mustExec(t, g.st, `DELETE FROM services WHERE id = ?`, g.svc)
+		return nil
+	}); err != nil || told != 2 {
+		t.Fatal("deleted", told, err)
+	}
+}

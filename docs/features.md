@@ -171,6 +171,8 @@ These are features competitors have that the first draft missed. They were found
 | GitHub Actions self-hosted runners on builder servers | P5 | Coolify |
 | Error tracking (Sentry-compatible) as an optional plugin, not core | P5 | Temps |
 
+**Built (plan 0051):** one page per project (canvas, grid, previews, variables, settings), shared variables for a project or environment, title and description, empty environments, delete a whole project.
+
 ### Coverage check
 
 | Tool | Their key features | Covered? |

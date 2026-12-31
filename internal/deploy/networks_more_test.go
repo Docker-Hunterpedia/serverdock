@@ -58,7 +58,7 @@ func TestAMoveSaysWhatItDoesToNetworks(t *testing.T) {
 	for _, tick := range out.Ticks {
 		ticks[tick.Key] = tick.Text
 	}
-	if !strings.Contains(ticks[tickJoins], "back (with api)") || !strings.Contains(ticks[tickShared], "mesh (with p/db)") {
+	if !strings.Contains(ticks[tickJoins], "back (with api)") || !strings.Contains(ticks[tickLeaves], "mesh (with p/db)") {
 		t.Errorf("ticks %v", ticks)
 	}
 	if !strings.Contains(strings.Join(out.Stays, " "), "has one called mesh too, which the app does not join") {
