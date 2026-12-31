@@ -88,6 +88,10 @@ const SHOTS = [
 	['people-list', '/settings/people', null, panel('People', 'Open invitations')],
 	['people-invite', '/settings/people', press(/Invite someone/), dialog],
 	['phone-app-devices', '/settings/devices', null, panel('Your devices')],
+	// The canvas fills the window, so the window is made as high as the picture and the cards are fitted to it.
+	['project-page-canvas', '/projects/shop', async (p) => (await p.setViewportSize({ width: 1100, height: 900 }), await p.waitForTimeout(400), await p.getByRole('button', { name: 'Fit to screen' }).click()), main, 900],
+	['project-page-grid', '/projects/shop/grid', null, main, 1048],
+	['project-settings', '/projects/shop/settings', null, main, 1048],
 	['previews-list', '/services/previews?project=shop', null, panel('Previews')],
 	['previews-settings', '/services/previews?project=shop', null, panel('Preview settings'), 848],
 	['public-ports-open', '/services/shop/web/settings?part=network', null, panel('TCP and UDP ports')],
@@ -98,6 +102,7 @@ const SHOTS = [
 	['restore-from-s3-page', '/settings/backups/restore', null, main],
 	['safe-server-updates-card', '/servers/local/updates', null, main],
 	['server-shell-card', '/servers/local/terminal', null, panel('Terminal on the server')],
+	['shared-variables', '/projects/shop/variables', null, main, 1048],
 	['firewall-overview', '/servers/local/firewall', null, main],
 	['firewall-rules', '/servers/local/firewall', press(/Keep open port 6379/), dialog],
 	['your-server-overview', '/servers/local', null, main, 760],

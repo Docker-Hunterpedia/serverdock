@@ -79,4 +79,4 @@ export function previewNumber(environment: string | undefined): number {
 	const m = /^pr-([1-9][0-9]*)$/.exec(environment ?? '');
 	return m ? Number(m[1]) : 0;
 }
-export const previewsPath = (project: string) => `/services/previews?project=${encodeURIComponent(project)}`;
+export const previewsPath = (project: string) => `/projects/${encodeURIComponent(project)}/previews`;

@@ -41,3 +41,30 @@ func (l *Logger) Recent(ctx context.Context, since time.Time, limit int, actions
 	}
 	return out, rows.Err()
 }
+
+// HasOK reports whether the log holds, since `since`, a successful outcome of action on
+// target by that actor. Like Recent it reads no further back than since.
+func (l *Logger) HasOK(ctx context.Context, since time.Time, actorKind, actorID, action, target string) (bool, error) {
+	rows, err := l.st.R.QueryContext(ctx, `SELECT ts, actor_kind, actor_id, action, target, phase, result FROM audit_log ORDER BY id DESC`)
+	if err != nil {
+		return false, err
+	}
+	defer func() { _ = rows.Close() }()
+	for rows.Next() {
+		var ts, kind, id, act, tgt, phase, result string
+		if err := rows.Scan(&ts, &kind, &id, &act, &tgt, &phase, &result); err != nil {
+			return false, err
+		}
+		at, err := time.Parse(time.RFC3339Nano, ts)
+		if err != nil {
+			return false, err
+		}
+		if at.Before(since) {
+			break
+		}
+		if phase == PhaseOutcome && result == "ok" && kind == actorKind && id == actorID && act == action && tgt == target {
+			return true, nil
+		}
+	}
+	return false, rows.Err()
+}

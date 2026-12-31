@@ -81,7 +81,7 @@ test('the fix of each code', () => {
 	};
 	assert.deepEqual(fix('oom'), ['raise', []]);
 	assert.equal(whyFailed(input('oom')).toMB, 1024);
-	assert.deepEqual(fix('health_timeout'), [undefined, ['/services/shop/api/settings#h-fields']]);
+	assert.deepEqual(fix('health_timeout'), [undefined, ['/services/shop/api#h-fields']]);
 	assert.deepEqual(fix('exited'), [undefined, []]);
 	assert.deepEqual(fix('wrong_arch'), [undefined, []]);
 	assert.deepEqual(fix('pull_failed'), ['deploy', ['/settings/registries']]);
@@ -103,10 +103,10 @@ test('the fix of each code', () => {
 test('raising the limit is offered only when it can work', () => {
 	const cases = [
 		[{ admin: false }, undefined, /An administrator can raise the limit/],
-		[{ newest: false }, undefined, /Settings › Resources/],
-		[{ deploy: { number: 18, kind: 'rollback', reason_code: 'oom' } }, undefined, /Settings › Resources/],
-		[{ deploy: { number: 18, kind: 'auto_update', reason_code: 'oom' } }, undefined, /Settings › Resources/],
-		[{ deploy: { number: 18, kind: 'something_new', reason_code: 'oom' } }, undefined, /Settings › Resources/],
+		[{ newest: false }, undefined, /under Resources on the app’s page/],
+		[{ deploy: { number: 18, kind: 'rollback', reason_code: 'oom' } }, undefined, /under Resources on the app’s page/],
+		[{ deploy: { number: 18, kind: 'auto_update', reason_code: 'oom' } }, undefined, /under Resources on the app’s page/],
+		[{ deploy: { number: 18, kind: 'something_new', reason_code: 'oom' } }, undefined, /under Resources on the app’s page/],
 		[{ service: { ...service, memory_mb: 2048 } }, 'deploy', /already higher: 2,048 MB/],
 		[{ service: { ...service, memory_mb: undefined } }, 'deploy', /no memory limit now/],
 		[{ service: { ...service, memory_mb: 256 } }, undefined, /changed since/],

@@ -75,6 +75,8 @@
 	const base = $derived(env?.version ?? 0);
 	const changes = $derived(changeCount(rows, loadedRows));
 	const dirty = $derived(text !== loadedText || changes.changed > 0);
+	/** Asked by a dialog around this page before it closes. */
+	export const unsaved = () => dirty;
 	/** Saved secrets that the text still keeps: these can be shown. */
 	const secrets = $derived(rows.filter(isKept).map((r) => r.name));
 
@@ -319,7 +321,7 @@
 			<button type="button" class="eye" id="env-eye" aria-pressed={!hidden} aria-label="Show values" title={hidden ? 'Show the values' : 'Hide the values'} onclick={() => (hidden = !hidden)}><Icon name={hidden ? 'eye' : 'eyeoff'} /></button>
 		{/if}{/snippet}
 		{#if loadError}
-			<p class="note" data-testid="env-load-error"><span aria-hidden="true">◌</span> Status unknown: could not load the variables. {loadError} Use Refresh above, then reopen this page.</p>
+			<p class="note" data-testid="env-load-error"><span aria-hidden="true">◌</span> Status unknown: could not load the variables. {loadError} Open this again to retry.</p>
 		{:else if !env}
 			<p class="note">Loading the variables…</p>
 		{:else}
@@ -331,6 +333,9 @@
 				</div>
 			{/if}
 			<p class="note" data-testid="env-intro">{intro}</p>
+			{#if !svc.database}
+				<p class="note">A value can use a shared variable: <code>{`\${{project.NAME}}`}</code> or <code>{`\${{environment.NAME}}`}</code>, set on the <a href="/projects/{encodeURIComponent(svc.project)}/variables">project's Variables tab</a>.</p>
+			{/if}
 
 			{#if !may}
 				{#if !lost}<ResponsiveTable caption="Environment variables of {ctx.ref}" hideCaption {columns} rows={env.vars} rowKey={(v: { name: string }) => v.name} rowLabel={(v: { name: string }) => v.name} empty="No variables.">

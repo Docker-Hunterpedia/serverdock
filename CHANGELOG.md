@@ -25,6 +25,14 @@ All notable changes are listed here. Each release has an honest **Breaking chang
 - A Redis that a cut restore left stopped can be restored from the backup taken before it. Before, every try ended with "the database's live container is not running".
 - The backup taken before a restore is kept as long as the database is flagged as possibly half-restored. A ServerDock restart while the backup is still being checked no longer flags the database.
 
+### Projects
+- **A project is one page** with **Canvas**, **Grid**, **Previews**, **Variables** and **Settings** tabs. [Guide](docs/guides/project-page.md).
+- On the canvas the cards can be dragged, or moved with the arrow keys or their menu, and keep their place for everyone who sees the project. Each card has a menu to deploy, restart and open the service. `/services/previews?project=` leads to the Previews tab.
+- **Create, logs, variables and the terminal open over the project's page**, each with a link to its full page.
+- **A service has five tabs** (General, Deploys, Logs, Monitoring, Environment). General holds everything that is set up, with a filter. Old Settings links still work. Terminal is a button.
+- **Shared variables** for a project or an environment, used as `${{project.NAME}}` and `${{environment.NAME}}`. Values are encrypted and hidden. Only a signed-in administrator connects a service to one. [Guide](docs/guides/shared-variables.md).
+- **A project has a title and a description.** You can add an empty environment, and delete a whole project with its name typed. [Guide](docs/guides/project-settings.md).
+
 ### When a deploy fails
 - The page of a failed deploy says why in plain words, with **Raise the limit** or **Deploy again** where that helps, and **Ask your AI**, which copies a question without log text or secrets. A failed build shows the same card.
 - New guide: [When a deploy fails](docs/guides/why-a-deploy-failed.md).

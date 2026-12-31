@@ -688,7 +688,7 @@ func (p *Pooler) holders(ctx context.Context, x pooled, pooler int64, host strin
 	}
 	out := []string{}
 	for _, o := range others {
-		env, _, err := deploy.Current(ctx, p.d.DB, p.d.Box, o.id)
+		env, err := deploy.CurrentResolved(ctx, p.d.DB, p.d.Box, o.id)
 		if err != nil {
 			continue // lost with the master key: there is nothing to read
 		}

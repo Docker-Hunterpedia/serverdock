@@ -20,6 +20,10 @@ and changed in each of them.
   one, nor roll back to a version that would fill them in differently. Every action that moves a
   service between projects or brings back a version has a line in `deploy.sharedRules`.
 - References are filled in at deploy, build and comparison, in one pass, never at save or read.
+- A build records which versions it was given, so a changed value stays "not deployed yet" until
+  the image is built again.
+- A project is not deleted while an app of another project runs with its variables, and a set that
+  is in use and gone hides everything.
 - A preview never fills one in: its branch can write variables. Managed databases cannot use them.
 - Setting and revealing shared values need a signed-in administrator; revealing also a one-time
   code. No other action returns a value.

@@ -222,6 +222,12 @@ None of these adds a timer, a poller or a goroutine at idle.
 - **People.** An invitation (`member_invites`) becomes a `users` row only when the person has set a password and confirmed an authenticator. A removed person keeps the row (`removed_at`, `removed_name`), so an id is never used twice.
 - **Cost.** No new goroutine, timer, container or module. An invitation's expiry is checked when it is read.
 
+## Project page and shared variables (plan 0051)
+
+- A project's page is made of reads that exist: the service list, `projects.links` (lines, card places, title and description) and `projects.variables`. Nothing polls unless a deploy or a restart is under way on the open page.
+- Shared variables are sealed versions per project row and scope (`shared_env_versions`, AAD by row id); 20 are kept beside those a deploy names. A variable is a reference only when a signed-in administrator saved it as one; it is filled in at deploy and build time ([ADR 0065](decisions/0065-shared-variables.md)).
+- Every action that moves a service between projects or brings back a version has a line in `deploy.sharedRules`; a test fails for an action without one.
+
 ## Builds elsewhere and previews (plan 0045)
 
 **Where a build runs** ([ADR 0049](decisions/0049-builder-servers.md)). The default builder for the processor of the app's server; otherwise the panel's server if it has that processor; otherwise the build is refused. A fork's preview is built on its preview server. A builder is an enrolled server on which root ran `serverdock-agent builder on`, with limits of its own. It returns an image archive that the panel checks and passes to the app's server, which checks it again; nothing is stored on the panel. Or GitHub Actions builds, pushes to a registry and calls a signed deploy hook with the digest.

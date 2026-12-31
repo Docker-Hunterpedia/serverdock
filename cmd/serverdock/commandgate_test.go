@@ -49,6 +49,7 @@ var exemptActions = map[string]string{
 	"compose.check":                 "reads",
 	"databases.create":              "a new service has no bind mount; needs a fresh code",
 	"docker.prune":                  "only removes",
+	"projects.about_set":            "labels of a project: nothing runs from them",
 	"environments.create":           "a copy gets no bind mount",
 	"environments.diff":             "reads",
 	"logs.search":                   "reads",

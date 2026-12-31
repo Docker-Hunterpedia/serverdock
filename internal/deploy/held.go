@@ -35,6 +35,11 @@ var heldRules = map[string]heldRef{
 	"environments.delete": heldProject,
 	"environments.set":    heldProject,
 	"projects.clone":      heldFrom,
+	"projects.layout_set": heldNone,    // layout only
+	"projects.about_set":  heldNone,    // labels only
+	"projects.delete":     heldProject, // it deletes every service
+	// Plan 0051: it changes what a next deploy gets, and a held app is not deployed by it.
+	"projects.variables_set": heldNone,
 
 	"domains.dns_fix":         heldDomain,
 	"domains.dns_set":         heldDomain,
@@ -236,5 +241,5 @@ func (d *svcDeps) heldGuard(ctx context.Context, name string, in any) error {
 // deletesReturned: what stays possible for an app that was given back, the only way out of
 // that adoption. The job of a delete runs through the registry too.
 func deletesReturned(action string) bool {
-	return action == "services.delete" || action == "jobs.run_service_delete" || action == "environments.delete"
+	return action == "services.delete" || action == "jobs.run_service_delete" || action == "environments.delete" || action == "projects.delete"
 }

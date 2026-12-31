@@ -1077,6 +1077,12 @@ func (sp *stackPlan) problems(project string, owners map[string]string) []Proble
 			if !ok || s.f[k] == s.p[k] {
 				continue
 			}
+			// A new app's values are stored as they are (plan 0051 D6): saying so beats
+			// running the reference's text.
+			if value, _ := splitEnv(s.f[k]); !s.exists && policy.HasEnvRefSyntax(value) {
+				out = append(out, Problem{Path: "services." + name + ".environment." + clip(env, 60),
+					Reason: "a new app cannot refer to a shared variable yet: leave the line out, then add the reference on the app's variables"})
+			}
 			if value, secret := splitEnv(s.f[k]); secret && len(value) < policy.MinSecretLen {
 				out = append(out, Problem{Path: "services." + name + ".environment." + clip(env, 60),
 					Reason: fmt.Sprintf("it is secret and stays secret: a secret value has at least %d characters, or none", policy.MinSecretLen)})

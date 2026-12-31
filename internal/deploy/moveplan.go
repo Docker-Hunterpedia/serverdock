@@ -36,6 +36,7 @@ const (
 	tickTwice    = "runs_twice"        // a copy only
 	tickLive     = "files_may_not_fit" // a copy of volumes only
 	tickSource   = "source_changed"
+	tickShared   = "shared_differ"
 	// tickLess is accepted after a try in which less than half of a volume arrived; no plan
 	// asks for it.
 	tickLess = "less_arrived"
@@ -190,8 +191,10 @@ type moveSubject struct {
 	fromPin, toPin machine
 	live           int64
 	snap           Snapshot
-	ref            string // the image reference the new server pulls
-	commit         string // set instead of ref: the recorded commit that is built again
+	shared         sharedIDs // the shared variables a deploy of the app would use now
+	destShared     sharedIDs // with keep_name: the current sets of the project it goes to
+	ref            string    // the image reference the new server pulls
+	commit         string    // set instead of ref: the recorded commit that is built again
 	mode, secrets  string
 	volumes        int
 }
@@ -497,6 +500,9 @@ func (d *svcDeps) judgeMove(ctx context.Context, q moveQuerier, in MoveIn, own i
 	if short {
 		out.Ticks = append(out.Ticks, MoveTick{tickLess, "Last time less than half of a volume arrived, so the new app was not started. This time take what arrives, however little."})
 	}
+	if s.shared, _, err = currentSharedIDs(ctx, q, s.app); err != nil {
+		return out, s, err
+	}
 	if err := d.moveHolds(ctx, q, &out, s.app); err != nil {
 		return out, s, err
 	}
@@ -505,6 +511,24 @@ func (d *svcDeps) judgeMove(ctx context.Context, q moveQuerier, in MoveIn, own i
 	}
 	if err := d.moveTarget(ctx, q, in, &out, &s); err != nil {
 		return out, s, err
+	}
+	if s.newProject != 0 && s.newProject != s.projectID && d.Box != nil && in.KeepName {
+		replaced, ids, err := d.sharedReplaced(ctx, q, s.projectID, s.newProject)
+		if err != nil {
+			return out, s, err
+		}
+		s.destShared = ids
+		if len(replaced) > 0 {
+			out.Ticks = append(out.Ticks, MoveTick{tickShared, "With the name, the shared variables of " + s.project + " replace those of " + s.newName + ": " + strings.Join(replaced[:min(len(replaced), 10)], ", ") + "."})
+		}
+	} else if s.newProject != 0 && s.newProject != s.projectID && d.Box != nil {
+		differ, err := d.sharedMissing(ctx, q, s.app, s.newProject, s.shared)
+		if err != nil {
+			return out, s, err
+		}
+		if len(differ) > 0 {
+			out.Ticks = append(out.Ticks, MoveTick{tickShared, "The project it goes to keeps its own shared variables: " + strings.Join(differ[:min(len(differ), 10)], "; ") + "."})
+		}
 	}
 	if err := judgeKeepName(ctx, q, in, &out, s); err != nil {
 		return out, s, err
@@ -548,6 +572,26 @@ func (d *svcDeps) copyContents(ctx context.Context, tx *sql.Tx, out *MovePlanOut
 		swaps = nil
 	} else if err := dropPasswords(ctx, tx, s.app, swaps, note, false); err != nil {
 		return err
+	}
+	// A project made for the copy gets no shared variables with names only: say which.
+	if s.newProject == 0 && s.secrets == CloneSecretNames && d.Box != nil {
+		rows, err := loadSharedRows(ctx, tx, "id", s.projectID)
+		if err != nil {
+			return err
+		}
+		for _, scope := range sharedScopes {
+			cur, err := currentShared(ctx, tx, d.Box, rows.owner(scope), scope)
+			if err != nil {
+				return err
+			}
+			var names []string
+			for _, v := range cur.Doc.Vars {
+				names = append(names, v.Name)
+			}
+			if len(names) > 0 {
+				note("shared variables of the %s are not copied, set them again: %s", scope, strings.Join(names, ", "))
+			}
+		}
 	}
 	in := CloneIn{Secrets: s.secrets}
 	vars, err := cloneVars(in, sources[i], swaps, note)
@@ -786,7 +830,7 @@ func (d *svcDeps) moveSiblings(ctx context.Context, q moveQuerier, out *MovePlan
 		if err != nil {
 			return errEnvUnreadable()
 		}
-		for _, v := range doc.Vars {
+		for _, v := range resolvedNow(ctx, q, d.Box, a.id, doc.Vars) {
 			for _, other := range apps {
 				if other.id == a.id || (a.id != s.app && other.id != s.app) || !namesHost(v.Value, other.name) {
 					continue

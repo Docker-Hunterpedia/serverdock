@@ -1,6 +1,6 @@
 # Workers and several copies of an app
 
-By default an app runs in one container. Under the service's **Settings > Resources and copies** you can add:
+By default an app runs in one container. On the service's page, under **Resources and copies**, you can add:
 
 ![The Copies and workers card with one copy of the app and the Add a worker button.](images/workers-and-copies-card.webp)
 

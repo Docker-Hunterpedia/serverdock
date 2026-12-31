@@ -97,6 +97,6 @@ export default defineConfig({
 	environments: { client: { build: { rolldownOptions: clientChunks } } },
 	server: {
 		https: key && cert ? { key: readFileSync(key), cert: readFileSync(cert) } : undefined,
-		proxy: { '/api': { target, secure: false, changeOrigin: false } }
+		proxy: { '/api': { target, secure: false, changeOrigin: false, ws: true } }
 	}
 });
