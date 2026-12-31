@@ -17,6 +17,12 @@ Security and systems reviewed S1, S2 and S6 to S9 at commit 2117b6b and required
 made and have tests, and nobody has checked them. S10 to S12, S3 to S5 and the merge with Stop and
 Start have had no review. Needed: security, systems, accessibility, footprint, reviewer.
 
+## After the accessibility review
+
+Its seven required changes and the cheaper points are made (`web/e2e/project-a11y.spec.ts`), and
+the approved screens are followed where nothing is lost. Not reviewed again. Security, systems and
+footprint have not answered yet; no Go code changed.
+
 ## Not tested
 
 `golangci-lint`, the website build, delete project against a real engine, a browser test of the

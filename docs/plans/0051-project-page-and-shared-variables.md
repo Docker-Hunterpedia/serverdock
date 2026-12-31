@@ -324,7 +324,7 @@ only; it adds Stop and Start to both.
 
 | On the screen | Why | Change |
 |---|---|---|
-| Stop, Start | plan 0052 | arrive with it, before v0.3.0 |
+| Stop, Start | plan 0052 | built; Start stands at the top, Stop above Delete |
 | "Make default", "Default" hint | no behaviour would follow from it | removed |
 | Domain On/Off switch | a domain that is added is served | removed; edit or delete |
 | Volume size | not measured; measuring walks the disk | column removed |
@@ -334,6 +334,17 @@ only; it adds Stop and Start to both.
 | MariaDB 11 in the database list | not a supported engine | list what `databases.list` offers |
 | `role="application"` | hides the canvas from screen reader reading | labelled group |
 | Delete a used variable without asking | unsafe | confirm with the users |
+| A new service's page opens after create | the person asked from this page | stays here, the new card shown and focused |
+| Delete project names only the project | what goes must be seen before it is typed | lists the services |
+| Project name only | the address name cannot change | address name, plus a title |
+| One reveal for all variables | each scope is its own code and audit entry | reveal per card |
+| A value field or Change button on every row | secrets stay hidden until asked | a form in a dialog, from the row's menu |
+| Domains as fields in General | DNS check and certificates have their own page | a list with a link there |
+| No Guide link in the header | every page has its guide | header has Guide |
+| Fewer things in General | they exist and are used | overview cards first, header buttons, "Volumes and backups" together, Copy project, Compare and promote |
+| Section list follows the scrolling | not built: the list jumps, it does not track | none |
+| Narrower cards, no "Uses" line in Grid | long image names; lines need a text form | wider cards that wrap, "Uses" line |
+| A short variables dialog | pasting a whole file is the common case | the .env editor as well |
 
 Added: four Move entries, "Open full page", "as of" times, the warnings above. MariaDB as an engine
 would need its own plan (image, readiness, dump and restore, restore test, explorer, password,
