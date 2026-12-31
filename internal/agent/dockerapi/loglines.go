@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"time"
 )
 
 // Docker gives a line longer than 16 KiB in parts, and a line of the other stream can stand
@@ -18,6 +19,18 @@ import (
 
 // logPart is the size of a part: a frame of at least this without a line end goes on.
 const logPart = 16 << 10
+
+// stampLen is Docker's time in front of a line, with the space after it.
+const stampLen = len("2006-01-02T15:04:05.000000000Z ")
+
+// stamped says that line begins with Docker's time.
+func stamped(line []byte) bool {
+	if len(line) < stampLen || line[stampLen-1] != ' ' {
+		return false
+	}
+	_, err := time.Parse(time.RFC3339Nano, string(line[:stampLen-1]))
+	return err == nil
+}
 
 // demuxLog is Demux for a container's log.
 func demuxLog(dst io.Writer, src io.Reader, follow bool) error {
@@ -207,27 +220,24 @@ func (d *logDemux) end(broken bool) error {
 	if err := d.flushLast(); err != nil {
 		return err
 	}
-	// A read with an end makes every line it keeps a whole one. A long line that has not
-	// ended must not become one: it can stop in the middle of a secret.
-	if l, ok := d.dst.(*lastLines); ok && (d.open >= 0 || d.part[0] != nil || d.part[1] != nil || d.part[2] != nil) {
+	// A long line that has not ended can stop in the middle of a secret: no read gives it.
+	var pending []byte
+	for i, part := range d.part {
+		if part != nil && (pending == nil || i == d.first) {
+			pending = part
+		}
+	}
+	d.part, d.first = [3][]byte{}, -1
+	// A read with an end makes every line it keeps a whole one, and says what it left out.
+	if l, ok := d.dst.(*lastLines); ok && (d.open >= 0 || pending != nil) {
 		if d.open >= 0 {
 			l.part = nil
 		}
 		l.open = true
 		return d.release()
 	}
-	if d.first >= 0 && d.part[d.first] != nil {
-		s := d.first
-		line := d.part[s]
-		d.part[s] = nil
-		if len(d.held) > 0 {
-			line = append(line, '\n')
-		}
-		if err := d.give(s, line); err != nil {
-			return err
-		}
-	}
 	if d.open >= 0 {
+		// Its start is out already.
 		if len(d.held) == 0 {
 			return nil
 		}
@@ -236,11 +246,14 @@ func (d *logDemux) end(broken bool) error {
 		}
 		return d.release()
 	}
-	for _, part := range d.part {
-		if part != nil {
-			_, err := d.dst.Write(part)
-			return err
-		}
+	complete := len(d.held) == 0 || d.held[len(d.held)-1] == '\n'
+	if err := d.release(); err != nil {
+		return err
+	}
+	// Docker's time alone, without a line end: the reader still learns of the line, and from when.
+	if complete && stamped(pending) {
+		_, err := d.dst.Write(pending[:stampLen])
+		return err
 	}
 	return nil
 }

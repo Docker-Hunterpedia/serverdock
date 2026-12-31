@@ -399,14 +399,19 @@ func (l *DeployLogs) KeepWithNote(ctx context.Context, deploy int64, container, 
 		if broken {
 			err = nil
 		}
-		if err == nil && !cut && !broken && !skipFirst && pieces.count() >= tail {
+		// An agent leaves out a long line that has not ended, so a full tail can come short by
+		// that line's pieces.
+		if err == nil && !cut && !broken && !skipFirst && pieces.count() >= tail-min(10, tail/4) {
 			skipFirst = true // read once more: it shows only now that the tail was full
 			continue
 		}
+		// Docker cuts a line at 16 KiB: one that stops right there has not ended, and an agent
+		// that is not up to date gives it all the same.
+		half := !cut && !broken && pieces.cur > 0 && pieces.cur%dockerPartial == 0
 		if err == nil {
 			// The source was cut at the cap: what the writer holds back may be the start
 			// of a secret whose end was cut off, so it is dropped, not flushed.
-			if cut || broken {
+			if cut || broken || half {
 				err = rw.CloseTruncated()
 			} else {
 				err = rw.Close()
@@ -421,6 +426,9 @@ func (l *DeployLogs) KeepWithNote(ctx context.Context, deploy int64, container, 
 		}
 		if broken {
 			_, _ = fmt.Fprint(cw, "\n"+logBrokenNote+"\n")
+		}
+		if half {
+			_, _ = fmt.Fprint(cw, "\n"+logHalfNote+"\n")
 		}
 		if cut && !last && !broken {
 			// Ask again for as many lines as fitted, at most half of this round's.
@@ -551,6 +559,9 @@ func (l *DeployLogs) openTail(ctx context.Context, container string, tail int, b
 	}
 	return src, first, nil
 }
+
+// logHalfNote marks a log whose last line had not ended where Docker had cut it.
+const logHalfNote = "--- the last line had not ended: its end is left out ---"
 
 // logBrokenNote marks a log whose read ended with the connection.
 const logBrokenNote = "--- the connection to this server ended while the log was read: the newest output is missing ---"

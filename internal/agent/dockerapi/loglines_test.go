@@ -20,18 +20,18 @@ func TestDemuxLogKeepsALongLineTogether(t *testing.T) {
 		in   []byte
 		want string
 	}{
-		"short lines":                  {join(out("one\n"), errs("two\n"), out("three\n")), "one\ntwo\nthree\n"},
-		"a short unended part passes":  {join(out("x\n"), out("prompt"), errs("e\n")), "x\nprompte\n"},
-		"a long line in one stream":    {join(out("x\n"), out(a), out("end\n")), "x\n" + a + "end\n"},
-		"the other stream between":     {join(out("x\n"), out(a), errs("err\n"), out("end\n")), "x\nerr\n" + a + "end\n"},
-		"two long lines at once":       {join(out("x\n"), out(a), errs(b), out("A\n"), errs("B\n")), "x\n" + a + "A\n" + b + "B\n"},
-		"the first line stays first":   {join(out(a), errs("err\n"), out("end\n"), errs("after\n")), a + "end\nerr\nafter\n"},
-		"no end":                       {join(out("x\n"), out(a), errs("err\n")), "x\nerr\n" + a},
-		"no end of the first":          {join(out(a), errs("err\n")), a + "\nerr\n"},
-		"one unended line is the last": {join(out("x\n"), out(a), errs(b)), "x\n" + a},
-		"over 64 KiB is not cut":       {join(out("x\n"), out(a), out(a), out(a), out(a), out(a), errs("err\n"), out(a), out("tail\n"), out("next\n")), "x\n" + strings.Repeat(a, 6) + "tail\nerr\nnext\n"},
-		"over 64 KiB as the first":     {join(out(a), out(a), out(a), out(a), out(a), errs("err\n"), out("end\n")), strings.Repeat(a, 5) + "end\nerr\n"},
-		"over 64 KiB with no end":      {join(out(a), out(a), out(a), out(a), out(a), errs("err\n")), strings.Repeat(a, 5) + "\nerr\n"},
+		"short lines":                 {join(out("one\n"), errs("two\n"), out("three\n")), "one\ntwo\nthree\n"},
+		"a short unended part passes": {join(out("x\n"), out("prompt"), errs("e\n")), "x\nprompte\n"},
+		"a long line in one stream":   {join(out("x\n"), out(a), out("end\n")), "x\n" + a + "end\n"},
+		"the other stream between":    {join(out("x\n"), out(a), errs("err\n"), out("end\n")), "x\nerr\n" + a + "end\n"},
+		"two long lines at once":      {join(out("x\n"), out(a), errs(b), out("A\n"), errs("B\n")), "x\n" + a + "A\n" + b + "B\n"},
+		"the first line stays first":  {join(out(a), errs("err\n"), out("end\n"), errs("after\n")), a + "end\nerr\nafter\n"},
+		"no end":                      {join(out("x\n"), out(a), errs("err\n")), "x\nerr\n"},
+		"no end of the first":         {join(out(a), errs("err\n")), "err\n"},
+		"no unfinished line is given": {join(out("x\n"), out(a), errs(b)), "x\n"},
+		"over 64 KiB is not cut":      {join(out("x\n"), out(a), out(a), out(a), out(a), out(a), errs("err\n"), out(a), out("tail\n"), out("next\n")), "x\n" + strings.Repeat(a, 6) + "tail\nerr\nnext\n"},
+		"over 64 KiB as the first":    {join(out(a), out(a), out(a), out(a), out(a), errs("err\n"), out("end\n")), strings.Repeat(a, 5) + "end\nerr\n"},
+		"over 64 KiB with no end":     {join(out(a), out(a), out(a), out(a), out(a), errs("err\n")), strings.Repeat(a, 5) + "\nerr\n"},
 	} {
 		var dst strings.Builder
 		if err := demuxLog(&dst, bytes.NewReader(c.in), false); err != nil || dst.String() != c.want {
@@ -125,6 +125,39 @@ func TestDemuxLogWindowLeavesAnUnfinishedLongLineOut(t *testing.T) {
 		}
 		if out.String() != c.want {
 			t.Errorf("%s: %d bytes ending %q, want %d", name, out.Len(), out.String()[max(0, out.Len()-80):], len(c.want))
+		}
+	}
+}
+
+// A long line that has not ended can stop in the middle of a secret, so no read gives it,
+// with or without an end. The kept log of a failed candidate is read while the app runs.
+func TestDemuxLogNeverGivesAnUnfinishedLongLine(t *testing.T) {
+	frame := func(stream byte, p string) string {
+		var h [8]byte
+		h[0] = stream
+		binary.BigEndian.PutUint32(h[4:], uint32(len(p)))
+		return string(h[:]) + p
+	}
+	part := strings.Repeat("p", logPart-6) + "KEY=ha"
+	const stamp = "2026-12-23T14:00:05.000000000Z "
+	stamped := stamp + part[len(stamp):]
+	for name, c := range map[string]struct{ in, want string }{
+		"alone":                   {frame(1, "whole\n") + frame(1, part), "whole\n"},
+		"the other waits":         {frame(1, part) + frame(2, "err\n"), "err\n"},
+		"after a line":            {frame(1, "whole\n") + frame(1, part) + frame(2, "err\n"), "whole\nerr\n"},
+		"both outputs unfinished": {frame(1, "whole\n") + frame(1, part) + frame(2, part), "whole\n"},
+		// With Docker's time the reader is told when the line that is left out began.
+		"stamped":            {frame(1, stamp+"whole\n") + frame(1, stamped), stamp + "whole\n" + stamp},
+		"a long line's end":  {frame(1, part) + frame(1, "end\n"), part + "end\n"},
+		"the last words":     {frame(1, "whole\n") + frame(1, "last words"), "whole\nlast words"},
+		"a long ended words": {frame(1, part) + frame(1, "end"), part + "end"},
+	} {
+		var out strings.Builder
+		if err := demuxLog(&out, strings.NewReader(c.in), false); err != nil {
+			t.Fatal(name, err)
+		}
+		if out.String() != c.want {
+			t.Errorf("%s: %d bytes ending %q, want %d", name, out.Len(), out.String()[max(0, out.Len()-60):], len(c.want))
 		}
 	}
 }

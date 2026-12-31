@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/Docker-Hunterpedia/serverdock/internal/agent"
+	"github.com/Docker-Hunterpedia/serverdock/internal/redact"
 	"github.com/Docker-Hunterpedia/serverdock/internal/reqlog"
 )
 
@@ -112,5 +113,36 @@ func TestReadsWithAnEndSayTheUnfinishedLine(t *testing.T) {
 	got, err := ai.l.AISearch(context.Background(), AISearch{Project: "p", App: "web", Until: time.Date(2026, 12, 23, 15, 0, 0, 0, time.UTC)})
 	if err != nil || !strings.Contains(all(got), "a whole line") || !strings.Contains(all(got), "had not finished its last line") {
 		t.Errorf("%+v %v", got, err)
+	}
+}
+
+// An agent that is not up to date gives the unfinished start of a long line: the kept log
+// of a candidate that still runs must not store the half secret at its end.
+func TestKeptLogDropsTheEndOfAnUnfinishedLongLine(t *testing.T) {
+	const secret = "s3cretValue-across-the-cut"
+	g := newLogRig(t)
+	g.dl.Secrets = func(context.Context, int64) (*redact.Redactor, error) { return redact.New(secret), nil }
+	d := addDeploy(t, g.st, g.svc, 1, "failed", "10.250.0.2")
+	g.src.set("c1", "a whole line\n"+strings.Repeat("x", 2*dockerPartial-10)+secret[:10])
+	if err := g.dl.Keep(context.Background(), d, "c1"); err != nil {
+		t.Fatal(err)
+	}
+	got := g.text(d)
+	if strings.Contains(got, secret[:6]) || !strings.Contains(got, "a whole line\n") || !strings.Contains(got, logHalfNote) {
+		t.Errorf("%d bytes, ends %q", len(got), got[max(0, len(got)-200):])
+	}
+}
+
+// The agent leaves the unfinished line out, so what comes can be short of a full tail by its
+// pieces. The first line is still taken for the end of a cut one.
+func TestKeptLogSkipsTheFirstLineOfATailThatIsNearlyFull(t *testing.T) {
+	g := newLogRig(t)
+	d := addDeploy(t, g.st, g.svc, 1, "failed", "10.250.0.2")
+	g.src.set("c1", "half-of-a-first-line\n"+strings.Repeat("line\n", LogTail-4))
+	if err := g.dl.Keep(context.Background(), d, "c1"); err != nil {
+		t.Fatal(err)
+	}
+	if got := g.text(d); strings.Contains(got, "half-of-a-first-line") {
+		t.Error("the first line of a nearly full tail was kept")
 	}
 }
