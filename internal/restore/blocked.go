@@ -15,8 +15,8 @@ import (
 )
 
 // Cooldown is how long after a restore or an update was taken back no other one starts.
-// Each of those is several starts, and systemd refuses a sixth start within 10 minutes: it
-// would be the one that brings the old state back.
+// Each of those is several starts, and with the unit of 0.2.1 and older systemd refuses a
+// sixth start within 10 minutes: it would be the one that brings the old state back.
 const Cooldown = 10 * time.Minute
 
 // TooSoon refuses a restore, a go-back or an update shortly after one of them was taken back.
