@@ -326,6 +326,7 @@
 <FormDialog bind:this={formDialog} />
 
 <div class="stack"><Card landmark={false} id="c-source" title="Source" subpage testid="card-source">
+	{#snippet actions()}<GuideLink href={docUrl('guides/missed-pushes/')} about="pushes missed while ServerDock was down" />{/snippet}
 	{#if editing}
 		<GitSourceForm initial={git} {tokens} {github} busy={saving} confirm={git ? 'Save source' : 'Save and build from git'} onsave={saveGit} oncancel={() => showSource(false)} dockerfileMark={mark(config, 'build.dockerfile')} railpack={!svc.static || svc.static.dir.startsWith('/')} />
 	{:else if git}

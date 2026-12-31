@@ -5,6 +5,7 @@ All notable changes are listed here. Each release has an honest **Breaking chang
 ## Unreleased
 
 ### Added
+- **Pushes missed while ServerDock was down are shown.** After a start ServerDock looks once for a newer commit of each watched branch, says so with a Deploy button, and warns when the repository at that address is another one than before. It deploys nothing by itself. [Guide](https://serverdock.oday-bakkour.com/docs/guides/missed-pushes/).
 - **Stop and start a service.** A stopped service keeps its settings, data and domains, answers 503 "This service is stopped", and nothing starts it by itself. An administrator's Stop needs an administrator to start it, and an API token has to say `start: true` to deploy a stopped service. [Guide](https://serverdock.oday-bakkour.com/docs/guides/stop-and-start/).
 
 ### Breaking changes

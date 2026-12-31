@@ -380,6 +380,10 @@ type PushCheckOut struct {
 	Identity  string `json:"identity,omitempty" doc:"unknown_id or hidden_id: the commit is offered, but that this is still the same repository could not be checked"`
 	Warning   string `json:"warning,omitempty" doc:"other or moved: the address may lead to another repository now; no commit is offered"`
 	WarningAt string `json:"warning_at,omitempty"`
+	// What runs now, set with Commit: the question before a deploy names it.
+	Running       string `json:"running,omitempty" doc:"the commit of the live version, when it is known"`
+	RolledBack    bool   `json:"rolled_back,omitempty" doc:"the live version is one that was rolled back to"`
+	NotFromBranch bool   `json:"not_from_branch,omitempty" doc:"the live version was not built from this branch: an image, a promoted version or an uploaded folder"`
 }
 
 // pushChecks is what there is to show, by service id: one query. Who is shown is decided
@@ -389,8 +393,11 @@ func (e *BuildEngine) pushChecks(ctx context.Context) (map[int64]*PushCheckOut, 
 	res, err := e.DB.R.QueryContext(ctx, `SELECT g.service_id, g.repo_url, g.branch, g.check_at, g.check_commit, g.check_result, g.repo_warning, g.repo_warning_at,
 		EXISTS (SELECT 1 FROM builds b WHERE b.service_id = s.id AND b.commit_sha = g.check_commit),
 		EXISTS (SELECT 1 FROM builds b WHERE b.service_id = s.id AND (b.status IN ('queued', 'running') OR b.created_at > g.check_at)),
-		s.refused_push_at IS NOT NULL AND s.refused_push_commit IS g.check_commit
+		s.refused_push_at IS NOT NULL AND s.refused_push_commit IS g.check_commit,
+		COALESCE(d.kind, ''), COALESCE(json_extract(d.snapshot_json, '$.image_ref'), ''), COALESCE(json_extract(d.snapshot_json, '$.commit'), ''),
+		EXISTS (SELECT 1 FROM builds u WHERE u.service_id = s.id AND u.image_tag = json_extract(d.snapshot_json, '$.image_ref') AND (u.source = 'upload' OR u.ref <> g.branch))
 		FROM git_sources g JOIN services s ON s.id = g.service_id LEFT JOIN webhooks w ON w.service_id = g.service_id
+		LEFT JOIN deploys d ON d.id = s.active_deploy_id
 		WHERE (g.check_at IS NOT NULL OR g.repo_warning IS NOT NULL) AND `+watched)
 	if err != nil {
 		return nil, err
@@ -401,8 +408,9 @@ func (e *BuildEngine) pushChecks(ctx context.Context) (map[int64]*PushCheckOut, 
 		var id int64
 		var repoURL, branch string
 		var at, commit, result, warning, warningAt sql.NullString
-		var built, newer, refused bool
-		if err := res.Scan(&id, &repoURL, &branch, &at, &commit, &result, &warning, &warningAt, &built, &newer, &refused); err != nil {
+		var built, newer, refused, elsewhere bool
+		var kind, image, running string
+		if err := res.Scan(&id, &repoURL, &branch, &at, &commit, &result, &warning, &warningAt, &built, &newer, &refused, &kind, &image, &running, &elsewhere); err != nil {
 			return nil, err
 		}
 		out := PushCheckOut{Branch: branch, Warning: warning.String, WarningAt: warningAt.String}
@@ -416,7 +424,8 @@ func (e *BuildEngine) pushChecks(ctx context.Context) (map[int64]*PushCheckOut, 
 			case checkSame, checkUnknownID, checkHiddenID:
 				// A refused push of the same commit is shown instead.
 				if commit.Valid && !built && !newer && !refused && !warning.Valid {
-					out.Commit = commit.String
+					out.Commit, out.Running, out.RolledBack = commit.String, running, kind == "rollback"
+					out.NotFromBranch = elsewhere || image != "" && !strings.HasPrefix(image, build.ImageHost+"/")
 					if result.String != checkSame {
 						out.Identity = result.String
 					}

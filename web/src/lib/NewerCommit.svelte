@@ -1,0 +1,23 @@
+<script lang="ts">
+	// The line about a commit that was not built here, and the warnings about the repository (plan 0066).
+	import { identitySentence, problemSentence, warningSentence, type PushCheck } from './pushcheck';
+	import StatusIcon from './StatusIcon.svelte';
+	import { absolute } from './time';
+
+	let { check, busy, deploy }: { check: PushCheck; busy: boolean; deploy?: () => void } = $props();
+</script>
+
+{#if check.warning}
+	<div class="banner" data-testid="repo-warning">
+		<p><StatusIcon name="warn" /> {warningSentence(check)}{#if check.warning_at}{' '}<span class="hint">Seen {absolute(check.warning_at)}.</span>{/if}</p>
+	</div>
+{/if}
+{#if check.commit}
+	<div class="banner" data-testid="newer-commit">
+		<p><StatusIcon name="info" /> A newer commit is there: <code>{check.commit.slice(0, 7)}</code> on <code>{check.branch}</code>. This ServerDock has no build of it. Checked {absolute(check.checked_at)}.{#if deploy}{' '}<button type="button" onclick={deploy} aria-disabled={busy ? 'true' : undefined}>Deploy<span class="sr"> the newer commit</span></button>{/if}</p>
+		{#if check.identity}<p>{identitySentence(check)}</p>{/if}
+		<p class="hint">Not built can also mean that the commit asks for no build, or that the branch was moved back.</p>
+	</div>
+{:else if check.problem}
+	<p class="banner" data-testid="push-check-failed"><StatusIcon name="warn" /> {problemSentence(check)}</p>
+{/if}

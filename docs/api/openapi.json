@@ -30375,8 +30375,20 @@
                     "description": "unknown_id or hidden_id: the commit is offered, but that this is still the same repository could not be checked",
                     "type": "string"
                   },
+                  "not_from_branch": {
+                    "description": "the live version was not built from this branch: an image, a promoted version or an uploaded folder",
+                    "type": "boolean"
+                  },
                   "problem": {
                     "description": "why the branch could not be checked: no_answer, refused, not_found, bad_answer, no_branch or not_reached",
+                    "type": "string"
+                  },
+                  "rolled_back": {
+                    "description": "the live version is one that was rolled back to",
+                    "type": "boolean"
+                  },
+                  "running": {
+                    "description": "the commit of the live version, when it is known",
                     "type": "string"
                   },
                   "warning": {
@@ -32204,8 +32216,20 @@
                 "description": "unknown_id or hidden_id: the commit is offered, but that this is still the same repository could not be checked",
                 "type": "string"
               },
+              "not_from_branch": {
+                "description": "the live version was not built from this branch: an image, a promoted version or an uploaded folder",
+                "type": "boolean"
+              },
               "problem": {
                 "description": "why the branch could not be checked: no_answer, refused, not_found, bad_answer, no_branch or not_reached",
+                "type": "string"
+              },
+              "rolled_back": {
+                "description": "the live version is one that was rolled back to",
+                "type": "boolean"
+              },
+              "running": {
+                "description": "the commit of the live version, when it is known",
                 "type": "string"
               },
               "warning": {
@@ -33478,8 +33502,20 @@
                       "description": "unknown_id or hidden_id: the commit is offered, but that this is still the same repository could not be checked",
                       "type": "string"
                     },
+                    "not_from_branch": {
+                      "description": "the live version was not built from this branch: an image, a promoted version or an uploaded folder",
+                      "type": "boolean"
+                    },
                     "problem": {
                       "description": "why the branch could not be checked: no_answer, refused, not_found, bad_answer, no_branch or not_reached",
+                      "type": "string"
+                    },
+                    "rolled_back": {
+                      "description": "the live version is one that was rolled back to",
+                      "type": "boolean"
+                    },
+                    "running": {
+                      "description": "the commit of the live version, when it is known",
                       "type": "string"
                     },
                     "warning": {
@@ -35195,8 +35231,20 @@
                     "description": "unknown_id or hidden_id: the commit is offered, but that this is still the same repository could not be checked",
                     "type": "string"
                   },
+                  "not_from_branch": {
+                    "description": "the live version was not built from this branch: an image, a promoted version or an uploaded folder",
+                    "type": "boolean"
+                  },
                   "problem": {
                     "description": "why the branch could not be checked: no_answer, refused, not_found, bad_answer, no_branch or not_reached",
+                    "type": "string"
+                  },
+                  "rolled_back": {
+                    "description": "the live version is one that was rolled back to",
+                    "type": "boolean"
+                  },
+                  "running": {
+                    "description": "the commit of the live version, when it is known",
                     "type": "string"
                   },
                   "warning": {
@@ -36839,8 +36887,20 @@
                     "description": "unknown_id or hidden_id: the commit is offered, but that this is still the same repository could not be checked",
                     "type": "string"
                   },
+                  "not_from_branch": {
+                    "description": "the live version was not built from this branch: an image, a promoted version or an uploaded folder",
+                    "type": "boolean"
+                  },
                   "problem": {
                     "description": "why the branch could not be checked: no_answer, refused, not_found, bad_answer, no_branch or not_reached",
+                    "type": "string"
+                  },
+                  "rolled_back": {
+                    "description": "the live version is one that was rolled back to",
+                    "type": "boolean"
+                  },
+                  "running": {
+                    "description": "the commit of the live version, when it is known",
                     "type": "string"
                   },
                   "warning": {
@@ -38393,8 +38453,20 @@
                     "description": "unknown_id or hidden_id: the commit is offered, but that this is still the same repository could not be checked",
                     "type": "string"
                   },
+                  "not_from_branch": {
+                    "description": "the live version was not built from this branch: an image, a promoted version or an uploaded folder",
+                    "type": "boolean"
+                  },
                   "problem": {
                     "description": "why the branch could not be checked: no_answer, refused, not_found, bad_answer, no_branch or not_reached",
+                    "type": "string"
+                  },
+                  "rolled_back": {
+                    "description": "the live version is one that was rolled back to",
+                    "type": "boolean"
+                  },
+                  "running": {
+                    "description": "the commit of the live version, when it is known",
                     "type": "string"
                   },
                   "warning": {
@@ -39817,8 +39889,20 @@
                     "description": "unknown_id or hidden_id: the commit is offered, but that this is still the same repository could not be checked",
                     "type": "string"
                   },
+                  "not_from_branch": {
+                    "description": "the live version was not built from this branch: an image, a promoted version or an uploaded folder",
+                    "type": "boolean"
+                  },
                   "problem": {
                     "description": "why the branch could not be checked: no_answer, refused, not_found, bad_answer, no_branch or not_reached",
+                    "type": "string"
+                  },
+                  "rolled_back": {
+                    "description": "the live version is one that was rolled back to",
+                    "type": "boolean"
+                  },
+                  "running": {
+                    "description": "the commit of the live version, when it is known",
                     "type": "string"
                   },
                   "warning": {
@@ -41477,8 +41561,20 @@
                     "description": "unknown_id or hidden_id: the commit is offered, but that this is still the same repository could not be checked",
                     "type": "string"
                   },
+                  "not_from_branch": {
+                    "description": "the live version was not built from this branch: an image, a promoted version or an uploaded folder",
+                    "type": "boolean"
+                  },
                   "problem": {
                     "description": "why the branch could not be checked: no_answer, refused, not_found, bad_answer, no_branch or not_reached",
+                    "type": "string"
+                  },
+                  "rolled_back": {
+                    "description": "the live version is one that was rolled back to",
+                    "type": "boolean"
+                  },
+                  "running": {
+                    "description": "the commit of the live version, when it is known",
                     "type": "string"
                   },
                   "warning": {
@@ -42855,8 +42951,20 @@
                     "description": "unknown_id or hidden_id: the commit is offered, but that this is still the same repository could not be checked",
                     "type": "string"
                   },
+                  "not_from_branch": {
+                    "description": "the live version was not built from this branch: an image, a promoted version or an uploaded folder",
+                    "type": "boolean"
+                  },
                   "problem": {
                     "description": "why the branch could not be checked: no_answer, refused, not_found, bad_answer, no_branch or not_reached",
+                    "type": "string"
+                  },
+                  "rolled_back": {
+                    "description": "the live version is one that was rolled back to",
+                    "type": "boolean"
+                  },
+                  "running": {
+                    "description": "the commit of the live version, when it is known",
                     "type": "string"
                   },
                   "warning": {
@@ -44373,8 +44481,20 @@
                     "description": "unknown_id or hidden_id: the commit is offered, but that this is still the same repository could not be checked",
                     "type": "string"
                   },
+                  "not_from_branch": {
+                    "description": "the live version was not built from this branch: an image, a promoted version or an uploaded folder",
+                    "type": "boolean"
+                  },
                   "problem": {
                     "description": "why the branch could not be checked: no_answer, refused, not_found, bad_answer, no_branch or not_reached",
+                    "type": "string"
+                  },
+                  "rolled_back": {
+                    "description": "the live version is one that was rolled back to",
+                    "type": "boolean"
+                  },
+                  "running": {
+                    "description": "the commit of the live version, when it is known",
                     "type": "string"
                   },
                   "warning": {
@@ -45808,8 +45928,20 @@
                     "description": "unknown_id or hidden_id: the commit is offered, but that this is still the same repository could not be checked",
                     "type": "string"
                   },
+                  "not_from_branch": {
+                    "description": "the live version was not built from this branch: an image, a promoted version or an uploaded folder",
+                    "type": "boolean"
+                  },
                   "problem": {
                     "description": "why the branch could not be checked: no_answer, refused, not_found, bad_answer, no_branch or not_reached",
+                    "type": "string"
+                  },
+                  "rolled_back": {
+                    "description": "the live version is one that was rolled back to",
+                    "type": "boolean"
+                  },
+                  "running": {
+                    "description": "the commit of the live version, when it is known",
                     "type": "string"
                   },
                   "warning": {
@@ -47180,8 +47312,20 @@
                     "description": "unknown_id or hidden_id: the commit is offered, but that this is still the same repository could not be checked",
                     "type": "string"
                   },
+                  "not_from_branch": {
+                    "description": "the live version was not built from this branch: an image, a promoted version or an uploaded folder",
+                    "type": "boolean"
+                  },
                   "problem": {
                     "description": "why the branch could not be checked: no_answer, refused, not_found, bad_answer, no_branch or not_reached",
+                    "type": "string"
+                  },
+                  "rolled_back": {
+                    "description": "the live version is one that was rolled back to",
+                    "type": "boolean"
+                  },
+                  "running": {
+                    "description": "the commit of the live version, when it is known",
                     "type": "string"
                   },
                   "warning": {
@@ -48561,8 +48705,20 @@
                     "description": "unknown_id or hidden_id: the commit is offered, but that this is still the same repository could not be checked",
                     "type": "string"
                   },
+                  "not_from_branch": {
+                    "description": "the live version was not built from this branch: an image, a promoted version or an uploaded folder",
+                    "type": "boolean"
+                  },
                   "problem": {
                     "description": "why the branch could not be checked: no_answer, refused, not_found, bad_answer, no_branch or not_reached",
+                    "type": "string"
+                  },
+                  "rolled_back": {
+                    "description": "the live version is one that was rolled back to",
+                    "type": "boolean"
+                  },
+                  "running": {
+                    "description": "the commit of the live version, when it is known",
                     "type": "string"
                   },
                   "warning": {
@@ -49962,8 +50118,20 @@
                     "description": "unknown_id or hidden_id: the commit is offered, but that this is still the same repository could not be checked",
                     "type": "string"
                   },
+                  "not_from_branch": {
+                    "description": "the live version was not built from this branch: an image, a promoted version or an uploaded folder",
+                    "type": "boolean"
+                  },
                   "problem": {
                     "description": "why the branch could not be checked: no_answer, refused, not_found, bad_answer, no_branch or not_reached",
+                    "type": "string"
+                  },
+                  "rolled_back": {
+                    "description": "the live version is one that was rolled back to",
+                    "type": "boolean"
+                  },
+                  "running": {
+                    "description": "the commit of the live version, when it is known",
                     "type": "string"
                   },
                   "warning": {
@@ -51565,8 +51733,20 @@
                     "description": "unknown_id or hidden_id: the commit is offered, but that this is still the same repository could not be checked",
                     "type": "string"
                   },
+                  "not_from_branch": {
+                    "description": "the live version was not built from this branch: an image, a promoted version or an uploaded folder",
+                    "type": "boolean"
+                  },
                   "problem": {
                     "description": "why the branch could not be checked: no_answer, refused, not_found, bad_answer, no_branch or not_reached",
+                    "type": "string"
+                  },
+                  "rolled_back": {
+                    "description": "the live version is one that was rolled back to",
+                    "type": "boolean"
+                  },
+                  "running": {
+                    "description": "the commit of the live version, when it is known",
                     "type": "string"
                   },
                   "warning": {

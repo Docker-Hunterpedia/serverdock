@@ -1,4 +1,6 @@
 <script lang="ts">
+	import NewerCommit from '../../../../../../lib/NewerCommit.svelte';
+	import { deployLines } from '../../../../../../lib/pushcheck';
 	import { builtHere, NO_BUILD } from '../../../../../../lib/versions';
 	import StatusIcon from '../../../../../../lib/StatusIcon.svelte';
 	import { afterNavigate, beforeNavigate, goto } from '$app/navigation';
@@ -254,11 +256,16 @@
 	async function buildAndDeploy() {
 		if (!svc?.git || !ctx.idle()) return;
 		const ref = ctx.ref;
+		// Read again when the question opens: what was last found about the branch stands in it.
+		await ctx.load(false);
+		if (ctx.ref !== ref || !svc?.git || !ctx.idle()) return;
 		const cur = svc;
+		const found = cur.push_check ? deployLines(cur.push_check) : [];
 		const ok = await confirmDialog?.ask({
 			title: `Build and deploy ${ref}?`,
 			lines: [
 				`Builds the newest commit of ${cur.git?.branch} from ${cur.git?.repo_url}, then deploys it when the build succeeds. The build runs in the background; its log is on the Builds tab.`,
+				...found,
 				consequence(cur),
 				...alsoStarts(cur)
 			],
@@ -526,6 +533,9 @@
 		{/if}
 		{#if svc.refused_push}
 			<div class="banner" data-testid="refused-push"><p><StatusIcon name="warn" /> A push from {absolute(svc.refused_push.at)} was not deployed{#if svc.refused_push.commit}{' '}(commit <code>{svc.refused_push.commit.slice(0, 7)}</code>){/if}{#if svc.refused_push.reason === 'held'}{' '}because the app was waiting after a restore of the server{:else if svc.refused_push.reason === 'stopped'}{' '}because the service was stopped{:else if svc.refused_push.reason === 'moved'}{' '}because the app was being moved{/if}.{#if String(svc.state) !== 'moved'}{#if !svc.git}{' '}{svc.refused_push.reason === 'stopped' && wantedStopped(svc) ? 'Start the service, then run the CI job again to deploy it.' : svc.refused_push.reason === 'held' ? 'Redeploy the app first if it still waits, then run the CI job again to deploy it.' : 'Run the CI job again to deploy it.'}{:else if !folder}{' '}<button type="button" onclick={() => (refusal ? ctx.alert(refusal) : deploy())} aria-disabled={ctx.busy || refusal ? 'true' : undefined}>Deploy<span class="sr"> what was pushed</span></button>{/if}{/if}</p></div>
+		{/if}
+		{#if svc.push_check && String(svc.state) !== 'moved'}
+			<NewerCommit check={svc.push_check} busy={ctx.busy} deploy={folder ? undefined : () => (refusal ? ctx.alert(refusal) : deploy())} />
 		{/if}
 		{#if svc.needs_attention === 'site_files_missing'}
 			<div class="banner" data-testid="needs-attention"><p><StatusIcon name="error" /> The site’s files are missing. ServerDock tries to publish them again by itself. {#if !ctx.noStart}<button type="button" onclick={() => ctx.redeploy?.()} aria-disabled={ctx.busy ? 'true' : undefined}>Redeploy the site</button>{/if}</p></div>

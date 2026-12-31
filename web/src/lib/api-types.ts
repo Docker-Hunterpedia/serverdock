@@ -16185,8 +16185,14 @@ export interface components {
                     host: string;
                     /** @description unknown_id or hidden_id: the commit is offered, but that this is still the same repository could not be checked */
                     identity?: string;
+                    /** @description the live version was not built from this branch: an image, a promoted version or an uploaded folder */
+                    not_from_branch?: boolean;
                     /** @description why the branch could not be checked: no_answer, refused, not_found, bad_answer, no_branch or not_reached */
                     problem?: string;
+                    /** @description the live version is one that was rolled back to */
+                    rolled_back?: boolean;
+                    /** @description the commit of the live version, when it is known */
+                    running?: string;
                     /** @description other or moved: the address may lead to another repository now; no commit is offered */
                     warning?: string;
                     warning_at?: string;
@@ -16804,8 +16810,14 @@ export interface components {
                 host: string;
                 /** @description unknown_id or hidden_id: the commit is offered, but that this is still the same repository could not be checked */
                 identity?: string;
+                /** @description the live version was not built from this branch: an image, a promoted version or an uploaded folder */
+                not_from_branch?: boolean;
                 /** @description why the branch could not be checked: no_answer, refused, not_found, bad_answer, no_branch or not_reached */
                 problem?: string;
+                /** @description the live version is one that was rolled back to */
+                rolled_back?: boolean;
+                /** @description the commit of the live version, when it is known */
+                running?: string;
                 /** @description other or moved: the address may lead to another repository now; no commit is offered */
                 warning?: string;
                 warning_at?: string;
@@ -17246,8 +17258,14 @@ export interface components {
                     host: string;
                     /** @description unknown_id or hidden_id: the commit is offered, but that this is still the same repository could not be checked */
                     identity?: string;
+                    /** @description the live version was not built from this branch: an image, a promoted version or an uploaded folder */
+                    not_from_branch?: boolean;
                     /** @description why the branch could not be checked: no_answer, refused, not_found, bad_answer, no_branch or not_reached */
                     problem?: string;
+                    /** @description the live version is one that was rolled back to */
+                    rolled_back?: boolean;
+                    /** @description the commit of the live version, when it is known */
+                    running?: string;
                     /** @description other or moved: the address may lead to another repository now; no commit is offered */
                     warning?: string;
                     warning_at?: string;
@@ -17830,8 +17848,14 @@ export interface components {
                     host: string;
                     /** @description unknown_id or hidden_id: the commit is offered, but that this is still the same repository could not be checked */
                     identity?: string;
+                    /** @description the live version was not built from this branch: an image, a promoted version or an uploaded folder */
+                    not_from_branch?: boolean;
                     /** @description why the branch could not be checked: no_answer, refused, not_found, bad_answer, no_branch or not_reached */
                     problem?: string;
+                    /** @description the live version is one that was rolled back to */
+                    rolled_back?: boolean;
+                    /** @description the commit of the live version, when it is known */
+                    running?: string;
                     /** @description other or moved: the address may lead to another repository now; no commit is offered */
                     warning?: string;
                     warning_at?: string;
@@ -18398,8 +18422,14 @@ export interface components {
                     host: string;
                     /** @description unknown_id or hidden_id: the commit is offered, but that this is still the same repository could not be checked */
                     identity?: string;
+                    /** @description the live version was not built from this branch: an image, a promoted version or an uploaded folder */
+                    not_from_branch?: boolean;
                     /** @description why the branch could not be checked: no_answer, refused, not_found, bad_answer, no_branch or not_reached */
                     problem?: string;
+                    /** @description the live version is one that was rolled back to */
+                    rolled_back?: boolean;
+                    /** @description the commit of the live version, when it is known */
+                    running?: string;
                     /** @description other or moved: the address may lead to another repository now; no commit is offered */
                     warning?: string;
                     warning_at?: string;
@@ -18929,8 +18959,14 @@ export interface components {
                     host: string;
                     /** @description unknown_id or hidden_id: the commit is offered, but that this is still the same repository could not be checked */
                     identity?: string;
+                    /** @description the live version was not built from this branch: an image, a promoted version or an uploaded folder */
+                    not_from_branch?: boolean;
                     /** @description why the branch could not be checked: no_answer, refused, not_found, bad_answer, no_branch or not_reached */
                     problem?: string;
+                    /** @description the live version is one that was rolled back to */
+                    rolled_back?: boolean;
+                    /** @description the commit of the live version, when it is known */
+                    running?: string;
                     /** @description other or moved: the address may lead to another repository now; no commit is offered */
                     warning?: string;
                     warning_at?: string;
@@ -19423,8 +19459,14 @@ export interface components {
                     host: string;
                     /** @description unknown_id or hidden_id: the commit is offered, but that this is still the same repository could not be checked */
                     identity?: string;
+                    /** @description the live version was not built from this branch: an image, a promoted version or an uploaded folder */
+                    not_from_branch?: boolean;
                     /** @description why the branch could not be checked: no_answer, refused, not_found, bad_answer, no_branch or not_reached */
                     problem?: string;
+                    /** @description the live version is one that was rolled back to */
+                    rolled_back?: boolean;
+                    /** @description the commit of the live version, when it is known */
+                    running?: string;
                     /** @description other or moved: the address may lead to another repository now; no commit is offered */
                     warning?: string;
                     warning_at?: string;
@@ -19984,8 +20026,14 @@ export interface components {
                     host: string;
                     /** @description unknown_id or hidden_id: the commit is offered, but that this is still the same repository could not be checked */
                     identity?: string;
+                    /** @description the live version was not built from this branch: an image, a promoted version or an uploaded folder */
+                    not_from_branch?: boolean;
                     /** @description why the branch could not be checked: no_answer, refused, not_found, bad_answer, no_branch or not_reached */
                     problem?: string;
+                    /** @description the live version is one that was rolled back to */
+                    rolled_back?: boolean;
+                    /** @description the commit of the live version, when it is known */
+                    running?: string;
                     /** @description other or moved: the address may lead to another repository now; no commit is offered */
                     warning?: string;
                     warning_at?: string;
@@ -20460,8 +20508,14 @@ export interface components {
                     host: string;
                     /** @description unknown_id or hidden_id: the commit is offered, but that this is still the same repository could not be checked */
                     identity?: string;
+                    /** @description the live version was not built from this branch: an image, a promoted version or an uploaded folder */
+                    not_from_branch?: boolean;
                     /** @description why the branch could not be checked: no_answer, refused, not_found, bad_answer, no_branch or not_reached */
                     problem?: string;
+                    /** @description the live version is one that was rolled back to */
+                    rolled_back?: boolean;
+                    /** @description the commit of the live version, when it is known */
+                    running?: string;
                     /** @description other or moved: the address may lead to another repository now; no commit is offered */
                     warning?: string;
                     warning_at?: string;
@@ -20979,8 +21033,14 @@ export interface components {
                     host: string;
                     /** @description unknown_id or hidden_id: the commit is offered, but that this is still the same repository could not be checked */
                     identity?: string;
+                    /** @description the live version was not built from this branch: an image, a promoted version or an uploaded folder */
+                    not_from_branch?: boolean;
                     /** @description why the branch could not be checked: no_answer, refused, not_found, bad_answer, no_branch or not_reached */
                     problem?: string;
+                    /** @description the live version is one that was rolled back to */
+                    rolled_back?: boolean;
+                    /** @description the commit of the live version, when it is known */
+                    running?: string;
                     /** @description other or moved: the address may lead to another repository now; no commit is offered */
                     warning?: string;
                     warning_at?: string;
@@ -21479,8 +21539,14 @@ export interface components {
                     host: string;
                     /** @description unknown_id or hidden_id: the commit is offered, but that this is still the same repository could not be checked */
                     identity?: string;
+                    /** @description the live version was not built from this branch: an image, a promoted version or an uploaded folder */
+                    not_from_branch?: boolean;
                     /** @description why the branch could not be checked: no_answer, refused, not_found, bad_answer, no_branch or not_reached */
                     problem?: string;
+                    /** @description the live version is one that was rolled back to */
+                    rolled_back?: boolean;
+                    /** @description the commit of the live version, when it is known */
+                    running?: string;
                     /** @description other or moved: the address may lead to another repository now; no commit is offered */
                     warning?: string;
                     warning_at?: string;
@@ -21953,8 +22019,14 @@ export interface components {
                     host: string;
                     /** @description unknown_id or hidden_id: the commit is offered, but that this is still the same repository could not be checked */
                     identity?: string;
+                    /** @description the live version was not built from this branch: an image, a promoted version or an uploaded folder */
+                    not_from_branch?: boolean;
                     /** @description why the branch could not be checked: no_answer, refused, not_found, bad_answer, no_branch or not_reached */
                     problem?: string;
+                    /** @description the live version is one that was rolled back to */
+                    rolled_back?: boolean;
+                    /** @description the commit of the live version, when it is known */
+                    running?: string;
                     /** @description other or moved: the address may lead to another repository now; no commit is offered */
                     warning?: string;
                     warning_at?: string;
@@ -22429,8 +22501,14 @@ export interface components {
                     host: string;
                     /** @description unknown_id or hidden_id: the commit is offered, but that this is still the same repository could not be checked */
                     identity?: string;
+                    /** @description the live version was not built from this branch: an image, a promoted version or an uploaded folder */
+                    not_from_branch?: boolean;
                     /** @description why the branch could not be checked: no_answer, refused, not_found, bad_answer, no_branch or not_reached */
                     problem?: string;
+                    /** @description the live version is one that was rolled back to */
+                    rolled_back?: boolean;
+                    /** @description the commit of the live version, when it is known */
+                    running?: string;
                     /** @description other or moved: the address may lead to another repository now; no commit is offered */
                     warning?: string;
                     warning_at?: string;
@@ -22913,8 +22991,14 @@ export interface components {
                     host: string;
                     /** @description unknown_id or hidden_id: the commit is offered, but that this is still the same repository could not be checked */
                     identity?: string;
+                    /** @description the live version was not built from this branch: an image, a promoted version or an uploaded folder */
+                    not_from_branch?: boolean;
                     /** @description why the branch could not be checked: no_answer, refused, not_found, bad_answer, no_branch or not_reached */
                     problem?: string;
+                    /** @description the live version is one that was rolled back to */
+                    rolled_back?: boolean;
+                    /** @description the commit of the live version, when it is known */
+                    running?: string;
                     /** @description other or moved: the address may lead to another repository now; no commit is offered */
                     warning?: string;
                     warning_at?: string;
@@ -23456,8 +23540,14 @@ export interface components {
                     host: string;
                     /** @description unknown_id or hidden_id: the commit is offered, but that this is still the same repository could not be checked */
                     identity?: string;
+                    /** @description the live version was not built from this branch: an image, a promoted version or an uploaded folder */
+                    not_from_branch?: boolean;
                     /** @description why the branch could not be checked: no_answer, refused, not_found, bad_answer, no_branch or not_reached */
                     problem?: string;
+                    /** @description the live version is one that was rolled back to */
+                    rolled_back?: boolean;
+                    /** @description the commit of the live version, when it is known */
+                    running?: string;
                     /** @description other or moved: the address may lead to another repository now; no commit is offered */
                     warning?: string;
                     warning_at?: string;

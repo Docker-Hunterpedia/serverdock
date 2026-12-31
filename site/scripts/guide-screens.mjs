@@ -41,7 +41,20 @@ const offerUpdate = (then) => async (p) => {
 	await then?.(p);
 };
 
+// A push missed while ServerDock was down: the demo itself has none.
+const missedPush = async (p) => {
+	await p.route('**/api/v1/actions/services.get', async (r) => {
+		const res = await r.fetch();
+		const body = await res.json();
+		body.data.push_check = { checked_at: '2026-12-30T10:02:00Z', host: 'git.example.com', branch: 'main', commit: 'a1b2c3d4e5f6a7b8c9d0e1f2a3b4c5d6e7f8a9b0', running: 'f0e1d2c3b4a5968778695a4b3c2d1e0f12345678' };
+		await r.fulfill({ response: res, json: body });
+	});
+	await p.reload();
+	await p.getByTestId('newer-commit').waitFor();
+};
+
 const SHOTS = [
+	['missed-pushes-line', '/services/shop/web/builds', missedPush, (p) => [p.getByTestId('newer-commit')]],
 	['update-serverdock-page', '/settings/updates', offerUpdate(), panel('ServerDock updates')],
 	['update-serverdock-dialog', '/settings/updates', offerUpdate(async (p) => (await press('Update to 0.3.0')(p), await p.getByRole('dialog').getByRole('button', { name: 'Update now' }).waitFor())), dialog],
 	['first-deploy-panel-address', '/settings/panel', null, panel('Panel domain')],
