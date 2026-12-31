@@ -202,3 +202,4 @@ UTC in the two fields, with the person's own time under them. The count follows 
 - "Deploy N went live" is said only when an earlier version had gone live: a first deploy has nothing that is missing.
 - S3 and S4 are `TestIntegrationLogsByTimeAndStop` (real Docker). The window of the kill came from a server with one clock; other clocks are tested with a given difference.
 - S6: the guide's picture of the request search has the filters closed, so it did not change.
+- Size, measured against `c6ac2bc3` with `make build` (not the release container): panel JavaScript +2.4 KB gzip (723.3 to 725.7 KB), inside the 2.5 KB; the program +23 KB `gzip -9` (28,441,414 to 28,464,786 bytes), **over the 15 KB named above** by about 8 KB and far inside the 40 MB budget. No new dependency, goroutine or timer.
