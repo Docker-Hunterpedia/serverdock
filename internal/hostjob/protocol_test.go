@@ -122,9 +122,9 @@ func FuzzRequest(f *testing.F) {
 		if job, v, err := CheckJob(r); err == nil {
 			// Whatever was sent, what a job gets is one of the compiled-in words.
 			// Whatever was sent, a job's values are of a fixed list or a narrow alphabet.
-			narrow := regexp.MustCompile(`^[A-Za-z0-9@_.:\\/+-]{1,200}$`)
+			narrow := regexp.MustCompile(`^[A-Za-z0-9@_.:,\\/+-]+$`)
 			for k, x := range v {
-				if !narrow.MatchString(x) || strings.HasPrefix(x, "-") {
+				if !narrow.MatchString(x) || len(x) > 1024 || strings.HasPrefix(x, "-") {
 					t.Fatalf("%q gave %s %s=%q", b, job.Name, k, x)
 				}
 			}
@@ -136,14 +136,17 @@ func FuzzRequest(f *testing.F) {
 func TestListsArePinned(t *testing.T) {
 	if got := Jobs(); !slices.Equal(got, []string{"unit.start", "unit.stop", "unit.restart", "timezone.set", "disk.clean",
 		"swap.make", "swap.remove", "autoupdates.set", "updates.set", "sshkeys.add", "sshkeys.remove", "terminal.set",
-		"folder.allow", "folder.remove", "repair.serverdock", "repair.packages"}) {
+		"folder.allow", "folder.remove", "repair.serverdock", "repair.packages", "firewall.set"}) {
 		t.Errorf("jobs %v", got)
 	}
 	if got := Reads(); !slices.Equal(got, []string{"ping", "services", "journal", "settings", "key_uses"}) {
 		t.Errorf("reads %v", got)
 	}
-	if got := RootReads(); !slices.Equal(got, []string{"sshkeys.list", "check.run"}) {
+	if got := RootReads(); !slices.Equal(got, []string{"sshkeys.list", "check.run", "firewall.read"}) {
 		t.Errorf("reads of root %v", got)
+	}
+	if got := Quicks(); !slices.Equal(got, []string{"firewall.keep", "firewall.back", "firewall.sync"}) {
+		t.Errorf("quick changes %v", got)
 	}
 	for _, j := range jobTable {
 		if j.Timeout <= 0 {

@@ -302,13 +302,7 @@ var (
 	errBuilderIdle = errors.New("the builder went on after its image")
 )
 
-func buildSecretValues(req build.Request) []string {
-	var out []string
-	for _, s := range req.BuildSecrets {
-		out = append(out, s.Value)
-	}
-	return out
-}
+func buildSecretValues(req build.Request) []string { return req.LogSecrets() }
 
 // buildStream runs one build_run. The first byte of an archive starts sink, which reads the
 // archive to its end only after the builder said that the build succeeded. Either side that

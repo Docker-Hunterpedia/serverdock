@@ -128,7 +128,7 @@ export async function release(id: FreeId): Promise<Went> {
 			if (!prune?.items.length) return 'There was nothing to remove.';
 			const items = prune.items.map((i) => ({ ref: i.ref, fingerprint: i.fingerprint }));
 			const out = await runAction<PruneResult>('docker.prune', { kind: 'containers', items }, undefined, confirmText('containers', items));
-			if (out.stopped || out.unknown) throw new ApiError(409, 'stopped', out.summary);
+			if (out.stopped || out.unknown) throw new ApiError(409, out.unknown ? 'unknown' : 'stopped', out.summary);
 			return out.summary;
 		}
 		case 'logs':

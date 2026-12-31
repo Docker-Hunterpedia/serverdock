@@ -38,6 +38,7 @@ var previewRules = map[string]previewRule{
 	"databases.upgrade": previewRefused, "databases.upgrade_try": previewRefused, "databases.upgrade_undo": previewRefused,
 	"templates.install": previewRefused, "templates.update": previewRefused, "templates.claimed": previewRefused,
 	"projects.clone": previewRefused, "services.promote": previewRefused,
+	"projects.about_set": previewRefused, "projects.delete": previewRefused, "projects.layout_set": previewRefused, "projects.variables_set": previewRefused,
 	"moves.move": previewRefused, "moves.copy": previewRefused, "moves.go_back": previewRefused,
 	"environments.create": previewRefused, "environments.set": previewRefused, "environments.delete": previewRefused,
 	// The source, and builds and deploys by hand: ServerDock does them, from the pull request.
@@ -98,6 +99,7 @@ var previewRules = map[string]previewRule{
 	"previews.remove_closed":      previewAllowed,
 	"jobs.run_move_cleanup":       previewAllowed,
 	"reconciler.finish_deploy":    previewAllowed,
+	"reconciler.start_outside":    previewAllowed,
 	"reconciler.stop_stopped":     previewAllowed,
 	"jobs.run_stop":               previewAllowed,
 	"jobs.run_start":              previewAllowed,

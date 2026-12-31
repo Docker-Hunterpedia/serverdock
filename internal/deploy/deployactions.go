@@ -137,14 +137,22 @@ func keptCheck(ctx context.Context, tx *sql.Tx, service int64, strategy string) 
 		return nil
 	}
 	var attention sql.NullString
-	if err := tx.QueryRowContext(ctx, `SELECT needs_attention FROM services WHERE id = ?`, service).Scan(&attention); err != nil {
+	var active int64
+	if err := tx.QueryRowContext(ctx, `SELECT needs_attention, COALESCE(active_deploy_id, 0) FROM services WHERE id = ?`, service).Scan(&attention, &active); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			return actions.NotFound("the service no longer exists")
 		}
 		return err
 	}
 	if attention.Valid && attention.String == AttentionVersionsKept {
-		return actions.Conflict("%s", versionsKeptMessage)
+		// Plan 0054: "Deploy again" after a restore; the job itself looks at the containers.
+		restored, err := restoredNotDeployed(ctx, tx, active)
+		if err != nil {
+			return err
+		}
+		if !restored {
+			return actions.Conflict("%s", versionsKeptMessage)
+		}
 	}
 	return nil
 }
@@ -546,6 +554,11 @@ func (d *svcDeps) rollback(ctx context.Context, c actions.Call, in RollbackIn) (
 	// admin has replaced since). All are "what runs / where it is exposed" decisions:
 	// administrators only.
 	tokenRules := func(q queryer, imageRef string, publicPort, containerPort sql.NullInt64, now frozen) error {
+		if !signedInAdmin(c.Actor) {
+			if err := d.rollbackSharedGate(ctx, q, r.id, snap, now); err != nil {
+				return err
+			}
+		}
 		if isAdmin(c.Actor) {
 			return nil
 		}

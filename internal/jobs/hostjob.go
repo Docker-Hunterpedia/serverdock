@@ -45,7 +45,7 @@ func (s *Scheduler) EnqueueHostJob(ctx context.Context, payload json.RawMessage)
 	st := s.cfg.Store
 	now := st.now()
 	err = st.st.WriteTx(ctx, func(tx *sql.Tx) error {
-		if err := hostOpTx(ctx, tx, KindHostJob, KindHostUpdate, KindUpdate); err != nil {
+		if err := hostOpTx(ctx, tx, KindHostJob, KindHostUpdate, KindUpdate, KindStateRestore); err != nil {
 			return err
 		}
 		if err := pruneFinished(ctx, tx, now); err != nil {

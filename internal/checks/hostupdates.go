@@ -367,11 +367,27 @@ func cleanLogLine(s string) string {
 	return s
 }
 
-// HostChangeArmed answers whether a ShieldDock confirm-or-revert change is armed. The
-// deadman is not built yet (plan 0015 P3), so today it is always false. The P3 plan must
-// make it read its own root-written marker under /var/lib/serverdock-host/. The actions,
-// the job and the root runner all ask it before they start anything (plan 0030 D9).
-func HostChangeArmed(fsys FS) bool { return false }
+// HostChangeArmed answers whether a firewall change waits for Keep (plan 0050 D5): the
+// file of the waiting change is there with this boot's id, or cannot be read. A leftover of an
+// earlier boot blocks nothing. The actions, the jobs, the root runner and helper, upgrade,
+// uninstall and self-update ask it before they start anything.
+func HostChangeArmed(fsys FS) bool {
+	if fsys == nil {
+		return false
+	}
+	b, err := fsys.ReadFileNoFollow(HostFirewallChange, 4<<10)
+	if err != nil {
+		return !isNotExist(err)
+	}
+	var c struct {
+		BootID string `json:"boot_id"`
+	}
+	boot, berr := fsys.ReadFile("/proc/sys/kernel/random/boot_id", 64)
+	if json.Unmarshal(b, &c) != nil || c.BootID == "" || berr != nil {
+		return true
+	}
+	return c.BootID == strings.TrimSpace(string(boot))
+}
 
 // The four states of "server updates from the panel" (plan 0030 D6).
 const (

@@ -41,6 +41,18 @@ const offerUpdate = (then) => async (p) => {
 	await then?.(p);
 };
 
+// A limit below what the app used: the demo's own apps have none, so that no other picture shows the warning.
+const memoryWarning = async (p) => {
+	await p.route('**/api/v1/actions/services.get', async (r) => {
+		const res = await r.fetch();
+		const out = await res.json();
+		Object.assign(out.data, { memory_mb: 256, recent_memory_mb: 412, warnings: [{ code: 'memory_below_use', message: 'The limit is 256 MB, and this app used up to 412 MB on 28 December. With this limit it may be stopped for using too much memory.' }] });
+		await r.fulfill({ response: res, json: out });
+	});
+	await p.reload();
+	await p.getByText('With this limit it may be stopped').waitFor();
+};
+
 const SHOTS = [
 	['update-serverdock-page', '/settings/updates', offerUpdate(), panel('ServerDock updates')],
 	['update-serverdock-dialog', '/settings/updates', offerUpdate(async (p) => (await press('Update to 0.3.0')(p), await p.getByRole('dialog').getByRole('button', { name: 'Update now' }).waitFor())), dialog],
@@ -52,6 +64,7 @@ const SHOTS = [
 	['app-protection-service', '/services/shop/web/protection', null, panel('Protection', 'Under attack')],
 	['app-protection-bans', '/shield/bans', null, panel('Active bans')],
 	['why-a-deploy-failed-card', '/services/monitoring/grafana/deploys/3', press('Ask your AI'), panel('Why it failed')],
+	['why-a-deploy-failed-memory', '/services/shop/web/settings?part=resources', memoryWarning, panel('Resources')],
 	['builds-elsewhere-builders', '/settings/builds', null, panel('Builder servers')],
 	['cli-create-token', '/settings/security/tokens', press(/Create a token/), dialog],
 	['cloudflare-tunnel-card', '/servers/web1', null, panel('Cloudflare tunnel')],
@@ -75,6 +88,10 @@ const SHOTS = [
 	['people-list', '/settings/people', null, panel('People', 'Open invitations')],
 	['people-invite', '/settings/people', press(/Invite someone/), dialog],
 	['phone-app-devices', '/settings/devices', null, panel('Your devices')],
+	// The canvas fills the window, so the window is made as high as the picture and the cards are fitted to it.
+	['project-page-canvas', '/projects/shop', async (p) => (await p.setViewportSize({ width: 1100, height: 900 }), await p.waitForTimeout(400), await p.getByRole('button', { name: 'Fit to screen' }).click()), main, 900],
+	['project-page-grid', '/projects/shop/grid', null, main, 1048],
+	['project-settings', '/projects/shop/settings', null, main, 1048],
 	['previews-list', '/services/previews?project=shop', null, panel('Previews')],
 	['previews-settings', '/services/previews?project=shop', null, panel('Preview settings'), 848],
 	['public-ports-open', '/services/shop/web/settings?part=network', null, panel('TCP and UDP ports')],
@@ -82,9 +99,12 @@ const SHOTS = [
 	['request-logs-search', '/services/shop/web/requests', press('Search requests'), panel('Requests')],
 	['request-logs-settings', '/services/shop/web/requests', null, panel('Request log and ID settings')],
 	['request-logs-cloudflare', '/shield/cloudflare', null, panel('Zones', 'Look up')],
-	['restore-from-s3-targets', '/settings/backups/storage', null, panel('Backup targets')],
+	['restore-from-s3-page', '/settings/backups/restore', null, main],
 	['safe-server-updates-card', '/servers/local/updates', null, main],
 	['server-shell-card', '/servers/local/terminal', null, panel('Terminal on the server')],
+	['shared-variables', '/projects/shop/variables', null, main, 1048],
+	['firewall-overview', '/servers/local/firewall', null, main],
+	['firewall-rules', '/servers/local/firewall', press(/Keep open port 6379/), dialog],
 	['your-server-overview', '/servers/local', null, main, 760],
 	['your-server-services', '/servers/local/services', null, main],
 	['your-server-disk', '/servers/local/disk', null, main],

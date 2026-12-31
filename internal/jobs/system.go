@@ -75,7 +75,7 @@ const AutoUpdateTimeoutS = 5*BackupJobTimeoutS + 3600
 // IsSystemKind reports whether kind is a system job kind.
 func IsSystemKind(kind string) bool {
 	switch kind {
-	case KindDomainsPause, KindDomainsResume, KindHousekeeping, KindUpdate, KindAutoUpdate, KindRestartCheck, KindHostUpdate, KindHostJob, KindServerOffline, KindNetdataRefresh:
+	case KindDomainsPause, KindDomainsResume, KindHousekeeping, KindUpdate, KindAutoUpdate, KindRestartCheck, KindHostUpdate, KindHostJob, KindServerOffline, KindNetdataRefresh, KindStateRestore:
 		return true
 	}
 	return false
@@ -88,6 +88,8 @@ func systemLockKey(kind string) string {
 		return HousekeepingLockKey
 	case KindUpdate:
 		return UpdateLockKey
+	case KindStateRestore:
+		return StateRestoreLockKey
 	case KindAutoUpdate:
 		return AutoUpdateLockKey
 	case KindRestartCheck:
@@ -112,6 +114,8 @@ func systemTimeout(kind string) int {
 		return 3600
 	case KindUpdate:
 		return 1800
+	case KindStateRestore:
+		return 3600
 	case KindAutoUpdate:
 		return AutoUpdateTimeoutS
 	case KindRestartCheck:
@@ -265,7 +269,7 @@ func (s *Scheduler) EnqueueUpdate(ctx context.Context, payload json.RawMessage) 
 	var id int64
 	var ins bool
 	err := s.cfg.Store.st.WriteTx(ctx, func(tx *sql.Tx) error {
-		if e := hostOpTx(ctx, tx, KindHostJob, KindHostUpdate); e != nil {
+		if e := hostOpTx(ctx, tx, KindHostJob, KindHostUpdate, KindStateRestore); e != nil {
 			return e
 		}
 		var e error
@@ -334,4 +338,32 @@ func (s *Scheduler) EnqueueSystem(ctx context.Context, kind string, runAfter tim
 		s.Notify()
 	}
 	return id, ins, err
+}
+
+// KindStateRestore is the restore of ServerDock's own state from the dashboard (plan 0054).
+const (
+	KindStateRestore    = "state_restore"
+	StateRestoreLockKey = "install:state_restore"
+)
+
+// EnqueueStateRestore queues it. It returns a *HostBusyError while another restore, an update,
+// a server update or a server job is queued or running.
+func (s *Scheduler) EnqueueStateRestore(ctx context.Context, payload json.RawMessage) (int64, error) {
+	if len(payload) > 1024 || !json.Valid(payload) {
+		return 0, invalid("the restore payload is not valid")
+	}
+	now := s.cfg.Store.now()
+	var id int64
+	err := s.cfg.Store.st.WriteTx(ctx, func(tx *sql.Tx) error {
+		if e := hostOpTx(ctx, tx, KindStateRestore, KindUpdate, KindHostUpdate, KindHostJob); e != nil {
+			return e
+		}
+		var e error
+		id, _, e = enqueueSystemTx(ctx, tx, KindStateRestore, now, now, string(payload))
+		return e
+	})
+	if err == nil {
+		s.Notify()
+	}
+	return id, err
 }

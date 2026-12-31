@@ -124,7 +124,7 @@ test('a moved app has its history and Delete; the address of another page leads 
 	await signIn(page, server, admin);
 	await page.goto(`${server.baseURL}/services/shop/old`);
 	const card = page.getByTestId('card-kept');
-	await expect(tabs(page)).toHaveText(['General', 'Deploys', 'Settings']);
+	await expect(tabs(page)).toHaveText(['General', 'Deploys']);
 	await expect(page.getByTestId('kept-where')).toContainText('Move #7 moved it to this server, where it is shop-2/api.');
 	await expect(card).toContainText('web-1 still holds its variables, files and data.');
 	await expect(card.getByRole('listitem')).toHaveCount(2);
@@ -145,8 +145,9 @@ test('a moved app has its history and Delete; the address of another page leads 
 	}
 	await noSideways(page);
 
-	await tabs(page).filter({ hasText: 'Settings' }).click();
-	await expect(page.getByRole('heading', { level: 2 })).toHaveText(['Danger zone']);
+	// What is left to set up is on the General page: only Delete.
+	await expect(page.getByRole('heading', { level: 2, name: 'Danger zone' })).toBeVisible();
+	await expect(page.getByLabel('Filter settings')).toHaveCount(0);
 	await expect(page.getByRole('button', { name: 'Delete service' })).toBeVisible();
 	await noSideways(page);
 });

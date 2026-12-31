@@ -63,8 +63,8 @@ test('Environment and Domains: one h1, no skipped levels, section links and not 
 	await expect(page.getByRole('link', { name: 'Details for shop.example.com' }).first()).toBeVisible();
 	expectNoSkips(await outline(page));
 	await expect(page.getByRole('tab')).toHaveCount(0);
-	await expect(nav.getByRole('link', { name: 'Domains' })).toHaveAttribute('aria-current', 'true');
-	await expect(page.getByRole('navigation', { name: 'Domains pages' }).getByRole('link', { name: 'Domains' })).toHaveAttribute('aria-current', 'page');
+	await expect(nav.getByRole('link', { name: 'General' })).toHaveAttribute('aria-current', 'true');
+	await expect(page.getByRole('navigation', { name: 'General pages' }).getByRole('link', { name: 'Domains' })).toHaveAttribute('aria-current', 'page');
 });
 
 test('Domain pages: one h1, no skipped levels, a breadcrumb that ends on the page', async ({ page, server, admin }) => {

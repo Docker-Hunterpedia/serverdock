@@ -36,6 +36,14 @@ const (
 	// is no job: nothing is recorded and nothing changes.
 	RootReadKeys = "sshkeys.list"
 
+	// The firewall (plan 0050 D7). firewall.set is a job; firewall.read is a read of the
+	// job socket; keep, back and sync are quick changes of it, under the firewall lock only.
+	JobFirewallSet   = "firewall.set"
+	RootReadFirewall = "firewall.read"
+	QuickKeep        = "firewall.keep"
+	QuickBack        = "firewall.back"
+	QuickSync        = "firewall.sync"
+
 	UnitServerDock = "serverdock.service"
 
 	// ReadPing says which user read the request; the others are what the pages show.
@@ -96,11 +104,20 @@ var jobTable = []Job{
 	{Name: JobRepair, Timeout: 30 * time.Minute, values: noValues},
 	// Long: stopping dpkg half way is worse than waiting.
 	{Name: JobPackages, Timeout: 90 * time.Minute, values: noValues},
+	// It may install the package nftables.
+	{Name: JobFirewallSet, Timeout: 10 * time.Minute, values: firewallValues},
+}
+
+var quickTable = []Job{
+	{Name: QuickKeep, Timeout: 40 * time.Second, values: keepValues},
+	{Name: QuickBack, Timeout: 40 * time.Second, values: backValues},
+	{Name: QuickSync, Timeout: 40 * time.Second, values: noValues},
 }
 
 var rootReadTable = []Job{
 	{Name: RootReadKeys, Timeout: 8 * time.Second, values: noValues},
 	{Name: RootReadCheck, Timeout: 8 * time.Second, values: noValues},
+	{Name: RootReadFirewall, Timeout: 8 * time.Second, values: noValues},
 }
 
 var readTable = []Job{
@@ -264,6 +281,12 @@ func check(t []Job, r Request) (Job, map[string]string, error) {
 	}
 	return Job{}, nil, &Refusal{ReasonUnknownJob}
 }
+
+// Quicks are the names of the quick changes.
+func Quicks() []string { return names(quickTable) }
+
+// CheckQuick is CheckJob for the quick changes.
+func CheckQuick(r Request) (Job, map[string]string, error) { return check(quickTable, r) }
 
 // CheckRootRead is CheckJob for the reads that the job socket answers.
 func CheckRootRead(r Request) (Job, map[string]string, error) { return check(rootReadTable, r) }

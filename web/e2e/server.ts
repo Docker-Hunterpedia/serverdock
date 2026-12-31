@@ -97,6 +97,10 @@ export type ServerOptions = {
 	env?: Record<string, string>;
 };
 
+const binary = () => resolve(process.env.SERVERDOCK_BIN ?? '../bin/serverdock');
+/** The version the server under test answers with. */
+export const binaryVersion = () => spawnSync(binary(), ['version'], { encoding: 'utf8' }).stdout?.split(' ')[1] ?? 'test';
+
 /**
  * Starts the real binary (-tags spa) on free high ports with a temp data directory.
  *
@@ -108,7 +112,7 @@ export type ServerOptions = {
  * not exist, unless a test opts in with `dockerSocket`.
  */
 export async function startServer(fixed?: ServerOptions, tries = 3): Promise<TestServer> {
-	const bin = resolve(process.env.SERVERDOCK_BIN ?? '../bin/serverdock');
+	const bin = binary();
 	const v = spawnSync(bin, ['version'], { encoding: 'utf8' });
 	if (v.status !== 0 || !v.stdout.includes('ui=spa')) {
 		throw new Error(`${bin} is missing or not built with -tags spa (version said: ${v.stdout || v.stderr}). Run 'make web build' first.`);

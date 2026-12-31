@@ -9,8 +9,8 @@ test.use({ storageState: { cookies: [], origins: [] } });
 
 const dialog = (page: Page, name: string | RegExp) => page.getByRole('dialog', { name });
 /** The tabs of a service, and the pages of those that have more than one (Settings lists its own beside the page). */
-const MAIN = ['General', 'Deploys', 'Logs', 'Environment', 'Domains', 'Settings'];
-const GROUPS = { Deploys: ['Deploys', 'Builds'], Logs: ['Logs', 'Requests', 'Terminal'], Domains: ['Domains', 'Protection'] };
+const MAIN = ['General', 'Deploys', 'Logs', 'Monitoring', 'Environment'];
+const GROUPS = { Deploys: ['Deploys', 'Builds'] };
 
 /** Opens a service's page; `sub` is "" (Deploys) or "/settings". */
 async function open(page: Page, baseURL: string, ref: string, sub = '') {
@@ -37,9 +37,11 @@ test.describe('Service detail: seeded history', () => {
 		}
 		await expect(page.getByRole('tab')).toHaveCount(0);
 		await expect(page.getByRole('tablist')).toHaveCount(0);
-		await expect(nav.locator('[aria-current="page"]')).toHaveCount(1);
+		await expect(nav.locator('[aria-current]')).toHaveCount(1);
 		await expect(page.getByRole('heading', { level: 1 })).toHaveCount(1);
-		await expect(page.getByRole('heading', { level: 2 })).toHaveText(['Live version', 'Traffic', 'Container', 'Image updates', 'Usage']);
+		// What runs, then what is set up (plan 0051 D4).
+		await expect(page.getByRole('heading', { level: 2 })).toContainText(['Live version', 'Traffic', 'Container', 'Image updates', 'Usage', 'Image repository', 'Domains', 'Public port', 'Service settings', 'Schedules', 'Danger zone']);
+		await expect(page.getByRole('navigation', { name: 'General pages' }).getByRole('link')).toHaveText(['General', 'Domains', 'Protection', 'Jobs']);
 		// The other sections are pages of their tab, or behind the "⋯" button: none is lost.
 		for (const [tab, pages] of Object.entries(GROUPS)) {
 			await nav.getByRole('link', { name: tab, exact: true }).click();
@@ -48,10 +50,11 @@ test.describe('Service detail: seeded history', () => {
 			await expect(sub.locator('[aria-current="page"]')).toHaveText(tab);
 			await expect(nav.getByRole('link', { name: tab, exact: true })).toHaveAttribute('aria-current', 'true');
 		}
-		await nav.getByRole('link', { name: 'Settings', exact: true }).click();
-		await expect(page.getByRole('navigation', { name: 'Settings of api' }).getByRole('link')).toHaveText(['General', 'Source and updates', 'Resources and copies', 'Storage and backups', 'Network and ports', 'Move or delete', 'Jobs and commands']);
+		await nav.getByRole('link', { name: 'General', exact: true }).click();
+		await expect(page.getByRole('navigation', { name: 'Settings of api' }).getByRole('link')).toHaveText(['Source and updates', 'Networking', 'Deploy', 'Resources and copies', 'Volumes and backups', 'Schedules', 'Danger zone']);
+		await expect(page.getByRole('link', { name: 'Terminal', exact: true })).toHaveAttribute('href', '/services/shop/api/terminal');
 		await page.getByRole('button', { name: 'More for shop/api' }).click();
-		for (const [name, href] of [['Open a terminal', '/services/shop/api/terminal'], ['Jobs and commands', '/services/shop/api/jobs'], ['Move to another server', '/services/shop/api/move'], ['Delete service', '/services/shop/api/settings?part=delete']]) await expect(page.locator('.more-menu').getByRole('link', { name })).toHaveAttribute('href', href);
+		for (const [name, href] of [['Jobs and commands', '/services/shop/api/jobs'], ['Move to another server', '/services/shop/api/move'], ['Delete service', '/services/shop/api#part-delete']]) await expect(page.locator('.more-menu').getByRole('link', { name })).toHaveAttribute('href', href);
 	});
 
 	test('a focused tab and its outline lie fully inside the tab strip (R7); the current tab keeps its underline in forced colours', async ({ page, server, admin }) => {
@@ -100,8 +103,8 @@ test.describe('Service detail: seeded history', () => {
 		await expect(page.getByTestId('card-traffic')).toContainText('same address as the panel');
 		await expect(page.getByTestId('card-strategy')).toContainText('Blue-green');
 		const nav = page.getByRole('navigation', { name: 'Service sections' });
-		await expect(nav.getByRole('link', { name: 'General' })).toHaveAttribute('aria-current', 'page');
-		await expect(nav.getByRole('link', { name: 'Settings' })).not.toHaveAttribute('aria-current', 'page');
+		await expect(nav.getByRole('link', { name: 'General' })).toHaveAttribute('aria-current', 'true');
+		await expect(nav.getByRole('link', { name: 'Settings' })).toHaveCount(0);
 		await nav.getByRole('link', { name: 'Deploys' }).click();
 		const row = (n: number) => page.locator(`[data-row="${n}"]:visible`);
 		await expect(row(1)).toContainText('○ Replaced');
@@ -323,8 +326,8 @@ test.describe('Service detail: Settings', () => {
 		seedHistory(server);
 		await signIn(page, server, admin);
 		await open(page, server.baseURL, 'shop/api', '/settings');
-		await expect(page.getByRole('navigation', { name: 'Service sections' }).getByRole('link', { name: 'Settings' })).toHaveAttribute('aria-current', 'true');
-		await expect(page.getByRole('navigation', { name: 'Settings of api' }).getByRole('link', { name: 'General' })).toHaveAttribute('aria-current', 'page');
+		// The old address leads to the General page, where every section is.
+		await expect(page).toHaveURL(/\/services\/shop\/api$/);
 		await page.getByLabel('Drain time (seconds)').fill('20');
 		await page.getByRole('button', { name: 'Save settings' }).click();
 		await expect(page.getByRole('status').filter({ hasText: 'Saved. Deploy to apply.' }).first()).toBeVisible();
@@ -333,14 +336,17 @@ test.describe('Service detail: Settings', () => {
 		await page.getByRole('button', { name: 'Save settings' }).click();
 		await expect(page.getByRole('alert').filter({ hasText: 'needs fixing' })).toBeVisible();
 		await expect(page.getByLabel('Drain time (seconds)')).toHaveValue('5'); // typed input kept
-		// What was typed stays while another part is looked at.
+		// What was typed stays while the filter hides its section.
+		await page.getByLabel('Filter settings').fill('image repository');
+		await expect(page.getByLabel('Drain time (seconds)')).toBeHidden();
+		await page.getByLabel('Filter settings').fill('');
 		const parts = page.getByRole('navigation', { name: 'Settings of api' });
 		await parts.getByRole('link', { name: 'Source and updates' }).click();
 		await page.getByLabel('Image', { exact: true }).fill('registry.example.com/shop/api-v2:1');
 		await page.getByRole('button', { name: 'Change image repository' }).click();
 		await expect(page.getByRole('status').filter({ hasText: 'Saved. Deploy to apply.' }).filter({ visible: true })).toBeVisible();
 		await expectNoAxeViolations(page, 'settings, saved');
-		await parts.getByRole('link', { name: 'General' }).click();
+		await parts.getByRole('link', { name: 'Deploy' }).click();
 		await expect(page.getByLabel('Drain time (seconds)')).toHaveValue('5');
 	});
 
@@ -902,8 +908,7 @@ test.describe('Service detail: review fixes', () => {
 		await expect(page.getByTestId('needs-attention')).toContainText('left as it was');
 		await expect(page.getByTestId('needs-attention')).toContainText('were cancelled');
 		await expectNoAxeViolations(page, 'service detail, delete_confirm_again');
-		await page.getByRole('navigation', { name: 'Service sections' }).getByRole('link', { name: 'Settings' }).click();
-		await page.getByRole('navigation', { name: 'Settings of api' }).getByRole('link', { name: 'Move or delete' }).click();
+		await page.getByRole('navigation', { name: 'Settings of api' }).getByRole('link', { name: 'Danger zone' }).click();
 		await expect(page.getByRole('button', { name: 'Delete again' })).toBeVisible();
 		await page.getByRole('button', { name: 'Delete again' }).click();
 		const d = dialog(page, 'Delete shop/api?');
@@ -999,9 +1004,9 @@ test.describe('Service detail: review fixes', () => {
 		await expect(page).toHaveTitle('Deploys · api · shop · ServerDock');
 		const nav = page.getByRole('navigation', { name: 'Service sections' });
 		const reqs = countApiRequests(page);
-		await nav.getByRole('link', { name: 'Settings' }).click();
-		await expect(page).toHaveTitle('Settings · api · shop · ServerDock');
-		await expect(page.getByRole('heading', { name: 'Service settings', level: 2 })).toBeFocused();
+		await nav.getByRole('link', { name: 'General' }).click();
+		await expect(page).toHaveTitle('General · api · shop · ServerDock');
+		await expect(page.getByRole('heading', { name: 'Live version', level: 2 })).toBeFocused();
 		expect(reqs.seen.filter((p) => /services\.get|deploys\.list/.test(p))).toEqual([]);
 		await nav.getByRole('link', { name: 'Deploys' }).click();
 		await expect(page.getByRole('heading', { name: 'Deploys', level: 2 })).toBeFocused();
@@ -1299,7 +1304,7 @@ test.describe('Service detail: the page follows the work started on it', () => {
 		delete at.service.last_restart;
 		await restart();
 		at.service = { ...at.service, last_restart: { state: 'failed', reason: 'the app did not pass its health check' } };
-		await expect(page.locator('main .alerts [role="alert"]')).toContainText('The restart failed: the app did not pass its health check.', { timeout: 10_000 });
+		await expect(page.locator('main .alerts [role="alert"]').first()).toContainText('The restart failed: the app did not pass its health check.', { timeout: 10_000 });
 	});
 
 	test('work the load already shows is followed; a hidden tab asks nothing', async ({ page, server, admin }) => {

@@ -2,11 +2,11 @@ package store
 
 import "testing"
 
-// Migration 0036 (plan 0067) on a filled database: no channel asks to hear about deploys
+// Migration 0038 (plan 0067) on a filled database: no channel asks to hear about deploys
 // after it, and no deploy is waiting for an end.
-func TestMigration0036OnAFilledDatabase(t *testing.T) {
+func TestMigration0038OnAFilledDatabase(t *testing.T) {
 	dir := t.TempDir()
-	s, err := openWithT(t, dir, Options{Migrations: builtin[:35]})
+	s, err := openWithT(t, dir, Options{Migrations: builtin[:37]})
 	if err != nil {
 		t.Fatal(err)
 	}

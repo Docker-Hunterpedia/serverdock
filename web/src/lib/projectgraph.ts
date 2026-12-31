@@ -23,16 +23,3 @@ function reaches(links: Link[], from: string, to: string): boolean {
 	for (const n of seen) for (const l of links) if (l.from === n) seen.add(l.to);
 	return seen.has(to);
 }
-
-type Box = { left: number; right: number; top: number; bottom: number };
-/** The line of a link: from the right edge of the user to the left edge of what it uses; under both when they share a column. */
-export function curve(a: Box, b: Box): { d: string; x: number; y: number } {
-	const mid = (r: Box) => Math.round((r.top + r.bottom) / 2);
-	if (b.left > a.right) {
-		const [x1, y1, x2, y2] = [Math.round(a.right), mid(a), Math.round(b.left) - 5, mid(b)];
-		const bend = Math.round((x2 - x1) / 2);
-		return { d: `M${x1} ${y1}C${x1 + bend} ${y1} ${x2 - bend} ${y2} ${x2} ${y2}`, x: x2, y: y2 };
-	}
-	const [x1, x2, y1, y2] = [Math.round(a.right), Math.round(b.right) + 5, mid(a), mid(b)];
-	return { d: `M${x1} ${y1}C${x1 + 48} ${y1} ${x2 + 48} ${y2} ${x2} ${y2}`, x: x2, y: y2 };
-}

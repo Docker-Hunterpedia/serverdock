@@ -10,7 +10,7 @@ The page of a failed deploy says why in plain words, under **Why it failed**. Wh
 |---|---|
 | The app reached its memory limit | **Raise the limit** to double, or find out why the app uses so much memory |
 | The server ran out of memory while the app started | Open the server's page and see what uses the memory |
-| It did not answer its health check in time | Open the health check in the app's **Settings** |
+| It did not answer its health check in time | Open the health check on the app's page, under **Deploy** |
 | The app stopped by itself | Read the log of the deploy |
 | The image could not be downloaded | Check the image's name and the registry's sign-in, then **Deploy again** |
 | The download stopped, it took too long, or ServerDock stopped | **Deploy again** |
@@ -52,6 +52,37 @@ The button saves twice the memory limit and deploys again. Your CPU limit and ot
 Only an administrator sees it. It is not offered when the limit comes from `serverdock.toml`, when the app runs more than one container or runs on another server, when the server has too little memory, or when there would be no **Deploy again**. The page then says what to do.
 
 If the limit was saved but the server refused the deploy, ServerDock puts the old limit back and says so.
+
+## A limit below what the app used
+
+ServerDock warns when you set a memory limit that is lower than what the app used in the last 7 days:
+
+> The limit is 256 MB, and this app used up to 412 MB on 28 December. With this limit it may be stopped for using too much memory.
+
+![The Resources form with the warning that the limit is below what the app used.](images/why-a-deploy-failed-memory.webp)
+
+It is a warning, never a stop. The limit is saved as you typed it and the deploy runs. Some programs use less when they get less, so "may" is meant.
+
+You see it in **Settings › Resources** after saving, and in the dialogs for **Deploy**, **Build and deploy** and **Redeploy**. A deploy by an API token, the CLI, a webhook or an automatic update has no dialog: it gets a line in its **Check** step and a warning on its page.
+
+The dialogs know only the limit saved in the panel. A lower limit in `serverdock.toml` is judged by the deploy, not by the dialog.
+
+### Where the number comes from
+
+ServerDock reads each container's memory every 15 seconds. The number is the highest one reading of **one** container of the app, without the file cache, which the server can take back when memory is short.
+
+That is why it differs from the graph. The graph can include file cache the app is using, adds up all containers of the app, and over 30 days shows averages of 10 minutes. Extra processes are not part of the number, because they have their own limits.
+
+On an older server with cgroup v1, the memory the kernel uses for file names cannot be told apart. An app with very many small files can be warned there without need.
+
+### When nothing is said
+
+- Less than one hour of running was measured in the last 7 days. This is also so right after the update that brought this warning.
+- The app runs on another server, or is a static site.
+- The server has more than 64 apps, and this one is not measured.
+- There is no memory limit, or the limit is at or above what was used.
+
+No warning does not mean the limit is enough: an app can need more tomorrow. An app that already runs into its limit is measured below it, so the number cannot say how much it would like to have.
 
 ## Ask your AI
 

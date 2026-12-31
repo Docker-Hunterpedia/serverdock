@@ -20,6 +20,7 @@ import (
 	"github.com/Docker-Hunterpedia/serverdock/internal/appconfig"
 	"github.com/Docker-Hunterpedia/serverdock/internal/build"
 	"github.com/Docker-Hunterpedia/serverdock/internal/jobs"
+	"github.com/Docker-Hunterpedia/serverdock/internal/policy"
 	"github.com/Docker-Hunterpedia/serverdock/internal/sources/commitstatus"
 	"github.com/Docker-Hunterpedia/serverdock/internal/sources/webhook"
 )
@@ -785,6 +786,20 @@ func (e *BuildEngine) useConfig(ctx context.Context, b *buildRow, data []byte, r
 	if err != nil {
 		return shownConfig(err, failed)
 	}
+	// A build gets the shared variables as they are when it starts (plan 0051 D8).
+	_, preview, err := currentSharedIDs(ctx, e.DB.R, b.service)
+	if err != nil {
+		return failed
+	}
+	// The log hides the parts of a filled-in value too: a tool may print a password alone.
+	pieces, _, err := Composed(ctx, e.DB.R, e.Box, b.service)
+	if err != nil {
+		return failed
+	}
+	req.Hide = pieces
+	if vars, err = resolveShared(ctx, e.DB.R, e.Box, vars, preview, f.shared); err != nil {
+		return shownConfig(err, failed)
+	}
 	var secrets []string
 	for _, v := range vars {
 		if v.Secret {
@@ -844,7 +859,8 @@ func (e *BuildEngine) useConfig(ctx context.Context, b *buildRow, data []byte, r
 			return err
 		}
 		b.configID = id
-		_, err = tx.ExecContext(ctx, `UPDATE builds SET config_file_id = ?, source_dir = COALESCE(NULLIF(?, ''), source_dir) WHERE id = ?`, id, folder, b.id)
+		_, err = tx.ExecContext(ctx, `UPDATE builds SET config_file_id = ?, source_dir = COALESCE(NULLIF(?, ''), source_dir), shared_project_id = ?, shared_environment_id = ? WHERE id = ?`,
+			id, folder, f.shared.project, f.shared.environment, b.id)
 		return err
 	})
 	if err != nil {
@@ -857,7 +873,7 @@ func (e *BuildEngine) useConfig(ctx context.Context, b *buildRow, data []byte, r
 		if v := vars[i].Value; len(v) > build.MaxBuildArgBytes || strings.ContainsRune(v, 0) {
 			return fmt.Errorf("%s: build.secrets: the value of %s is longer than %d bytes, or holds a NUL byte", appconfig.FileName, name, build.MaxBuildArgBytes)
 		}
-		req.BuildSecrets = append(req.BuildSecrets, build.BuildSecret{Name: name, Value: vars[i].Value})
+		req.BuildSecrets = append(req.BuildSecrets, build.BuildSecret{Name: name, Value: vars[i].Value, Unsearched: vars[i].Ref && len(vars[i].Value) < policy.MinSecretLen})
 	}
 	if file.Build.Dockerfile != nil {
 		req.Dockerfile = *file.Build.Dockerfile

@@ -19,6 +19,9 @@ const list: [title: string, guides: [slug: string, label: string, text: string][
 		['config-file', 'Configure an app with serverdock.toml', 'Keep the way your app runs in a file in your repository.'],
 	]],
 	['Run your app', [
+		['project-page', 'See a project on one page', 'Arrange the services of a project on a canvas, or list them in a grid.'],
+		['project-settings', 'Project settings and environments', 'Give a project a title, add environments, or delete it.'],
+		['shared-variables', 'Share variables between services', 'Set a value once and use it in many services.'],
 		['stop-and-start', 'Stop and start a service', 'Stop a service for a while without deleting it, and know what may start it again.'],
 		['environments', 'Add staging and other environments', 'Try a version in one environment, then promote the same image to the next.'],
 		['previews', 'Preview pull requests', 'Run a copy of your project for each pull request, at its own address.'],
@@ -37,7 +40,7 @@ const list: [title: string, guides: [slug: string, label: string, text: string][
 		['databases', 'Configure a managed database', 'See what is held fixed on a database ServerDock created, and which variables you may set.'],
 		['database-upgrades', 'Upgrade a database major version', 'Copy Postgres, MySQL or Redis data to a new version and keep the old volume.'],
 		['volume-backups', 'Back up app volumes', 'Copy an app’s files on a schedule, encrypted, and restore them.'],
-		['restore-from-s3', 'Restore ServerDock from S3', 'Rebuild a server from an off-site copy of ServerDock’s own data.'],
+		['restore-from-s3', 'Restore ServerDock from a backup', 'Bring ServerDock back from the dashboard or the console, and go back if needed.'],
 	]],
 	['Logs and alerts', [
 		['notifications', 'Get alerts in chat and e-mail', 'Add a channel, choose its apps and follow deploys as they start and end.'],
@@ -53,6 +56,7 @@ const list: [title: string, guides: [slug: string, label: string, text: string][
 	]],
 	['Servers', [
 		['your-server', 'Manage your server from the dashboard', 'Restart services, read logs, free space, change settings and repair ServerDock with buttons.'],
+		['firewall', 'Turn on the server\'s firewall', 'Close every port you do not need, limit who may use SSH, and get the old rules back if a change locks you out.'],
 		['update-serverdock', 'Update ServerDock', 'Update from the dashboard, see each step and know what happened if it fails.'],
 		['add-a-server', 'Add a server', 'Manage another server from the panel without opening a port on it.'],
 		['moving-apps', 'Move an app to another server', 'Move an app, its volumes and its domains, and keep the old copy to go back.'],

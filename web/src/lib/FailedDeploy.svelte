@@ -205,7 +205,7 @@
 				await say(`${why} The limit is back at ${was}.`);
 			} catch (e) {
 				if (await signedOut(e)) return;
-				await say(`${why} The limit is saved at ${to} MB and could not be put back: check Settings › Resources.`);
+				await say(`${why} The limit is saved at ${to} MB and could not be put back: check Resources on the app’s page.`);
 			}
 			await read().then(show, () => {});
 		};
