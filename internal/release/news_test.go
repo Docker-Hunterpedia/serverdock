@@ -19,18 +19,26 @@ func TestNewsRoundTripAndRefusals(t *testing.T) {
 	}
 	head := NewsHeaderLine + "\n0.3.0\n"
 	for name, bad := range map[string]string{
-		"a manifest":           HeaderLine + "\n0.3.0\nx\n",
+		"a manifest":           HeaderLine + "\n0.3.0\n- x\n",
 		"no news":              head,
-		"an empty line":        head + "a\n\nb\n",
-		"seven lines":          head + strings.Repeat("a\n", 7),
-		"a long line":          head + strings.Repeat("a", 201) + "\n",
-		"too large":            head + strings.Repeat("a\n", 3000),
-		"a control character":  head + "a\x1b[31m\n",
-		"a direction override": head + "a\u202eb\n",
-		"a carriage return":    head + "a\r\n",
-		"not ASCII":            head + "caf\u00e9\n",
-		"no final line feed":   head + "a",
-		"a bad version":        NewsHeaderLine + "\nv0.3\na\n",
+		"an empty line":        head + "- a\n\n- b\n",
+		"an empty item":        head + "- \n",
+		"a line without '- '":  head + "a\n",
+		"seven lines":          head + "- a\n- b\n- c\n- d\n- e\n- f\n- g\n",
+		"the same line twice":  head + "- a\n- a\n",
+		"a long line":          head + "- " + strings.Repeat("a", 201) + "\n",
+		"too large":            head + strings.Repeat("- a\n", 2000),
+		"a control character":  head + "- a\x1b[31m\n",
+		"a direction override": head + "- a\u202eb\n",
+		"a carriage return":    head + "- a\r\n",
+		"not ASCII":            head + "- caf\u00e9\n",
+		"no final line feed":   head + "- a",
+		"a version line":       head + "- version 0.3.0\n",
+		"a floor line":         head + "- floor 0.0.0\n",
+		"a file line":          head + "- " + newsFileLine + "\n",
+		"a bare version line":  head + "version 0.3.0\n",
+		"a bare file line":     head + newsFileLine + "\n",
+		"a bad version":        NewsHeaderLine + "\nv0.3\n- a\n",
 	} {
 		if _, _, err := ParseNews([]byte(bad)); err == nil {
 			t.Errorf("%s was accepted", name)
@@ -44,6 +52,21 @@ func TestNewsRoundTripAndRefusals(t *testing.T) {
 		t.Error("the agent manifest parser accepted a news file")
 	}
 }
+
+// The two changelog items of the release security review: neither makes a news file.
+func TestNewsRefusesManifestLines(t *testing.T) {
+	for _, item := range []string{"version 0.3.0", "floor 0.0.0", newsFileLine} {
+		log := "## v0.3.0\n\n**What you get.**\n\n- " + item + "\n"
+		if b, err := NewsFromChangelog([]byte(log), "0.3.0"); err == nil {
+			t.Errorf("%q was accepted: %q", item, b)
+		}
+		if _, err := MarshalNews("0.3.0", []string{item}); err == nil {
+			t.Errorf("MarshalNews accepted %q", item)
+		}
+	}
+}
+
+const newsFileLine = "file serverdock-linux-amd64 linux amd64 54 0000000000000000000000000000000000000000000000000000000000000000"
 
 func TestCheckNewsNeedsTheSignature(t *testing.T) {
 	k, other := releasetest.NewKey(t), releasetest.NewKey(t)
@@ -61,7 +84,7 @@ func TestCheckNewsNeedsTheSignature(t *testing.T) {
 	if _, _, _, err := CheckNews(b, other.Sign(t, b), ks); err == nil {
 		t.Error("another key's signature was accepted")
 	}
-	if _, _, _, err := CheckNews(append([]byte{}, append(b, "More.\n"...)...), k.Sign(t, b), ks); err == nil {
+	if _, _, _, err := CheckNews(append([]byte{}, append(b, "- More.\n"...)...), k.Sign(t, b), ks); err == nil {
 		t.Error("changed text was accepted")
 	}
 }
@@ -73,11 +96,11 @@ func TestNewsFromChangelog(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if want := NewsHeaderLine + "\n0.3.0\nButtons for Settings > Updates - see the guide.\nSet a and b.\n"; string(b) != want {
+	if want := NewsHeaderLine + "\n0.3.0\n- Buttons for Settings > Updates - see the guide.\n- Set a and b.\n"; string(b) != want {
 		t.Fatalf("%q", b)
 	}
 	b, err = NewsFromChangelog([]byte(log), "0.2.9")
-	if err != nil || string(b) != NewsHeaderLine+"\n0.2.9\nOne.\nTwo.\n" {
+	if err != nil || string(b) != NewsHeaderLine+"\n0.2.9\n- One.\n- Two.\n" {
 		t.Fatalf("%q %v", b, err)
 	}
 	if b, err := NewsFromChangelog([]byte(log), "0.2.8"); b != nil || err != nil {

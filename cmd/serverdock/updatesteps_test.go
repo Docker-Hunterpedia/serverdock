@@ -31,7 +31,7 @@ import (
 // that version and is plain text. Whatever is wrong with it, the check itself still works.
 func TestUpdateNews(t *testing.T) {
 	f := newRelFixture(t, suNew, newBinary, nil)
-	good := release.NewsHeaderLine + "\n" + suNew + "\nServer tasks have buttons.\n"
+	good := release.NewsHeaderLine + "\n" + suNew + "\n- Server tasks have buttons.\n"
 	other := releasetest.NewKey(t)
 	for _, c := range []struct {
 		name  string

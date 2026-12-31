@@ -261,7 +261,7 @@
 			<p class="note">You run {u.current}.</p>
 			{#if u.news?.length}
 				<h3 id="update-news">New in {u.latest}</h3>
-				<ul class="news" aria-labelledby="update-news">{#each u.news as n (n)}<li>{n}</li>{/each}</ul>
+				<ul class="news" aria-labelledby="update-news">{#each u.news as n, i (i)}<li>{n}</li>{/each}</ul>
 			{/if}
 			{#if u.self_update}
 				<p>Your apps keep running, but visitors may not reach them until ServerDock is back. The restart usually takes under a minute, longer if its database is migrated.</p>

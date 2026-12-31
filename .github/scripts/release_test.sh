@@ -412,7 +412,7 @@ ALL='0.2.0\npublish 0.2.0\n'
 
 # with_news: the changelog has a "What you get." part, so the build and the draft hold the news file.
 with_news() {
-	printf 'serverdock-release-news 1\n%s\nA line of news.\n' "$V" >"$W/news"
+	printf 'serverdock-release-news 1\n%s\n- A line of news.\n' "$V" >"$W/news"
 	cp "$W/news" "$W/gh/assets/serverdock-news.txt"
 }
 
