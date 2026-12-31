@@ -80,8 +80,8 @@ test.describe('The page of a project', () => {
 		await page.goto(`${server.baseURL}/projects/shop`);
 		const menu = (name: string) => page.getByRole('menu', { name: `Actions for ${name}` });
 		await card(page, 'api').getByRole('button', { name: 'Actions for api' }).click();
-		await expect(menu('api').getByRole('menuitem', { name: 'Start' })).toHaveCount(0);
-		await menu('api').getByRole('menuitem', { name: 'Stop' }).click();
+		await expect(menu('api').getByRole('menuitem', { name: 'Start', exact: true })).toHaveCount(0);
+		await menu('api').getByRole('menuitem', { name: 'Stop', exact: true }).click();
 		const dlg = page.getByRole('dialog', { name: 'Stop shop/api?' });
 		await expect(dlg).toBeVisible();
 		expect(sent).toEqual([]);
@@ -90,7 +90,7 @@ test.describe('The page of a project', () => {
 
 		await card(page, 'worker').getByRole('button', { name: 'Actions for worker' }).click();
 		await expect(menu('worker').getByRole('menuitem', { name: 'Restart' })).toHaveCount(0);
-		await menu('worker').getByRole('menuitem', { name: 'Start' }).click();
+		await menu('worker').getByRole('menuitem', { name: 'Start', exact: true }).click();
 		await expect(page.getByRole('status').filter({ hasText: 'Start queued for shop/worker.' })).toBeVisible();
 		expect(sent).toEqual(['services.stop shop/api', 'services.start shop/worker']);
 	});
