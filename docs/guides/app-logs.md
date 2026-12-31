@@ -37,6 +37,13 @@ ServerDock says what it left out under the form.
 
 Docker keeps about 30 MB for each container, and the oldest lines go first. A restart keeps them. A new deploy makes a new container, so the lines of the version before are gone from here. ServerDock keeps the last 2,000 lines of each deploy's own container on the deploy's page.
 
+## After a crash
+
+On the Overview, under **Needs attention**:
+
+- For an app that ran out of memory, **See the output before it** opens this page with the five minutes before the kill. When the clock of the app's server differs too much, **Open its output** opens the Logs tab.
+- For an app that has exited or keeps restarting, **Open its output** opens the Logs tab. Press **Start live output** to see the newest lines. A last line without a line end is not shown there: set **To** under **Read or search output** to read it. ServerDock does not know the time of that crash.
+
 ## Older agents
 
 A connected server whose ServerDock is too old cannot read by time. The page says so and does not show other lines instead. Update the server, or leave both times empty.

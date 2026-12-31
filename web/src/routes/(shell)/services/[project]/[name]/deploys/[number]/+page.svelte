@@ -15,6 +15,7 @@
 	import Alerts from '../../../../../../../lib/Alerts.svelte';
 	import Badge from '../../../../../../../lib/Badge.svelte';
 	import Card from '../../../../../../../lib/Card.svelte';
+	import { arriveAt } from '../../../../../../../lib/arrive';
 	import ConfirmDialog from '../../../../../../../lib/ConfirmDialog.svelte';
 	import FailedDeploy from '../../../../../../../lib/FailedDeploy.svelte';
 	import GuideLink from '../../../../../../../lib/GuideLink.svelte';
@@ -145,6 +146,14 @@
 	const cfg = $derived(watch.data?.config ?? undefined);
 	const file = $derived(watch.data?.config_file ?? undefined);
 	const logParts = $derived(watch.log.kind === 'text' ? splitLog(watch.log.log.text ?? '') : undefined);
+	// A link to the log arrives once the card shows what there is, also that nothing was kept (plan 0069, D7).
+	let arrivedAt = '';
+	$effect(() => {
+		const at = `${ref}#${d?.number}`;
+		if (unfinished || watch.log.kind === 'none' || watch.log.kind === 'loading' || arrivedAt === at) return;
+		arrivedAt = at;
+		arriveAt('log');
+	});
 
 	async function say(error: string) {
 		watch.status = '';

@@ -213,6 +213,36 @@ test('the time fields are read and cleared with the keyboard, and each says whos
 	await expect(page.getByLabel('To (UTC)')).toHaveValue('');
 });
 
+test('a memory kill on the Overview links to the output before it', async ({ page, server, admin }) => {
+	await signIn(page, server, admin);
+	const killed = serviceFixture({
+		project: 'shop',
+		name: 'api',
+		oom: { at: '2026-11-20T14:02:00.000Z', live: true, deploy: 1, memory_mb: 256, logs_from: '2026-11-20T13:57:00.000Z', logs_until: '2026-11-20T14:02:10.000Z' }
+	});
+	await mockServices(page, [killed]);
+	await mockServiceDetail(page, killed, live);
+	const asked = await search(page);
+	await page.goto(`${server.baseURL}/`);
+	await page.getByTestId('needs-attention').getByRole('link', { name: /See the output before it/ }).click();
+	await expect(page.getByTestId('search-status')).toContainText('from 13:57:00 to 14:02:09 UTC');
+	await expect(page.locator('#search-title')).toBeFocused();
+	expect(asked).toHaveLength(1);
+});
+
+test('an app that exited links to its Logs tab', async ({ page, server, admin }) => {
+	await signIn(page, server, admin);
+	const gone = serviceFixture({ project: 'shop', name: 'api', state: 'exited' });
+	await mockServices(page, [gone]);
+	await mockServiceDetail(page, gone, live);
+	await page.goto(`${server.baseURL}/`);
+	const link = page.getByTestId('needs-attention').getByRole('link', { name: /Open its output/ });
+	await expect(link).toHaveAttribute('href', '/services/shop/api/logs');
+	await link.click();
+	await expect(page.getByRole('button', { name: 'Start live output' })).toBeVisible();
+	await expect(page.locator('h1')).toBeFocused();
+});
+
 // ---- the seconds of a stop ----
 
 const stopping = (progress?: { elapsed_s: number; longest_s: number; over: boolean }) =>
