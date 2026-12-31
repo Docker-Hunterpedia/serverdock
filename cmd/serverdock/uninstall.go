@@ -276,7 +276,7 @@ func (e *installEnv) printUninstallPlan(p uninstallPlan, o uninstallOpts) {
 		e.say("  - the settings for automatic updates from the dashboard: from then on this server's own apt settings count, and they may install no security updates")
 	}
 	if p.Swap {
-		e.say("  - the swap file %s: it is turned off first, and stays when there is too little free memory", swapFile)
+		e.say("  - the swap file %s: it is turned off first, and stays when that is not safe", swapFile)
 	}
 	if p.Folders {
 		e.say("  - the permission to write to the backup folders you allowed (the folders and the backups in them stay)")

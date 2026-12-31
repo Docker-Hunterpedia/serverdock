@@ -56,7 +56,7 @@ func (g *upRig) paused(point string) {
 func (g *upRig) ended(what string) {
 	g.t.Helper()
 	var n int
-	g.scan(`SELECT COUNT(*) FROM jobs WHERE state IN ('queued', 'running') AND kind <> 'housekeeping'`, &n)
+	g.scan(`SELECT COUNT(*) FROM jobs WHERE state IN ('queued', 'running') AND kind NOT IN ('housekeeping', 'missed_pushes')`, &n)
 	if n != 0 {
 		return
 	}

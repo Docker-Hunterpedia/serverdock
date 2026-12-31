@@ -307,6 +307,8 @@ func TestKillNinePublicPorts(t *testing.T) {
 	r.scan(`SELECT id FROM services WHERE name = 'pg'`, &pgService)
 	pgContainer := docker("ps", "-q", "--filter", "label=serverdock.instance="+instance, "--filter", "label=serverdock.service="+strconv.FormatInt(pgService, 10))
 	docker("kill", "--signal", "STOP", pgContainer)
+	// Docker reports the signal and the server reads its ports again: that ends before the row goes.
+	time.Sleep(3 * time.Second)
 	// A port closed with its row written and the forwarder not yet told.
 	// Beside the running server, which the store's own lock would refuse.
 	raw, err := sql.Open("sqlite", "file:"+filepath.Join(r.data, "serverdock.db")+"?_pragma=busy_timeout(5000)")
