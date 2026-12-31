@@ -12,6 +12,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 )
 
 // The formats that are taken.
@@ -279,7 +280,7 @@ func CanRestrict(version string) bool {
 
 type pgHeaderInfo struct{ server, program string }
 
-var versionText = regexp.MustCompile(`^[0-9]{1,3}(\.[0-9]{1,3})?`)
+var versionText = sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(`^[0-9]{1,3}(\.[0-9]{1,3})?`) })
 
 // pgHead reads the start of a custom-format archive (pg_backup_archiver.c, ReadHead).
 func pgHead(r *bufio.Reader) (pgHeaderInfo, error) {
@@ -347,7 +348,7 @@ func pgHead(r *bufio.Reader) (pgHeaderInfo, error) {
 	if err != nil {
 		return h, err
 	}
-	h.server, h.program = versionText.FindString(server), versionText.FindString(program)
+	h.server, h.program = versionText().FindString(server), versionText().FindString(program)
 	return h, nil
 }
 
@@ -424,11 +425,11 @@ func rdbLatest(version string) int {
 
 const mongoMagic = 0x8199e26d
 
-var mongoName = regexp.MustCompile(`^[A-Za-z0-9_-]{1,63}$`)
+var mongoName = sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(`^[A-Za-z0-9_-]{1,63}$`) })
 
 // MongoSource reports whether a database of an archive may be the source of a load.
 func MongoSource(name string) bool {
-	return mongoName.MatchString(name) && name != "admin" && name != "config" && name != "local"
+	return mongoName().MatchString(name) && name != "admin" && name != "config" && name != "local"
 }
 
 type mongoInfo struct {
@@ -464,7 +465,7 @@ func mongoHead(r io.Reader) (mongoInfo, error) {
 		}
 		fields := bsonStrings(doc)
 		if first {
-			a.server = versionText.FindString(fields["server_version"])
+			a.server = versionText().FindString(fields["server_version"])
 			continue
 		}
 		if db := fields["db"]; MongoSource(db) && !slices.Contains(a.databases, db) && len(a.databases) < 100 {

@@ -9,6 +9,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 )
 
 // prefixMax is how much of a line is looked at: a statement that names a database is short.
@@ -103,21 +104,27 @@ func (t Text) Whole() (known, whole bool) { return t.header, t.end }
 
 const maxNames = 500
 
-var strictName = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]{0,62}$`)
+var strictName = sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]{0,62}$`) })
 
 func addName(list []string, name string) []string {
 	name = strings.Trim(name, "\"`'")
-	if len(list) >= maxNames || !strictName.MatchString(name) || slices.Contains(list, name) {
+	if len(list) >= maxNames || !strictName().MatchString(name) || slices.Contains(list, name) {
 		return list
 	}
 	return append(list, name)
 }
 
 var (
-	pgTable   = regexp.MustCompile(`^CREATE (?:UNLOGGED )?TABLE (?:IF NOT EXISTS )?(?:"?[A-Za-z0-9_]+"?\.)?("?[A-Za-z0-9_]+"?)`)
-	pgOwner   = regexp.MustCompile(`^ALTER [A-Z ]+ .* OWNER TO ("?[A-Za-z0-9_]+"?);$`)
-	pgVersion = regexp.MustCompile(`^-- Dumped from database version ([0-9]{1,3}(\.[0-9]{1,3})?)`)
-	pgDBStmt  = regexp.MustCompile(`(?i)^\s*(?:(?:CREATE|DROP|ALTER)\s+DATABASE\b|\\connect\b|\\c(?:\s|$))`)
+	pgTable = sync.OnceValue(func() *regexp.Regexp {
+		return regexp.MustCompile(`^CREATE (?:UNLOGGED )?TABLE (?:IF NOT EXISTS )?(?:"?[A-Za-z0-9_]+"?\.)?("?[A-Za-z0-9_]+"?)`)
+	})
+	pgOwner   = sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(`^ALTER [A-Z ]+ .* OWNER TO ("?[A-Za-z0-9_]+"?);$`) })
+	pgVersion = sync.OnceValue(func() *regexp.Regexp {
+		return regexp.MustCompile(`^-- Dumped from database version ([0-9]{1,3}(\.[0-9]{1,3})?)`)
+	})
+	pgDBStmt = sync.OnceValue(func() *regexp.Regexp {
+		return regexp.MustCompile(`(?i)^\s*(?:(?:CREATE|DROP|ALTER)\s+DATABASE\b|\\connect\b|\\c(?:\s|$))`)
+	})
 )
 
 const (
@@ -152,13 +159,13 @@ func (p *postgres) line(prefix, suffix []byte, n int) (bool, error) {
 		case s == pgHeader && n < 40:
 			p.header = true
 		default:
-			if m := pgVersion.FindStringSubmatch(s); m != nil && n < 60 {
+			if m := pgVersion().FindStringSubmatch(s); m != nil && n < 60 {
 				p.Version = m[1]
 			}
 		}
 		return false, nil
 	}
-	if pgDBStmt.MatchString(s) {
+	if pgDBStmt().MatchString(s) {
 		return false, refuse("line %d names a database: make the dump without -C (and not of a whole server)", n)
 	}
 	if s[0] == '\\' {
@@ -178,10 +185,10 @@ func (p *postgres) line(prefix, suffix []byte, n int) (bool, error) {
 	if strings.HasPrefix(s, "CREATE TABLE ") || strings.HasPrefix(s, "CREATE UNLOGGED TABLE ") || strings.HasPrefix(s, "CREATE MATERIALIZED VIEW ") {
 		p.Creates = true
 	}
-	if m := pgTable.FindStringSubmatch(s); m != nil {
+	if m := pgTable().FindStringSubmatch(s); m != nil {
 		p.Tables = addName(p.Tables, m[1])
 	}
-	if m := pgOwner.FindStringSubmatch(s); m != nil {
+	if m := pgOwner().FindStringSubmatch(s); m != nil {
 		p.Roles = addName(p.Roles, m[1])
 	}
 	return false, nil
@@ -196,15 +203,21 @@ func PostgresText(r *bufio.Reader, out io.Writer) (Text, error) {
 }
 
 var (
-	myTable        = regexp.MustCompile("^CREATE TABLE (?:IF NOT EXISTS )?`([A-Za-z0-9_]+)`")
-	myCreate       = regexp.MustCompile("^CREATE DATABASE (?:/\\*!32312 IF NOT EXISTS\\*/ )?`([^`]{1,64})`[^;]*(?:\\*/)?;$")
-	myUse          = regexp.MustCompile("^USE `([^`]{1,64})`;$")
-	myCollationSet = regexp.MustCompile(`^/\*!\d+ SET collation_connection\s*=\s*[a-z0-9]+_uca1400_[a-z0-9_]+\s*\*/\s*;`)
-	myDefiner      = regexp.MustCompile("DEFINER=`([A-Za-z0-9_]+)`@")
-	myVersion      = regexp.MustCompile(`^-- Server version\s+([0-9]{1,3}(\.[0-9]{1,3})?)`)
-	myDBStmt       = regexp.MustCompile(`(?i)^(?:USE\b|(?:CREATE|DROP|ALTER)\s+(?:DATABASE|SCHEMA)\b|\\u(?:\s|$))`)
+	myTable  = sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile("^CREATE TABLE (?:IF NOT EXISTS )?`([A-Za-z0-9_]+)`") })
+	myCreate = sync.OnceValue(func() *regexp.Regexp {
+		return regexp.MustCompile("^CREATE DATABASE (?:/\\*!32312 IF NOT EXISTS\\*/ )?`([^`]{1,64})`[^;]*(?:\\*/)?;$")
+	})
+	myUse          = sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile("^USE `([^`]{1,64})`;$") })
+	myCollationSet = sync.OnceValue(func() *regexp.Regexp {
+		return regexp.MustCompile(`^/\*!\d+ SET collation_connection\s*=\s*[a-z0-9]+_uca1400_[a-z0-9_]+\s*\*/\s*;`)
+	})
+	myDefiner = sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile("DEFINER=`([A-Za-z0-9_]+)`@") })
+	myVersion = sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(`^-- Server version\s+([0-9]{1,3}(\.[0-9]{1,3})?)`) })
+	myDBStmt  = sync.OnceValue(func() *regexp.Regexp {
+		return regexp.MustCompile(`(?i)^(?:USE\b|(?:CREATE|DROP|ALTER)\s+(?:DATABASE|SCHEMA)\b|\\u(?:\s|$))`)
+	})
 	// The start of a statement behind comments: "/*!40000 USE x*/" runs in MySQL.
-	myComment = regexp.MustCompile(`^(?:\s+|/\*!\d*|/\*M!\d*|/\*.*?\*/|;)`)
+	myComment = sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(`^(?:\s+|/\*!\d*|/\*M!\d*|/\*.*?\*/|;)`) })
 )
 
 const (
@@ -235,7 +248,7 @@ func (m *mysql) line(prefix, _ []byte, n int) (bool, error) {
 		case strings.HasPrefix(s, mariaHeader) && n < 10:
 			m.header, m.MariaDB = true, true
 		default:
-			if v := myVersion.FindStringSubmatch(s); v != nil && n < 30 {
+			if v := myVersion().FindStringSubmatch(s); v != nil && n < 30 {
 				m.Version = v[1]
 			}
 		}
@@ -244,7 +257,7 @@ func (m *mysql) line(prefix, _ []byte, n int) (bool, error) {
 	m.end = false
 	// A view or trigger of a current MariaDB is dumped with its connection's collation, which
 	// MySQL does not have. Only the session is set: left out, the load's own counts.
-	if myCollationSet.MatchString(s) {
+	if myCollationSet().MatchString(s) {
 		return true, nil
 	}
 	// A table of a current MariaDB names a collation MySQL does not have. The load would
@@ -253,9 +266,9 @@ func (m *mysql) line(prefix, _ []byte, n int) (bool, error) {
 		return false, refuse("line %d uses a collation of MariaDB that MySQL does not have, so this dump would not load. Make the dump with tables of a collation like utf8mb4_general_ci, or load MariaDB's data folder into a volume", n)
 	}
 	var name string
-	if x := myCreate.FindStringSubmatch(s); x != nil {
+	if x := myCreate().FindStringSubmatch(s); x != nil {
 		name = x[1]
-	} else if x := myUse.FindStringSubmatch(s); x != nil {
+	} else if x := myUse().FindStringSubmatch(s); x != nil {
 		name = x[1]
 	}
 	if name != "" {
@@ -267,23 +280,23 @@ func (m *mysql) line(prefix, _ []byte, n int) (bool, error) {
 	}
 	rest := s
 	for {
-		loc := myComment.FindStringIndex(rest)
+		loc := myComment().FindStringIndex(rest)
 		if loc == nil || loc[1] == 0 {
 			break
 		}
 		rest = rest[loc[1]:]
 	}
-	if myDBStmt.MatchString(rest) {
+	if myDBStmt().MatchString(rest) {
 		return false, refuse("line %d chooses or changes a database: make a dump of one database, without --databases for it", n)
 	}
 	if strings.HasPrefix(s, "CREATE TABLE ") {
 		m.Creates = true
 	}
-	if x := myTable.FindStringSubmatch(s); x != nil {
+	if x := myTable().FindStringSubmatch(s); x != nil {
 		m.Tables = addName(m.Tables, x[1])
 	}
 	if strings.Contains(s, "DEFINER=") {
-		if x := myDefiner.FindStringSubmatch(s); x != nil {
+		if x := myDefiner().FindStringSubmatch(s); x != nil {
 			m.Roles = addName(m.Roles, x[1])
 		}
 	}

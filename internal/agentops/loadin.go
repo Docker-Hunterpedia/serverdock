@@ -13,6 +13,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/Docker-Hunterpedia/serverdock/internal/agent"
@@ -119,9 +120,9 @@ type LoadResult struct {
 }
 
 var (
-	loadName  = regexp.MustCompile(`^[A-Za-z0-9_][A-Za-z0-9_-]{0,62}$`)
-	loadID    = regexp.MustCompile(`^[0-9a-f]{32}$`)
-	mongoFrom = regexp.MustCompile(`^[A-Za-z0-9_-]{1,63}$`)
+	loadName  = sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(`^[A-Za-z0-9_][A-Za-z0-9_-]{0,62}$`) })
+	loadID    = sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(`^[0-9a-f]{32}$`) })
+	mongoFrom = sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(`^[A-Za-z0-9_-]{1,63}$`) })
 )
 
 // The suffixes of the two databases beside; a Postgres name is 63 characters at most.
@@ -140,12 +141,12 @@ func ownMark(id string) string { return "serverdock load " + id }
 func tempName(id string) string { return "sdload_" + id }
 
 func (a LoadArgs) check() error {
-	if !dockerapi.ValidFullID(a.Container) || a.Service < 1 || !loadID.MatchString(a.ID) || len(a.Env) > 8 {
+	if !dockerapi.ValidFullID(a.Container) || a.Service < 1 || !loadID().MatchString(a.ID) || len(a.Env) > 8 {
 		return opErr(agent.CodeInvalid, "bad load request")
 	}
 	switch a.Engine {
 	case "postgres", "mysql", "mongodb":
-		if !loadName.MatchString(a.DB) || !loadName.MatchString(a.User) {
+		if !loadName().MatchString(a.DB) || !loadName().MatchString(a.User) {
 			return opErr(agent.CodeInvalid, "the database's name or its user has characters a load cannot use (only letters, digits, - and _)")
 		}
 		if a.Engine == "postgres" && len(a.DB) > MaxLoadName {
@@ -155,10 +156,10 @@ func (a LoadArgs) check() error {
 	default:
 		return opErr(agent.CodeInvalid, "bad engine")
 	}
-	if len(a.Earlier) > 40 || slices.ContainsFunc(a.Earlier, func(id string) bool { return !loadID.MatchString(id) }) {
+	if len(a.Earlier) > 40 || slices.ContainsFunc(a.Earlier, func(id string) bool { return !loadID().MatchString(id) }) {
 		return opErr(agent.CodeInvalid, "bad load request")
 	}
-	if a.Source != "" && !mongoFrom.MatchString(a.Source) {
+	if a.Source != "" && !mongoFrom().MatchString(a.Source) {
 		return opErr(agent.CodeInvalid, "bad source database")
 	}
 	return nil
@@ -405,12 +406,12 @@ FROM mysql.user u ORDER BY u.User, u.Host LIMIT 2001;
 SELECT JSON_OBJECT('db', SCHEMA_NAME) FROM information_schema.SCHEMATA ORDER BY SCHEMA_NAME LIMIT 2001;
 `
 
-var charsetName = regexp.MustCompile(`^[a-z0-9_]{1,64}$`)
+var charsetName = sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(`^[a-z0-9_]{1,64}$`) })
 
 // myCharset is the end of a CREATE DATABASE for the character set as inspect gave it.
 func myCharset(pair string) string {
 	cs, co, ok := strings.Cut(pair, " ")
-	if !ok || !charsetName.MatchString(cs) || !charsetName.MatchString(co) {
+	if !ok || !charsetName().MatchString(cs) || !charsetName().MatchString(co) {
 		return ""
 	}
 	return " CHARACTER SET " + cs + " COLLATE " + co
@@ -811,9 +812,9 @@ func (h *handlers) countRedis(ctx context.Context, a LoadArgs) (LoadInfo, error)
 	}
 	// From 7.0 it says how many keys of the file it loaded, over every numbered database,
 	// and how many had expired.
-	if loaded := loadedKeys.FindSubmatch(out.b); loaded != nil {
+	if loaded := loadedKeys().FindSubmatch(out.b); loaded != nil {
 		res.Count, _ = strconv.ParseInt(string(loaded[1]), 10, 64)
-		if expired := expiredKeys.FindSubmatch(out.b); expired != nil {
+		if expired := expiredKeys().FindSubmatch(out.b); expired != nil {
 			res.Expired, _ = strconv.ParseInt(string(expired[1]), 10, 64)
 		}
 		return res, nil
@@ -822,7 +823,7 @@ func (h *handlers) countRedis(ctx context.Context, a LoadArgs) (LoadInfo, error)
 	if out, err = h.redis(ctx, a, "INFO", "keyspace"); err != nil {
 		return res, err
 	}
-	for _, m := range keyspaceLine.FindAllSubmatch(out.b, -1) {
+	for _, m := range keyspaceLine().FindAllSubmatch(out.b, -1) {
 		n, _ := strconv.ParseInt(string(m[1]), 10, 64)
 		res.Count += n
 	}
@@ -832,12 +833,16 @@ func (h *handlers) countRedis(ctx context.Context, a LoadArgs) (LoadInfo, error)
 // ---- database_load_in ----
 
 var (
-	keyspaceLine = regexp.MustCompile(`(?m)^db\d{1,4}:keys=(\d{1,18})[,\r]`)
-	loadedKeys   = regexp.MustCompile(`(?m)^rdb_last_load_keys_loaded:(\d{1,18})`)
-	expiredKeys  = regexp.MustCompile(`(?m)^rdb_last_load_keys_expired:(\d{1,18})`)
-	psqlLine     = regexp.MustCompile(`(?m)^psql:<stdin>:(\d{1,12}): ERROR`)
-	mysqlLine    = regexp.MustCompile(`(?m)^ERROR \d+ \([0-9A-Za-z]{5}\) at line (\d{1,12})`)
-	errTable     = regexp.MustCompile(`(?:relation|Table|table) ["'](?:[A-Za-z0-9_]+\.)?([A-Za-z_][A-Za-z0-9_]{0,62})["']`)
+	keyspaceLine = sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(`(?m)^db\d{1,4}:keys=(\d{1,18})[,\r]`) })
+	loadedKeys   = sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(`(?m)^rdb_last_load_keys_loaded:(\d{1,18})`) })
+	expiredKeys  = sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(`(?m)^rdb_last_load_keys_expired:(\d{1,18})`) })
+	psqlLine     = sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(`(?m)^psql:<stdin>:(\d{1,12}): ERROR`) })
+	mysqlLine    = sync.OnceValue(func() *regexp.Regexp {
+		return regexp.MustCompile(`(?m)^ERROR \d+ \([0-9A-Za-z]{5}\) at line (\d{1,12})`)
+	})
+	errTable = sync.OnceValue(func() *regexp.Regexp {
+		return regexp.MustCompile(`(?:relation|Table|table) ["'](?:[A-Za-z0-9_]+\.)?([A-Za-z_][A-Za-z0-9_]{0,62})["']`)
+	})
 )
 
 // loadCommand is the program that reads the dump, its user in the container, and the lines
@@ -860,7 +865,7 @@ func loadCommand(a LoadArgs, restrict string) (user string, argv []string, befor
 	case "mongodb_archive":
 		// Without --nsInclude the other databases of the archive are written, and its users
 		// made.
-		if !mongoFrom.MatchString(a.Source) || a.Source == "admin" || a.Source == "config" || a.Source == "local" {
+		if !mongoFrom().MatchString(a.Source) || a.Source == "admin" || a.Source == "config" || a.Source == "local" {
 			return "", nil, "", opErr(agent.CodeInvalid, "bad source database")
 		}
 		return "mongodb", []string{"bash", "-c", mongoConfigScript, "mongorestore", "--username", a.User, "--authenticationDatabase", "admin",
@@ -919,14 +924,14 @@ func (h *handlers) databaseLoadIn(ctx context.Context, raw json.RawMessage, out 
 		}
 		res.Code = code
 		added := strings.Count(before, "\n") - dropped()
-		for _, re := range []*regexp.Regexp{psqlLine, mysqlLine} {
+		for _, re := range []*regexp.Regexp{psqlLine(), mysqlLine()} {
 			if m := re.FindStringSubmatch(stderr); m != nil {
 				if n, err := strconv.Atoi(m[1]); err == nil && n > added {
 					res.Line = n - added
 				}
 			}
 		}
-		if m := errTable.FindStringSubmatch(stderr); m != nil && code != 0 {
+		if m := errTable().FindStringSubmatch(stderr); m != nil && code != 0 {
 			res.Table = m[1]
 		}
 		// The sender's last word: a program that stopped early, or that did not need the
