@@ -90,18 +90,71 @@ test.describe('Networks', () => {
 		expect(sent.find((s) => s.name === 'networks.test')?.body).toEqual({ from: m('web'), to: m('db') });
 	});
 
-	test('a change that is not applied is "Not yet", never "No", also on a 320 px screen', async ({ page, server, admin, allow5xx }) => {
+	test('a change that is not applied is "May still reach", never "No", also on a 320 px screen', async ({ page, server, admin, allow5xx }) => {
 		allow5xx();
 		await fake(page, () => ({ ...SEPARATED, services: SEPARATED.services.map((s) => (s.name === 'db' ? { ...s, pending: true } : s)) }));
 		await page.setViewportSize({ width: 320, height: 640 });
 		await signIn(page, server, admin);
 		await page.goto(`${server.baseURL}/projects/shop/networks`);
 		const first = page.getByTestId('reach-list').getByRole('listitem').first();
-		await expect(first).toContainText('Not yet: db.');
+		await expect(first).toContainText('May still reach: db.');
 		await expect(first).not.toContainText('Does not reach');
-		await expect(page.getByText('Not yet: The change is not applied to db yet.')).toBeVisible();
+		await expect(page.getByText('May still reach: The change is not applied to db yet.')).toBeVisible();
 		await noScroll(page);
 		await expectNoAxeViolations(page, 'the networks on a narrow screen');
+	});
+
+	test('the narrow list does not say "nothing" for a change that is not applied', async ({ page, server, admin, allow5xx }) => {
+		allow5xx();
+		await fake(page, () => ({
+			...SEPARATED,
+			services: [service('web'), service('db', { kind: 'database', pending: true })],
+			networks: [
+				{ id: 1, name: 'app', shared: false, members: [m('web')], foreign: [] },
+				{ id: 2, name: 'database', shared: false, members: [m('db')], foreign: [] }
+			]
+		}));
+		await page.setViewportSize({ width: 320, height: 640 });
+		await signIn(page, server, admin);
+		await page.goto(`${server.baseURL}/projects/shop/networks`);
+		const first = page.getByTestId('reach-list').getByRole('listitem').first();
+		await expect(first).toContainText('May still reach: db.');
+		await expect(first).not.toContainText('Reaches:');
+		await noScroll(page);
+	});
+
+	test('after "Apply now" the focus is not lost with the warning', async ({ page, server, admin, allow5xx }) => {
+		allow5xx();
+		let applied = false;
+		await fake(page, () => ({ ...SEPARATED, services: SEPARATED.services.map((s) => (s.name === 'db' ? { ...s, pending: !applied } : s)) }));
+		await page.route(/\/api\/v1\/actions\/networks\.save/, (route) => {
+			applied = true;
+			return route.fulfill({ contentType: 'application/json', body: JSON.stringify({ audit: 'recorded', data: { pending: [] } }) });
+		});
+		await signIn(page, server, admin);
+		await page.goto(`${server.baseURL}/projects/shop/networks`);
+		await page.getByRole('button', { name: 'Apply now' }).press('Enter');
+		await expect(page.getByRole('button', { name: 'Apply now' })).toHaveCount(0);
+		await expect(page.getByRole('heading', { name: 'Your networks' })).toBeFocused();
+	});
+
+	test('a test that reaches what the settings keep apart says so, and who of another project reaches in is listed', async ({ page, server, admin, allow5xx }) => {
+		allow5xx();
+		await fake(page, () => ({
+			...SEPARATED,
+			networks: [...SEPARATED.networks, { id: 3, name: 'reports', shared: true, members: [m('db'), m('site', 'blog')], foreign: [] }],
+			elsewhere: [m('site', 'blog')]
+		}));
+		await page.route(/\/api\/v1\/actions\/networks\.test/, (route) =>
+			route.fulfill({ contentType: 'application/json', body: JSON.stringify({ audit: 'recorded', data: { result: 'reached', name: 'db', port: 5432, ms: 2 } }) })
+		);
+		await signIn(page, server, admin);
+		await page.goto(`${server.baseURL}/projects/shop/networks`);
+		await expect(page.getByText('From another project: blog/site can reach db.')).toBeVisible();
+		await page.getByLabel('From').selectOption('shop/web');
+		await page.getByLabel('To').selectOption('shop/db');
+		await page.getByRole('button', { name: 'Test', exact: true }).click();
+		await expect(page.getByText('web reaches db at db:5432. Answered in 2 ms. The settings keep them apart: see the warnings.')).toBeVisible();
 	});
 
 	test('a refused save keeps the dialog and what was typed, by keyboard', async ({ page, server, admin, allow5xx }) => {
@@ -134,6 +187,30 @@ test.describe('Networks', () => {
 		const confirm = page.getByRole('dialog', { name: 'Remove network database from shop?' });
 		await confirm.getByRole('button', { name: 'Remove network' }).click();
 		await expect(page.getByRole('heading', { name: 'Your networks' })).toBeFocused();
+	});
+
+	test('Docker › Networks keeps the focus when a shared network and its button are gone', async ({ page, server, admin, allow5xx }) => {
+		allow5xx();
+		let removed = false;
+		const reply = (status: number, json: unknown) => ({ status, contentType: 'application/json', body: JSON.stringify(json) });
+		await page.route(/\/api\/v1\/actions\/docker\.networks/, (route) =>
+			route.fulfill(reply(200, { audit: 'recorded', data: { networks: removed ? [] : [{ docker_name: 'serverdock-1234abcd-n3', kind: 'shared', id: 3, name: 'reports', members: [] }], services: [] } }))
+		);
+		await page.route(/\/api\/v1\/actions\/networks\.shared_delete/, (route) => {
+			if (!route.request().postDataJSON().confirm) return route.fulfill(reply(409, { error: { code: 'confirm_reach', message: 'confirm' }, names: ['the network reports is removed'] }));
+			removed = true;
+			return route.fulfill(reply(200, { audit: 'recorded', data: { pending: [] } }));
+		});
+		const none = { total: 0 };
+		await page.route(/\/api\/v1\/actions\/docker\.inventory/, (route) =>
+			route.fulfill(reply(200, { audit: 'recorded', data: { sampled_at: new Date().toISOString(), containers: [], images: [], volumes: [], networks: [], containers_info: none, images_info: none, volumes_info: none, networks_info: none, cleanup: {} } }))
+		);
+		await signIn(page, server, admin);
+		await page.goto(`${server.baseURL}/docker/networks`);
+		await page.getByRole('button', { name: 'Remove reports' }).press('Enter');
+		await page.getByRole('dialog').getByRole('button', { name: 'Remove network' }).click();
+		await expect(page.getByText('serverdock-1234abcd-n3')).toHaveCount(0);
+		await expect(page.getByText('Members are from the saved settings.')).toBeFocused();
 	});
 
 	test('Docker › Networks names what ServerDock made', async ({ page, server, admin, allow5xx }) => {

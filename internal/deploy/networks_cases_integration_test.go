@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"log/slog"
 	"net"
@@ -458,5 +459,43 @@ func TestNetworksTwoDatabasesOfOneNameInASharedNetwork(t *testing.T) {
 		if body, ok := isoFetch(c.from, c.host); !ok || body != "app-"+c.want[:12] {
 			t.Errorf("%s from %s: %v %q, want %s", c.host, c.from[:12], ok, body, c.want[:12])
 		}
+	}
+}
+
+// Somebody with a shell joins a container to a network by hand. It reaches what is there, so
+// the page must not say that the two are apart.
+func TestNetworksAContainerJoinedByHandIsNotPromisedApart(t *testing.T) {
+	n := newIsoRig(t)
+	n.call("networks.save", map[string]any{"project": "p", "create": []map[string]any{{"name": "back", "services": []string{"db"}}}})
+	web, db := n.container("p/web"), n.container("p/db")
+	view := func() ProjectNetworksOut {
+		res, err := n.x.reg.Invoke(context.Background(), n.admin, "projects.networks", []byte(`{"project":"p"}`), actions.Options{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return res.Out.(ProjectNetworksOut)
+	}
+	doubt := func(out ProjectNetworksOut, name string) string {
+		for _, s := range out.Services {
+			if s.Name == name {
+				return s.Doubt
+			}
+		}
+		t.Fatalf("no service %s", name)
+		return ""
+	}
+	before := view()
+	if d := doubt(before, "web"); d != "" {
+		t.Fatalf("in doubt before anything was joined: %s", d)
+	}
+	back := policy.OwnNetworkName(n.x.g.inst, n.network("back"))
+	itDocker(t, "network", "connect", back, web)
+	time.Sleep(time.Second)
+	at := itDocker(t, "inspect", "-f", fmt.Sprintf(`{{(index .NetworkSettings.Networks %q).IPAddress}}`, back), db)
+	if body, ok := isoFetch(web, at); !ok || body != "app-"+db[:12] {
+		t.Fatalf("web does not reach db at %s, so there is nothing to warn about: %q", at, body)
+	}
+	if d := doubt(view(), "web"); !strings.Contains(d, "back") {
+		t.Errorf("web reaches db and is not in doubt: %q", d)
 	}
 }

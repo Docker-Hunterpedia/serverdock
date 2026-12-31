@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"slices"
 	"strings"
 
 	"github.com/Docker-Hunterpedia/serverdock/internal/actions"
@@ -21,6 +22,7 @@ const (
 	heldFrom                       // "from": a project that is copied
 	heldDomain                     // "name": the app a domain sends to
 	heldMembers                    // "members": the services put in a shared network
+	heldNetwork                    // "network": the services that are in it
 )
 
 // heldRules holds every registered action that is not a read and takes no "service". A test
@@ -28,7 +30,7 @@ const (
 var heldRules = map[string]heldRef{
 	// Plan 0053: a held app's networks are not changed.
 	"networks.save": heldProject, "networks.delete": heldProject, "networks.preset": heldProject,
-	"networks.shared_create": heldMembers, "networks.shared_delete": heldNone, "networks.test": heldNone,
+	"networks.shared_create": heldMembers, "networks.shared_delete": heldNetwork, "networks.test": heldNone,
 	"compose.deploy":      heldProject,
 	"databases.create":    heldProject,
 	"services.create":     heldProject,
@@ -180,6 +182,21 @@ func (d *svcDeps) actionServices(ctx context.Context, name string, in any) ([]in
 		if err := ofProject(project); err != nil {
 			return nil, err
 		}
+		if name == "networks.save" { // it may name a service of another project
+			join, _ := refs["join"].([]any)
+			leave, _ := refs["leave"].([]any)
+			for _, m := range slices.Concat(join, leave) {
+				f, _ := m.(map[string]any)
+				other, _ := f["project"].(string)
+				service, _ := f["service"].(string)
+				if other == "" {
+					continue // a service of the project, taken above
+				}
+				if err := add(`SELECT s.id FROM services s JOIN projects p ON p.id = s.project_id WHERE p.name = ? AND s.name = ?`, other, service); err != nil {
+					return nil, err
+				}
+			}
+		}
 		if name == "environments.create" {
 			from, _ := refs["from"].(string)
 			source, err := environmentProject(ctx, d.DB.R, project, from)
@@ -192,6 +209,11 @@ func (d *svcDeps) actionServices(ctx context.Context, name string, in any) ([]in
 					return nil, err
 				}
 			}
+		}
+	case heldNetwork:
+		id, _ := refs["network"].(float64)
+		if err := add(`SELECT service_id FROM network_members WHERE network_id = ?`, int64(id)); err != nil {
+			return nil, err
 		}
 	case heldMembers:
 		members, _ := refs["members"].([]any)

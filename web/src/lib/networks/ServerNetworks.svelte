@@ -21,6 +21,7 @@
 	let alerts: Alerts | undefined = $state();
 	let confirm: ConfirmReach | undefined = $state();
 	let form: FormDialog | undefined = $state();
+	let members: HTMLParagraphElement | undefined = $state();
 	const ctrl = new AbortController();
 	const on = () => (server ? { server } : {});
 
@@ -94,7 +95,7 @@
 			error = msg;
 			await tick();
 			alerts?.focus();
-		}
+		} else if (msg === '') members?.focus(); // the row and its button are gone
 	}
 
 	const MEANS = {
@@ -131,7 +132,7 @@
 		{#if error}<p><button type="button" onclick={load}>Try again</button></p>{/if}
 	{:else}
 		{#if data.doubt}<p class="doubt"><StatusIcon name="warn" /> {data.doubt.replace(/\.?$/, '.')}</p>{/if}
-		<p class="note">Members are from the saved settings.</p>
+		<p class="note" tabindex="-1" bind:this={members}>Members are from the saved settings.</p>
 		{#if data.unsupported}<p>{data.unsupported}.</p>{/if}
 		<ul role="list">
 			{#each data.networks ?? [] as n (n.docker_name)}
@@ -178,6 +179,11 @@
 		display: grid;
 		flex: 1 1 14rem;
 		margin: 0;
+	}
+	li div a {
+		display: inline-flex;
+		align-items: center;
+		min-height: var(--target);
 	}
 	.doubt {
 		font-weight: 600;

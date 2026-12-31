@@ -34,6 +34,9 @@ type isoOps struct {
 	swept   [][]int64
 	members []agentops.NetworkMember
 	silent  bool // the server does not answer
+	// full: no range is left; offErr: the bridge without internet cannot be made.
+	full   bool
+	offErr error
 }
 
 func (o *isoOps) ContainerList(context.Context) (agentops.ListResult, error) {
@@ -72,7 +75,14 @@ func (o *isoOps) NetworkSweep(_ context.Context, a agentops.NetworkSweepArgs) (a
 	if !a.Look {
 		o.swept = append(o.swept, a.Keep)
 	}
-	return agentops.NetworkSweepResult{Filtering: o.filter, Members: o.members}, nil
+	if a.MakeOff && o.offErr != nil {
+		return agentops.NetworkSweepResult{}, o.offErr
+	}
+	res := agentops.NetworkSweepResult{Filtering: o.filter, Members: o.members}
+	if a.Room && !o.full {
+		res.Room, res.OffRoom = 1000, true
+	}
+	return res, nil
 }
 
 func (o *isoOps) ProjectNetworkEnsure(context.Context, string, string, int64) (agentops.ProjectNetworkResult, error) {

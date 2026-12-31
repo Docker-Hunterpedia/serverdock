@@ -122,6 +122,12 @@ func (h *handlers) appFiltered() bool {
 type NetworkSweepArgs struct {
 	Keep []int64 `json:"keep"`
 	Look bool    `json:"look,omitempty"`
+	// Room asks how much is free, without the ranges in Avoid (recorded, maybe not made).
+	Room  bool     `json:"room,omitempty"`
+	Avoid []string `json:"avoid,omitempty"`
+	// MakeOff makes the bridge without internet if it is missing, before a deploy stops
+	// anything.
+	MakeOff bool `json:"make_off,omitempty"`
 }
 
 // NetworkMember is a container on an own or shared network, or on the bridge without
@@ -137,13 +143,81 @@ type NetworkSweepResult struct {
 	Removed   int             `json:"removed"`
 	Members   []NetworkMember `json:"members"`
 	Filtering Filtering       `json:"filtering"`
+	// Asked with Room: the free /25 of the pool, at most maxRoom, and whether the bridge
+	// without internet is there or has a range.
+	Room    int  `json:"room"`
+	OffRoom bool `json:"off_room"`
 }
 
 // OthersNetwork stands for the name of a network that may not be told.
 const OthersNetwork = "a network ServerDock did not make"
 
-// maxSweepMembers bounds the list.
-const maxSweepMembers = 100
+// MaxSweepMembers bounds the list. A list this long may be cut off.
+const MaxSweepMembers = 100
+
+// maxRoom bounds the free ranges that are counted: more than any change asks for.
+const maxRoom = 1024
+
+// pool is where this agent looks for the range of a network: the control plane's
+// --project-pool where it runs in it, else the default.
+func (h *handlers) pool() netip.Prefix {
+	if h.ProjectPool.IsValid() {
+		return h.ProjectPool
+	}
+	return netip.MustParsePrefix(netpolicy.DefaultPool)
+}
+
+// offRange is a free range for the bridge without internet, as large as the app network's.
+func (h *handlers) offRange(ctx context.Context, app dockerapi.NetworkInfo) (netip.Prefix, error) {
+	var free netip.Prefix
+	appNet, err := netip.ParsePrefix(app.Subnet)
+	if err != nil {
+		return free, opErr(agent.CodeConflict, "the app network has no usable range")
+	}
+	avoid, err := h.avoidRanges(ctx, policy.OffNetworkName(h.Instance), agent.OpNetworkApply)
+	if err != nil {
+		return free, err
+	}
+	netpolicy.FreeBlocks(h.pool(), appNet.Bits(), avoid, func(p netip.Prefix) bool {
+		free = p
+		return false
+	})
+	if !free.IsValid() {
+		return free, opErr(agent.CodeConflict, "no free range for the network without internet in %s", h.pool())
+	}
+	return free, nil
+}
+
+// room fills in what a change that is about to be saved would have to fit in.
+func (h *handlers) room(ctx context.Context, recorded []string, res *NetworkSweepResult) error {
+	app, err := h.Docker.NetworkInspect(ctx, h.network)
+	if err != nil {
+		return h.fail(ctx, agent.OpNetworkSweep, err)
+	}
+	if n, err := h.offNetwork(ctx, app, false); err != nil {
+		return err
+	} else if n.ID != "" {
+		res.OffRoom = true
+	} else if _, err := h.offRange(ctx, app); err == nil {
+		res.OffRoom = true
+	} else if !hasOpCode(err, agent.CodeConflict) {
+		return err
+	}
+	avoid, err := h.avoidRanges(ctx, "", agent.OpNetworkSweep)
+	if err != nil {
+		return err
+	}
+	for _, s := range recorded {
+		if p, err := netip.ParsePrefix(s); err == nil {
+			avoid = append(avoid, p)
+		}
+	}
+	netpolicy.FreeBlocks(h.pool(), netpolicy.ProjectBits, avoid, func(netip.Prefix) bool {
+		res.Room++
+		return res.Room < maxRoom
+	})
+	return nil
+}
 
 func (h *handlers) ownNetworkEnsure(ctx context.Context, raw json.RawMessage, _ *agent.Out) (any, error) {
 	var a OwnNetworkArgs
@@ -225,7 +299,7 @@ func (h *handlers) pickOwnSubnet(ctx context.Context, a OwnNetworkArgs) (string,
 			avoid = append(avoid, p)
 		}
 	}
-	pool := netip.MustParsePrefix(netpolicy.DefaultPool)
+	pool := h.pool()
 	if w, err := netip.ParsePrefix(a.Subnet); err == nil && w.Bits() == netpolicy.ProjectBits && w == w.Masked() && pool.Contains(w.Addr()) &&
 		!slices.ContainsFunc(avoid, w.Overlaps) {
 		return w.String(), nil
@@ -508,21 +582,9 @@ func (h *handlers) offNetwork(ctx context.Context, app dockerapi.NetworkInfo, cr
 	case !create:
 		return dockerapi.NetworkInfo{}, nil
 	}
-	appNet, err := netip.ParsePrefix(app.Subnet)
-	if err != nil {
-		return n, opErr(agent.CodeConflict, "the app network has no usable range")
-	}
-	avoid, err := h.avoidRanges(ctx, name, agent.OpNetworkApply)
+	free, err := h.offRange(ctx, app)
 	if err != nil {
 		return n, err
-	}
-	var free netip.Prefix
-	netpolicy.FreeBlocks(netip.MustParsePrefix(netpolicy.DefaultPool), appNet.Bits(), avoid, func(p netip.Prefix) bool {
-		free = p
-		return false
-	})
-	if !free.IsValid() {
-		return n, opErr(agent.CodeConflict, "no free range for the network without internet in %s", netpolicy.DefaultPool)
 	}
 	n, err = h.Docker.NetworkEnsure(ctx, dockerapi.NetworkSpec{Name: name, Subnet: free.String(), Internal: true,
 		Labels: map[string]string{LabelManaged: "1", LabelInstance: h.Instance}})
@@ -639,6 +701,20 @@ func (h *handlers) networkSweep(ctx context.Context, raw json.RawMessage, _ *age
 		h.removeProbes(ctx) // left by a stop
 		h.probeMu.Unlock()
 	}
+	if a.MakeOff {
+		app, err := h.Docker.NetworkInspect(ctx, h.network)
+		if err != nil {
+			return nil, h.fail(ctx, agent.OpNetworkSweep, err)
+		}
+		if _, err := h.offNetwork(ctx, app, true); err != nil {
+			return nil, err
+		}
+	}
+	if a.Room {
+		if err := h.room(ctx, a.Avoid, &res); err != nil {
+			return nil, err
+		}
+	}
 	all, err := h.Docker.ContainerList(ctx, dockerapi.ListOptions{All: true})
 	if err != nil {
 		return nil, h.fail(ctx, agent.OpNetworkSweep, err)
@@ -658,7 +734,7 @@ func (h *handlers) networkSweep(ctx context.Context, raw json.RawMessage, _ *age
 			if c.Labels[LabelInstance] == h.Instance {
 				m.Service = c.Labels[LabelService]
 			}
-			if len(res.Members) < maxSweepMembers {
+			if len(res.Members) < MaxSweepMembers {
 				res.Members = append(res.Members, m)
 			}
 		}

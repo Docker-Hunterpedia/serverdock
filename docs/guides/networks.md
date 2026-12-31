@@ -43,11 +43,11 @@ A service with a domain, a public port or database access from outside cannot be
 
 "No internet" needs Docker 25.0.5 or later on the server. Another network with a way out gives the service one again. The page then says so.
 
-![The list of who can reach whom](images/networks-matrix.webp)
-
 ## Check it
 
-**Who can reach whom** is read from the settings. It says **No** only when that is applied and nothing is known that breaks it. Otherwise it says **Not yet** (a change has not reached the containers) or **Not certain**, with the reason.
+![The list of who can reach whom](images/networks-matrix.webp)
+
+**Who can reach whom** is read from the settings. It says **No** only when that is applied and nothing is known that breaks it. Otherwise it says **May still reach** (they are to be apart, but the change has not reached the containers) or **Not certain**, with the reason.
 
 The same answer for one app is on its own page, under **Who can reach this app**. **Test a connection** tries for real: it looks up the name and opens one connection from the first service. It does not prove that others are kept out, and it does not try UDP or a password.
 

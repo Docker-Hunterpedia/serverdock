@@ -1189,7 +1189,11 @@ jobs:
           .github/scripts/pass-check.sh uploads-share.log TestRealBuildsOfTwoAppsShareNothing TestRealUploadsNeverShareTheirFiles TestRealUploadsShareNoCacheWithGitBuilds TestRealCancelledGitBuildStops TestRealPreviewCachesAndSource TestRealPreviewBuildsOnlyItsRefsCommit
       - name: go test -race -tags integration, internal/deploy
         if: ${{ !cancelled() }} # like the steps below: one failure must not hide the next
-        run: .github/scripts/split-tests.sh ./internal/deploy 0 integration
+        run: |
+          set -euo pipefail
+          # Plan 0053: the connection test runs ServerDock's own program in a helper.
+          CGO_ENABLED=0 go build -trimpath -o "$RUNNER_TEMP/sd-probe-program" ./cmd/serverdock
+          SD_TEST_BINARY="$RUNNER_TEMP/sd-probe-program" .github/scripts/split-tests.sh ./internal/deploy 0 integration
       - name: app network isolation over IPv6, checked to have run (plan 0043)
         # Its own step, so that a test that is skipped, renamed or lost does not look like a pass.
         if: ${{ !cancelled() }}

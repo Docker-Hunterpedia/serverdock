@@ -16,7 +16,7 @@ export function reaches(a: Member, b: Member, nets: Net[]): boolean {
 
 /** What may be said about a pair. */
 export type Cell = 'yes' | 'no' | 'not_yet' | 'not_certain';
-export const CELL_WORD: Record<Cell, string> = { yes: 'Yes', no: 'No', not_yet: 'Not yet', not_certain: 'Not certain' };
+export const CELL_WORD: Record<Cell, string> = { yes: 'Yes', no: 'No', not_yet: 'May still reach', not_certain: 'Not certain' };
 export type Known = { name: string; pending?: boolean; doubt?: string };
 export type Verdict = { cell: Cell; why: string };
 

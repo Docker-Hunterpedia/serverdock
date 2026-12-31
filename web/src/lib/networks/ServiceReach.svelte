@@ -61,11 +61,11 @@
 					{#if others.yes.length}<span class="sl">{list(others.yes)} at <code>{service}{me.port ? `:${me.port}` : ''}</code></span>{/if}
 					{#if others.not_yet.length}<span class="sl">Not yet separated: {list(others.not_yet)}.</span>{/if}
 					{#if others.not_certain.length}<span class="sl">Not certain: {list(others.not_certain)}.</span>{/if}
-					{#if !others.yes.length && !others.not_yet.length && !others.not_certain.length}No other service of the project.{:else if others.no.length}<span class="sl">Cannot reach it: {list(others.no)}.</span>{/if}
+					{#if !others.yes.length && !others.not_yet.length && !others.not_certain.length}{others.no.length ? `None can reach it: ${list(others.no)}.` : 'No other service of the project.'}{:else if others.no.length}<span class="sl">Cannot reach it: {list(others.no)}.</span>{/if}
 				</dd>
 				<dt>Other projects</dt>
 				<dd>
-					{#if outside.length}{list(outside)} at <code>{service}.{project}.internal</code>{:else if me.pending}Not yet known: a change is not applied.{:else if data.doubt || me.doubt}Not certain.{:else}No.{/if}
+					{#if outside.length}{list(outside)} at <code>{service}.{project}.internal</code>{:else if me.pending}Not yet known: a change is not applied.{:else if data.doubt || me.doubt}Not certain.{:else}None by the settings.{/if}
 				</dd>
 			</dl>
 			<div class="cardtext">

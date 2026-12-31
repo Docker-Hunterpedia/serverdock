@@ -6,8 +6,10 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+	"net/netip"
 	"slices"
 	"strconv"
+	"strings"
 	"sync"
 	"testing"
 
@@ -195,9 +197,9 @@ var (
 
 // netRig is an agent in front of a world with the app network, project 3's, an own network
 // of it, a shared one, and one app container of project 3 on the app and project networks.
-func netRig(t *testing.T) (*rig, *netWorld, string) {
+func netRig(t *testing.T, mods ...func(*Deps)) (*rig, *netWorld, string) {
 	t.Helper()
-	r := newRig(t)
+	r := newRig(t, mods...)
 	w := &netWorld{networks: map[string]*netDef{}, containers: map[string]*netBox{}}
 	w.define(testNet, testSubnet, false, "")
 	w.define(projectNetName, "10.250.8.0/24", true, "3")
@@ -394,5 +396,42 @@ func TestSweepNamesNoForeignContainerInOwnMode(t *testing.T) {
 		if len(res.Members) != 1 || (res.Members[0].Container == id[:8]) != want {
 			t.Errorf("%s: %+v", page, res.Members)
 		}
+	}
+}
+
+// Before a change is saved the server says what room it has, without the recorded ranges; the
+// bridge without internet is made before a deploy stops anything, in this install's pool.
+func TestSweepSaysTheRoomAndMakesTheOffBridgeInThePool(t *testing.T) {
+	r, w, _ := netRig(t)
+	off := policy.OffNetworkName(testInstance)
+	res, err := r.cl.NetworkSweep(context.Background(), NetworkSweepArgs{Look: true, Room: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !res.OffRoom || res.Room <= 0 || res.Room > maxRoom {
+		t.Fatalf("room %+v", res)
+	}
+	less, err := r.cl.NetworkSweep(context.Background(), NetworkSweepArgs{Look: true, Room: true, Avoid: []string{"10.250.200.0/25"}})
+	if err != nil || less.Room != res.Room-1 {
+		t.Errorf("a recorded range counts: %d, then %d %v", res.Room, less.Room, err)
+	}
+	if w.networks[off] != nil {
+		t.Fatal("asking made something")
+	}
+	pool := func(p string) func(*Deps) { return func(d *Deps) { d.ProjectPool = netip.MustParsePrefix(p) } }
+	r, w, _ = netRig(t, pool("10.251.0.0/16"))
+	if _, err := r.cl.NetworkSweep(context.Background(), NetworkSweepArgs{Look: true, MakeOff: true}); err != nil {
+		t.Fatal(err)
+	}
+	if n := w.networks[off]; n == nil || !strings.HasPrefix(n.subnet, "10.251.") || !n.internal {
+		t.Errorf("the bridge without internet: %+v", n)
+	}
+	r, _, _ = netRig(t, pool("10.251.0.0/25")) // no room for a /24
+	full, err := r.cl.NetworkSweep(context.Background(), NetworkSweepArgs{Look: true, Room: true})
+	if err != nil || full.OffRoom {
+		t.Errorf("no range for the bridge: %+v %v", full, err)
+	}
+	if _, err := r.cl.NetworkSweep(context.Background(), NetworkSweepArgs{Look: true, MakeOff: true}); err == nil || !strings.Contains(err.Error(), "no free range") {
+		t.Errorf("made where there is no range: %v", err)
 	}
 }

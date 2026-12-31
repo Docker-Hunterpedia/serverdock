@@ -270,3 +270,22 @@ None open. Shared names as `db.<project>.internal` were approved on 2026-12-29.
 - **Found by the new handler tests:** the agent's `network_apply` and `network_sweep` replies were refused by the strict decoder (an embedded struct), so no apply could succeed after the security changes.
 - **Real-container cases** of the systems review: `internal/deploy/networks_cases_integration_test.go` and `networks_daemon_integration_test.go`. The second needs a throwaway daemon and is skipped in CI. The tagged part of `split-tests.sh` has 35 minutes, and its two jobs 70.
 - **CI:** the job `integration-packages` of `ci.yml` needs `SD_TEST_BINARY` (a static `cmd/serverdock`). Its `internal/deploy` step and the step "networks on real containers" build and set it; the connection test fails in CI without it.
+
+## Later (left open by the reviews of 2026-12-31)
+
+- A container joined by hand to a **project** network is not seen for a service with no settings: the server lists own and shared networks and the bridge without internet only.
+- An endpoint whose network was removed and made again is taken off and then connected. A kill in between loses the fixed address until the next deploy.
+- The bridge without internet does not avoid a recorded range whose network is missing (`docker network prune` while a project is stopped).
+- The connection test's helper should be given this install's networks only.
+- A Start or Restart that applied everything does not end "Not applied yet"; a deploy, "Apply now" or a resync does.
+- A repair that gets no lease is logged and waits for the next sync.
+- One lock for all saves: one server that hangs delays the others.
+- After everything is opened again the revision stays above 0, so an old agent still refuses the service.
+- The three first real-container tests run twice in one CI job.
+- More than 100 containers on a server's own networks always reads "Not certain".
+
+## Built after the last reviews
+
+- A deploy makes the service's networks, and the bridge without internet, before it stops or starts anything. The server says before a save what room it has. The bridge comes from `--project-pool` where that is set.
+- A service the server lists on a network the settings do not put it in is in doubt, with a warning, never "No". "Other projects" says "None by the settings".
+- The guards of an adoption and of a move see services of other projects in `networks.save`, and the members of a deleted shared network.

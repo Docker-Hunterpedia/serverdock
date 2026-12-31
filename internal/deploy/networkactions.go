@@ -495,6 +495,7 @@ func (a *netActions) read(ctx context.Context, admin bool, in ProjectNetworksIn)
 	rctx, cancel := bounded(ctx)
 	defer cancel()
 	foreign := map[string][]string{}
+	strangers := map[int64]string{} // per service of this project: who is on a network without being in it
 	if !connected {
 		out.Doubt = "The server could not be asked."
 	}
@@ -519,6 +520,11 @@ func (a *netActions) read(ctx context.Context, admin bool, in ProjectNetworksIn)
 				out.Doubt = "The server's networks could not be read."
 			} else {
 				out.Doubt = filterDoubt(res.Filtering)
+				// What is not in a cut list is not known.
+				if out.Doubt == "" && len(res.Members) >= agentops.MaxSweepMembers {
+					out.Doubt = "This server lists too many containers on its networks to check them all."
+				}
+				strangers = joinedByHand(h.Instance, p.id, m, res.Members)
 				for _, mem := range res.Members {
 					if mem.Service == "" {
 						foreign[mem.Network] = append(foreign[mem.Network], mem.Container)
@@ -604,6 +610,12 @@ func (a *netActions) read(ctx context.Context, admin bool, in ProjectNetworksIn)
 				v.Doubt = s.Name + " is also on " + extra
 			}
 		}
+		if who := strangers[id]; who != "" {
+			if w := "Also: " + who + ", though the settings say otherwise."; !slices.Contains(v.Warnings, w) {
+				v.Warnings = append(v.Warnings, w)
+			}
+			v.Doubt = who
+		}
 		if unknown[id] {
 			v.Doubt = "the containers of " + s.Name + " could not be read"
 		}
@@ -649,6 +661,47 @@ func (a *netActions) read(ctx context.Context, admin bool, in ProjectNetworksIn)
 	slices.SortFunc(out.Services, func(x, y NetworkServiceView) int { return strings.Compare(x.Name, y.Name) })
 	slices.SortFunc(out.Elsewhere, func(x, y NetMember) int { return strings.Compare(x.Project+"/"+x.Service, y.Project+"/"+y.Service) })
 	return out, nil
+}
+
+// joinedByHand finds the services the server lists on an own or shared network that the
+// settings do not put them in. Such a service reaches what is on it, so nothing is promised
+// about it: the answer marks, per service of the project, the stranger itself, or for one of
+// another project the services here that are on that network.
+func joinedByHand(instance string, project int64, m *netModel, members []agentops.NetworkMember) map[int64]string {
+	out := map[int64]string{}
+	on := map[int64][]*netService{} // by network
+	for _, mem := range members {
+		nid, own := policy.ParseOwnNetworkName(instance, mem.Network)
+		sid, err := strconv.ParseInt(mem.Service, 10, 64)
+		if s := m.services[sid]; own && err == nil && s != nil {
+			on[nid] = append(on[nid], s)
+		}
+	}
+	for nid, list := range on {
+		name := policy.OwnNetworkName(instance, nid)
+		for _, n := range m.networks {
+			if n.ID == nid {
+				name = n.Name
+			}
+		}
+		for _, s := range list {
+			// A change that is not applied yet is said as that.
+			if s.in(nid) || s.Project == project && s.pending() {
+				continue
+			}
+			if s.Project == project {
+				out[s.ID] = s.Name + " is on the network " + name
+				continue
+			}
+			who := s.ProjectName + "/" + s.Name + " is on the network " + name
+			for _, id := range m.ids() {
+				if t := m.services[id]; t.Project == project && (t.in(nid) || slices.Contains(list, t)) {
+					out[t.ID] = who
+				}
+			}
+		}
+	}
+	return out
 }
 
 const ipv6Warning = "Not separated over IPv6: this container has an IPv6 address."
@@ -923,38 +976,63 @@ func (a *netActions) commit(ctx context.Context, h NetHost, server string, d *dr
 	if h.Unsupported != "" && (len(lines) > 0 || len(d.created) > 0) {
 		return out, actions.Conflict("%s", h.Unsupported)
 	}
-	// Nothing new is promised to be apart where Docker does not filter.
-	if slices.ContainsFunc(lines, parts) {
-		rctx, cancel := bounded(ctx)
-		res, err := h.Ops.NetworkSweep(rctx, agentops.NetworkSweepArgs{Look: true})
-		cancel()
-		switch {
-		case err != nil:
-			return out, &actions.UserError{Kind: actions.ErrUnavailable, Msg: "the server did not answer; nothing was changed"}
-		case res.Filtering.FilterOff != "":
-			return out, actions.Conflict("networks do not separate anything on this server: %s. Nothing was changed", agent.CleanText(res.Filtering.FilterOff, 200))
+	// Asked once, before anything is saved: does Docker filter, and is there room.
+	parting := slices.ContainsFunc(lines, parts)
+	offline := false
+	for id, s := range d.m.services {
+		offline = offline || d.offline[id] && !s.NoInternet
+	}
+	var seen agentops.NetworkSweepResult
+	if parting || offline || len(d.created) > 0 {
+		args := agentops.NetworkSweepArgs{Look: true, Room: offline || len(d.created) > 0}
+		if args.Room {
+			var err error
+			if args.Avoid, err = recordedRanges(ctx, a.Nets.cfg.DB, server); err != nil {
+				return out, a.fail(err, "pool")
+			}
 		}
+		rctx, cancel := bounded(ctx)
+		var err error
+		seen, err = h.Ops.NetworkSweep(rctx, args)
+		cancel()
+		if err != nil {
+			return out, &actions.UserError{Kind: actions.ErrUnavailable, Msg: "the server did not answer; nothing was changed"}
+		}
+	}
+	// Nothing new is promised to be apart where Docker does not filter.
+	if parting && seen.Filtering.FilterOff != "" {
+		return out, actions.Conflict("networks do not separate anything on this server: %s. Nothing was changed", agent.CleanText(seen.Filtering.FilterOff, 200))
 	}
 	// Only now is it confirmed: nobody is asked to agree to what will be refused.
 	if len(lines) > 0 && !slices.Equal(lines, confirm) {
 		return out, &actions.UserError{Kind: actions.ErrConflict, Code: codeConfirmReach, Msg: "confirm what this changes", Names: lines}
 	}
+	if offline && !seen.OffRoom {
+		return out, actions.Conflict("there is no free address range for the network without internet: nothing was changed")
+	}
 	// A network that has no room in the address pool is refused before anything is saved (D3).
-	if len(d.created) > 0 && !h.Remote && h.Projects != nil {
+	if len(d.created) > 0 {
 		need := len(d.created)
 		for _, n := range d.m.networks {
 			if n.Subnet == "" && !slices.Contains(d.removed, n.ID) {
 				need++
 			}
 		}
-		rctx, cancel := bounded(ctx)
-		room, err := h.Projects.ownRoom(rctx)
-		cancel()
-		if err != nil {
-			return out, a.fail(err, "pool")
-		}
-		if need > room {
-			return out, actions.Conflict("the address pool %s has room for %d more networks, and this needs %d: nothing was changed. A larger --project-pool makes room", h.Projects.cfg.Pool, room, need)
+		switch {
+		case h.Remote:
+			if room := max(0, seen.Room-netReserve); need > room {
+				return out, actions.Conflict("that server has address ranges for %d more networks, and this needs %d: nothing was changed", room, need)
+			}
+		case h.Projects != nil:
+			rctx, cancel := bounded(ctx)
+			room, err := h.Projects.ownRoom(rctx)
+			cancel()
+			if err != nil {
+				return out, a.fail(err, "pool")
+			}
+			if need > room {
+				return out, actions.Conflict("the address pool %s has room for %d more networks, and this needs %d: nothing was changed. A larger --project-pool makes room", h.Projects.cfg.Pool, room, need)
+			}
 		}
 	}
 	// Every refusal comes before the change is stored.

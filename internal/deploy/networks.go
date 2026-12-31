@@ -366,6 +366,44 @@ func bounded(ctx context.Context) (context.Context, context.CancelFunc) {
 	return context.WithTimeout(ctx, netCallBound)
 }
 
+// Prepare makes what a deploy of the service will join, before the deploy stops or starts
+// anything: a network that cannot be made ends the deploy while the running version still
+// runs.
+func (n *Nets) Prepare(ctx context.Context, server string, service int64) error {
+	m, err := loadNetModel(ctx, n.cfg.DB.R, server)
+	if err != nil {
+		return err
+	}
+	s := m.services[service]
+	if s == nil || !s.needs() || s.Static {
+		return nil
+	}
+	fail := func(err error) error {
+		return &refusedStart{msg: fmt.Sprintf("the networks of %s/%s cannot be made, so nothing was stopped or started: %s", s.ProjectName, s.Name, err), err: err}
+	}
+	h, err := n.cfg.Host(ctx, server)
+	if err != nil {
+		return fail(err)
+	}
+	if h.Release != nil {
+		defer h.Release()
+	}
+	if h.Unsupported != "" {
+		return fail(errors.New(h.Unsupported))
+	}
+	if err := n.ensure(ctx, h, server, s); err != nil {
+		return fail(err)
+	}
+	if s.NoInternet {
+		cctx, cancel := bounded(ctx)
+		defer cancel()
+		if _, err := h.Ops.NetworkSweep(cctx, agentops.NetworkSweepArgs{Look: true, MakeOff: true}); err != nil {
+			return fail(err)
+		}
+	}
+	return nil
+}
+
 // ensure makes the networks s should be on, before the server's lock is taken.
 func (n *Nets) ensure(ctx context.Context, h NetHost, server string, s *netService) error {
 	if len(s.Own) == 0 {
@@ -560,6 +598,14 @@ func apply(ctx context.Context, ops NetOps, a agentops.NetworkApplyArgs) (agento
 	return ops.NetworkApply(ctx, a)
 }
 
+// taskGone reports that a task is no longer listed. Unknown is not gone.
+func taskGone(ctx context.Context, ops NetOps, id string) bool {
+	ctx, cancel := bounded(ctx)
+	defer cancel()
+	tasks, err := ops.TaskList(ctx)
+	return err == nil && !slices.ContainsFunc(tasks, func(t agentops.ListedTask) bool { return t.ID == id })
+}
+
 // containersOf lists the app and running task containers of the services in want.
 func containersOf(ctx context.Context, ops NetOps, want map[int64]*netService) ([]*netContainer, error) {
 	lctx, cancel := bounded(ctx)
@@ -682,6 +728,10 @@ func (n *Nets) applyOn(ctx context.Context, server string, h NetHost, ids []int6
 					c.gone = true // removed since it was listed: nothing of it reaches anything
 					continue
 				}
+			}
+			if agentops.IsCode(err, agent.CodeNotFound) && c.task && taskGone(ctx, h.Ops, c.id) {
+				c.gone = true
+				continue
 			}
 			if errors.Is(err, context.DeadlineExceeded) {
 				return all(err) // a server that does not answer is not asked again and again

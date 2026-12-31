@@ -144,6 +144,14 @@ test.describe('Service detail: seeded history', () => {
 		expect(reqs.seen.filter((p) => p.endsWith('/actions/deploys.list')).length).toBe(1);
 	});
 
+	test('who of another project reaches the app is said as what the settings say', async ({ page, server, admin }) => {
+		seedHistory(server);
+		await mockAction(page, 'projects.networks', { project: 'shop', server: '', preview: false, preset: 'open', services: [{ name: 'api', kind: 'app', port: 8080, no_internet: false, internet: 'yes', pending: false, public: [], warnings: [] }], networks: [], elsewhere: [{ project: 'blog', service: 'site' }] });
+		await signIn(page, server, admin);
+		await page.goto(`${server.baseURL}/services/shop/api`);
+		await expect(page.getByTestId('card-reach')).toContainText('None by the settings.');
+	});
+
 	test('the page reflows: no horizontal scrolling on Deploys or Settings, and the 44 px targets hold', async ({ page, server, admin }) => {
 		seedHistory(server);
 		await signIn(page, server, admin);
