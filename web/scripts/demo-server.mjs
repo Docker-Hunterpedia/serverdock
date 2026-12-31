@@ -62,15 +62,23 @@ function jobNow() {
 const port = (proto, num, owner, name, reach, more = {}) => ({ proto, port: num, owner, name, reach, ...more });
 // The firewall's choice. Turning it on or changing it waits for Keep as on a real server, and
 // goes back by itself after a minute; nothing is changed anywhere.
-let rule = { on: true, ssh: 'everybody', addresses: [], keep: ['tcp/25'] };
+// `DEMO_UFW=1 npm run demo` shows a server where ufw is on, to look at taking it over.
+let ufw = process.env.DEMO_UFW === '1';
+let rule = { on: !ufw, ssh: 'everybody', addresses: [], keep: ['tcp/25'] };
 let change;
+const UFW = {
+	seen: 'a'.repeat(64), keep: ['tcp/25'], addresses: [], closing: ['tcp/8080'], docker: false, blocked: [],
+	ports: [{ port: 'tcp/22', everybody: false, from: ['203.0.113.0/24'] }, { port: 'tcp/80', everybody: true, from: [] }, { port: 'tcp/443', everybody: true, from: [] }, { port: 'tcp/9000', everybody: true, from: [] }],
+	lost: ['ufw limit 2000/tcp']
+};
 const FIREWALL = () => {
 	if (change && Date.now() > change.until) change = undefined;
 	const r = change?.rule ?? rule;
 	const reach = (name, mine) => (!r.on || mine || r.keep.includes(name) ? 'open' : 'closed');
 	const mine = (proto, num, owner, name, more = {}) => port(proto, num, owner, name, reach(`${proto}/${num}`, owner !== 'other'), more);
 	return {
-		state: change ? 'waiting' : rule.on ? 'on' : 'off', on: !change && rule.on, ssh: r.ssh, addresses: r.addresses, keep: r.keep, ssh_ports: [22], address: '198.51.100.7', warnings: [],
+		state: change ? 'waiting' : rule.on ? 'on' : 'off', on: !change && rule.on, ssh: r.ssh, addresses: r.addresses, keep: r.keep, ssh_ports: [22], address: '198.51.100.7', warnings: ufw ? ['ufw is on.'] : [],
+		...(ufw ? { ufw: UFW, blocker: 'other' } : {}),
 		...(change ? { change_id: 'c'.repeat(32), seconds_left: Math.ceil((change.until - Date.now()) / 1000), can_keep: true } : {}),
 		ports: [
 			port('tcp', 22, 'ssh', 'SSH', r.on && r.ssh === 'these' ? 'limited' : 'open'),
@@ -85,7 +93,7 @@ const FIREWALL = () => {
 };
 function setFirewall(b) {
 	const next = { on: !!b.on, ssh: b.ssh ?? 'everybody', addresses: b.addresses ?? [], keep: b.keep ?? [] };
-	if (next.on) change = { rule: next, until: Date.now() + 60_000 };
+	if (next.on) change = { rule: next, until: Date.now() + 60_000, replace: !!b.replace_ufw };
 	else [rule, change] = [next, undefined];
 	return start('host.firewall_set', b);
 }
@@ -95,7 +103,7 @@ export const SERVER_READS = {
 	'host.jobs_status': () => ({ state: 'on', can_enable: false, job: jobNow() }),
 	'host.services': () => ({ more: false, services: SERVICES }),
 	'host.firewall': FIREWALL,
-	'host.firewall_keep': () => ((rule = change?.rule ?? rule), (change = undefined), { done: true }),
+	'host.firewall_keep': () => ((rule = change?.rule ?? rule), (ufw &&= !change?.replace), (change = undefined), { done: true }),
 	'host.firewall_back': () => ((change = undefined), { done: true }),
 	'host.logs': logs,
 	'host.logs_follow': () => ({ lines: Math.random() < 0.5 ? [line([0, 'serverdock', 6, 'Health check of shop/web passed'])] : [], token: 'demo', truncated: false, persistent: true }),

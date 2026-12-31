@@ -21,3 +21,17 @@ test('the demo firewall is turned off, then on with Keep, and taken back', () =>
 	assert.equal(read().ports.find((p) => p.port === 22).reach, 'limited');
 	assert.equal(read().ports.find((p) => p.port === 6379).reach, 'open');
 });
+
+test('with DEMO_UFW=1 the demo has ufw on until the takeover is kept', async () => {
+	process.env.DEMO_UFW = '1';
+	const { SERVER_READS: demo } = await import('./demo-server.mjs?ufw');
+	const state = () => demo['host.firewall']();
+	assert.ok(state().ufw && state().state === 'off');
+	demo['host.firewall_set']({ on: true, ssh: 'everybody', addresses: [], keep: [], replace_ufw: true });
+	demo['host.firewall_back']();
+	assert.ok(state().ufw);
+	demo['host.firewall_set']({ on: true, ssh: 'everybody', addresses: [], keep: [], replace_ufw: true });
+	demo['host.firewall_keep']();
+	assert.ok(!state().ufw && state().state === 'on');
+	delete process.env.DEMO_UFW;
+});
