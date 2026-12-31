@@ -111,8 +111,20 @@ func runUntilExit(t *testing.T, cfg serverConfig) (chan serverAddrs, chan error,
 	ctx, cancel := context.WithCancel(context.Background())
 	ready := make(chan serverAddrs, 1)
 	done := make(chan error, 1)
-	go func() { done <- runServer(ctx, cfg, quietLog(), func(a serverAddrs) { ready <- a }) }()
-	t.Cleanup(cancel)
+	ended := make(chan struct{})
+	go func() {
+		defer close(ended)
+		done <- runServer(ctx, cfg, quietLog(), func(a serverAddrs) { ready <- a })
+	}()
+	// The server is waited for: its last writes must not meet the removal of the test's folder.
+	t.Cleanup(func() {
+		cancel()
+		select {
+		case <-ended:
+		case <-time.After(startWait):
+			t.Error("server did not stop")
+		}
+	})
 	return ready, done, cancel
 }
 
