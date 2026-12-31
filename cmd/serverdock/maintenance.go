@@ -77,6 +77,10 @@ type maintenance struct {
 	markDone func(string, *update.State) error
 	// daily is M8's housekeeping (plan 0011): its daily tasks join this job's list.
 	daily *deploy.Housekeeping
+	// hostFS is where a waiting change of the server's protection is read (nil: the server).
+	hostFS checks.FS
+	// endOverdue ends a change that is past its time, so that it does not block for ever.
+	endOverdue func(context.Context)
 	// shieldDigest is ShieldDock's daily task (plan 0018 N-2): sweep an expired trial and
 	// quiet episodes, then send the digest of handled alerts. Nil: no task.
 	shieldDigest func(ctx context.Context) (string, error)
@@ -797,8 +801,15 @@ func (m *maintenance) startUpdate(ctx context.Context, ver string) (int64, error
 	if j, ok, err := m.jobs.LatestOfKind(ctx, jobs.KindUpdate); err == nil && ok && (j.State == jobs.StateQueued || j.State == jobs.StateRunning) {
 		return 0, actions.Conflict("an update job is already %s (job %d)", j.State, j.ID)
 	}
-	if checks.HostChangeArmed(checks.OSFS{}) {
-		return 0, actions.Conflict("%s", hostpanel.DeadmanText(checks.OSFS{}))
+	fsys := m.hostFS
+	if fsys == nil {
+		fsys = checks.OSFS{}
+	}
+	if m.endOverdue != nil {
+		m.endOverdue(ctx)
+	}
+	if checks.HostChangeArmed(fsys) {
+		return 0, actions.Conflict("%s", hostpanel.DeadmanText(fsys))
 	}
 	if _, err := os.Stat(filepath.Join(m.data, update.BinDir, update.Binary)); err != nil {
 		return 0, actions.Conflict("this install cannot update itself: its program is not in %s/%s (an install made with install.sh is)", m.data, update.BinDir)
