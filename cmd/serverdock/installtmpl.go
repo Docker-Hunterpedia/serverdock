@@ -120,7 +120,10 @@ find "$CLI" -maxdepth 1 -name 'tmp.*' -mmin +60 -exec rm -rf {} + 2>/dev/null ||
 find /run -maxdepth 1 -name 'serverdock-cli.*' -mmin +60 -exec rm -rf {} + 2>/dev/null || true
 B=; T=$(mktemp -d "$CLI/tmp.XXXXXX") || T=; trap 'rm -rf $T $B' EXIT; trap 'exit 130' INT TERM
 # Only with no room left, the two small manifest files go to /run: "serverdock firewall off" must start on a full disk.
-[ -n "$T" ] && head -c 65536 /dev/zero >"$T/room" 2>/dev/null && rm "$T/room" || { rm -rf $T; T=$(mktemp -d /run/serverdock-cli.XXXXXX); }
+if ! { [ -n "$T" ] && head -c 65536 /dev/zero >"$T/room" 2>/dev/null && rm "$T/room"; }; then
+  [ -z "$T" ] || rm -rf "$T"
+  T=$(mktemp -d /run/serverdock-cli.XXXXXX)
+fi
 floor=0.0.0; [ ! -f /etc/serverdock/floor ] || floor=$(head -c 64 /etc/serverdock/floor | tr -d ' \n')
 hashes=; sizes=; cnt=0; n=0
 for m in "$DATA"/bin/serverdock-release-*.txt; do
@@ -162,5 +165,5 @@ case "$hashes " in *" $g "*) ;; *) bad ;; esac
 mkdir -m 0700 "$CLI/cache" 2>/dev/null || [ -d "$CLI/cache" ] || die "cannot create the cache"
 mv "$B/bin" "$CLI/cache/$g"
 find "$CLI/cache" -type f ! -name "$g" -delete
-rm -rf "$T" $B; trap - EXIT INT TERM; exec "$CLI/cache/$g" "$@"
+rm -rf "$T" "$B"; trap - EXIT INT TERM; exec "$CLI/cache/$g" "$@"
 `
