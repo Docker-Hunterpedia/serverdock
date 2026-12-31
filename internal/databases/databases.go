@@ -240,32 +240,101 @@ func (d Deps) call(ctx context.Context, c actions.Call, name string, in any) (ac
 	return d.Registry.Invoke(ctx, c.Actor, name, raw, actions.Options{RequestID: c.RequestID})
 }
 
-func (d Deps) create(ctx context.Context, c actions.Call, in CreateIn) (CreateOut, error) {
-	t := templates[in.Engine]
-	if in.Version == mongo7Version {
-		t.Image = mongo7.Image
-	}
-	// Before anything is made or pulled.
+// offered refuses an engine this project or server cannot have, and gives the warnings
+// that go with one it can.
+func (d Deps) offered(ctx context.Context, project, engine, version string) ([]string, error) {
 	var server sql.NullString
-	if err := d.DB.R.QueryRowContext(ctx, `SELECT server_name FROM projects WHERE name = ?`, in.Project).Scan(&server); err != nil && !errors.Is(err, sql.ErrNoRows) {
-		return CreateOut{}, err
+	if err := d.DB.R.QueryRowContext(ctx, `SELECT server_name FROM projects WHERE name = ?`, project).Scan(&server); err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return nil, err
 	}
 	if server.Valid {
-		return CreateOut{}, &actions.UserError{Kind: actions.ErrConflict, Msg: "databases can only be created on this server: backups do not work on another server yet"}
+		return nil, &actions.UserError{Kind: actions.ErrConflict, Msg: "databases can only be created on this server: backups do not work on another server yet"}
 	}
 	host := d.Host()
-	refused, warnings := host.offer(in.Engine, in.Version)
+	refused, warnings := host.offer(engine, version)
 	if refused == "" {
-		sum, warning, err := d.sumCheck(ctx, host, in.Engine)
+		sum, warning, err := d.sumCheck(ctx, host, engine)
 		if err != nil {
-			return CreateOut{}, err
+			return nil, err
 		}
 		if refused = sum; warning != "" {
 			warnings = append(warnings, warning)
 		}
 	}
 	if refused != "" {
-		return CreateOut{}, &actions.UserError{Kind: actions.ErrConflict, Msg: refused}
+		return nil, &actions.UserError{Kind: actions.ErrConflict, Msg: refused}
+	}
+	return warnings, nil
+}
+
+// made is one database to make: what databases.create and a move have in common.
+type made struct {
+	project, name, engine, image, dataDir, dbName, user string
+	env                                                 []map[string]any
+}
+
+// halfMade says that the service exists and a later step of it failed.
+func halfMade(ref, step string, err error) error {
+	return &actions.UserError{Kind: actions.ErrConflict, Msg: fmt.Sprintf("the service %s was created, but %s failed: %v. Finish it on the service page or delete it", ref, step, userText(err))}
+}
+
+// make creates the service of a database through the service actions, and records it.
+func (d Deps) make(ctx context.Context, c actions.Call, m made) error {
+	t := templates[m.engine]
+	ref := m.project + "/" + m.name
+	if _, err := d.call(ctx, c, "services.create", map[string]any{"project": m.project, "name": m.name, "image_ref": m.image,
+		"strategy": "stop_first", "stop_grace_s": 30, "env": m.env,
+		// A slow first start must not be removed in the middle: it leaves a half-made directory.
+		"health": map[string]any{"timeout_s": 600}}); err != nil {
+		return err
+	}
+	// From here on the service exists; a later failure says so.
+	fail := func(step string, err error) error { return halfMade(ref, step, err) }
+	if len(t.Command) > 0 {
+		if _, err := d.call(ctx, c, "services.set_command", map[string]any{"service": ref, "command": t.Command}); err != nil {
+			return fail("setting its command", err)
+		}
+	}
+	if _, err := d.call(ctx, c, "services.set_volumes", map[string]any{"service": ref, "volumes": []any{map[string]any{"kind": "volume", "name": "data", "target": m.dataDir}}}); err != nil {
+		return fail("attaching its volume", err)
+	}
+	resources := map[string]any{"service": ref, "no_new_privileges": true}
+	if mb := MemoryLimitMB(m.engine); mb > 0 {
+		resources["memory_mb"] = mb
+	}
+	if _, err := d.call(ctx, c, "services.set_resources", resources); err != nil {
+		return fail("setting no-new-privileges and the memory limit", err)
+	}
+	if files := deploy.DatabaseSettingsFiles(m.engine); files != nil {
+		if _, err := d.call(ctx, c, "services.files_set", map[string]any{"service": ref, "base_version": 0, "files": files}); err != nil {
+			return fail("writing its settings", err)
+		}
+	}
+	err := d.DB.WriteTx(ctx, func(tx *sql.Tx) error {
+		var id int64
+		if err := tx.QueryRowContext(ctx, `SELECT s.id FROM services s JOIN projects p ON p.id = s.project_id WHERE p.name = ? AND s.name = ?`, m.project, m.name).Scan(&id); err != nil {
+			return err
+		}
+		version, known := ImageVersion(m.engine, m.image)
+		_, err := tx.ExecContext(ctx, `INSERT INTO databases(service_id, engine, db_name, db_user, engine_version, created_at) VALUES (?, ?, ?, ?, ?, ?)`,
+			id, m.engine, m.dbName, m.user, sql.NullString{String: version, Valid: known}, d.Now().UTC().Format(timeLayout))
+		return err
+	})
+	if err != nil {
+		return fail("recording it as a database", err)
+	}
+	return nil
+}
+
+func (d Deps) create(ctx context.Context, c actions.Call, in CreateIn) (CreateOut, error) {
+	t := templates[in.Engine]
+	if in.Version == mongo7Version {
+		t.Image = mongo7.Image
+	}
+	// Before anything is made or pulled.
+	warnings, err := d.offered(ctx, in.Project, in.Engine, in.Version)
+	if err != nil {
+		return CreateOut{}, err
 	}
 	dbName := in.DBName
 	if dbName == "" && in.Engine != Redis {
@@ -291,50 +360,10 @@ func (d Deps) create(ctx context.Context, c actions.Call, in CreateIn) (CreateOu
 		env = append(env, map[string]any{"name": t.RootVar, "value": root, "secret": true})
 	}
 	ref := in.Project + "/" + in.Name
-	if _, err := d.call(ctx, c, "services.create", map[string]any{"project": in.Project, "name": in.Name, "image_ref": t.Image,
-		"strategy": "stop_first", "stop_grace_s": 30, "env": env,
-		// A slow first start must not be removed in the middle: it leaves a half-made directory.
-		"health": map[string]any{"timeout_s": 600}}); err != nil {
+	if err := d.make(ctx, c, made{project: in.Project, name: in.Name, engine: in.Engine, image: t.Image, dataDir: t.DataDir, dbName: dbName, user: t.FixedUsr, env: env}); err != nil {
 		return CreateOut{}, err
 	}
-	// From here on the service exists; a later failure says so.
-	fail := func(step string, err error) (CreateOut, error) {
-		return CreateOut{}, &actions.UserError{Kind: actions.ErrConflict, Msg: fmt.Sprintf("the service %s was created, but %s failed: %v. Finish it on the service page or delete it", ref, step, userText(err))}
-	}
-	if len(t.Command) > 0 {
-		if _, err := d.call(ctx, c, "services.set_command", map[string]any{"service": ref, "command": t.Command}); err != nil {
-			return fail("setting its command", err)
-		}
-	}
-	if _, err := d.call(ctx, c, "services.set_volumes", map[string]any{"service": ref, "volumes": []any{map[string]any{"kind": "volume", "name": "data", "target": t.DataDir}}}); err != nil {
-		return fail("attaching its volume", err)
-	}
-	resources := map[string]any{"service": ref, "no_new_privileges": true}
-	if mb := MemoryLimitMB(in.Engine); mb > 0 {
-		resources["memory_mb"] = mb
-	}
-	if _, err := d.call(ctx, c, "services.set_resources", resources); err != nil {
-		return fail("setting no-new-privileges and the memory limit", err)
-	}
-	if files := deploy.DatabaseSettingsFiles(in.Engine); files != nil {
-		if _, err := d.call(ctx, c, "services.files_set", map[string]any{"service": ref, "base_version": 0, "files": files}); err != nil {
-			return fail("writing its settings", err)
-		}
-	}
-	user := t.FixedUsr
-	err = d.DB.WriteTx(ctx, func(tx *sql.Tx) error {
-		var id int64
-		if err := tx.QueryRowContext(ctx, `SELECT s.id FROM services s JOIN projects p ON p.id = s.project_id WHERE p.name = ? AND s.name = ?`, in.Project, in.Name).Scan(&id); err != nil {
-			return err
-		}
-		version, known := ImageVersion(in.Engine, t.Image)
-		_, err := tx.ExecContext(ctx, `INSERT INTO databases(service_id, engine, db_name, db_user, engine_version, created_at) VALUES (?, ?, ?, ?, ?, ?)`,
-			id, in.Engine, dbName, user, sql.NullString{String: version, Valid: known}, d.Now().UTC().Format(timeLayout))
-		return err
-	})
-	if err != nil {
-		return fail("recording it as a database", err)
-	}
+	fail := func(step string, err error) (CreateOut, error) { return CreateOut{}, halfMade(ref, step, err) }
 	out := CreateOut{Notice: "Created. Deploy it to start the database.", Warnings: warnings}
 	if in.Deploy {
 		res, err := d.call(ctx, c, "services.deploy", map[string]any{"service": ref})
