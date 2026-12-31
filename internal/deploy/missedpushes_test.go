@@ -2,6 +2,7 @@ package deploy
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"fmt"
 	"net"
@@ -13,6 +14,8 @@ import (
 	"time"
 
 	"github.com/Docker-Hunterpedia/serverdock/internal/actions"
+	"github.com/Docker-Hunterpedia/serverdock/internal/jobs"
+	"github.com/Docker-Hunterpedia/serverdock/internal/netpolicy"
 )
 
 var missedSHA = strings.Repeat("c", 40)
@@ -26,6 +29,8 @@ type gitHost struct {
 	id          int      // the repository's id in the API; 0 answers 404
 	down        string   // a host that gives no answer
 	sha, branch string
+	onRefs      func()        // runs while the branch is being answered
+	slow        time.Duration // before every answer
 }
 
 func (h *gitHost) requests(sub string) (n int) {
@@ -42,6 +47,7 @@ func (h *gitHost) requests(sub string) (n int) {
 func (h *gitHost) client(t *testing.T) *http.Client {
 	t.Helper()
 	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		time.Sleep(h.slow)
 		h.mu.Lock()
 		defer h.mu.Unlock()
 		h.asked = append(h.asked, r.Host+r.URL.Path)
@@ -51,6 +57,9 @@ func (h *gitHost) client(t *testing.T) *http.Client {
 				w.Header().Set("Location", "https://elsewhere.example/x")
 				w.WriteHeader(h.refs)
 				return
+			}
+			if h.onRefs != nil {
+				h.onRefs()
 			}
 			line := h.sha + " refs/heads/" + h.branch + "\n"
 			fmt.Fprintf(w, "%04x%s0000", len(line)+4, line)
@@ -386,5 +395,117 @@ func TestMissedPushesComparesTheGitHubRepository(t *testing.T) {
 		if (got.Commit != "") != c.offered || got.Identity != c.identity || got.Warning != c.warning {
 			t.Errorf("%s: %+v", name, got)
 		}
+	}
+}
+
+// A push that arrives while its host is being asked is newer than the answer.
+func TestAPushDuringTheLookLeavesNoLine(t *testing.T) {
+	r := newMissedRig(t)
+	r.app("web", acme)
+	r.host.onRefs = func() {
+		r.sql(`INSERT INTO builds(service_id, number, status, trigger, ref, commit_sha, actor_kind, actor_id, created_at) VALUES (1, 9, 'succeeded', 'webhook', 'main', ?, 'user', '1', ?)`,
+			strings.Repeat("e", 40), jobs.FormatTime(time.Now()))
+		time.Sleep(2 * time.Millisecond)
+	}
+	r.check()
+	if got := r.found("web"); got.Commit != "" {
+		t.Fatalf("%+v", got)
+	}
+}
+
+// A promoted version names its commit and has no build here: it is not "newer".
+func TestTheLiveCommitIsNeverNewer(t *testing.T) {
+	r := newMissedRig(t)
+	r.app("web", acme)
+	r.sql(`DROP TRIGGER IF EXISTS deploys_snapshot_immutable`)
+	r.sql(`UPDATE deploys SET snapshot_json = '{"image_ref":"serverdock.invalid/s2:b1","commit":"` + missedSHA + `"}'`)
+	if out := r.check(); out.Newer != 0 {
+		t.Fatalf("%+v", out)
+	}
+	if got := r.found("web"); got != (PushCheckOut{}) {
+		t.Fatalf("%+v", got)
+	}
+}
+
+// What the round's time cut off was not checked: the host is not blamed, and those apps
+// are asked first after the next start.
+func TestWhatTheTimeCutOffIsNotReachedAndComesFirst(t *testing.T) {
+	r := newMissedRig(t)
+	for _, name := range []string{"a", "b", "c"} {
+		r.app(name, "https://git.example.com/acme/"+name)
+	}
+	r.host.slow, r.e.CheckFor = 300*time.Millisecond, 100*time.Millisecond
+	r.check()
+	for _, name := range []string{"a", "b", "c"} {
+		if got := r.found(name); got.Problem != checkNotAsked {
+			t.Errorf("%s: %+v", name, got)
+		}
+	}
+	r.sql(`UPDATE git_sources SET check_result = 'current', check_at = '2000-01-01T00:00:00.000000000Z' WHERE service_id = 1`)
+	apps, err := r.e.watchedApps(context.Background())
+	if err != nil || len(apps) != 3 || apps[0].service != 2 || apps[2].service != 1 {
+		t.Fatalf("%+v %v", apps, err)
+	}
+}
+
+// An unreadable policy ends the look, and the page says that nothing was checked.
+func TestMissedPushesWithoutTheNetworksSayNotChecked(t *testing.T) {
+	r := newMissedRig(t)
+	r.app("web", acme)
+	r.e.GitHTTP, r.e.Policy = nil, nil
+	if _, err := r.e.checkMissedPushes(context.Background()); err == nil {
+		t.Fatal("no error")
+	}
+	if got := r.found("web"); got.Problem != checkNotAsked {
+		t.Fatalf("%+v", got)
+	}
+}
+
+// D3: the warning about a repository goes only with a new address, a verified push or the
+// right id, not with automatic builds or the webhook.
+func TestTheRepositoryWarningStaysWhenNobodyIsAsked(t *testing.T) {
+	for name, change := range map[string]string{
+		"automatic builds off": `UPDATE git_sources SET auto_deploy = 0`,
+		"no webhook":           `DELETE FROM webhooks`,
+		"a generic webhook":    `UPDATE webhooks SET provider = 'generic'`,
+	} {
+		r := newMissedRig(t)
+		r.app("web", acme)
+		r.sql(`UPDATE git_sources SET repo_id = '7'`)
+		r.check()
+		r.sql(change)
+		if got := r.found("web"); got.Warning != warnOther || got.Commit != "" || got.Problem != "" || got.CheckedAt != "" {
+			t.Errorf("%s: %+v", name, got)
+		}
+	}
+}
+
+// The moved app is the same app: it keeps the repository's id and the warning, both ways.
+func TestMoveTakesTheRepositoryWarning(t *testing.T) {
+	m := newMoveRig(t)
+	ctx := context.Background()
+	newID := m.switched(t)
+	for _, id := range []int64{m.old, newID} {
+		mustExec(t, m.st, `INSERT OR IGNORE INTO git_sources(service_id, kind, repo_url, branch, dockerfile, context_dir, created_at, updated_at) VALUES (?, 'git', 'https://gitlab.example.com/a/b.git', 'main', 'Dockerfile', '.', 'x', 'x')`, id)
+	}
+	mustExec(t, m.st, `UPDATE git_sources SET repo_id = '42', repo_warning = 'other', repo_warning_at = 'x' WHERE service_id = ?`, m.old)
+	for _, c := range []struct{ from, to int64 }{{m.old, newID}, {newID, m.old}} {
+		mustExec(t, m.st, `UPDATE git_sources SET repo_id = NULL, repo_warning = NULL, repo_warning_at = NULL WHERE service_id = ?`, c.to)
+		if err := m.st.WriteTx(ctx, func(tx *sql.Tx) error { return handOver(ctx, tx, c.from, c.to) }); err != nil {
+			t.Fatal(err)
+		}
+		var got string
+		if err := m.st.R.QueryRow(`SELECT COALESCE(repo_id, '') || ' ' || COALESCE(repo_warning, '') || ' ' || COALESCE(repo_warning_at, '') FROM git_sources WHERE service_id = ?`, c.to).Scan(&got); err != nil || got != "42 other x" {
+			t.Fatalf("%q %v", got, err)
+		}
+	}
+}
+
+// An answer's headers are bounded while they are read.
+func TestTheGitClientBoundsHeaders(t *testing.T) {
+	e := &BuildEngine{Policy: func(context.Context) (netpolicy.Policy, bool, error) { return netpolicy.Policy{}, true, nil }}
+	hc, err := e.gitClient(context.Background())
+	if err != nil || hc.Transport.(*http.Transport).MaxResponseHeaderBytes != maxGitHeaders {
+		t.Fatalf("%v", err)
 	}
 }

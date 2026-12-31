@@ -6,7 +6,6 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
-	"github.com/Docker-Hunterpedia/serverdock/internal/netpolicy"
 	"log/slog"
 	"net/http"
 	"strconv"
@@ -18,6 +17,7 @@ import (
 	"github.com/Docker-Hunterpedia/serverdock/internal/agent"
 	"github.com/Docker-Hunterpedia/serverdock/internal/build"
 	"github.com/Docker-Hunterpedia/serverdock/internal/jobs"
+	"github.com/Docker-Hunterpedia/serverdock/internal/netpolicy"
 	"github.com/Docker-Hunterpedia/serverdock/internal/secretbox"
 	"github.com/Docker-Hunterpedia/serverdock/internal/sources/commitstatus"
 	"github.com/Docker-Hunterpedia/serverdock/internal/sources/webhook"
@@ -82,6 +82,8 @@ type BuildEngine struct {
 	Policy     func(ctx context.Context) (netpolicy.Policy, bool, error)
 	GitHTTP    *http.Client
 	CheckPause time.Duration
+	// CheckFor replaces the longest one look for missed pushes takes (tests).
+	CheckFor time.Duration
 	// Started is when this ServerDock started: an older check is not shown.
 	Started time.Time
 	Inv     *actions.SystemInvoker

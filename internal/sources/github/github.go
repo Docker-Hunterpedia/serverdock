@@ -229,7 +229,16 @@ func (a *App) do(ctx context.Context, method, path, auth string, body any, want 
 			Message string `json:"message"`
 		}
 		_ = json.Unmarshal(data, &e)
-		return fmt.Errorf("github: %s answered %d: %s", strings.SplitN(path, "?", 2)[0], resp.StatusCode, agent.CleanText(e.Message, 160))
+		err := fmt.Errorf("github: %s answered %d: %s", strings.SplitN(path, "?", 2)[0], resp.StatusCode, agent.CleanText(e.Message, 160))
+		// Failing or limiting is not a refusal (plan 0066): callers can tell them apart.
+		limited := resp.StatusCode == http.StatusForbidden && (resp.Header.Get("Retry-After") != "" || resp.Header.Get("X-RateLimit-Remaining") == "0")
+		switch {
+		case resp.StatusCode == http.StatusTooManyRequests || limited:
+			return fmt.Errorf("%w: %w", err, gitrefs.ErrBusy)
+		case resp.StatusCode >= http.StatusInternalServerError:
+			return fmt.Errorf("%w: %w", err, gitrefs.ErrNoAnswer)
+		}
+		return err
 	}
 	if out != nil {
 		if err := json.Unmarshal(data, out); err != nil {
