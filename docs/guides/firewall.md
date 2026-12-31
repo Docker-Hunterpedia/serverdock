@@ -10,7 +10,7 @@ You need to be an administrator, and the [server buttons](your-server.md) must b
 
 1. Look at **What can be reached from the internet**. It lists what listens on the server now. Press **Keep open** for a program that must stay reachable.
 2. Press **Turn firewall on**. The window shows the rules in plain lines and names what closes. It asks for your code.
-3. The new rules are in place at once and a bar appears: **Keep this change?** Check that you can still open a page, and SSH in a new window, then press **Keep**.
+3. The new rules are in place at once and a bar appears: **Keep this change?** Check that you can still open a page, and SSH in a new window, then press **Keep**. The bar is only on the Firewall tab: to try another page, open it in a new browser tab.
 
 If you do not press **Keep** within 60 seconds, the old rules come back. This works also when ServerDock has stopped or you cannot reach the server: a timer of the system does it. A restart of the server during the wait also brings the old rules.
 

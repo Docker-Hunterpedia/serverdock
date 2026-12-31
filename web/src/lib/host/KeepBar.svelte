@@ -84,7 +84,7 @@
 			if (!shown) {
 				shown = true;
 				left = a.seconds;
-				announce = `Keep this change? It goes back by itself in ${a.seconds} seconds.`;
+				announce = a.canKeep ? `Keep this change? It goes back by itself in ${a.seconds} seconds.` : `A change waits. Only the session that made it can keep it. It goes back by itself in ${a.seconds} seconds.`;
 			} else count(a.seconds);
 			lost = false;
 			let n = 0;
@@ -95,6 +95,9 @@
 		});
 	});
 </script>
+
+<!-- A tab in the background counts late: ask as soon as it is seen again. -->
+<svelte:document onvisibilitychange={() => document.visibilityState === 'visible' && waiting && void again()} />
 
 {#if waiting && answer}
 	<div class="keep" role="group" aria-label="Keep this change" data-testid="keep-bar">
@@ -113,11 +116,12 @@
 		<div class="full" role="alert">
 			{#if over}<p><StatusIcon name="info" /> The time is over. Waiting for the server to say what happened.</p>
 			{:else if lost}<p><StatusIcon name="error" /> ServerDock is not answering. Whether the change was kept is not known. If it was not, it goes back by itself.</p>{/if}
+			{#if error}<p class="note"><StatusIcon name="error" /> {error}</p>{/if}
 		</div>
 	</div>
 {/if}
 <p class="sr" role="status">{announce}</p>
-<div role="alert">{#if error}<p class="note"><StatusIcon name="error" /> {error}</p>{/if}</div>
+<div role="alert">{#if error && !waiting}<p class="note"><StatusIcon name="error" /> {error}</p>{/if}</div>
 
 <style>
 	.keep {
@@ -148,5 +152,11 @@
 	.btns {
 		display: flex;
 		gap: 0.5rem;
+	}
+	/* On a small screen or at high zoom a bar that stays in view would cover the page. */
+	@media (max-width: 40rem), (max-height: 40rem) {
+		.keep {
+			position: static;
+		}
 	}
 </style>

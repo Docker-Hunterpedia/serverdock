@@ -55,7 +55,10 @@
 		console_off: ['warn', 'Off', 'Turned off at the server. Only the server allows it again: sudo serverdock firewall enable'],
 		unknown: ['info', 'Unknown', 'The server could not say whether the firewall is on.']
 	};
-	const shown = $derived(other ? (['warn', 'Off', 'ServerDock’s firewall is off. Another firewall is on (see below), so it decides what gets in.'] as const) : (STATE[f?.state ?? 'unknown'] ?? STATE.unknown));
+	// ufw that could not be asked blocks too, and then another firewall is not known to be on.
+	const unsure = $derived(!!f?.warnings.some((w) => w.startsWith('ufw could not be asked')));
+	const shown = $derived(other ? (['warn', 'Off', `ServerDock’s firewall is off. ${unsure ? 'It is not known whether another firewall is on (see below).' : 'Another firewall is on (see below), so it decides what gets in.'}`] as const) : (STATE[f?.state ?? 'unknown'] ?? STATE.unknown));
+	const host = $derived(srv.host?.hostname || 'this server');
 
 	// One read at a time: a second asker waits for the first one's answer.
 	let running: Promise<boolean> | undefined;
@@ -74,6 +77,11 @@
 			if (!edited) {
 				ssh = r.ssh;
 				addresses = r.addresses.join(', ') || (r.address ?? '');
+			}
+			// A Keep that got no answer did arrive.
+			if (actionError === NOT_KNOWN_KEPT && r.state !== 'waiting' && before && rules(r) !== before) {
+				actionError = '';
+				said = KEPT;
 			}
 			// It ended by itself: "back" is said only when the old rules are seen.
 			if (waited && r.state !== 'waiting' && !busy && !said) said = before && rules(r) === before ? WENT_BACK : WAIT_OVER;
@@ -102,7 +110,12 @@
 				await new Promise((res) => setTimeout(res, 2000));
 				answered = await load(true);
 			}
-			if (answered) said = waiting ? '' : WAIT_OVER;
+			if (answered) said = waiting ? '' : rules(f!) === before ? WENT_BACK : WAIT_OVER;
+		}
+		// Seen only after its minute: there is nothing to keep, so the window must not ask for it.
+		if (ok && next.on && answered && !waiting) {
+			said ||= rules(f!) === before ? WENT_BACK : WAIT_OVER;
+			run?.close();
 		}
 		if (ok && next.on && waiting) {
 			run?.close();
@@ -145,7 +158,7 @@
 		if (closes.length) warnings.unshift(`This closes ${closes.join(', ')}.`);
 		if (turnOn && f.needs_nft) warnings.push('The package nftables is installed first.');
 		if (!turnOn && f.ufw_off) warnings.push('ufw is off too and stays off. To have it again, run on the server: sudo ufw enable');
-		change(`Turn the firewall ${turnOn ? 'on' : 'off'} on this server?`, `Turn firewall ${turnOn ? 'on' : 'off'}`,
+		change(`Turn the firewall ${turnOn ? 'on' : 'off'} on ${host}?`, `Turn firewall ${turnOn ? 'on' : 'off'}`,
 			turnOn ? 'Only the ports below can be reached from the internet.' : 'Every open port can be reached from the internet. This does not wait for Keep.', next, ruleLines(f, next), warnings);
 	}
 	async function saveSsh(e: SubmitEvent) {
@@ -248,8 +261,9 @@
 
 <JobsGate>
 	<HostRun bind:this={run} />
-	<KeepBar bind:this={bar} state={f ? { waiting, seconds: f.seconds_left ?? 0, canKeep: !!f.can_keep } : undefined} read={() => load(true)} error={actionError} {busy} returnTo="fw-title" onkeep={keep} onback={goBack}>
+	<KeepBar bind:this={bar} state={f ? { waiting, seconds: f.seconds_left ?? 0, canKeep: !!f.can_keep } : undefined} read={() => load(true)} change="The firewall’s new rules are in place." error={actionError} {busy} returnTo="fw-title" onkeep={keep} onback={goBack}>
 		<p>First check that a new sign-in works: open a new terminal window on your computer and connect with SSH. Do not close the one that is open. If it does not work, press Go back.</p>
+		<p>Keep is only on this tab. To try another page, open it in a new browser tab.</p>
 		{#if f && !f.address}<p>ServerDock cannot see your address (a tunnel or Cloudflare is in between), so Keep proves your browser only, not SSH.</p>{/if}
 	</KeepBar>
 	<p class="said" role="status">{#if said}<StatusIcon name="info" /> {said}{/if}</p>

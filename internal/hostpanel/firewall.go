@@ -290,9 +290,12 @@ func (d *Deps) firewallRead(ctx context.Context, c actions.Call, _ actions.None)
 		}
 		d.firewallSaw(data.State)
 		d.firewallAlert(data.State)
-		// SSH moved to another port by hand is closed until a sync: looking at the page
-		// is when that is noticed.
-		if data.On && slices.ContainsFunc(data.Ports, func(p hostfw.Port) bool {
+		// SSH moved to another port by hand is closed until a sync, and so is what a sync
+		// that failed for good left behind: looking at the page is when that is noticed.
+		d.fw.mu.Lock()
+		stale := d.fw.stale
+		d.fw.mu.Unlock()
+		if stale || data.On && slices.ContainsFunc(data.Ports, func(p hostfw.Port) bool {
 			return p.Owner == hostfw.OwnerSSH && p.Reach == hostfw.ReachClosed
 		}) {
 			d.SyncFirewall()

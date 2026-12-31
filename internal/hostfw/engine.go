@@ -657,7 +657,7 @@ func (h *Host) Forget(ctx context.Context) {
 func (h *Host) ConsoleOff(ctx context.Context, mark func() error) error {
 	unlock, err := h.lock(ctx)
 	if err != nil {
-		return errors.New("another change of the firewall holds its lock; try again")
+		return errors.New("another change of the firewall holds its lock: try again, or run sudo nft delete table inet " + Table)
 	}
 	defer unlock()
 	// Ctrl-C or a dropped SSH session must not leave it half done, without its marker.
@@ -683,8 +683,8 @@ func (h *Host) ConsoleOff(ctx context.Context, mark func() error) error {
 	if !h.shows(ctx, false) {
 		return errors.New("it cannot be told whether the rules are removed: run sudo nft delete table inet " + Table)
 	}
-	h.stopTimer(ctx)
-	// The marker first: from here on `off` wins, whatever of the rest fails.
+	// The marker first: from here on `off` wins, whatever of the rest fails. Stopping the
+	// timer can take long when systemd does not answer.
 	var left []error
 	if unseen {
 		left = append(left, ErrUnseen)
@@ -694,6 +694,7 @@ func (h *Host) ConsoleOff(ctx context.Context, mark func() error) error {
 			left = append(left, fmt.Errorf("%w: %v", ErrMarker, err))
 		}
 	}
+	h.stopTimer(ctx)
 	if err := h.removePending(); err != nil {
 		left = append(left, err)
 	}

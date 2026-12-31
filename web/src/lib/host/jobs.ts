@@ -1,6 +1,6 @@
 // What the pages of the server ask it (plan 0049): the types, and how a job on the server is followed to its end. A job
 // is said to be done only when the server recorded it; what was not seen is "unknown".
-import { runAction } from '../api';
+import { giveUpAfter, runAction } from '../api';
 import type { components } from '../api-types';
 import { bytes } from '../docker';
 import { hostStatus } from '../hostupdates';
@@ -30,7 +30,8 @@ const NOT_SEEN = 'Another job started since, so how this one ended is not known 
 export const followJob =
 	(id: number): Follow =>
 	async () => {
-		const j = (await jobsStatus()).job;
+		// A request that hangs would leave its window on "Working" for ever.
+		const j = (await jobsStatus(giveUpAfter(10_000))).job;
 		if (!j || j.id < id) return { state: 'queued' };
 		if (j.id > id) return { state: 'unknown', text: NOT_SEEN };
 		if (j.state === 'queued') return { state: 'queued' };

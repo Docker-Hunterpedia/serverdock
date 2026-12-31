@@ -296,6 +296,21 @@ func TestThePageSyncsWhenSSHMoved(t *testing.T) {
 	}
 }
 
+// After a sync that failed for good, looking at the page tries again, as its alert says.
+func TestThePageSyncsWhenThePortsAreStale(t *testing.T) {
+	f := newFWSide(t)
+	f.d.fw.ready, f.d.fw.stale = true, true
+	data := hostfw.EmptyData(hostfw.StateOn)
+	data.On = true
+	f.data = data
+	if _, err := f.d.firewallRead(context.Background(), actions.Call{}, actions.None{}); err != nil {
+		t.Fatal(err)
+	}
+	if got := f.done(); !slices.Equal(got, []string{RootReadFirewall, QuickSync}) {
+		t.Fatal(got)
+	}
+}
+
 // A start of ServerDock reads a firewall that should be on, and a job that is refused while
 // a change waits leaves somebody watching it.
 func TestStartAndRefusalFollowTheFirewall(t *testing.T) {

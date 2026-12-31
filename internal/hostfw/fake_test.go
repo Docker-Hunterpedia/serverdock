@@ -35,9 +35,9 @@ type fake struct {
 	// disableDies: `ufw disable` flushes and then fails.
 	disableDies bool
 	// ufwOff: the package is there and ufw is off.
-	ufwOff bool
-	nextSock    int
-	tcp         []string
+	ufwOff   bool
+	nextSock int
+	tcp      []string
 }
 
 const testHeader = "# Written by ServerDock"

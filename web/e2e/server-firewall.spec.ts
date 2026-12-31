@@ -133,6 +133,38 @@ test.describe('The firewall of the server', () => {
 		expect(bodies(s, 'host.firewall_set')).toEqual([{ on: false, ssh: 'these', addresses: ['203.0.113.4', '2001:db8::/64'], keep: [] }]);
 	});
 
+	test('a change seen only after its minute says it went back, never "press Keep"', async ({ page, server, admin }) => {
+		await fake(page, { 'host.firewall': () => fw(), 'host.firewall_set': queued });
+		await signIn(page, server, admin);
+		await page.goto(`${server.baseURL}/servers/local/firewall`);
+		await page.getByRole('button', { name: 'Turn firewall on' }).click();
+		await expect(page.getByRole('dialog')).toContainText('on vps-1?');
+		await page.getByRole('dialog').getByRole('button', { name: 'Turn firewall on' }).click();
+		await expect(page.getByText('The change was not kept. The old settings are back.')).toBeVisible();
+		await expect(page.getByRole('dialog')).toHaveCount(0);
+		await expect(page.getByTestId('keep-bar')).toHaveCount(0);
+	});
+
+	test('the Keep bar says it is only on this tab and does not cover a small screen', async ({ page, server, admin }) => {
+		await fake(page, { 'host.firewall': () => waiting() });
+		await signIn(page, server, admin);
+		await page.setViewportSize({ width: 320, height: 256 });
+		await page.goto(`${server.baseURL}/servers/local/firewall`);
+		const bar = page.getByTestId('keep-bar');
+		await expect(bar).toContainText('Keep is only on this tab.');
+		await expect(bar).toContainText('new rules are in place');
+		await expect(bar).toHaveCSS('position', 'static');
+		await noScroll(page);
+	});
+
+	test('turning off says that ufw stays off', async ({ page, server, admin }) => {
+		await fake(page, { 'host.firewall': () => fw({ state: 'on', on: true, ufw_off: true }) });
+		await signIn(page, server, admin);
+		await page.goto(`${server.baseURL}/servers/local/firewall`);
+		await page.getByRole('button', { name: 'Turn firewall off' }).click();
+		await expect(page.getByRole('dialog')).toContainText('ufw is off too and stays off.');
+	});
+
 	test('ufw: what gets wider or is lost takes its own tick, and the states that are not fine say so', async ({ page, server, admin }) => {
 		const ufw = { seen: 'a'.repeat(64), keep: [], addresses: [], closing: [], ports: [{ port: 'tcp/22', everybody: false, from: ['203.0.113.0/24'] }], lost: ['ufw limit 2000/tcp'], blocked: [], docker: false };
 		let state: Record<string, unknown> = fw({ ufw });
