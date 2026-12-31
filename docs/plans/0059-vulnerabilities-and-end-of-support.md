@@ -291,3 +291,14 @@ Still open: after automatic updates the page says "Unknown: the installed packag
 
 1. **Off until one button is pressed, or on from the start?** Recommended: off, as ADR 0007 says. On from the start would need that ADR changed.
 2. **The install button installs all waiting updates.** Recommended: yes, and say so. Installing only some needs a new root job and can leave half-updated packages.
+
+## Third review (security, 2026-12-31)
+
+| Point | Where solved |
+|---|---|
+| required 3, Ubuntu: comment, severity, advisory, kernel test or `test_ref` changed form | `vuln/ubuntu.go`; `vuln.TestAListOfAnotherFormIsRefused` |
+| required 3, Debian: problem lines changed | a wanted problem without a `CVE-` or `TEMP-` name is an error; `vuln.TestDebianProblemsOfAnotherFormAreRefused` |
+| required 3, CISA: the identifier renamed | only `CVE-` identifiers, and a list without one or without any name is refused; `security.TestAListOfAttackedProblemsOfAnotherFormKeepsTheLastOne` |
+| one rule | a much shorter list is no longer accepted on the third day (D2); `security.TestOlderAndShorterListsAreRefused` |
+
+The five releases' real lists, CISA's and the end-of-life list of 2026-12-30 were accepted by the changed readers.

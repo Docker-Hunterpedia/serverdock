@@ -267,3 +267,17 @@ Plan 0059 S2 (shared `fetch`) and S3 (child, limits, unit check) come first. CIS
 | recommended: names that are never sent | `dependencies.set` takes `never_send` (at most 20 beginnings), stored in `dependency_checks`, applied before the list is stored, counted as not checked, kept through a restore and a new repository; `deps.TestNamesThatStayHereAreNeverSent` |
 | should | an app that no longer builds from Git closes its alert (since the third review: only once a deploy no longer runs what was built from Git) and can be switched off; tests for the disk reserve, old `read-*` folders, an unread file, unfinished dpkg states and `CISARead`; a pnpm proof ends with its entry |
 
+## Third review (security, 2026-12-31)
+
+| Point | Where solved |
+|---|---|
+| required 1: `requirements.txt` could name an index unseen (other line ends, quoted or split options) | the strict form (`lockfile/lines.go`): anything outside it sends nothing, "cannot read this file safely"; `lockfile.TestARequirementsFileOutsideTheStrictFormSendsNothing`, `TestARandomlyHiddenIndexIsNeverMissedSilently`. Also checked once against pip 24.0's parser with 300,000 random files: none that it read named an index to pip |
+| required 2: removing the Git source closed the alert of the running build | the alert stays until a deploy no longer runs a Git build, and the page says so; `deps.TestTheAlertStaysWhileTheGitBuildStillRuns` |
+| required 3 | plan 0059 |
+| 1: `never_send` shown to every reader | only a signed-in administrator; `deps.TestOnlyASignedInAdministratorIsToldWhatIsNeverSent` |
+| 2: PyPI runs of `-_.` in a beginning | joined; `deps.TestNamesThatStayHereAreNeverSent` |
+| 3: `replace(` in `go.mod` | read; `TestReaders` |
+| 4: `-r` | named in the guide |
+| 5: a slow long continuation | lines are no longer joined |
+| 6: an OSV answer with another word for problems | a result with an unknown field is no answer; `deps.TestAnAnswerWithAnotherWordForProblemsIsNotAnAnswer` |
+| 7: folder of a build row that was removed | open: after more than 50 newer builds the saved folder is used. It needs the folder in the deploy snapshot |

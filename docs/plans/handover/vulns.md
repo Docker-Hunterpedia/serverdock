@@ -4,7 +4,7 @@ Branch `wip/vulns`, ready for reviews. It ships after v0.3.0 and is not merged i
 
 ## State
 
-- The points of the first security, systems and accessibility reviews and of the second security review ([reviews/vulns-security.md](reviews/vulns-security.md)) are worked in, with its recommended field "Never send names that begin with". What solved each is in the "review" sections of the two plans.
+- The points of the first security, systems and accessibility reviews of the second security review ([reviews/vulns-security.md](reviews/vulns-security.md)) and of the third are worked in, with its recommended field "Never send names that begin with". What solved each is in the "review" sections of the two plans.
 - `feat/phase-3a` at `cc51bae1` is merged in. The migrations are `0040_security.sql` and `0041_dependencies.sql`; renumber them if another branch takes 0040 first. The decision is ADR 0061.
 - Guides with their pictures are in.
 - Program: 28,840,630 bytes gzip for `make build`, within the 40 MB limit (ADR 0064). Web JavaScript in normal use: 758.7 KB of 800.
