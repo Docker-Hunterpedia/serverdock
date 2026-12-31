@@ -127,7 +127,7 @@
 		{/if}
 		<Card id="vulns" title="Security problems on this server" subpage>
 			{#snippet actions()}
-				{#if v.pending && v.counts?.fixable}<a class="button primary" href="/servers/local/updates">See the {v.pending} waiting updates ({v.counts.fixable} fix a listed problem)</a>{/if}
+				{#if v.pending && v.counts?.fixable}<a class="button primary" href="/servers/local/updates">See the {v.pending} waiting updates ({v.counts.fixable} {v.counts.fixable === 1 ? 'fixes' : 'fix'} a listed problem)</a>{/if}
 				<button type="button" aria-disabled={busy || v.checking} onclick={checkNow}>Check now</button>
 			{/snippet}
 			<p class="note">{where}{#if v.checking}{' '}A check is running. Press Refresh in a minute.{/if}{#if !v.updates_known}{' '}Which fixes are waiting is not known: <a href="/servers/local/updates">check for updates</a>.{/if}{#if !v.used_known}{' '}Used in attacks: unknown.{/if}</p>
@@ -172,6 +172,12 @@
 			{#if v.not_checked_count}<p class="note">Not checked: {v.not_checked_count} (from other repositories, or a kernel that is not your distribution's): {v.not_checked?.join(', ')}{v.not_checked_count > (v.not_checked?.length ?? 0) ? ', …' : ''}.</p>{/if}
 			{#if v.other_unknown}<p class="note">Packages from other repositories could not be told apart.</p>{/if}
 		</Card>
-		<p class="note">Problems come from the distribution's security list and CISA's list of those used in attacks. {v.list_date ? `The list in use is from ${absolute(v.list_date)}.` : ''} <button type="button" aria-disabled={busy} onclick={turnOff}>Turn off the daily check</button></p>
+		<p class="note foot">Problems come from the distribution's security list and CISA's list of those used in attacks. {v.list_date ? `The list in use is from ${absolute(v.list_date)}.` : ''} <button type="button" aria-disabled={busy} onclick={turnOff}>Turn off the daily check</button></p>
 	{/if}
 </GuardShell>
+
+<style>
+	.foot {
+		margin-top: 1rem;
+	}
+</style>

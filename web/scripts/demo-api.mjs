@@ -210,9 +210,9 @@ const READS = {
 	'alerts.recent': () => ({ alerts: [] }),
 	'security.status': () => ({ on: true, dates_from: '2026-12-21', sources: [], vulnerabilities: VULNS, end_of_support: [
 		{ kind: 'system', name: 'Ubuntu 24.04', state: 'supported', date: '2029-05-31', extended: '2034-04-30' },
-		{ kind: 'docker', name: 'Docker', version: '29.7.2', state: 'supported' },
-		{ kind: 'database', project: 'shop', name: 'db', product: 'postgresql', version: '17', state: 'supported', date: '2029-11-08' },
-		{ kind: 'app', project: 'shop', name: 'web', product: 'nodejs', version: '20', state: 'ended', date: '2026-04-30' },
+		{ kind: 'docker', name: 'Docker Engine', version: '29.7.2', state: 'supported' },
+		{ kind: 'database', project: 'shop', name: 'db', product: 'PostgreSQL', version: '17', state: 'supported', date: '2029-11-08' },
+		{ kind: 'app', project: 'shop', name: 'web', product: 'Node.js', version: '20', state: 'ended', date: '2026-04-30' },
 		{ kind: 'app', project: 'blog', name: 'web', state: 'unknown', reason: 'The version cannot be told from the image.' }
 	] }),
 	'security.vulnerabilities': () => ({ vulnerabilities: VULNS, more: 0, items: [
@@ -226,7 +226,8 @@ const READS = {
 		{ service: 'monitoring/grafana', on: false, state: 'unavailable', reason: 'This app is not built from a Git repository, so its lock file cannot be read.' }
 	] }),
 	'dependencies.findings': () => ({ app: { service: 'shop/web', on: true, state: 'ok' }, more: 0, items: [
-		{ id: 'GHSA-35jh-r3h4-6jhm', cve: 'CVE-2021-23337', ecosystem: 'npm', package: 'lodash', version: '4.17.20', severity: 'high', summary: 'Command injection in lodash', fixed: ['4.17.21'], link: 'https://osv.dev/vulnerability/GHSA-35jh-r3h4-6jhm' }
+		{ id: 'GHSA-35jh-r3h4-6jhm', cve: 'CVE-2021-23337', ecosystem: 'npm', package: 'lodash', version: '4.17.20', severity: 'high', summary: 'Command injection in lodash', fixed: ['4.17.21'], link: 'https://osv.dev/vulnerability/GHSA-35jh-r3h4-6jhm' },
+		{ id: 'GHSA-93q8-gq69-wqmw', cve: 'CVE-2021-3807', ecosystem: 'npm', package: 'ansi-regex', version: '5.0.0', severity: 'medium', dev: true, summary: 'Slow matching of crafted text in ansi-regex', fixed: ['5.0.1'], link: 'https://osv.dev/vulnerability/GHSA-93q8-gq69-wqmw' }
 	] }),
 	'docker.inventory': () => ({
 		sampled_at: ago(0),
