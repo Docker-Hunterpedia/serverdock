@@ -13,8 +13,8 @@ Kept here so that they are not in v0.3.0's notes. Move them into `CHANGELOG.md` 
 
 ## State
 
-- The points of the first security, systems and accessibility reviews of the second security review ([reviews/vulns-security.md](reviews/vulns-security.md)) and of the third are worked in, with its recommended field "Never send names that begin with". What solved each is in the "review" sections of the two plans.
-- `feat/phase-3a` at `31e1e8e7` (with networks) is merged in. The migrations are `0041_security.sql` and `0042_dependencies.sql`, after `0040_networks.sql`. The decision is ADR 0061.
+- The points of the first security, systems and accessibility reviews of the second security review ([reviews/vulns-security.md](reviews/vulns-security.md)) of the third and fourth, and of the systems review of the code are worked in, with its recommended field "Never send names that begin with". What solved each is in the "review" sections of the two plans.
+- `feat/phase-3a` at `0d44fe3a` (with networks) is merged in. The migrations are `0041_security.sql` and `0042_dependencies.sql`, after `0040_networks.sql`. The decision is ADR 0061.
 - Guides with their pictures are in.
 - Program: 28,840,630 bytes gzip for `make build`, within the 40 MB limit (ADR 0064). Web JavaScript in normal use: 758.7 KB of 800.
 

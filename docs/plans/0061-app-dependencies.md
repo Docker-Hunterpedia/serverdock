@@ -164,7 +164,7 @@ Texts from OSV are cleaned, shown as text and marked untrusted in MCP answers. L
 |---|---|---|---|
 | T1 | Names of private packages become known | Off by default, D1's text, other registries left out, name and version checks | Files that do not name the registry, and private npm packages on `registry.npmjs.org` itself |
 | T2 | Google learns what an app runs, with its known holes, and the server's address | The same; nothing else is sent | This is the price of the check, said in the dialog |
-| T3 | A lock file built to eat memory (whoever can push writes it) | Parsed only in the child; no TOML library; caps, depth, package and time limits | One failed check |
+| T3 | A lock file built to eat memory (whoever can push writes it) | Parsed only in the child; no TOML library; caps, depth, package and time limits; at most 5,000 problems in one check | One failed or incomplete check |
 | T4 | A link in the repository to a secret of the builder | The refusal of `readconfig.go`, tested for each name | — |
 | T5 | False or hostile text from OSV | Cleaned, text only, untrusted mark | A misleading sentence |
 | T6 | Forks | Previews are never checked | — |
@@ -281,3 +281,13 @@ Plan 0059 S2 (shared `fetch`) and S3 (child, limits, unit check) come first. CIS
 | 5: a slow long continuation | lines are no longer joined |
 | 6: an OSV answer with another word for problems | a result with an unknown field is no answer; `deps.TestAnAnswerWithAnotherWordForProblemsIsNotAnAnswer` |
 | 7: folder of a build row that was removed | open: after more than 50 newer builds the saved folder is used. It needs the folder in the deploy snapshot |
+
+## Fourth review (security, 2026-12-31) and systems review of the code
+
+| Point | Where solved |
+|---|---|
+| security should 1: `--trusted-host` with a private host | counts as another source; `lockfile.TestReaders` |
+| security should 3: an escaped path in a `replace` of `go.mod` | read as Go reads it; `TestReaders` |
+| systems 6: no total limit on findings | 5,000 in one check, then incomplete and nothing more is asked; `deps.TestTheProblemsOfOneCheckHaveALimit` |
+| systems optional: clock, words | an answer stamped ahead of the clock is old (`deps.TestAnAnswerFromAheadOfTheClockIsOld`); "or its server did not answer" |
+| security minor 7: folder after more than 50 newer builds | **open**: the fix is the folder in the deploy snapshot |
