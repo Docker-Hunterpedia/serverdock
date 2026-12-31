@@ -12,6 +12,7 @@
 	import { buildQueued } from './flow.svelte';
 	import { unlessLost } from './labels';
 	import { closed, isAdmin, usesServerFolder } from './me.svelte';
+	import { ADMIN_STOPPED, alsoStarts } from './power';
 	import { cannotStart, deployPath, getDocker, getService, listDeploys, mutationMessage, sentence, servicePath, strategyConsequence, type DeployGet, type QueuedDeploy, type Service, type SetResourcesInput } from './services';
 	import { builtHere } from './versions';
 	import { again, whyFailed, type DeployInput, type Plan } from './whyfailed';
@@ -50,6 +51,7 @@
 		admin: isAdmin(),
 		folder: !isAdmin() && usesServerFolder(r.s),
 		noStart: cannotStart(r.s, isAdmin()),
+		startRefused: !isAdmin() && r.s?.stop?.by_admin ? ADMIN_STOPPED : undefined,
 		open: (href) => !closed(href)
 	});
 	const why = $derived(whyFailed(facts({ s: service, newest, host: hostMB, builds })));
@@ -114,6 +116,9 @@
 
 	function safety(s: Service): string {
 		if (!s.active_deploy) return 'No version of the app is live now.';
+		// Nothing of a stopped app serves, so there is nothing to say about the previous version.
+		const [starts] = alsoStarts(s);
+		if (starts) return starts;
 		const then = strategyConsequence(s.effective_strategy || s.strategy);
 		if (d.app_safe === 'yes') return then;
 		return `${d.app_safe === 'no' ? 'The previous version was not serving when this deploy ended.' : 'ServerDock cannot say whether the app is running now.'} ${then}`;
@@ -124,7 +129,7 @@
 		const i = facts(r);
 		const w = whyFailed(i);
 		const p = again(i);
-		return JSON.stringify([w.fix, w.toMB, p.call, p.commit, p.pending, r.s.image_ref, r.s.active_deploy]);
+		return JSON.stringify([w.fix, w.toMB, p.call, p.commit, p.pending, r.s.image_ref, r.s.active_deploy, alsoStarts(r.s)]);
 	}
 
 	async function run() {
@@ -200,7 +205,7 @@
 				await say(`${why} The limit is back at ${was}.`);
 			} catch (e) {
 				if (await signedOut(e)) return;
-				await say(`${why} The limit is saved at ${to} MB and could not be put back: check Settings › Resources.`);
+				await say(`${why} The limit is saved at ${to} MB and could not be put back: check Resources on the app’s page.`);
 			}
 			await read().then(show, () => {});
 		};

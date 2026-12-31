@@ -90,6 +90,8 @@ type Channel struct {
 	Limited bool
 	// Sealed is false when no secret is stored (it cannot send).
 	Sealed bool
+	// Deploys asks to hear when a deploy starts and how it ends (plan 0067).
+	Deploys bool
 }
 
 // Everything reports a channel for every alert: neither list was ever set. It goes by what
@@ -196,7 +198,7 @@ func projectIDs(ctx context.Context, q queryer, names []string) ([]int64, []stri
 // Enabled returns the enabled channels with their secrets opened. A channel whose
 // secret cannot be opened is returned with Sealed false (the caller records why).
 func (s *Store) Enabled(ctx context.Context) ([]Channel, error) {
-	rows, err := s.DB.R.QueryContext(ctx, `SELECT id, name, kind, config_json, secret, projects_json, services_json FROM notify_channels WHERE enabled = 1 ORDER BY id`)
+	rows, err := s.DB.R.QueryContext(ctx, `SELECT id, name, kind, config_json, secret, projects_json, services_json, deploys FROM notify_channels WHERE enabled = 1 ORDER BY id`)
 	if err != nil {
 		return nil, err
 	}
@@ -208,7 +210,7 @@ func (s *Store) Enabled(ctx context.Context) ([]Channel, error) {
 		var cfg string
 		var ct []byte
 		var scope [2]sql.NullString
-		if err := rows.Scan(&c.ID, &c.Name, &c.Kind, &cfg, &ct, &scope[0], &scope[1]); err != nil {
+		if err := rows.Scan(&c.ID, &c.Name, &c.Kind, &cfg, &ct, &scope[0], &scope[1], &c.Deploys); err != nil {
 			return nil, err
 		}
 		c.Enabled = true
@@ -285,6 +287,7 @@ type ChannelOut struct {
 	LastAttemptAt string   `json:"last_attempt_at,omitempty" doc:"when a send (an alert or a test) was last tried, whatever the outcome"`
 	LastSentAt    string   `json:"last_sent_at,omitempty" doc:"when a send last succeeded"`
 	LastError     string   `json:"last_error,omitempty" doc:"why the last send failed (a fixed text); absent when the last send succeeded"`
+	Deploys       bool     `json:"deploys,omitempty" doc:"it is also told when a deploy of its apps starts and how it ends"`
 	UpdatedAt     string   `json:"updated_at"`
 }
 
@@ -301,6 +304,8 @@ type SetIn struct {
 	// Projects narrows the channel. It is the whole list: left out, the channel gets every alert.
 	Projects []string `json:"projects,omitempty" doc:"names of the projects whose alerts go to this channel. With no project and no app: every alert. An alert about no project goes to every channel; the daily digest and the list of image updates only to channels for every alert"`
 	Apps     []string `json:"apps,omitempty" doc:"apps, each <project>/<service>, whose alerts go to this channel, beside those of its projects"`
+	// Like the lists, part of the complete set: left out means off.
+	Deploys bool `json:"deploys,omitempty" doc:"also tell this channel when a deploy or rollback of its apps starts and how it ends; off when left out. Not for previews or automatic image updates"`
 	// Webhook, Discord, Slack.
 	URL        string `json:"url,omitempty" sd:"secret" doc:"webhook: the https:// URL to POST to; discord and slack: the webhook URL (on discord.com or hooks.slack.com); it is sealed (it holds a token) and never returned"`
 	SigningKey string `json:"signing_key,omitempty" sd:"secret" doc:"webhook: 16 to 256 characters; each request carries X-ServerDock-Signature: sha256=<hex HMAC-SHA256 of \"<X-ServerDock-Timestamp>.<body>\">"`
@@ -468,7 +473,7 @@ func fmtUnix(v sql.NullInt64) string {
 }
 
 func (s *Store) list(ctx context.Context) (ListOut, error) {
-	rows, err := s.DB.R.QueryContext(ctx, `SELECT name, kind, enabled, config_json, secret IS NOT NULL, last_attempt_at, last_sent_at, last_error, updated_at, projects_json, services_json FROM notify_channels ORDER BY name`)
+	rows, err := s.DB.R.QueryContext(ctx, `SELECT name, kind, enabled, config_json, secret IS NOT NULL, last_attempt_at, last_sent_at, last_error, updated_at, projects_json, services_json, deploys FROM notify_channels ORDER BY name`)
 	if err != nil {
 		return ListOut{}, err
 	}
@@ -482,7 +487,7 @@ func (s *Store) list(ctx context.Context) (ListOut, error) {
 		var enabled, has int
 		var tried, sent, upd sql.NullInt64
 		var lastErr sql.NullString
-		if err := rows.Scan(&c.Name, &c.Kind, &enabled, &cfg, &has, &tried, &sent, &lastErr, &upd, &scope[0], &scope[1]); err != nil {
+		if err := rows.Scan(&c.Name, &c.Kind, &enabled, &cfg, &has, &tried, &sent, &lastErr, &upd, &scope[0], &scope[1], &c.Deploys); err != nil {
 			return ListOut{}, err
 		}
 		_ = json.Unmarshal([]byte(cfg), &c.Public)
@@ -695,15 +700,15 @@ func (s *Store) set(ctx context.Context, in SetIn) (SetOut, error) {
 			enabled = 0
 		}
 		if exists {
-			_, err = tx.ExecContext(ctx, `UPDATE notify_channels SET enabled = ?, config_json = ?, secret = ?, projects_json = ?, services_json = ?, updated_at = ?, last_error = NULL WHERE id = ?`, enabled, string(pj), secret, scope, appScope, now, id)
+			_, err = tx.ExecContext(ctx, `UPDATE notify_channels SET enabled = ?, config_json = ?, secret = ?, projects_json = ?, services_json = ?, deploys = ?, updated_at = ?, last_error = NULL WHERE id = ?`, enabled, string(pj), secret, scope, appScope, in.Deploys, now, id)
 		} else {
-			_, err = tx.ExecContext(ctx, `INSERT INTO notify_channels(name, kind, enabled, config_json, secret, projects_json, services_json, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-				in.Name, in.Kind, enabled, string(pj), secret, scope, appScope, now, now)
+			_, err = tx.ExecContext(ctx, `INSERT INTO notify_channels(name, kind, enabled, config_json, secret, projects_json, services_json, deploys, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+				in.Name, in.Kind, enabled, string(pj), secret, scope, appScope, in.Deploys, now, now)
 		}
 		if err != nil {
 			return err
 		}
-		out = ChannelOut{Name: in.Name, Kind: in.Kind, Enabled: enabled == 1, Public: pub, HasSecret: true, Projects: names, Apps: appNames, Limited: len(ids)+len(appIDs) > 0, UpdatedAt: time.Unix(now, 0).UTC().Format(time.RFC3339)}
+		out = ChannelOut{Name: in.Name, Kind: in.Kind, Enabled: enabled == 1, Public: pub, HasSecret: true, Projects: names, Apps: appNames, Limited: len(ids)+len(appIDs) > 0, Deploys: in.Deploys, UpdatedAt: time.Unix(now, 0).UTC().Format(time.RFC3339)}
 		return nil
 	})
 	if err != nil {

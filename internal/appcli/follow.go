@@ -69,8 +69,9 @@ func ended(status string) bool { return status != "queued" && status != "running
 
 func (c *cli) deploy(ctx context.Context, args []string) error {
 	var image, commit string
-	var noWait bool
+	var noWait, start bool
 	pos, err := c.parse("deploy", args, 1, func(fl *flag.FlagSet) {
+		fl.BoolVar(&start, "start", false, "")
 		fl.StringVar(&image, "image", "", "")
 		fl.StringVar(&commit, "commit", "", "")
 		fl.BoolVar(&noWait, "no-wait", false, "")
@@ -96,14 +97,14 @@ func (c *cli) deploy(ctx context.Context, args []string) error {
 		if image != "" {
 			in["image_ref"] = image
 		}
-		return c.started(ctx, cl, "services.deploy", in, noWait)
+		return c.started(ctx, cl, "services.deploy", alsoStart(in, start), noWait)
 	}
 	in := m{"service": pos[0]}
 	if commit != "" {
 		in["commit"] = commit
 	}
 	var b deploy.BuildStartOut
-	if err := cl.call(ctx, "builds.start", in, &b); err != nil {
+	if err := cl.call(ctx, "builds.start", alsoStart(in, start), &b); err != nil {
 		return unsure(err)
 	}
 	if b.Status == "duplicate" {
@@ -145,8 +146,11 @@ func (c *cli) followBuild(ctx context.Context, cl *client, service string, build
 }
 
 func (c *cli) redeploy(ctx context.Context, args []string) error {
-	var noWait bool
-	pos, err := c.parse("redeploy", args, 1, func(fl *flag.FlagSet) { fl.BoolVar(&noWait, "no-wait", false, "") })
+	var noWait, start bool
+	pos, err := c.parse("redeploy", args, 1, func(fl *flag.FlagSet) {
+		fl.BoolVar(&noWait, "no-wait", false, "")
+		fl.BoolVar(&start, "start", false, "")
+	})
 	if err != nil {
 		return err
 	}
@@ -154,13 +158,14 @@ func (c *cli) redeploy(ctx context.Context, args []string) error {
 	if err != nil {
 		return err
 	}
-	return c.started(ctx, cl, "services.redeploy", m{"service": pos[0]}, noWait)
+	return c.started(ctx, cl, "services.redeploy", alsoStart(m{"service": pos[0]}, start), noWait)
 }
 
 func (c *cli) rollback(ctx context.Context, args []string) error {
 	var to int
-	var noWait bool
+	var noWait, start bool
 	pos, err := c.parse("rollback", args, 1, func(fl *flag.FlagSet) {
+		fl.BoolVar(&start, "start", false, "")
 		fl.IntVar(&to, "to", 0, "")
 		fl.BoolVar(&noWait, "no-wait", false, "")
 	})
@@ -174,7 +179,7 @@ func (c *cli) rollback(ctx context.Context, args []string) error {
 	if err != nil {
 		return err
 	}
-	return c.started(ctx, cl, "services.rollback", m{"service": pos[0], "to": to}, noWait)
+	return c.started(ctx, cl, "services.rollback", alsoStart(m{"service": pos[0], "to": to}, start), noWait)
 }
 
 func (c *cli) restart(ctx context.Context, args []string) error {
@@ -188,6 +193,15 @@ func (c *cli) restart(ctx context.Context, args []string) error {
 	}
 	c.say("The restart of %s is queued.", pos[0])
 	return nil
+}
+
+// alsoStart adds what --start says: a stopped app is deployed and started. It is sent only
+// when asked for, so that a panel that does not know it still takes the rest.
+func alsoStart(in m, start bool) m {
+	if start {
+		in["start"] = true
+	}
+	return in
 }
 
 // started queues a deploy and follows it.

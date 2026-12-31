@@ -4,8 +4,12 @@
 	// The page's one assertive region (errors, with links to the fields at fault) and
 	// its one status region (progress, copy confirmations, countdown steps). A failed
 	// submit calls focus() so the summary is read and reachable. One link is drawn inline after the message; two or more are a list.
-	type Props = { error?: string | null; links?: { id: string; text: string }[]; status?: string; statusIcon?: IconName };
-	let { error = null, links = [], status = '', statusIcon }: Props = $props();
+	type Props = { error?: string | null; links?: { id: string; text: string }[]; status?: string; statusIcon?: IconName;
+		/** A warning under the status, in the same region, so that it is read out with it. */
+		warning?: string;
+		/** So that a field can name the warning as its description. */
+		warningId?: string };
+	let { error = null, links = [], status = '', statusIcon, warning, warningId }: Props = $props();
 	let box: HTMLElement | undefined = $state();
 
 	let statusBox: HTMLElement | undefined = $state();
@@ -35,5 +39,5 @@
 			{/if}
 		{/if}
 	</div>
-	<div role="status" class="status" tabindex="-1" bind:this={statusBox}>{#if status && statusIcon}<StatusIcon name={statusIcon} /> {/if}{status}</div>
+	<div role="status" class="status" tabindex="-1" bind:this={statusBox}>{#if status && statusIcon}<StatusIcon name={statusIcon} /> {/if}{status}{#if warning}<p class="status-warning" id={warningId}><StatusIcon name="warn" /> {warning}</p>{/if}</div>
 </div>

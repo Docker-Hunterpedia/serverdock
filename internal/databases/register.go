@@ -208,6 +208,10 @@ func (d Deps) register(ctx context.Context, c actions.Call, in RegisterIn) (Regi
 	if !ok {
 		return RegisterOut{}, errors.New("databases: unexpected answer of services.env_get")
 	}
+	// Backups, the explorer and upgrades read a database's variables as saved (plan 0051 D6).
+	if slices.ContainsFunc(env.Vars, func(v deploy.EnvVarOut) bool { return v.Ref }) {
+		return RegisterOut{}, refuse("%s uses shared variables, which a managed database cannot: give those values themselves first", in.Service)
+	}
 	out, err := judge(s, env.Vars)
 	if err != nil {
 		return RegisterOut{}, err

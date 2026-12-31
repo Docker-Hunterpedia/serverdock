@@ -45,6 +45,7 @@ import (
 	"github.com/Docker-Hunterpedia/serverdock/internal/notify"
 	"github.com/Docker-Hunterpedia/serverdock/internal/previews"
 	"github.com/Docker-Hunterpedia/serverdock/internal/push"
+	"github.com/Docker-Hunterpedia/serverdock/internal/restore"
 	"github.com/Docker-Hunterpedia/serverdock/internal/secretbox"
 	"github.com/Docker-Hunterpedia/serverdock/internal/servers"
 	"github.com/Docker-Hunterpedia/serverdock/internal/shield"
@@ -214,7 +215,7 @@ func registerServiceActions(reg *actions.Registry, st *store.Store, now func() t
 	deploy.RegisterSystemHost(reg, deploy.SystemHostDeps{FS: checks.OSFS{}, Data: os.TempDir(), Now: now})
 	deploy.RegisterActivityRecent(reg, deploy.ActivityDeps{DB: st, Now: now})
 	deploy.RegisterDeployReadActions(reg, deploy.DeployReadDeps{DB: st})
-	deploy.RegisterEnvActions(reg, deploy.EnvDeps{DB: st, Box: box, Now: now})
+	deploy.RegisterEnvActions(reg, deploy.EnvDeps{DB: st, Box: box, Now: now, Codes: anyCode{}})
 	deploy.RegisterRegistryActions(reg, deploy.RegistryDeps{Resolver: &deploy.RegistryResolver{DB: st, Box: box}, Now: now})
 	housekeeping.RegisterActions(reg, housekeeping.StubDeps())
 	terminal.RegisterActions(reg, terminal.New(terminal.Config{DB: st, Registry: &terminal.Registry{}, Now: now, Log: slogDiscard(),
@@ -261,6 +262,8 @@ func registerM8Actions(reg *actions.Registry, st *store.Store) {
 	}
 	deploy.RegisterMetricsActions(reg, deploy.MetricsDeps{DB: st})
 	deploy.RegisterRuntimeActions(reg, deploy.RuntimeDeps{DB: st})
+	deploy.RegisterOutsideActions(reg, &deploy.Runner{})
+	restore.Register(reg, restore.NewWeb(restore.Config{}))
 	notify.Register(reg, &notify.Store{DB: st, Box: box, Sender: &notify.Sender{}})
 	alerts.Register(reg, st)
 	deploy.RegisterHousekeepingActions(reg, &deploy.Housekeeping{DB: st})
@@ -423,6 +426,12 @@ func validInput(name string) string {
 		return `{"containers":["` + strings.Repeat("0", 64) + `"],"digest":"` + strings.Repeat("0", 64) + `","project":"p"}`
 	case "jobs.run_adopt":
 		return `{"job":1,"project":"p"}`
+	case "host.firewall_set":
+		return `{"on":false,"ssh":"everybody","addresses":[],"keep":[]}`
+	case "host.firewall_keep", "host.firewall_back":
+		return `{"id":"0123456789abcdef0123456789abcdef"}`
+	case "host.firewall_recorded":
+		return `{"event":"went_back"}`
 	case "host.service_control":
 		return `{"unit":"nginx.service","op":"restart"}`
 	case "host.service_control_important":
@@ -466,10 +475,18 @@ func validInput(name string) string {
 	case "auth.passkey_register":
 		return `{"name":"laptop","response":{"credential_id":"AA","client_data_json":"AA","authenticator_data":"AA","public_key":"AA","algorithm":-7}}`
 	// The service actions: bodies that validate, against the fixture's service p/x.
-	case "services.get", "services.runtime", "services.retry_port", "services.deploy", "services.redeploy", "services.restart", "services.delete", "services.env_get", "services.files_get", "services.auto_update_off":
+	case "services.get", "services.runtime", "services.retry_port", "services.deploy", "services.redeploy", "services.restart", "services.stop", "services.start", "services.delete", "services.env_get", "services.files_get", "services.auto_update_off":
 		return `{"service":"p/x"}`
-	case "projects.links":
+	case "projects.links", "projects.variables":
 		return `{"project":"p"}`
+	case "projects.about_set", "projects.delete":
+		return `{"project":"p"}`
+	case "projects.layout_set":
+		return `{"project":"p","arrange":true}`
+	case "projects.variables_set":
+		return `{"project":"p","scope":"project","base_version":0,"set":[{"name":"A","value":"b"}]}`
+	case "projects.variables_reveal":
+		return `{"project":"p","scope":"project","code":"000000"}`
 	case "services.env_set":
 		return `{"service":"p/x","base_version":0,"vars":[]}`
 	case "services.files_set":
@@ -804,7 +821,7 @@ func TestRESTActionPolicyMatrix(t *testing.T) {
 						want = 409 // the fixture's service is a database: no CI job deploys it
 					case "moves.get":
 						want = 404 // the fixture has no move
-					case "host.services", "host.logs", "host.server_settings", "host.ssh_keys":
+					case "host.services", "host.logs", "host.server_settings", "host.ssh_keys", "host.firewall":
 						want = 409 // the server buttons are not on in the fixture
 					case "host.logs_follow":
 						want = 409 // the fixture's token is not of an opening
@@ -1314,3 +1331,8 @@ func TestRESTRevokeThatCannotCancelJobsIsReportedAndRolledBack(t *testing.T) {
 		}
 	}
 }
+
+// anyCode takes every one-time code: the matrix asks who may, not which code.
+type anyCode struct{}
+
+func (anyCode) UseCode(context.Context, string, string) error { return nil }

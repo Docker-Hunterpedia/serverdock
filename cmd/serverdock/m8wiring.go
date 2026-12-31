@@ -158,6 +158,7 @@ func restartAlert(r deploy.RestartCheckReport) alerts.RestartCheck {
 		First:  alerts.RestartPoint{What: r.First.What, At: r.First.At, Unknown: r.First.Unknown},
 		Latest: alerts.RestartPoint{What: r.Latest.What, At: r.Latest.At, Unknown: r.Latest.Unknown},
 		Events: r.Events, StartedAt: r.StartedAt, Checked: r.Checked, Healthy: r.Healthy, DockerDown: r.DockerDown,
+		Stopped: r.Stopped,
 	}
 	for _, b := range r.Bad {
 		out.Bad = append(out.Bad, alerts.ServiceWhy{Service: b.Service, Why: b.Why})

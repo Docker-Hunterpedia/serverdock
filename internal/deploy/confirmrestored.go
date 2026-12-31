@@ -54,6 +54,13 @@ func (d *svcDeps) confirmRestored(ctx context.Context, in ConfirmRestoredIn) (Co
 	}
 	err := d.DB.WriteTx(ctx, func(tx *sql.Tx) error {
 		for _, r := range held {
+			// Plan 0052: "these apps may run again" also takes back a Stop that came with the
+			// restored state. In this transaction: without the hold it would read as an ordinary
+			// Stop, and the resync would stop the app.
+			if _, err := tx.ExecContext(ctx, `UPDATE services AS s SET stopped_at = NULL, stop_job_id = NULL, stopped_by_kind = NULL,
+				stopped_by_id = NULL, stopped_by_admin = 0 WHERE s.id = ? AND s.stopped_at IS NOT NULL AND `+restoredStop, r.id); err != nil {
+				return err
+			}
 			if err := endRestoreHold(ctx, tx, r.id); err != nil {
 				return err
 			}

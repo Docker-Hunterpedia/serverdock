@@ -51,6 +51,9 @@ type envDocVar struct {
 	Name   string `json:"name"`
 	Value  string `json:"value"`
 	Secret bool   `json:"secret"`
+	// Ref: the value holds a reference to a shared variable, or an escaped one, and is
+	// expanded at deploy (plan 0051 D6). Never set on what was saved before it existed.
+	Ref bool `json:"ref,omitempty"`
 }
 
 type envDoc struct {
@@ -66,6 +69,10 @@ type EnvDeps struct {
 	Box *secretbox.Box
 	Now func() time.Time
 	Log *slog.Logger
+	// Codes uses up the one-time code of projects.variables_reveal.
+	Codes interface {
+		UseCode(ctx context.Context, sessionPublicID, code string) error
+	}
 }
 
 type envActions struct{ EnvDeps }
@@ -139,6 +146,7 @@ type EnvVarOut struct {
 	Name   string  `json:"name"`
 	Secret bool    `json:"secret"`
 	Value  *string `json:"value,omitempty" doc:"plain variables only"`
+	Ref    bool    `json:"ref,omitempty" doc:"the value refers to a shared variable and is filled in at deploy"`
 }
 
 // EnvGetOut is the output of services.env_get.
@@ -202,6 +210,23 @@ func RegisterEnvActions(r *actions.Registry, deps EnvDeps) {
 			return e.links(ctx, in)
 		},
 	})
+	actions.Register(r, actions.Def[LayoutSetIn, LayoutSetOut]{
+		Name: "projects.layout_set", Summary: "Save where the cards stand on a project's canvas, or arrange them again. It changes layout only; one audit row stands for up to 5 minutes of moves by the same person in a project.",
+		Risk: actions.RiskMutate, Scope: actions.ScopeWrite,
+		// Arrange forgets everyone's places: it has a row of its own, never one of the moves'.
+		Target: func(in LayoutSetIn) string {
+			if in.Arrange {
+				return in.Project + "#arrange"
+			}
+			return in.Project
+		},
+		MergeAudit: true,
+		Execute: func(ctx context.Context, _ actions.Call, in LayoutSetIn) (LayoutSetOut, error) {
+			return e.layoutSet(ctx, in)
+		},
+	})
+	registerSharedActions(r, e)
+	registerAboutActions(r, e)
 	actions.Register(r, actions.Def[EnvSetIn, EnvSetOut]{
 		Name: "services.env_set", Summary: "Replace a service's environment variables (the complete list). The change applies at the next deploy.",
 		Risk: actions.RiskMutate, Scope: actions.ScopeAdmin,
@@ -322,7 +347,7 @@ func (e *envActions) get(ctx context.Context, in ServiceRefIn) (EnvGetOut, error
 			return EnvGetOut{}, e.fail(err, "env_get")
 		}
 		for _, v := range doc.Vars {
-			o := EnvVarOut{Name: v.Name, Secret: v.Secret} // the flag of the decrypted document, not names_json
+			o := EnvVarOut{Name: v.Name, Secret: v.Secret, Ref: v.Ref} // the flag of the decrypted document, not names_json
 			if !v.Secret {
 				val := v.Value
 				o.Value = &val
@@ -384,6 +409,8 @@ func (e *envActions) reveal(ctx context.Context, in EnvRevealIn) (EnvRevealOut, 
 type nameFlag struct {
 	Name   string `json:"name"`
 	Secret bool   `json:"secret"`
+	// Ref is here so that what a deploy freezes is known without opening the version.
+	Ref bool `json:"ref,omitempty"`
 }
 
 func (e *envActions) set(ctx context.Context, c actions.Call, in EnvSetIn) (EnvSetOut, error) {
@@ -408,6 +435,9 @@ func (e *envActions) set(ctx context.Context, c actions.Call, in EnvSetIn) (EnvS
 		next, err := resolveKeep(in.Vars, cur)
 		if err != nil {
 			return err
+		}
+		if markRefs(cur.Vars, next) && !signedInAdmin(c.Actor) {
+			return actions.Conflict("a value that refers to a shared variable is set by a signed-in administrator; a token cannot add or change one")
 		}
 		pv := make([]policy.EnvVar, len(next))
 		for i, v := range next {
@@ -504,7 +534,7 @@ func insertEnvVersion(ctx context.Context, tx *sql.Tx, box *secretbox.Box, servi
 	}
 	flags := make([]nameFlag, len(vars))
 	for i, v := range vars {
-		flags[i] = nameFlag{v.Name, v.Secret}
+		flags[i] = nameFlag{v.Name, v.Secret, v.Ref}
 	}
 	names, err := json.Marshal(flags)
 	if err != nil {

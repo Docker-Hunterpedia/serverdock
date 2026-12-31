@@ -2,6 +2,7 @@
 // through without Docker, a server or a sign-in. Development only: nothing here is built into the app or the binary.
 // Reads answer with made-up data (example.com names only). Anything that would change something is refused in words.
 import { SERVER_READS } from './demo-server.mjs';
+import { createHash } from 'node:crypto';
 import { createServer } from 'node:http';
 
 const PORT = Number(process.env.DEMO_API_PORT ?? 8099);
@@ -37,10 +38,10 @@ const SERVICES = [
 	service('shop', 'web', '2.4.1', { before_deploy: { command: ['/bin/sh', '-c', 'npm run migrate'], timeout_s: 600 }, domains: own('shop/web'), active_deploy: 18, last_deploy: { number: 18, created_at: ago(42), finished_at: ago(41) } }),
 	service('shop', 'api', '1.9.0', { domains: own('shop/api'), last_deploy: { number: 7, status: 'running', created_at: ago(1), finished_at: undefined } }),
 	service('shop', 'worker', '1.9.0', { container_port: null, health: { kind: 'running', timeout_s: 60, passes: 3 }, last_deploy: { number: 6, created_at: ago(300), finished_at: ago(299) } }),
-	service('shop', 'db', '17', { image_ref: 'postgres:17', container_port: 5432, strategy: 'stop_first', active_deploy: 1, last_deploy: { number: 1, created_at: ago(40 * DAY), finished_at: ago(40 * DAY) } }),
+	service('shop', 'db', '17', { image_ref: 'postgres:17', database: true, container_port: 5432, strategy: 'stop_first', active_deploy: 1, last_deploy: { number: 1, created_at: ago(40 * DAY), finished_at: ago(40 * DAY) } }),
 	service('blog', 'site', '5.2', { domains: own('blog/site'), image_ref: 'ghost:5.2', last_deploy: { number: 4, created_at: ago(3 * DAY), finished_at: ago(3 * DAY) }, active_deploy: 4 }),
-	service('blog', 'cache', '7', { image_ref: 'redis:7', container_port: 6379, active_deploy: 1, last_deploy: { number: 1, created_at: ago(20 * DAY), finished_at: ago(20 * DAY) } }),
-	service('monitoring', 'grafana', '11.4', { domains: own('monitoring/grafana'), image_ref: 'grafana/grafana:11.4', active_deploy: 2, server: 'local', memory_mb: 512, last_deploy: { number: 3, status: 'failed', app_safe: 'yes', reason: 'the new version ran out of memory (its memory limit is 512 MB)', created_at: ago(2 * DAY), finished_at: ago(2 * DAY) } }),
+	service('blog', 'cache', '7', { image_ref: 'redis:7', database: true, container_port: 6379, active_deploy: 1, last_deploy: { number: 1, created_at: ago(20 * DAY), finished_at: ago(20 * DAY) } }),
+	service('monitoring', 'grafana', '11.4', { domains: own('monitoring/grafana'), image_ref: 'grafana/grafana:11.4', active_deploy: 2, server: 'local', memory_mb: 512, recent_memory_mb: 498, last_deploy: { number: 3, status: 'failed', app_safe: 'yes', reason: 'the new version ran out of memory (its memory limit is 512 MB)', created_at: ago(2 * DAY), finished_at: ago(2 * DAY) } }),
 	service('internal', 'admin', '0.3.0', { public_port: 9000, state: 'exited', active_deploy: 3, last_deploy: { number: 3, created_at: ago(9 * DAY), finished_at: ago(9 * DAY) } }),
 	service('internal', 'reports', '0.1.0', { state: 'not_deployed', active_deploy: undefined, last_deploy: null })
 ];
@@ -111,6 +112,25 @@ const health = (service, texts) => ({
 });
 const backup = (id, min, over = {}) => ({ id, kind: 'scheduled', state: 'succeeded', started_at: ago(min), finished_at: ago(min - 1), dump_bytes: 48 * MIB, stored_bytes: 12 * MIB, sha256: sha(id).slice(7), ...over });
 
+let restore = {};
+const COMPARISON = {
+	counts: [{ what: 'Projects', now: 4, backup: 4 }, { what: 'Apps', now: 7, backup: 6 }, { what: 'People', now: 2, backup: 2 }],
+	added_apps: ['shop/newsletter'],
+	added_projects: [],
+	added_servers: [],
+	deployed_since: ['shop/web'],
+	deleted_since: ['blog/old-site'],
+	sign_in: [{ name: 'admin', why: 'admin' }, { name: 'sam', why: 'write' }],
+	lost_sign_in: [],
+	come_back: ['alex'],
+	role_changes: [{ name: 'sam', why: 'read now, write after' }],
+	credentials: ['sam: password'],
+	revoked_servers: [],
+	unchecked_servers: [],
+	opens: [{ name: 'shop/admin', why: 'no site login in the backup' }],
+	panel: []
+};
+
 /** Every read the panel makes. A function gets the request body. */
 const READS = {
 	...SERVER_READS,
@@ -120,6 +140,29 @@ const READS = {
 	'system.checks': () => ({ checks: [{ id: 'clock', title: 'Clock', detail: 'The clock matches the time servers.', docs: 'https://example.com/docs', state: 'ok' }, { id: 'supervised', title: 'ServerDock restarts by itself', detail: 'It runs under systemd.', docs: 'https://example.com/docs', state: 'ok' }] }),
 	'system.exposure': () => ({ checked_at: ago(0), containers: [] }),
 	'system.panel_cert': () => ({ fingerprint: 'DE:MO', created: ago(20 * DAY), not_after: ahead(340), renew_soon: false }),
+	// The restore page: try a backup to see the practice run; confirm the restore (any code) to see the page after one.
+	'state.restore_status': () => ({ supervised: true, name: 'panel.example.com', outside: [], unasked_servers: [], ...restore }),
+	'state.restore_try': (b) => {
+		restore.try = { id: 't'.repeat(32), source: b.source, name: b.name, state: 'ok', created: ago(3600 * 20), comparison: COMPARISON };
+		return { id: restore.try.id };
+	},
+	'state.restore': () => {
+		Object.assign(restore, {
+			try: undefined,
+			last: { id: 'demo', kind: 'restore', phase: 'done', source: 'storage', backup_time: ago(3600 * 20), job: 90 },
+			back: { name: 'pre-restore-demo', until: ahead(7) },
+			outside: [
+				{ service: 2, name: 'shop/web', known: true },
+				{ service: 99, name: 'shop/newsletter', known: false }
+			]
+		});
+		return { job: 90 };
+	},
+	'state.outside_remove': (b) => {
+		restore.outside = (restore.outside ?? []).filter((o) => o.service !== b.id);
+		return { removed: 1 };
+	},
+	'state.restore_sources': () => ({ storage_label: 'serverdock-backups at s3.example.com', storage: [{ name: 'state-20261228T031500.000Z.sdstate', size: 1843200, at: ago(3600 * 20) }, { name: 'state-20261227T031500.000Z.sdstate', size: 1839104, at: ago(3600 * 44) }], server: [{ name: 'state-20261228T031500.000Z.sdstate', size: 1843200, at: ago(3600 * 20) }], server_dir: '/var/lib/serverdock/backups/state' }),
 	'system.maintenance': () => ({ backup: { passphrase_set: true, daily_on: true, local_only: false, directory: '/var/lib/serverdock/backups/state', archives: [], stale: false, newest: ago(300) }, update: { current: '0.1.1', check_on: true, newer: false, stale_file: false, releases_url: 'https://example.com/releases', self_update: true, checked_at: ago(120) }, attention: [] }),
 	'overview.setup': () => ({ hidden: true, steps: [] }),
 	'activity.recent': () => ({
@@ -137,15 +180,27 @@ const READS = {
 	'metrics.service': (b) => ({ service: b.service, range: b.range ?? '1h', step_s: 60, collected: true, mem_limit_bytes: 512 * MIB, latest: { t: ago(0), cpu_pct: 3.2, mem_bytes: 196 * MIB }, points: Array.from({ length: 60 }, (_, i) => ({ t: ago(59 - i), cpu_pct: Math.round((4 + 2.5 * Math.sin(i / 6)) * 10) / 10, mem_bytes: Math.round((190 + 12 * Math.sin(i / 9)) * MIB) })) }),
 	'services.list': () => ({ services: SERVICES }),
 	'services.get': (b) => find(b.service),
+	'projects.links': (b) => ({ project: b.project, links: b.project === 'shop' ? [{ from: 'api', to: 'db', names: ['DATABASE_URL'] }, { from: 'web', to: 'api', names: ['API_URL'] }] : [], unread: [], positions: [], title: b.project === 'shop' ? 'Web shop' : '', description: b.project === 'shop' ? 'The shop, its API and its database.' : '' }),
+	// Stop and Start change the demo's own data, so that a stopped service can be looked at; a restart of the demo puts it back.
+	'services.stop': (b) => find(b.service) && (Object.assign(find(b.service), { state: 'stopped', stop: { at: ago(0) } }), { service: b.service, job: 41, status: 'queued' }),
+	'services.start': (b) => find(b.service) && (Object.assign(find(b.service), { state: 'running', stop: undefined }), { service: b.service, job: 42, status: 'queued' }),
 	'services.runtime': (b) => {
 		const s = find(b.service);
-		return { service: b.service, sampled_at: ago(0), cpu_pct: 3.2, mem_bytes: 196 * MIB, mem_limit_bytes: 512 * MIB, containers: s?.active_deploy ? [{ name: `sd-${s.project}-${s.name}-d${s.active_deploy}-a1`, role: 'live', state: s.state === 'exited' ? 'exited' : 'running', started_at: ago(s.last_deploy.status === 'succeeded' ? 41 : 4000), restart_count: 0 }] : [] };
+		const off = s?.state === 'exited' || s?.state === 'stopped';
+		return { service: b.service, sampled_at: ago(0), ...(off ? {} : { cpu_pct: 3.2, mem_bytes: 196 * MIB, mem_limit_bytes: 512 * MIB }), containers: s?.active_deploy ? [{ name: `sd-${s.project}-${s.name}-d${s.active_deploy}-a1`, role: 'live', state: off ? 'exited' : 'running', started_at: ago(s.last_deploy.status === 'succeeded' ? 41 : 4000), restart_count: 0 }] : [] };
 	},
 	'services.versions': (b) => {
 		const s = find(b.service);
 		const refs = deploysOf(s).slice(0, 3);
 		return { service: b.service, keep_versions: 10, live_image_id: sha(1), note: 'Sizes include layers shared with other images, so deleting frees at most this much.', total_bytes: refs.length * 160 * MIB, versions: refs.map((d, i) => ({ image_id: sha(i + 1), refs: [d.image_ref], deploys: [d.number], size: (164 - i * 4) * MIB, state: d.active ? 'live' : 'kept', deletable: !d.active, if_deleted: 'pull_again', ...(d.active ? { why_not: 'Live versions are never deleted.' } : { rollback: 'ready' }) })) };
 	},
+	'services.config_file': (b) => ({ service: b.service, git: false, enabled: false, path: '', read_at: ago(0) }),
+	'ports.list': () => ({ answered: true, ports: [] }),
+	'volumes.list': (b) => ({ service: b.service, target: true, volumes: b.service === 'shop/db' ? [{ name: 'data', mount_path: '/var/lib/postgresql/data', database: 'postgres', schedule: '0 3 * * *', timezone: 'UTC', keep: 7, next_run: ahead(0.6) }] : [] }),
+	'previews.list': (b) => ({ previews: b.project && b.project !== 'shop' ? [] : [42, 39].map((n, i) => ({ project: 'shop', preview: `shop-pr-${n}`, number: n, branch: i ? 'fix/cart-total' : 'feat/new-checkout', commit: sha(n).slice(7, 47), state: 'active', fork: false, needs_approval: false, behind_login: false, addresses: [`pr-${n}.preview.example.com`], created_at: ago((i + 1) * 300), expires_at: ahead(6 - i) })) }),
+	'previews.settings_get': (b) => ({ project: b.project, configured: b.project === 'shop', enabled: b.project === 'shop', repository: 'https://github.com/example/shop', base_domain: 'preview.example.com', forks: false, max_open: 3, max_age_days: 7, open_previews: b.project === 'shop' ? 2 : 0, waiting_full: false, shared_site_ok: false, use_wildcard: false, seed: [], services: [], variables: [], memory_mb: 512, cpus_milli: 1000 }),
+	'guard.get': (b) => ({ service: b.service, domains: own(b.service).length, version: 1, status: { state: 'applied' }, rules: [], settings: { log: { mode: 'errors', days: 7 }, headers: {}, sensitive: {}, excluded: [] } }),
+	'cf_analytics.list': () => ({ zones: [], max: 5, token_note: '' }),
 	'services.env_get': (b) => ({ service: b.service, version: 3, live_version: 3, applied: true, lost: false, vars: [{ name: 'DATABASE_URL', secret: true }, { name: 'LOG_LEVEL', secret: false, value: 'info' }, { name: 'NODE_ENV', secret: false, value: 'production' }, { name: 'SESSION_KEY', secret: true }] }),
 	'services.files_get': (b) => ({ service: b.service, version: 2, applied: true, lost: false, files: [{ path: '/etc/app/config.yml', mode: '0444', size: 38, secret: false, content: 'log:\n  level: info\nupload_limit: 20MB\n' }, { path: '/etc/app/license.key', mode: '0400', size: 451, secret: true }] }),
 	'cron.list': (b) => ({ service: b.service, jobs: b.service === 'shop/web' ? JOBS : [] }),
@@ -166,11 +221,14 @@ const READS = {
 	'domains.list': (b) => ({ domains: DOMAINS.filter((d) => !b.service || d.service === b.service) }),
 	'panel.status': () => ({ applied: true, trusted: true, trusted_for_redirects: true, keep_ip: false, keep_ip_source: 'none', dropped_events: 0, domain: 'panel.example.com', state: 'secure', not_after: ahead(64) }),
 	'projects.list': () => ({ projects: ['shop', 'blog', 'monitoring', 'internal'].map((name) => ({ name, created_at: ago(60 * DAY), services: SERVICES.filter((s) => s.project === name).length })) }),
+	'environments.get': (b) => ({ project: b.project, production_missing: false, environments: [{ project: b.project, environment: 'production', server: 'local', services: SERVICES.filter((s) => s.project === b.project).map((s) => ({ name: s.name, image: s.image_ref, state: s.state })) }] }),
+	'projects.variables': (b) => ({ project: b.project, stale: [], scopes: [{ scope: 'project', version: 2, variables: [{ name: 'DATABASE_URL', used_by: [`${b.project}/api`] }] }, { scope: 'environment', version: 1, variables: [{ name: 'LOG_LEVEL', used_by: [`${b.project}/api`, `${b.project}/worker`] }, { name: 'MAIL_API_KEY', used_by: [`${b.project}/worker`] }] }] }),
 	'databases.list': () => ({ databases: [{ service: 'shop/db', engine: 'postgres', image: 'postgres:17', host: 'db', port: 5432, db_name: 'shop', user: 'shop', url: 'postgres://shop:***@db:5432/shop', password_variable: 'POSTGRES_PASSWORD', keep: 7, schedule: '0 3 * * *', timezone: 'UTC', last_backup_at: ago(400), created_at: ago(40 * DAY) }, { service: 'blog/cache', engine: 'redis', image: 'redis:7', host: 'cache', port: 6379, url: 'redis://cache:6379', password_variable: 'REDIS_PASSWORD', keep: 7, timezone: 'UTC', created_at: ago(20 * DAY) }] }),
 	// Database health (plan 0064): a reading of the demo's Postgres, with and without the query texts.
 	'databases.health': (b) => health(b.service, false),
 	'databases.health_texts': (b) => health(b.service, true),
 	'backups.list': (b) => ({ service: b.service, engine: b.service === 'blog/cache' ? 'redis' : 'postgres', keep: 7, schedule: '0 3 * * *', next_run: ahead(0.6), timezone: 'UTC', target: true, backups: [backup(12, 400), backup(11, 400 + DAY), backup(10, 400 + 2 * DAY)], restores: [] }),
+	'backups.targets': () => ({ targets: [{ id: 1, name: 'Offsite', kind: 's3', configured: true, default: true, copies: 3, endpoint: 'https://s3.example.com', bucket: 'serverdock-backups', region: 'eu-central-1', prefix: 'demo', access_key: 'DEMO', has_secret: true, state_archives: true, updated_at: ago(30 * DAY) }], backup_roots: [], default_dir: '/var/lib/serverdock/backups', waiting: '' }),
 	'backups.target_get': () => ({ configured: true, endpoint: 'https://s3.example.com', bucket: 'serverdock-backups', region: 'eu-central-1', prefix: 'demo', access_key: 'DEMO', has_secret: true, allow_http: false, allow_private: false, path_style: false, updated_at: ago(30 * DAY) }),
 	'servers.list': () => ({ enabled: true, servers: SERVERS }),
 	'servers.get': (b) => ({ ...(SERVERS.find((s) => s.name === (b.name ?? b.server)) ?? SERVERS[0]), apps: b.name === 'web1' ? [] : SERVICES.map((s) => ({ service: s.service })), caps: [], docker_root_free_bytes: 97 * GIB, docker_version: '29.7.2' }),
@@ -196,7 +254,7 @@ const READS = {
 	'git_tokens.list': () => ({ tokens: [{ name: 'deploy-key', host: 'github.com', username: 'example', has_token: true, used_by: 1, updated_at: ago(8 * DAY) }] }),
 	'webhooks.get': (b) => ({ exists: false, service: b.service }),
 	'registries.list': () => ({ registries: [{ host: 'ghcr.io', username: 'example', has_secret: true, allow_private: false, servers: [], updated_at: ago(15 * DAY) }] }),
-	'notify.list': () => ({ channels: [{ name: 'team-chat', kind: 'telegram', enabled: true, has_secret: true, settings: { chat_id: '-100123' }, last_sent_at: ago(600), updated_at: ago(20 * DAY) }] }),
+	'notify.list': () => ({ channels: [{ name: 'team-chat', kind: 'telegram', enabled: true, has_secret: true, settings: { chat_id: '-100123' }, deploys: true, last_sent_at: ago(600), updated_at: ago(20 * DAY) }] }),
 	'acme.get': () => ({ ca: 'letsencrypt', email: 'admin@example.com', email_set: true }),
 	'certificates.list': () => ({ certificates: [] }),
 	'housekeeping.status': () => ({ auto_cleanup: true, update_check: true, schedule: '30 3 * * *', last_run_ok: true, last_run_at: ago(380), last_run: 'Removed 2 old images.', auto_update: { due: 0, paused: 0, policies: 1 } }),
@@ -241,5 +299,18 @@ const server = createServer(async (req, res) => {
 	}
 	if (name) return json(409, { error: { code: 'demo', message: 'This is the demo with sample data: nothing was changed.' } });
 	json(404, { error: { code: 'not_found', message: `The demo has no answer for ${url.pathname}.` } });
+});
+// The live logs are a WebSocket of text frames: one line a second until the page leaves.
+server.on('upgrade', (req, socket) => {
+	const accept = createHash('sha1').update(`${req.headers['sec-websocket-key']}258EAFA5-E914-47DA-95CA-C5AB0DC85B11`).digest('base64');
+	socket.write(`HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: ${accept}\r\n\r\n`);
+	const send = (text) => socket.write(Buffer.concat([Buffer.from([0x81, Buffer.byteLength(text)]), Buffer.from(text)]));
+	let n = 0;
+	const next = () => send(`${ago(0)} ${LOG[n++ % LOG.length]}\n`);
+	for (let i = 0; i < 8; i++) next();
+	const t = setInterval(next, 1000);
+	socket.on('error', () => {});
+	socket.on('close', () => clearInterval(t));
+	socket.on('data', (d) => (d[0] & 0x0f) === 8 && socket.end());
 });
 server.listen(PORT, '127.0.0.1', () => console.log(`demo API on http://127.0.0.1:${PORT}`));

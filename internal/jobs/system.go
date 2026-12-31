@@ -63,6 +63,11 @@ const (
 	KindNetdataRefresh = "netdata_refresh"
 	NetdataLockKey     = "install:netdata"
 
+	// Plan 0066: one round of questions to the Git hosts after a start. One row at most
+	// is queued, moved by each start; it is a long kind.
+	KindMissedPushes    = "missed_pushes"
+	MissedPushesLockKey = "install:missed_pushes"
+
 	// systemActor is what the actor columns say: no user, token or session.
 	systemActor = "system"
 )
@@ -75,7 +80,7 @@ const AutoUpdateTimeoutS = 5*BackupJobTimeoutS + 3600
 // IsSystemKind reports whether kind is a system job kind.
 func IsSystemKind(kind string) bool {
 	switch kind {
-	case KindDomainsPause, KindDomainsResume, KindHousekeeping, KindUpdate, KindAutoUpdate, KindRestartCheck, KindHostUpdate, KindHostJob, KindServerOffline, KindNetdataRefresh:
+	case KindDomainsPause, KindDomainsResume, KindHousekeeping, KindUpdate, KindAutoUpdate, KindRestartCheck, KindHostUpdate, KindHostJob, KindServerOffline, KindNetdataRefresh, KindStateRestore, KindMissedPushes:
 		return true
 	}
 	return false
@@ -88,6 +93,8 @@ func systemLockKey(kind string) string {
 		return HousekeepingLockKey
 	case KindUpdate:
 		return UpdateLockKey
+	case KindStateRestore:
+		return StateRestoreLockKey
 	case KindAutoUpdate:
 		return AutoUpdateLockKey
 	case KindRestartCheck:
@@ -100,6 +107,8 @@ func systemLockKey(kind string) string {
 		return ServerOfflineLockKey
 	case KindNetdataRefresh:
 		return NetdataLockKey
+	case KindMissedPushes:
+		return MissedPushesLockKey
 	}
 	return SystemLockKey
 }
@@ -112,6 +121,8 @@ func systemTimeout(kind string) int {
 		return 3600
 	case KindUpdate:
 		return 1800
+	case KindStateRestore:
+		return 3600
 	case KindAutoUpdate:
 		return AutoUpdateTimeoutS
 	case KindRestartCheck:
@@ -141,6 +152,25 @@ func Deferred(msg string) error { return deferred{msg: msg} }
 func IsDeferred(err error) bool {
 	var d deferred
 	return errors.As(err, &d)
+}
+
+// QueueAt sets the one queued row of a system kind to runAfter, or queues it. Unlike
+// EnsureRecurring an existing row moves: an overdue one would run at once.
+func (s *Store) QueueAt(ctx context.Context, kind string, runAfter time.Time) error {
+	if !IsSystemKind(kind) {
+		return invalid("not a system job kind %q", kind)
+	}
+	return s.st.WriteTx(ctx, func(tx *sql.Tx) error {
+		res, err := tx.ExecContext(ctx, `UPDATE jobs SET run_after = ? WHERE kind = ? AND state = 'queued'`, FormatTime(runAfter), kind)
+		if err != nil {
+			return err
+		}
+		if n, err := res.RowsAffected(); err != nil || n > 0 {
+			return err
+		}
+		_, _, err = EnqueueSystemTx(ctx, tx, kind, runAfter, s.now())
+		return err
+	})
 }
 
 // EnsureRecurring queues one job of a system kind at runAfter only when no row of
@@ -265,7 +295,7 @@ func (s *Scheduler) EnqueueUpdate(ctx context.Context, payload json.RawMessage) 
 	var id int64
 	var ins bool
 	err := s.cfg.Store.st.WriteTx(ctx, func(tx *sql.Tx) error {
-		if e := hostOpTx(ctx, tx, KindHostJob, KindHostUpdate); e != nil {
+		if e := hostOpTx(ctx, tx, KindHostJob, KindHostUpdate, KindStateRestore); e != nil {
 			return e
 		}
 		var e error
@@ -334,4 +364,32 @@ func (s *Scheduler) EnqueueSystem(ctx context.Context, kind string, runAfter tim
 		s.Notify()
 	}
 	return id, ins, err
+}
+
+// KindStateRestore is the restore of ServerDock's own state from the dashboard (plan 0054).
+const (
+	KindStateRestore    = "state_restore"
+	StateRestoreLockKey = "install:state_restore"
+)
+
+// EnqueueStateRestore queues it. It returns a *HostBusyError while another restore, an update,
+// a server update or a server job is queued or running.
+func (s *Scheduler) EnqueueStateRestore(ctx context.Context, payload json.RawMessage) (int64, error) {
+	if len(payload) > 1024 || !json.Valid(payload) {
+		return 0, invalid("the restore payload is not valid")
+	}
+	now := s.cfg.Store.now()
+	var id int64
+	err := s.cfg.Store.st.WriteTx(ctx, func(tx *sql.Tx) error {
+		if e := hostOpTx(ctx, tx, KindStateRestore, KindUpdate, KindHostUpdate, KindHostJob); e != nil {
+			return e
+		}
+		var e error
+		id, _, e = enqueueSystemTx(ctx, tx, KindStateRestore, now, now, string(payload))
+		return e
+	})
+	if err == nil {
+		s.Notify()
+	}
+	return id, err
 }

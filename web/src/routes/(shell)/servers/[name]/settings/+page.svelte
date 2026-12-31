@@ -1,6 +1,8 @@
 <script lang="ts">
 	// What can be turned on and set on the server (plan 0049 S4 and S6). Every change is a job on the server; the page reads
 	// the settings again when it ended, so what shows is what the server says.
+	import { afterRunning } from '../../../../../lib/host/run.svelte';
+	import { beforeNavigate } from '$app/navigation';
 	import { onDestroy, tick } from 'svelte';
 	import Badge from '../../../../../lib/Badge.svelte';
 	import Card from '../../../../../lib/Card.svelte';
@@ -13,7 +15,7 @@
 	import JobsGate from '../../../../../lib/host/JobsGate.svelte';
 	import TerminalSwitch from '../../../../../lib/host/TerminalSwitch.svelte';
 	import { DAYS, hourText, readKeys, readSettings, sizeOf, type HostKeys, type HostSettings } from '../../../../../lib/host/jobs';
-	import { readOwn, srv } from '../../../../../lib/host/current.svelte';
+	import { onServerPages, readOwn, srv } from '../../../../../lib/host/current.svelte';
 	import { setUpdates } from '../../../../../lib/host/switches';
 	import { loadErrorMessage } from '../../../../../lib/services';
 	import { absolute } from '../../../../../lib/time';
@@ -25,7 +27,18 @@
 	let run: HostRun | undefined = $state();
 	let addDialog: Dialog | undefined = $state();
 	let ctrl: AbortController | undefined;
-	onDestroy(() => ctrl?.abort());
+	let gone = false;
+	onDestroy(() => {
+		gone = true;
+		ctrl?.abort();
+	});
+
+	// What was pasted does not outlive the page: the field itself is emptied too, before the page is taken away.
+	beforeNavigate(({ from, to }) => {
+		if (from?.url.pathname === to?.url.pathname) return;
+		keyText = '';
+		if (keyEl) keyEl.value = '';
+	});
 
 	let zone = $state('');
 	let day = $state('daily');
@@ -75,11 +88,18 @@
 		first = false;
 		void load();
 	});
-	const ended = () => void Promise.all([load(), readOwn()]);
+	const ended = () => void Promise.all([gone || load(), onServerPages() && readOwn()]);
 
 	/** One job, asked and followed; the settings are read again when it ended. */
-	const change = <N extends ActionName>(r: Omit<Run, 'steps' | 'onend'>, step: string, action: N, input: ActionInput<N> | ((code: string) => ActionInput<N>)) =>
-		run?.ask({ ...r, steps: [{ label: step, go: (code) => runAction<{ job: number }>(...actionCall(action, typeof input === 'function' ? input(code) : input)) }], onend: ended });
+	const change = <N extends ActionName>(r: Omit<Run, 'steps'>, step: string, action: N, input: ActionInput<N> | ((code: string) => ActionInput<N>)) =>
+		run?.ask({
+			...r,
+			steps: [{ label: step, go: (code) => runAction<{ job: number }>(...actionCall(action, typeof input === 'function' ? input(code) : input)) }],
+			onend: (ok) => {
+				r.onend?.(ok);
+				ended();
+			}
+		});
 
 	const auto = $derived(set?.auto_updates);
 	function saveAuto(to: boolean) {
@@ -125,30 +145,44 @@
 	const rows = $derived<Row[]>((keys?.accounts ?? []).flatMap((a) => a.keys.map((key) => ({ account: a.name, key }))));
 	const many = $derived((keys?.accounts.length ?? 0) > 1);
 	const nameOf = (k: Row['key']) => k.name || `${k.fingerprint.slice(0, 18)}…`;
+	/** Two keys of one user with one name are told apart by their fingerprints. */
+	const which = (r: Row) => (rows.some((x) => x !== r && x.account === r.account && nameOf(x.key) === nameOf(r.key)) ? `, fingerprint ${r.key.fingerprint}` : '');
+	// A public key that was sent on stays until the server has added it, so that a refusal or a question that was closed
+	// does not lose it. Cancel empties it, and so does leaving the page.
+	let sentOn = false;
+	// One line: what follows on a second one is not taken for the key's name.
+	const PUBLIC_KEY = /^(ssh-ed25519|ssh-rsa|ecdsa-sha2-\S+|sk-\S+)[ \t]+([A-Za-z0-9+/=]{20,})(?:[ \t]+(.*))?$/;
 	function openAdd() {
-		keyName = keyText = keyError = '';
+		keyError = '';
+		sentOn = false;
 		account ||= (keys?.accounts.find((a) => a.keys.length) ?? keys?.accounts[0])?.name ?? '';
 		addDialog?.open();
 	}
 	async function addKey(e: SubmitEvent) {
 		e.preventDefault();
-		const text = keyText.trim();
-		const m = /^(ssh-ed25519|ssh-rsa|ecdsa-sha2-\S+|sk-\S+)\s+([A-Za-z0-9+/=]{20,})(?:\s+(.*))?$/.exec(text);
-		keyError = /PRIVATE KEY/.test(text) ? 'This is a private key. Never paste it anywhere; paste the .pub file.' : !m ? 'Paste one line of a public key. It starts with ssh-ed25519, ecdsa-sha2 or ssh-rsa.' : '';
+		const pasted = keyText;
+		const text = pasted.trim();
+		const m = PUBLIC_KEY.exec(text);
+		const inName = /PRIVATE KEY/.test(keyName);
+		keyError = inName || /PRIVATE KEY/.test(text) ? 'This is a private key. Never paste it anywhere; paste the .pub file.' : !m ? 'Paste one line of a public key. It starts with ssh-ed25519, ecdsa-sha2 or ssh-rsa.' : '';
 		if (keyError) {
-			if (/PRIVATE KEY/.test(text)) keyText = '';
+			if (inName) keyName = '';
+			if (!m || /PRIVATE KEY/.test(text)) keyText = ''; // whatever is not a public key line may be a private one
 			await tick();
 			return keyEl?.focus();
 		}
 		const label = (keyName.trim() || m![3] || '').replace(/\s+/g, '-');
 		const line = [m![1], m![2], label].filter(Boolean).join(' ');
 		const who = account;
+		sentOn = true;
 		addDialog?.close();
 		const root = keys?.accounts.find((a) => a.name === who)?.can_become_root;
-		change({ title: `Add an SSH key for ${who} on this server?`, happens: `Whoever holds its private half can sign in as ${who}${root ? ', who can do anything on this server' : ''}.`, confirm: 'Add key', code: 'own', doing: 'Adding the SSH key', done: `The key${label ? ` “${label}”` : ''} is added for ${who}.` }, 'Add the key and check it', 'host.ssh_key_add', (code) => ({ account: who, key: line, code }));
+		change({ title: `Add an SSH key for ${who} on this server?`, happens: `Whoever holds its private half can sign in as ${who}${root ? ', who can do anything on this server' : ''}.`, confirm: 'Add key', code: 'own', doing: 'Adding the SSH key', done: `The key${label ? ` “${label}”` : ''} is added for ${who}.`, onend: (ok) => ok && keyText === pasted && (keyName = keyText = '') }, 'Add the key and check it', 'host.ssh_key_add', (code) => ({ account: who, key: line, code }));
 	}
-	const removeKey = (r: Row) => change({ title: `Remove the SSH key “${nameOf(r.key)}” of ${r.account} from this server?`, happens: 'It can no longer be used to sign in.', keeps: 'Sessions that are open stay open. When it is the last way in, the server refuses.', confirm: 'Remove key', danger: true, code: 'recent', doing: 'Removing the SSH key', done: 'The key is removed.' }, 'Check that another way in is left, then remove it', 'host.ssh_key_remove', { account: r.account, fingerprint: r.key.fingerprint });
+	const removeKey = (r: Row) => change({ title: `Remove the SSH key “${nameOf(r.key)}” of ${r.account} from this server?`, happens: 'It can no longer be used to sign in.', lines: which(r) ? [`Fingerprint: ${r.key.fingerprint}`] : [], keeps: 'Sessions that are open stay open. When it is the last way in, the server refuses.', confirm: 'Remove key', danger: true, code: 'recent', doing: 'Removing the SSH key', done: 'The key is removed.' }, 'Check that another way in is left, then remove it', 'host.ssh_key_remove', { account: r.account, fingerprint: r.key.fingerprint });
 	const UNSURE = 'Who can sign in cannot be said for sure on this server: its SSH settings have rules ServerDock does not read. Keep an open session when you remove a key.';
+	// A change that was still going when this page opened is read again as it ends.
+	onDestroy(afterRunning(ended));
 </script>
 
 <svelte:head><title>Settings · This server · ServerDock</title></svelte:head>
@@ -217,7 +251,7 @@
 					<Card id="term" title="Terminal on the server" landmark={false}>
 						<p class="state">{#if set.terminal.state === 'on'}<Badge icon="warn" word="On" />{:else}<Badge symbol="○" word="Off" tone="dashed" />{/if} <span>{set.terminal.state === 'on' && set.terminal.account ? `It runs as ${set.terminal.account}. ` : ''}Whoever takes over the dashboard can use it.</span></p>
 						{#if set.terminal.state === 'off_console'}<p class="note">It was turned off on the server, so only the server turns it on: <code>sudo serverdock host-shell enable --user NAME</code></p>
-						{:else}<TerminalSwitch id="user" on={set.terminal.state === 'on'} account={set.terminal.account} accounts={keys?.accounts ?? []} onchange={ended} />{/if}
+						{:else}<TerminalSwitch id="user" on={set.terminal.state === 'on'} account={set.terminal.account} accounts={keys?.accounts ?? []} why={keysError ? 'The Linux users could not be read, so the terminal cannot be turned on here now.' : keys ? '' : 'Reading the Linux users…'} onchange={ended} />{/if}
 					</Card>
 
 					<Card id="zone" title="Time zone" landmark={false}>
@@ -264,7 +298,7 @@
 						]}
 						{rows}
 						rowKey={(r) => `${r.account} ${r.key.fingerprint}`}
-						rowLabel={(r) => `${nameOf(r.key)} of ${r.account}`}
+						rowLabel={(r) => `${nameOf(r.key)} of ${r.account}${which(r)}`}
 						empty="No key is set."
 					>
 						{#snippet cell(r, key)}
@@ -273,7 +307,7 @@
 							{:else if key === 'type'}<span class="nw">{r.key.type}</span>
 							{:else if key === 'print'}<code>{r.key.fingerprint}</code>
 							{:else if key === 'used'}<span>{r.key.last_used ? absolute(r.key.last_used) : 'Not known'}</span>
-							{:else if keys?.ssh.changeable && r.key.removable}<button type="button" onclick={() => removeKey(r)}>Remove<span class="sr"> {nameOf(r.key)} of {r.account}</span></button>
+							{:else if keys?.ssh.changeable && r.key.removable}<button type="button" onclick={() => removeKey(r)}>Remove<span class="sr"> {nameOf(r.key)} of {r.account}{which(r)}</span></button>
 							{:else}<span class="note">Only on the server</span>{/if}
 						{/snippet}
 					</ResponsiveTable>
@@ -284,7 +318,7 @@
 	{:else if !error}<p class="note">Reading the settings…</p>{/if}
 </JobsGate>
 
-<Dialog bind:this={addDialog} title="Add an SSH key" onclose={() => (keyText = '')}>
+<Dialog bind:this={addDialog} title="Add an SSH key" onclose={() => !sentOn && (keyName = keyText = '')}>
 	<form onsubmit={addKey} novalidate>
 		<div class="field"><label for="key-account">Linux user it signs in as</label><select id="key-account" bind:value={account}>{#each keys?.accounts ?? [] as a (a.name)}<option>{a.name}</option>{/each}</select></div>
 		<Field id="key-name" label="Name (optional)" bind:value={keyName} hint="It is written after the key. Left empty, the key keeps its own." />
@@ -334,5 +368,10 @@
 	}
 	.folders .small {
 		display: block;
+	}
+	/* The path wraps, the word on the button never does. */
+	.folders button {
+		flex: none;
+		overflow-wrap: normal;
 	}
 </style>

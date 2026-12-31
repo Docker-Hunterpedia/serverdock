@@ -65,6 +65,8 @@ type RestartCheckReport struct {
 	DockerDown    bool
 	Bad           []ServiceWhy
 	NotChecked    []ServiceWhy
+	// Stopped counts the services that are stopped on purpose (plan 0052): left out.
+	Stopped int
 }
 
 // HealthChecker is the one agent op the check uses.
@@ -86,7 +88,7 @@ type liveService struct {
 func (rw *RestartWatch) liveServices(ctx context.Context) ([]liveService, error) {
 	rows, err := rw.d.DB.R.QueryContext(ctx, `SELECT s.id, p.name, s.name, d.id, COALESCE(d.ip, ''), d.snapshot_json
 		FROM services s JOIN projects p ON p.id = s.project_id JOIN deploys d ON d.id = s.active_deploy_id
-		WHERE s.active_deploy_id IS NOT NULL AND p.server_name IS NULL AND s.static_json IS NULL ORDER BY s.id`) // a static site has no container
+		WHERE s.active_deploy_id IS NOT NULL AND p.server_name IS NULL AND s.static_json IS NULL AND s.stopped_at IS NULL ORDER BY s.id`) // a static site has no container
 	if err != nil {
 		return nil, err
 	}
@@ -306,6 +308,10 @@ func (rw *RestartWatch) check(ctx context.Context, started time.Time) (RestartCh
 	}
 	list, err := rw.liveServices(ctx)
 	if err != nil {
+		return rep, err
+	}
+	if err := rw.d.DB.R.QueryRowContext(ctx, `SELECT COUNT(*) FROM services s JOIN projects p ON p.id = s.project_id
+		WHERE s.stopped_at IS NOT NULL AND p.server_name IS NULL`).Scan(&rep.Stopped); err != nil {
 		return rep, err
 	}
 	deadline := started.Add(restartCheckDeadline)

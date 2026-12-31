@@ -486,3 +486,31 @@ func TestErrorsAreCleaned(t *testing.T) {
 		t.Error(got)
 	}
 }
+
+// Plan 0052: --start is what starts a stopped app; without it nothing is said about it.
+func TestStartIsSentOnlyWhenAsked(t *testing.T) {
+	queued := m{"service": "shop/web", "deploy": 9, "status": "queued"}
+	p := newPanel(t).on("services.get", m{"service": "shop/web"}).on("services.deploy", queued).
+		on("services.redeploy", queued).on("services.rollback", queued).on("services.promote", queued)
+	r := signedIn(t, p)
+	for action, args := range map[string][]string{
+		"services.deploy":   {"deploy", "shop/web"},
+		"services.redeploy": {"redeploy", "shop/web"},
+		"services.rollback": {"rollback", "shop/web", "--to", "3"},
+		"services.promote":  {"promote", "shop-staging/web", "--to", "shop/web"},
+	} {
+		r.does(t, exitOK, "is queued", "", append(args, "--no-wait")...)
+		if _, in := p.calls(action); strings.Contains(in, "start") {
+			t.Error(action, in)
+		}
+		r.does(t, exitOK, "is queued", "", append(args, "--no-wait", "--start")...)
+		if _, in := p.calls(action); !strings.Contains(in, `"start":true`) {
+			t.Error(action, in)
+		}
+	}
+	p.on("services.get", m{"service": "shop/web", "git": m{}}).on("builds.start", m{"build": 3, "status": "queued"})
+	r.does(t, exitOK, "is queued", "", "deploy", "shop/web", "--start", "--no-wait")
+	if _, in := p.calls("builds.start"); !strings.Contains(in, `"start":true`) {
+		t.Error("builds.start", in)
+	}
+}

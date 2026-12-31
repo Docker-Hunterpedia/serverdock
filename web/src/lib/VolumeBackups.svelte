@@ -51,12 +51,15 @@
 			return false;
 		}
 	}
+	// Other sections of the same page read again on Refresh too.
+	let before: (() => void) | undefined;
 	onMount(() => {
-		ctx.extraRefresh = () => void load();
+		before = ctx.extraRefresh;
+		ctx.extraRefresh = () => (before?.(), void load());
 		void load();
 	});
 	onDestroy(() => {
-		ctx.extraRefresh = undefined;
+		ctx.extraRefresh = before;
 		ctrl?.abort();
 	});
 

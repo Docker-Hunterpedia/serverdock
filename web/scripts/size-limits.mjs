@@ -362,6 +362,7 @@ export const JS_TRACKS = {
 	// measured 600.4 KB in all, 2.3 KB more; first load 46.2 KB.
 	confirmWhatIsSent: 2_300,
 	// The new dashboard and what comes after it: the rest up to the 800 KB the maintainer set (2026-12-26); 651.1 KB measured.
+	// The project page, shared variables, project settings and the variables page (plan 0051) are inside it: 703.4 KB measured.
 	newDashboard: 169_700
 };
 export const JS_ALLOWANCE = Object.values(JS_TRACKS).reduce((a, b) => a + b, 0);

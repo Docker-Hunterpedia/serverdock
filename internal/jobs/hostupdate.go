@@ -36,7 +36,7 @@ func (s *Scheduler) EnqueueHostUpdate(ctx context.Context, payload json.RawMessa
 			return nil
 		}
 		if p.FollowSeq == 0 {
-			if err := hostOpTx(ctx, tx, KindHostJob, KindUpdate); err != nil {
+			if err := hostOpTx(ctx, tx, KindHostJob, KindUpdate, KindStateRestore); err != nil {
 				return err
 			}
 		}

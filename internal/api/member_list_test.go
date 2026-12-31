@@ -29,7 +29,7 @@ func TestMemberListAgainstTheRegistry(t *testing.T) {
 	// Reads whose input validInput does not spell out (the matrix accepts their refusal).
 	inputs := map[string]string{
 		"logs.live": `{"service":"p/x"}`, "logs.search": `{"query":"q"}`,
-		"metrics.service": `{"service":"p/x"}`, "services.versions": `{"service":"p/x"}`,
+		"metrics.service": `{"service":"p/x"}`, "services.stop": `{"service":"p/x"}`, "services.start": `{"service":"p/x"}`, "services.versions": `{"service":"p/x"}`,
 		"requests.search": `{"service":"p/x"}`, "requests.trace": `{"id":"0123456789abcdef0123456789abcdef"}`,
 	}
 	ctx := context.Background()

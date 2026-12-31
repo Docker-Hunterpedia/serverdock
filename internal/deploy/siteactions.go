@@ -246,7 +246,7 @@ func (d *svcDeps) changeSite(ctx context.Context, ref string, tightens bool, wri
 			if !tightens {
 				return nil
 			}
-			rules, err := loadRules(ctx, tx, server)
+			rules, err := readRules(ctx, tx, server, false)
 			if err != nil {
 				return err
 			}

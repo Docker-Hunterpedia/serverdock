@@ -111,7 +111,7 @@ func TestChangesThatNameAHeldAppAnotherWay(t *testing.T) {
 
 // A returned app can be deleted, and the job of the delete runs to its end.
 func TestAReturnedAppCanBeDeleted(t *testing.T) {
-	for _, way := range []string{"services.delete", "environments.delete"} {
+	for _, way := range []string{"services.delete", "environments.delete", "projects.delete"} {
 		t.Run(way, func(t *testing.T) {
 			g := newRRig(t)
 			g.liveViaStore()
@@ -127,7 +127,13 @@ func TestAReturnedAppCanBeDeleted(t *testing.T) {
 			holdService(t, g.st, service, "returned")
 			a := g.adminSession("sess-del", time.Now().Add(time.Minute))
 			var job int64
-			if way == "services.delete" {
+			if way == "projects.delete" {
+				res, err := g.reg.Invoke(context.Background(), a, way, []byte(`{"project":"p","services":["web"]}`), actions.Options{Confirm: "p"})
+				if err != nil {
+					t.Fatal(err)
+				}
+				job = res.Out.(ProjectDeleteOut).Queued[0].Job
+			} else if way == "services.delete" {
 				out, err := g.deleteAs(a, ref, ref)
 				if err != nil {
 					t.Fatal(err)
@@ -176,5 +182,26 @@ func TestAHeldAppAtTheEnqueueIsAPlainRefusal(t *testing.T) {
 	out := r.run()
 	if len(out.Services) != 1 || out.Services[0].Outcome != "skipped" || !strings.Contains(out.Services[0].Detail, "adoption") {
 		t.Fatalf("%+v", out.Services)
+	}
+}
+
+// Plan 0051: deleting the project deletes every app in it, so an adoption that is not finished
+// refuses it before anything is queued, also with volumes ticked.
+func TestAnAdoptedAppKeepsItsProject(t *testing.T) {
+	for _, state := range []string{"starting", "returning"} {
+		t.Run(state, func(t *testing.T) {
+			g := newRRig(t)
+			g.liveViaStore()
+			g.start(false)
+			g.services()
+			holdService(t, g.st, g.svc, state)
+			jobsBefore := g.rows(`SELECT count(*) FROM jobs`)
+			a := g.adminSession("sess-keep", time.Now().Add(time.Minute))
+			_, err := g.reg.Invoke(context.Background(), a, "projects.delete", []byte(`{"project":"p","services":["web"],"delete_volumes":true,"volumes":["web/data"]}`), actions.Options{Confirm: "p"})
+			refusedWith(t, "projects.delete", err, "adoption of shop")
+			if n := g.rows(`SELECT count(*) FROM jobs`); n != jobsBefore {
+				t.Error("something was queued")
+			}
+		})
 	}
 }

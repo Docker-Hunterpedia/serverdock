@@ -125,7 +125,7 @@ func TestOwnContainerOnly(t *testing.T) {
 	if _, err := call(f, agent.OpDBScramSecret, scramArgs); err == nil {
 		t.Error("an md5 hash passed for a SCRAM secret")
 	}
-	if !slices.Contains(f.env, "PGOPTIONS=-c statement_timeout=0") {
+	if !slices.Contains(f.env, noTimeLimit) {
 		t.Error("a time limit of the role can cut the query:", f.env)
 	}
 }
@@ -135,7 +135,7 @@ func TestOwnContainerOnly(t *testing.T) {
 func TestEveryPsqlStartsWithoutATimeLimit(t *testing.T) {
 	for name, script := range map[string]string{"compare": postgresCompare, "state": postgresState, "set": postgresSet, "try": postgresTry} {
 		before, _, ok := strings.Cut(script, "psql ")
-		if !ok || !strings.Contains(before, "export PGOPTIONS='-c statement_timeout=0'\n") {
+		if !ok || !strings.Contains(before, postgresNoLimit) {
 			t.Error(name, "can be cut by the role's time limit")
 		}
 	}

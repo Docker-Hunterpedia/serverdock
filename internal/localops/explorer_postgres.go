@@ -59,7 +59,7 @@ func scramVerifier(password string) (string, error) {
 // every database that takes connections and is dropped; if that cannot be (a database that
 // takes none), it stays shut too.
 const pgRemoveReader = `u="${SD_USER:-$POSTGRES_USER}"
-export u PGCLIENTENCODING=UTF8 PGOPTIONS='-c statement_timeout=60000 -c lock_timeout=5000'
+export u PGCLIENTENCODING=UTF8 PGOPTIONS='-c statement_timeout=60000 -c lock_timeout=5000 -c search_path=pg_catalog'
 db="${SD_DB:-postgres}"
 q() { PGDATABASE="$db" psql -X -q -At -w -v ON_ERROR_STOP=1 -U "$u" "$@"; }
 state=$(q -c "SELECT CASE WHEN rolsuper THEN 'super' ELSE 'there' END FROM pg_catalog.pg_roles WHERE rolname = 'serverdock_reader'") || exit 1
@@ -149,7 +149,7 @@ func (h *handlers) pgAccount(ctx context.Context, a agentops.ExplorerAccountArgs
 		return res, opErr(agent.CodeConflict, "the old account serverdock_reader owns something (%s): remove it or give it to another role first, then turn the explorer on", agent.CleanText(holds, 300))
 	}
 	// BEGIN and COMMIT in the script: a failure leaves the account without its login.
-	if run, err = h.psql(ctx, a.Container, a.Admin, a.Database, pgCreate, []string{"SD_VERIFIER=" + verifier, "PGOPTIONS=-c statement_timeout=0"}); err != nil {
+	if run, err = h.psql(ctx, a.Container, a.Admin, a.Database, pgCreate, []string{"SD_VERIFIER=" + verifier, noTimeLimit}); err != nil {
 		return res, err
 	}
 	switch run.code {

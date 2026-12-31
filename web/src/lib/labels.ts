@@ -26,6 +26,9 @@ const KINDS: Record<string, string> = {
 	sessions_revoked: 'other sessions signed out',
 	token_created: 'API token created',
 	token_revoked: 'API token revoked',
+	restore_started: 'restore of ServerDock started',
+	restored: 'ServerDock restored from a backup',
+	restore_returned: 'restore of ServerDock did not finish',
 	project_cloned: 'project cloned',
 	service_created: 'service created',
 	service_deleted: 'service deleted',
@@ -42,6 +45,8 @@ const KINDS: Record<string, string> = {
 	source_changed: 'image source changed',
 	public_port_changed: 'public port changed',
 	service_restarted: 'service restarted',
+	service_stopped: 'service stopped',
+	service_started: 'service started',
 	// A rollback and a create with a first deploy each leave two items: this audit one (the request) and the deploy
 	// one (what it did). They are labelled so both read sensibly and are not merged.
 	service_rolled_back: 'rollback requested',
@@ -69,6 +74,7 @@ const KINDS: Record<string, string> = {
 	environment_added: 'environment added',
 	environment_set: 'environment changed for a project',
 	environment_deleted: 'environment deleted',
+	project_deleted: 'project deleted',
 	person_invited: 'person invited',
 	terminal_opened: 'terminal opened in an app',
 	server_shell_opened: 'shell opened on the server',

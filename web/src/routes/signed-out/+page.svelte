@@ -1,9 +1,12 @@
 <script lang="ts">
+	import { tabGet, tabRemove, tabSet } from '../../lib/tabstore';
 	import StatusIcon from '../../lib/StatusIcon.svelte';
 	import { page } from '$app/state';
 	import { flash } from '../../lib/flow.svelte';
 	import AuthCard from '../../lib/AuthCard.svelte';
 	import PageHeading from '../../lib/PageHeading.svelte';
+	import RestoreHelp from '../../lib/RestoreHelp.svelte';
+	import { RESTORE_HELP, RESTORE_SENT } from '../../lib/restore';
 
 	const reasons: Record<string, string> = {
 		signed_out: 'You signed out.',
@@ -18,6 +21,11 @@
 	const unrecorded = flash.audit === 'unrecorded';
 	flash.audit = undefined;
 	const reason = $derived(page.url.searchParams.get('reason') ?? 'ended');
+	// The restore page leaves this: the restored state ends every session (plan 0054 D7). Read once.
+	const sent = tabGet(RESTORE_SENT);
+	const restored = sent !== null && (page.url.searchParams.get('reason') ?? 'ended') === 'ended';
+	if (sent !== null) tabRemove(RESTORE_SENT);
+	if (restored) tabSet(RESTORE_HELP, sent);
 	const text = $derived(reasons[reason] ?? reasons.ended);
 </script>
 
@@ -27,9 +35,10 @@
 
 <AuthCard>
 	<PageHeading>Signed out</PageHeading>
-	<p id="why" class="lede">{text}</p>
+	<p id="why" class="lede">{restored ? 'ServerDock was restored or restarted. Sign in to see the result.' : text}</p>
 	{#if unrecorded}
 		<p role="alert" class="audit-warning"><StatusIcon name="error" /> The audit record for the change that signed you out could not be written. It went through, but check the server's disk and logs.</p>
 	{/if}
+	{#if restored}<RestoreHelp since={sent ?? ''} />{/if}
 	<p class="submit"><a class="button primary block" href="/login">Sign in again</a></p>
 </AuthCard>
