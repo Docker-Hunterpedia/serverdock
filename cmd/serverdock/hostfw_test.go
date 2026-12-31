@@ -9,6 +9,7 @@ import (
 
 	"github.com/Docker-Hunterpedia/serverdock/internal/checks"
 	"github.com/Docker-Hunterpedia/serverdock/internal/hostfw"
+	"github.com/Docker-Hunterpedia/serverdock/internal/statebackup"
 )
 
 // While a firewall change waits for Keep, upgrade and uninstall change nothing (plan 0050 D5).
@@ -53,6 +54,24 @@ func TestUpgradeAndUninstallWaitForTheFirewall(t *testing.T) {
 	h.out.Reset()
 	if _, out := h.uninstall(uninstallOpts{Yes: true}); strings.Contains(out, textFirewallWaits) {
 		t.Fatalf("uninstall after a boot:\n%s", out)
+	}
+}
+
+// An upgrade looks at both: a firewall change that waits and a restore that is not finished
+// (plans 0050 and 0054).
+func TestUpgradeRefusesAnUnfinishedRestoreToo(t *testing.T) {
+	h := newHost(t)
+	h.uninstallSetup()
+	boot(t, h, "x")
+	data := h.p(instData)
+	if err := os.MkdirAll(statebackup.RestoreDir(data), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := statebackup.WriteJournal(data, &statebackup.Journal{Format: statebackup.JournalFormat, ID: "0123456789abcdef", Kind: statebackup.KindRestore, Source: statebackup.SourceConsole, Phase: statebackup.PhaseStaged}); err != nil {
+		t.Fatal(err)
+	}
+	if code := runUpgrade(context.Background(), h.env, upgradeOpts{}); code == 0 || !strings.Contains(h.out.String(), "nothing was changed. Run `sudo -u serverdock serverdock state back`") && !strings.Contains(h.out.String(), "a restore of ServerDock is not finished") {
+		t.Fatalf("%d\n%s", code, h.out.String())
 	}
 }
 

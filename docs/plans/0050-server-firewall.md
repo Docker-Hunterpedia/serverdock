@@ -329,3 +329,19 @@ After the reviews (2026-12-30):
 - D9: what ufw has beyond the rules it lists (lines in its own files, a hook that runs, a rule from a source port) is named and ufw stays on. Which FORWARD policy was DROP is written down before `ufw disable`, put back whatever it answers, and read back before success is said.
 - The shared pieces of a change that waits (lock, timer, state file) are in `internal/hostchange`, for SSH protection to use.
 - ShieldDock says "on" only from what root last read.
+
+## Known, not changed
+
+From the second systems review, "should":
+
+- After a start, the panel's timer can ask root for a sync before the public ports were sent once; with a lost timer this closes public ports until they are.
+- With damaged settings and rules that are on, a change whose timer was lost cannot be taken back until `firewall off` or a restart.
+- The order "ServerDock and SSH are scanned first" has no test; a scan over its limit fails as a whole, so the order shows nowhere.
+
+SSH moved to another port by hand is noticed by a look at the Firewall tab, a change of the public ports, Keep or a start of ServerDock. Nothing polls.
+
+Also from the third reviews: with damaged settings the page shows "unknown" and there is no alert; "ufw could not be asked" is told apart in the page by the words of the warning.
+
+Where it meets the restore (plan 0054): no restore and no going back starts while a change waits; public ports that a restore holds are closed by the next sync and opened when ServerDock listens again.
+
+Not tested: IPv6 on a real kernel, Keep through real HTTPS and Cloudflare, a screen reader.

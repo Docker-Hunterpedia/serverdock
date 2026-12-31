@@ -16,6 +16,7 @@ import (
 
 	"github.com/Docker-Hunterpedia/serverdock/internal/actions"
 	"github.com/Docker-Hunterpedia/serverdock/internal/cfranges"
+	"github.com/Docker-Hunterpedia/serverdock/internal/checks"
 	"github.com/Docker-Hunterpedia/serverdock/internal/connproof"
 	"github.com/Docker-Hunterpedia/serverdock/internal/hostfw"
 	. "github.com/Docker-Hunterpedia/serverdock/internal/hostjob"
@@ -594,6 +595,16 @@ func (d *Deps) watchWaiting() {
 	if change, _, waiting, err := d.fwPending(); err == nil && waiting {
 		d.watchChange(change.ID)
 	}
+}
+
+// FirewallWaiting says that a change waits for Keep, and follows it, for what must not start
+// meanwhile.
+func (d *Deps) FirewallWaiting() bool {
+	if !checks.HostChangeArmed(d.FS) {
+		return false
+	}
+	d.watchWaiting()
+	return true
 }
 
 // StopFirewall ends the timer and what runs on the side.

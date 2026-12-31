@@ -1534,7 +1534,7 @@ func runServer(ctx context.Context, cfg serverConfig, log *slog.Logger, ready fu
 			return hostupdate.SafeHostname(hostName)
 		},
 		Storage: maint.restoreStorage, UseCode: authStore.UseCode, Alert: restoreAlert(alertEngine), Enqueue: sched.EnqueueStateRestore,
-		Jobs: jobStore, Sched: sched, Gate: gate, Audit: auditLog, Exit: stopForUpdate, Outside: runner.OutsideApps, SystemUpdate: hostUpd.RunUnderWay,
+		Jobs: jobStore, Sched: sched, Gate: gate, Audit: auditLog, Exit: stopForUpdate, Outside: runner.OutsideApps, SystemUpdate: hostUpd.RunUnderWay, FirewallWaits: hostJobs.FirewallWaiting,
 		StillAllowed: stillAdmin(authStore, st)})
 	restore.Register(reg, webRestore)
 	if err := webRestore.Settle(ctx); err != nil {

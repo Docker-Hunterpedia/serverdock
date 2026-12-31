@@ -85,6 +85,9 @@ func (w *Web) blocked(ctx context.Context) error {
 			return errors.New("a system update has not ended; try again when it has")
 		}
 	}
+	if w.cfg.FirewallWaits != nil && w.cfg.FirewallWaits() {
+		return errors.New("a firewall change is waiting for Keep; keep it or go back first")
+	}
 	return TooSoon(w.cfg.Data, w.cfg.Now())
 }
 

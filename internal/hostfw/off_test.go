@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"os"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -135,5 +136,38 @@ func TestTheGuidesWayOffKeepsItOff(t *testing.T) {
 				t.Fatalf("loaded %q, waiting %v", f.loaded, f.waiting())
 			}
 		})
+	}
+}
+
+// After a restore the public ports wait for a confirm, so nothing listens on them: a sync
+// closes them, and opens them again once ServerDock listens (plans 0050 and 0054).
+func TestPortsARestoreHoldsAreClosedUntilTheyListen(t *testing.T) {
+	f := newFake(t)
+	f.listen("serverdock", "/var/lib/serverdock/bin/serverdock", 800, 9000, 998, "0.0.0.0")
+	ctx := context.Background()
+	if reason := f.apply(idA, rule(t, true, SSHEverybody, nil, nil)); reason != "" {
+		t.Fatal(reason)
+	}
+	if reason := f.h.Keep(ctx, idA, "sess1"); reason != "" {
+		t.Fatal(reason)
+	}
+	tcp, err := os.ReadFile(f.h.Sys.P("/proc/net/tcp"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var held []string
+	for _, l := range strings.Split(string(tcp), "\n") {
+		if !strings.Contains(l, ":2328 ") { // 9000
+			held = append(held, l)
+		}
+	}
+	f.write("/proc/net/tcp", strings.Join(held, "\n"))
+	out, reason := f.h.Sync(ctx)
+	if reason != "" || !slices.Equal(out.Closed, []string{"tcp/9000"}) || strings.Contains(f.loaded, "9000") {
+		t.Fatal(out, reason)
+	}
+	f.write("/proc/net/tcp", string(tcp))
+	if out, reason = f.h.Sync(ctx); reason != "" || !slices.Equal(out.Opened, []string{"tcp/9000"}) || !strings.Contains(f.loaded, "9000") {
+		t.Fatal(out, reason)
 	}
 }

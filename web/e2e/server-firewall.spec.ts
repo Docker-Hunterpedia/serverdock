@@ -157,6 +157,32 @@ test.describe('The firewall of the server', () => {
 		await noScroll(page);
 	});
 
+	test('the Keep bar appears also when another tab was open while the change was made', async ({ page, server, admin }) => {
+		let state: Record<string, unknown> = fw();
+		let job: Record<string, unknown> = DONE;
+		await fake(page, {
+			'host.firewall': () => state,
+			'host.firewall_set': () => {
+				job = { ...DONE, state: 'running' };
+				return queued();
+			},
+			'host.jobs_status': () => ({ state: 'on', can_enable: false, job })
+		});
+		await signIn(page, server, admin);
+		await page.goto(`${server.baseURL}/servers/local/firewall`);
+		await page.getByRole('button', { name: 'Turn firewall on' }).click();
+		const dlg = page.getByRole('dialog');
+		await dlg.getByRole('button', { name: 'Turn firewall on' }).click();
+		await dlg.getByRole('button', { name: 'Close' }).click();
+		const tabs = page.getByRole('navigation', { name: 'This server pages' });
+		await tabs.getByRole('link', { name: 'Overview' }).click();
+		await tabs.getByRole('link', { name: 'Firewall' }).click();
+		await expect(page.getByTestId('fw-state')).toContainText('Every open port');
+		state = waiting();
+		job = DONE;
+		await expect(page.getByTestId('keep-bar').getByRole('button', { name: 'Keep' })).toBeVisible({ timeout: 15_000 });
+	});
+
 	test('turning off says that ufw stays off', async ({ page, server, admin }) => {
 		await fake(page, { 'host.firewall': () => fw({ state: 'on', on: true, ufw_off: true }) });
 		await signIn(page, server, admin);

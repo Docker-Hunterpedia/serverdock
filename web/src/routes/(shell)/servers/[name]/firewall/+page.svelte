@@ -13,6 +13,7 @@
 	import { srv } from '../../../../../lib/host/current.svelte';
 	import { addressList, closing, goBackFirewall, keepChange, portName, portWords, readFirewall, ruleLines, type Firewall, type FwPort, type FwSet } from '../../../../../lib/host/firewall';
 	import { followJob } from '../../../../../lib/host/jobs';
+	import { afterRunning } from '../../../../../lib/host/run.svelte';
 	import { ApiError, runAction } from '../../../../../lib/api';
 	import { loadErrorMessage, mutationMessage } from '../../../../../lib/services';
 
@@ -32,6 +33,8 @@
 	let before = '';
 	const ctrl = new AbortController();
 	onDestroy(() => ctrl.abort());
+	// Opened while a change goes on, after another tab: its end is read here, or the Keep bar would not appear.
+	onDestroy(afterRunning(() => void load()));
 
 	const waiting = $derived(f?.state === 'waiting');
 	const on = $derived(f?.state === 'on');
@@ -137,7 +140,7 @@
 			code: 'recent',
 			doing: title.replace('?', ''),
 			steps: [{ label: next.on ? 'Applying the rules and checking that they are in place' : 'Saving the choice', go: async () => ({ follow: followJob((await runAction<{ job: number }>('host.firewall_set', { ...next })).job) }) }],
-			done: next.on ? 'Applied. Press Keep, or it goes back by itself.' : f.on ? 'The firewall is off.' : 'Saved.',
+			done: next.on ? 'Applied. Without Keep on the Firewall tab within 60 seconds, it goes back by itself.' : f.on ? 'The firewall is off.' : 'Saved.',
 			failed: 'The rules were not changed.',
 			onend: (ok) => void applied(ok, next)
 		});
