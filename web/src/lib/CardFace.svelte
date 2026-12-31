@@ -6,8 +6,11 @@
 	import StatusIcon from './StatusIcon.svelte';
 	import { engineOf } from './gridfilter';
 	import { menuAsked, openMenu, popmenu } from './popmenu.svelte';
+	import { previewNumber } from './previews';
+	import { getProject } from './project.svelte';
 	import type { Link } from './projectgraph';
 	import type { MenuEntry } from './MenuButton.svelte';
+	import { websiteOf } from './servicemenu';
 	import { appAddress, deployStatusInfo, servicePath, type Service } from './services';
 	import { absolute, relative } from './time';
 	import { builtHere } from './versions';
@@ -33,6 +36,9 @@
 		const d = s.domains?.find((x) => x.primary) ?? s.domains?.[0];
 		return d ? d.unicode || d.name : s.public_port ? appAddress(s.public_port) : '';
 	});
+	const project = getProject();
+	/** A preview is made to be looked at, so its address is a link of its own, above the card's. */
+	const site = $derived(previewNumber(project.ref?.environment) ? websiteOf(s) : '');
 	// A delete that stopped halfway must not look like a normal service.
 	const problem = $derived(
 		s.needs_attention === 'delete_interrupted' ? 'A delete was interrupted' : s.needs_attention === 'delete_confirm_again' ? 'Delete asks to be confirmed again' : s.restore_held ? 'Held after a restore' : s.oom ? 'Ran out of memory' : ''
@@ -56,7 +62,7 @@
 	</div>
 	<button type="button" class="dots" bind:this={dots} aria-haspopup="menu" aria-expanded={popmenu.open && popmenu.from === dots} onclick={(e) => show(e.currentTarget, e.currentTarget)}><Icon name="more" /><span class="sr">Actions for {s.name}</span></button>
 </div>
-<p class={['addr', { none: !address }]}>{#if address}<Icon name="globe" /><span>{address}</span>{:else}<span>{s.database ? 'Reached by the project’s services' : 'Not exposed'}</span>{/if}</p>
+<p class={['addr', { none: !address }]}>{#if site}<a class="open" href={site} target="_blank" rel="noopener noreferrer" draggable="false"><Icon name="external" /><span>{address}</span><span class="sr"> (opens the preview in a new tab)</span></a>{:else if address}<Icon name="globe" /><span>{address}</span>{:else}<span>{s.database ? 'Reached by the project’s services' : 'Not exposed'}</span>{/if}</p>
 <div class="st"><StateBadge state={s.state} instances={s.instances} /> <span class="asof">as of <time datetime={new Date(now).toISOString()}>{absolute(new Date(now)).slice(11)}</time></span></div>
 {#if uses.length}
 	{#if quiet}<span class="sr" id="{uid}-uses">Uses {uses.map((u) => u.to).join(' and ')}</span>
@@ -154,6 +160,17 @@
 	}
 	.addr.none {
 		color: var(--faint);
+	}
+	.open {
+		position: relative;
+		z-index: 1;
+		display: inline-flex;
+		align-items: center;
+		gap: 0.375rem;
+		min-width: 0;
+		min-height: var(--target);
+		margin-block: -0.5rem;
+		color: var(--text);
 	}
 	.addr :global(.icon) {
 		width: 0.875rem;

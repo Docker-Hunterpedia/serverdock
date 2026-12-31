@@ -172,7 +172,11 @@ const READS = {
 	'services.config_file': (b) => ({ service: b.service, git: false, enabled: false, path: '', read_at: ago(0) }),
 	'ports.list': () => ({ answered: true, ports: [] }),
 	'volumes.list': (b) => ({ service: b.service, target: true, volumes: b.service === 'shop/db' ? [{ name: 'data', mount_path: '/var/lib/postgresql/data', database: 'postgres', schedule: '0 3 * * *', timezone: 'UTC', keep: 7, next_run: ahead(0.6) }] : [] }),
-	'previews.list': (b) => ({ previews: b.project && b.project !== 'shop' ? [] : [42, 39].map((n, i) => ({ project: 'shop', preview: `shop-pr-${n}`, number: n, branch: i ? 'fix/cart-total' : 'feat/new-checkout', commit: sha(n).slice(7, 47), state: 'active', fork: false, needs_approval: false, behind_login: false, addresses: [`pr-${n}.preview.example.com`], created_at: ago((i + 1) * 300), expires_at: ahead(6 - i) })) }),
+	'previews.list': (b) => ({ previews: b.project && b.project !== 'shop' ? [] : [
+		{ number: 43, branch: 'feat/gift-cards', state: 'waiting', fork: true, needs_approval: true, addresses: [] },
+		{ number: 42, branch: 'feat/new-checkout', state: 'active', behind_login: true, preview: 'shop-pr-42', addresses: ['pr-42.preview.example.com'] },
+		{ number: 39, branch: 'fix/cart-total', state: 'failed', reason: 'web: the build failed', preview: 'shop-pr-39', addresses: [] }
+	].map((p, i) => ({ project: 'shop', commit: sha(p.number).slice(7, 47), fork: false, needs_approval: false, behind_login: false, created_at: ago((i + 1) * 300), expires_at: ahead(6 - i), ...p })) }),
 	'previews.settings_get': (b) => ({ project: b.project, configured: b.project === 'shop', enabled: b.project === 'shop', repository: 'https://github.com/example/shop', base_domain: 'preview.example.com', forks: false, max_open: 3, max_age_days: 7, open_previews: b.project === 'shop' ? 2 : 0, waiting_full: false, shared_site_ok: false, use_wildcard: false, seed: [], services: [], variables: [], memory_mb: 512, cpus_milli: 1000 }),
 	'guard.get': (b) => ({ service: b.service, domains: own(b.service).length, version: 1, status: { state: 'applied' }, rules: [], settings: { log: { mode: 'errors', days: 7 }, headers: {}, sensitive: {}, excluded: [] } }),
 	'cf_analytics.list': () => ({ zones: [], max: 5, token_note: '' }),

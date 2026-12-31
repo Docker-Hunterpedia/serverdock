@@ -221,6 +221,56 @@ test('[mocked previews] every state in words; rebuild and remove name what they 
 	expect(calls[1]).toMatchObject({ input: { project: 'shop', number: 14 }, confirm: 'shop-pr-14' });
 });
 
+test('[mocked previews] a ready preview is opened with its first action, and its address is copied', async ({ page, server, admin }) => {
+	await open(page, server, admin);
+	const two = preview(20, { preview: 'shop-pr-20', addresses: ['pr-20-web-shop.preview.example.com', 'pr-20-admin-shop.preview.example.com'], behind_login: true });
+	await mock(page, [...STATES, two], SETTINGS);
+	await page.context().route('https://*.preview.example.com/**', (route) => route.fulfill({ contentType: 'text/html', body: '<title>The preview</title>' }));
+	await page.addInitScript(() => {
+		const w = window as unknown as { copied: string[] };
+		w.copied = [];
+		Object.defineProperty(navigator, 'clipboard', { value: { writeText: async (t: string) => void w.copied.push(t) } });
+	});
+	await goto(page, server);
+	const card = page.getByTestId('card-previews');
+	const one = card.getByRole('link', { name: 'Open preview of pull request 14 (opens in a new tab)' });
+	await expect(one).toHaveAttribute('href', 'https://pr-14-web-shop.preview.example.com');
+	await expect(one).toHaveAttribute('rel', 'noopener noreferrer');
+	// The first action of the row, also where a newer commit waits for approval.
+	for (const n of [13, 14]) {
+		const first = await card.getByRole('button', { name: `Remove pull request ${n}` }).evaluate((b) => b.parentElement!.querySelector('a, button')!.textContent);
+		expect(first).toContain('Open preview');
+	}
+	// Only a preview that is ready is opened.
+	await expect(card.getByText('Open preview', { exact: false }).filter({ visible: true })).toHaveCount(3);
+	const opened = page.context().waitForEvent('page');
+	await one.click();
+	await expect(await opened).toHaveURL('https://pr-14-web-shop.preview.example.com/');
+	await (await opened).close();
+
+	// The address looks like a link, and is copied with a button of its own.
+	const address = card.getByRole('link', { name: 'pr-14-web-shop.preview.example.com (opens the preview in a new tab)' });
+	expect(await address.evaluate((a) => getComputedStyle(a).textDecorationColor === getComputedStyle(a).color)).toBe(true);
+	await card.getByRole('button', { name: 'Copy pr-14-web-shop.preview.example.com' }).click();
+	await expect(page.getByRole('status').filter({ hasText: 'Copied https://pr-14-web-shop.preview.example.com.' })).toBeVisible();
+	expect(await page.evaluate(() => (window as unknown as { copied: string[] }).copied)).toEqual(['https://pr-14-web-shop.preview.example.com']);
+
+	// Several addresses: a menu.
+	const menu = card.getByRole('button', { name: 'Open preview of pull request 20' });
+	await menu.focus();
+	await page.keyboard.press('Enter');
+	await expect(menu).toHaveAttribute('aria-expanded', 'true');
+	const links = card.getByRole('list', { name: 'Open preview of pull request 20' }).getByRole('link');
+	await expect(links).toHaveText([/^pr-20-web-shop\.preview\.example\.com/, /^pr-20-admin-shop\.preview\.example\.com/]);
+	await expect(links.last()).toHaveAttribute('href', 'https://pr-20-admin-shop.preview.example.com');
+	await expect(links.last()).toHaveAttribute('target', '_blank');
+	await noHScroll(page);
+	await expectNoAxeViolations(page, 'previews, the menu of the addresses');
+	await page.keyboard.press('Escape');
+	await expect(links).toHaveCount(0);
+	await expect(menu).toBeFocused();
+});
+
 test('[mocked previews] approve: what the code can reach, the typed code, by keyboard', async ({ page, server, admin }) => {
 	await open(page, server, admin);
 	const calls = await mock(page, STATES, SETTINGS);

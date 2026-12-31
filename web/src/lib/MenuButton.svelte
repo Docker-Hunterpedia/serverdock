@@ -7,6 +7,8 @@
 				icon?: NavIcon;
 				hint?: string;
 				href?: string;
+				/** The link opens in a new tab. */
+				external?: boolean;
 				danger?: boolean;
 				disabled?: boolean;
 				/** Why a disabled item is disabled: it is shown, and the item can then be reached with the keyboard. */
@@ -24,6 +26,8 @@
 	type Props = {
 		/** The words of the button, or of an icon-only button for screen readers. */
 		label: string;
+		/** What the button is about, for screen readers: the same words stand on every row of a list. */
+		about?: string;
 		items: MenuEntry[];
 		/** A "⋯" button for one row of a list. */
 		compact?: boolean;
@@ -33,7 +37,7 @@
 		/** Runs as the menu opens (to read what its hints say). */
 		onopen?: () => void;
 	};
-	let { label, items, compact = false, icon, note, onopen }: Props = $props();
+	let { label, about = '', items, compact = false, icon, note, onopen }: Props = $props();
 	let open = $state(false);
 	let root: HTMLElement | undefined = $state();
 	let button: HTMLButtonElement | undefined = $state();
@@ -109,16 +113,16 @@
 <div class={['menu-button-root', { compact }]} bind:this={root} onkeydown={keydown} onfocusout={left}>
 	<button type="button" class="trigger" bind:this={button} aria-expanded={open} aria-controls="{uid}-menu" onclick={toggle}>
 		{#if compact}<Icon name="more" /><span class="sr">{label}</span>
-		{:else}{#if icon}<Icon name={icon} />{/if}<span>{label}</span><Icon name="chevron" />{/if}
+		{:else}{#if icon}<Icon name={icon} />{/if}<span>{label}{#if about}<span class="sr">{' '}{about}</span>{/if}</span><Icon name="chevron" />{/if}
 	</button>
 	{#if open}
 		<div class="pop" id="{uid}-menu" bind:this={list}>
-			<ul role="list" aria-label={label}>
+			<ul role="list" aria-label={about ? `${label} ${about}` : label}>
 				{#each items as it, i (i)}
 					{#if it === 'separator'}
 						<li class="sep" aria-hidden="true"></li>
 					{:else if it.href}
-						<li><a href={it.href} class={{ danger: it.danger }} onclick={() => (open = false)}>{#if it.icon}<Icon name={it.icon} />{/if}<span class="l">{it.label}</span>{#if it.hint}<span class="h">{it.hint}</span>{/if}</a></li>
+						<li><a href={it.href} target={it.external ? '_blank' : undefined} rel={it.external ? 'noopener noreferrer' : undefined} class={{ danger: it.danger }} onclick={() => (open = false)}>{#if it.icon}<Icon name={it.icon} />{/if}<span class="l">{it.label}{#if it.external}<span class="sr"> (opens in a new tab)</span>{/if}</span>{#if it.hint}<span class="h">{it.hint}</span>{/if}</a></li>
 					{:else}
 						<li><button type="button" class={{ danger: it.danger }} disabled={it.disabled && !it.why} aria-disabled={it.disabled && it.why ? 'true' : undefined} onclick={() => !it.disabled && pick(it.onpick)}>{#if it.icon}<Icon name={it.icon} />{/if}<span class="l">{it.label}{#if it.disabled && it.why}<span class="why">{it.why}</span>{/if}</span>{#if it.hint}<span class="h">{it.hint}</span>{/if}</button></li>
 					{/if}
@@ -213,6 +217,8 @@
 	}
 	.l {
 		flex: 1;
+		min-width: 0;
+		overflow-wrap: anywhere;
 	}
 	.h {
 		padding-left: 1rem;

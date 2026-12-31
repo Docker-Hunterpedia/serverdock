@@ -7,6 +7,8 @@
 	import Card from './Card.svelte';
 	import ComposeChanges from './ComposeChanges.svelte';
 	import ConfirmDialog from './ConfirmDialog.svelte';
+	import Icon from './Icon.svelte';
+	import MenuButton from './MenuButton.svelte';
 	import PageHeading from './PageHeading.svelte';
 	import PreviewSettingsForm from './PreviewSettings.svelte';
 	import ResponsiveTable from './ResponsiveTable.svelte';
@@ -14,6 +16,7 @@
 	import { ApiError, runAction, signedOutReason } from './api';
 	import { beforeNavigate, goto } from '$app/navigation';
 	import { listBuilds } from './builds';
+	import { copyText } from './copy';
 	import { can, isAdmin } from './me.svelte';
 	import { ageText, canRebuild, isOpen, previewNotes, previewState, commitLink, pullLink, type Preview, type PreviewSettings } from './previews';
 	import { listServices, loadErrorMessage, mutationMessage, servicePath, type Service } from './services';
@@ -170,6 +173,13 @@
 		}
 	}
 
+	/** The address whose copy button was pressed last: it says so itself, the status line can be screens away. */
+	let copied = $state('');
+	async function copy(address: string) {
+		const ok = await copyText(`https://${address}`);
+		copied = ok ? address : '';
+		say(ok ? `Copied https://${address}.` : 'Could not copy. Select the address and copy it yourself.');
+	}
 	const name = (p: Preview) => `pull request ${p.number}`;
 	/** With its project, for what is confirmed. */
 	const named = (p: Preview) => `${p.project}, ${name(p)}`;
@@ -388,12 +398,22 @@
 					{:else if key === 'commit'}
 						<code>{p.commit.slice(0, 7)}</code>
 					{:else if key === 'address'}
-						{#each p.addresses as a (a)}<a class="brk" href="https://{a}" target="_blank" rel="noopener noreferrer">{a}<span class="sr"> (opens the preview)</span></a><br />{/each}
+						{#each p.addresses as a (a)}
+							<span class="address">
+								<a class="brk" href="https://{a}" target="_blank" rel="noopener noreferrer">{a}<span class="sr"> (opens the preview in a new tab)</span></a>
+								<button type="button" class="copy" title={copied === a ? 'Copied' : 'Copy the address'} onclick={() => void copy(a)}>{#if copied === a}<StatusIcon name="ok" />{:else}<Icon name="copy" />{/if}<span class="sr">Copy {a}</span></button>
+							</span>
+						{/each}
 						{#if p.addresses.length === 0}None{:else if p.behind_login}Behind a login{:else if p.login_pending}<strong>A changed login has not reached the proxy yet. Until then the old login applies. If there was none, anyone with the address can open the app.</strong>{:else}<strong>Open to everyone who knows the address</strong>{/if}
 					{:else if key === 'age'}
 						{ageText(p)}
 					{:else if key === 'actions'}
 						<div class="actions">
+							{#if p.state === 'active' && p.addresses.length === 1}
+								<a class="button" href="https://{p.addresses[0]}" target="_blank" rel="noopener noreferrer"><Icon name="external" /> Open preview<span class="sr"> of {name(p)} (opens in a new tab)</span></a>
+							{:else if p.state === 'active' && p.addresses.length > 1}
+								<MenuButton label="Open preview" about="of {name(p)}" icon="external" items={p.addresses.map((a) => ({ label: a, href: `https://${a}`, external: true }))} />
+							{/if}
 							{#if p.needs_approval && can('previews.approve') && isAdmin()}<button type="button" class="primary" onclick={() => void approve(p)}>Approve<span class="sr"> {name(p)}</span></button>{/if}
 							{#if can('previews.rebuild') && canRebuild(p)}<button type="button" onclick={() => void rebuild(p)}>Rebuild<span class="sr"> {name(p)}</span></button>{/if}
 							{#if rebuilt?.number === p.number}<span class="brk" aria-hidden="true" data-testid="rebuilt">{#if rebuilt.refused}<StatusIcon name="warn" />{' '}{/if}{rebuilt.text}</span>{/if}
@@ -434,5 +454,39 @@
 		align-items: center;
 		justify-content: flex-end;
 		gap: 1rem;
+	}
+	/* Else a table gives the address a few letters a line. */
+	:global(td) .address {
+		min-width: 8.5rem;
+	}
+	.address {
+		display: flex;
+		align-items: center;
+		gap: 0.25rem;
+	}
+	/* The other links of a table show their line under the pointer only; an address then reads as plain text. */
+	.address a {
+		text-decoration-color: currentColor;
+	}
+	.copy {
+		flex: none;
+		display: grid;
+		place-items: center;
+		width: var(--target);
+		min-width: var(--target);
+		padding: 0;
+		border: 0;
+		background: none;
+		color: var(--muted);
+	}
+	.copy:hover {
+		background: var(--surface-2);
+		color: var(--text);
+	}
+	.actions .button {
+		white-space: nowrap;
+		display: inline-flex;
+		align-items: center;
+		gap: 0.5rem;
 	}
 </style>

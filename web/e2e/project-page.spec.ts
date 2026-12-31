@@ -69,6 +69,33 @@ test.describe('The page of a project', () => {
 		await expect(dots).toBeFocused();
 	});
 
+	test('a preview: the address on its cards opens it in a new tab, on the canvas and in the grid', async ({ page, server, admin }) => {
+		const domains = [{ name: 'pr-7-web-shop.preview.example.com', unicode: 'pr-7-web-shop.preview.example.com', primary: true }];
+		await fake(page, [svc('web', { project: 'shop-pr-7', domains })], []);
+		const ref = (environment: string) => mockAction(page, 'projects.list', { projects: [{ name: 'shop-pr-7', created_at: '2026-01-01T00:00:00Z', services: 1, environment, environment_of: 'shop' }] });
+		await ref('pr-7');
+		await page.context().route('https://*.preview.example.com/**', (route) => route.fulfill({ contentType: 'text/html', body: '<title>The preview</title>' }));
+		await signIn(page, server, admin);
+		for (const view of ['', '/grid']) {
+			await page.goto(`${server.baseURL}/projects/shop-pr-7${view}`);
+			const link = page.getByRole('main').getByRole('link', { name: `${domains[0].name} (opens the preview in a new tab)` });
+			await expect(link).toHaveAttribute('href', `https://${domains[0].name}`);
+			await expect(link).toHaveAttribute('rel', 'noopener noreferrer');
+			const opened = page.context().waitForEvent('page');
+			await link.click();
+			await expect(await opened).toHaveURL(`https://${domains[0].name}/`);
+			await (await opened).close();
+			await expect(page).toHaveURL(new RegExp(`/projects/shop-pr-7${view}$`));
+			await noScroll(page);
+			await expectNoAxeViolations(page, `the cards of a preview${view}`);
+		}
+		// Another environment's card stays as it is: the address is a part of the card.
+		await ref('staging');
+		await page.goto(`${server.baseURL}/projects/shop-pr-7/grid`);
+		await expect(page.getByText(domains[0].name)).toBeVisible();
+		await expect(page.getByRole('link', { name: domains[0].name })).toHaveCount(0);
+	});
+
 	test('canvas: a card stops a running service after its question, and starts a stopped one', async ({ page, server, admin }) => {
 		await fake(page, [svc('api', { active_deploy: 1 }), svc('worker', { active_deploy: 1, state: 'stopped', stop: { at: '2026-12-01T00:00:00Z' } })], []);
 		const sent: string[] = [];

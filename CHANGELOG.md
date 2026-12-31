@@ -36,6 +36,7 @@ This release brings everyday server work into the dashboard: a firewall, server 
 - **Get back one lost login** with `serverdock admin reset-login <name>`, without touching other people or apps. It ends that person's sessions, passkeys and API tokens. [Guide](https://serverdock.oday-bakkour.com/docs/guides/lost-login/).
 
 ### Changed
+- You open a preview with an **Open preview** button and copy its address with one press. [Guide](https://serverdock.oday-bakkour.com/docs/guides/previews/).
 - You find Linux updates on the server's **Updates** tab, no longer under Settings. You do not type the server's name any more; a two-factor code is asked when the last one is too old. [Guide](https://serverdock.oday-bakkour.com/docs/guides/safe-server-updates/).
 - You find everything that is set up for a service on its **General** tab, with a filter. It has five tabs. Old Settings links still work. [Guide](https://serverdock.oday-bakkour.com/docs/guides/project-page/).
 - While a service stops, you see the seconds passed and the longest wait. [Guide](https://serverdock.oday-bakkour.com/docs/guides/stop-and-start/).
