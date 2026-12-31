@@ -38,6 +38,8 @@ For an app built from Git, the start is sent when the deploy begins, after the b
 
 No end message does not mean that the deploy failed. A message that could not be delivered is not sent again, and none is sent if the channel was paused or narrowed meanwhile. Look at the deploy in the panel.
 
+If ServerDock stops at the moment a deploy fails, that alert may not be sent; look at the deploy in the panel.
+
 A project with several apps, for example from a Compose file, sends a start and an end for each app. To hear about fewer, choose the channel's projects and apps.
 
 ## Limits

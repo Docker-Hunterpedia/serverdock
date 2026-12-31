@@ -319,7 +319,7 @@ type Engine struct {
 	loaded  bool
 	// progress holds the places taken by "started" and their ends in the last hour
 	// (progress.go).
-	progress []time.Time
+	progress []placed
 	// settled: SettleDeploys has run, so the alerts of the interrupted deploys are out
 	// (progress.go; only the worker touches it).
 	settled bool

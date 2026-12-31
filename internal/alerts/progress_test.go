@@ -395,3 +395,18 @@ func TestAStartIsSaidOnceForAllTries(t *testing.T) {
 		t.Fatalf("places taken: %d", len(e.progress))
 	}
 }
+
+// Two tries wait behind slow work while the deploy goes live: the second try's settling
+// sends the end and empties the row, and must not say "started" again.
+func TestTwoQueuedTriesAreToldOnce(t *testing.T) {
+	e, s, _, st := told(t)
+	release := make(chan struct{})
+	e.enqueue(func(context.Context) { <-release })
+	exec(t, st, `INSERT INTO deploys(id, service_id, number, kind, snapshot_json, status, actor_kind, actor_id, created_at) VALUES (2, 1, 2, 'deploy', '{}', 'running', 'user', '1', 'x')`)
+	e.DeployStarted(1, 2, 2, "deploy")
+	e.DeployStarted(1, 2, 2, "deploy")
+	exec(t, st, `UPDATE deploys SET status = 'succeeded', finished_at = ? WHERE id = 2`, e.now().UTC().Format(time.RFC3339Nano))
+	close(release)
+	e.Wait()
+	expect(t, s, start+"Deploy #2 started.", done+"Deploy #2 is live.")
+}

@@ -84,14 +84,20 @@ func (e *Engine) asking(ctx context.Context, service int64) ([]notify.Channel, e
 	return slices.DeleteFunc(all, func(c notify.Channel) bool { return !c.Deploys }), nil
 }
 
+// placed is one place of the hourly limit: when it was taken and for which deploy.
+type placed struct {
+	at     time.Time
+	deploy int64
+}
+
 // takeProgress takes the two places of one told deploy.
-func (e *Engine) takeProgress(now time.Time) bool {
+func (e *Engine) takeProgress(now time.Time, deploy int64) bool {
 	cut := now.Add(-time.Hour)
-	e.progress = slices.DeleteFunc(e.progress, func(t time.Time) bool { return !t.After(cut) })
+	e.progress = slices.DeleteFunc(e.progress, func(p placed) bool { return !p.at.After(cut) })
 	if len(e.progress)+2 > ProgressHourlyCap {
 		return false
 	}
-	e.progress = append(e.progress, now, now)
+	e.progress = append(e.progress, placed{now, deploy}, placed{now, deploy})
 	return true
 }
 
@@ -127,7 +133,12 @@ func (e *Engine) started(ctx context.Context, service, deploy int64, number int,
 	if err := e.DB.R.QueryRowContext(ctx, `SELECT start_told IS NULL FROM deploys WHERE id = ?`, deploy).Scan(&untold); err != nil || !untold {
 		return
 	}
-	if !e.takeProgress(e.now()) {
+	// A later try that waited behind this work finds the row empty again once the end was
+	// sent. The row's status says nothing here: a quick deploy may be over and still untold.
+	if slices.ContainsFunc(e.progress, func(p placed) bool { return p.deploy == deploy }) {
+		return
+	}
+	if !e.takeProgress(e.now(), deploy) {
 		e.log().Warn("alerts: hourly limit of deploy messages reached; neither the start nor the end of this deploy is sent", "deploy", number)
 		return
 	}
