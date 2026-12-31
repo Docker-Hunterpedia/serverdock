@@ -174,7 +174,8 @@
 	</div>
 	{#if ctx.known}
 		<div class="actions">
-			<GuideLink href={docUrl('guides/project-page/')} about="the project page" />
+			<!-- The Networks tab has the guide of its own. -->
+			{#if !page.url.pathname.replace(/\/$/, '').endsWith('/networks')}<GuideLink href={docUrl('guides/project-page/')} about="the project page" />{/if}
 			{#if !ownPage}<button type="button" onclick={() => !ctx.loading && ctx.load(true)} aria-disabled={ctx.loading ? 'true' : undefined}>Refresh</button>{/if}
 			{#if isAdmin()}<div class="create"><MenuButton label="Create" icon="plus" items={create} /></div>{/if}
 		</div>

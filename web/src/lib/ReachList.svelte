@@ -22,16 +22,12 @@
 	<span class="addr"><code>{text}</code><button type="button" onclick={() => copy(text)}>Copy<span class="sr"> {text}</span></button></span>
 {/snippet}
 
-<h3>Who can reach this app</h3>
+<h3>Its addresses</h3>
 <dl>
 	<dt>Internet</dt>
 	<dd>{#each internet as a (a)}{@render address(a)}{:else}No domain and no public port. Published ports and access from outside are not listed here.{/each}</dd>
 	<dt>Services in this project</dt>
-	<dd>
-		{#if inside}{@render address(inside)}{:else}No port is set for it.{/if}
-		<!-- The address says where, not who: networks decide that (plan 0053). -->
-		{#if !svc.static}<span>Which of them reach it: <a href="/projects/{encodeURIComponent(svc.project)}/networks">Networks of {svc.project}</a>.</span>{/if}
-	</dd>
+	<dd>{#if inside}{@render address(inside)}{:else}No port is set for it.{/if}</dd>
 </dl>
 <p class="hint" role="status">{status}</p>
 

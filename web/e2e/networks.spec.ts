@@ -22,12 +22,16 @@ const SEPARATED = {
 type Sent = { name: string; body: Record<string, unknown> };
 async function fake(page: Page, view: () => unknown = () => SEPARATED) {
 	const sent: Sent[] = [];
-	await page.route(/\/api\/v1\/actions\/(projects\.networks|networks\.|services\.networks_set|docker\.networks)/, (route) => {
+	await page.route(/\/api\/v1\/actions\/(projects\.(networks|list|links)|services\.(list|networks_set)|networks\.|docker\.networks)/, (route) => {
 		const name = new URL(route.request().url()).pathname.split('/').pop()!;
 		const body = route.request().postDataJSON() ?? {};
-		sent.push({ name, body });
 		const reply = (status: number, json: unknown) => route.fulfill({ status, contentType: 'application/json', body: JSON.stringify(json) });
 		const data = (d: unknown) => reply(200, { audit: 'recorded', data: d });
+		// The tab stands under the project's page, which reads the project first.
+		if (name === 'services.list') return data({ services: [] });
+		if (name === 'projects.list') return data({ projects: [{ name: 'shop', created_at: '2026-01-01T00:00:00Z', services: 3, environment: 'production' }] });
+		if (name === 'projects.links') return data({ project: 'shop', links: [], unread: [], positions: [] });
+		sent.push({ name, body });
 		if (name === 'projects.networks') return data(view());
 		if (name === 'networks.test') return data({ result: 'not_found', name: 'db', port: 5432, ms: 3 });
 		if (!body.confirm) return reply(409, { error: { code: 'confirm_reach', message: 'confirm what this changes' }, names: ['shop/web and shop/db will reach each other'] });

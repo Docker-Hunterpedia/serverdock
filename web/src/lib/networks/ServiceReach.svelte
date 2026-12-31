@@ -48,7 +48,7 @@
 		{#if !data || !me}
 			<div class="cardtext">
 				<p class="note">{error ? 'Status unknown: could not read the networks.' : data ? 'Status unknown.' : 'Reading the networks…'}</p>
-				{#if error}<p><button type="button" onclick={load}>Try again</button></p>{/if}
+				{#if error}<p><button type="button" onclick={load}>Read the networks again</button></p>{/if}
 			</div>
 		{:else}
 			<dl class="kv">
