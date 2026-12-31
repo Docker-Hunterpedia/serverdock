@@ -43,7 +43,12 @@ export async function expectNoAxeViolations(page: Page, what: string) {
 	// Audited from the top of the page: a control that a test scrolled half under the sticky phone top bar is "partially
 	// obscured" by the bar's Menu button, and where that happens depends on the system font. Nothing is hidden by this:
 	// every rule still runs on the whole page.
-	await page.evaluate(() => window.scrollTo(0, 0));
+	// In a dialog on a phone the pinned button bar can cover a part of a field in the same way, so a dialog is audited from
+	// its end, where the bar lies in its own place.
+	await page.evaluate(() => {
+		window.scrollTo(0, 0);
+		for (const d of document.querySelectorAll('dialog[open]')) d.scrollTo(0, d.scrollHeight);
+	});
 	const { violations } = await new AxeBuilder({ page }).withTags(AXE_TAGS).analyze();
 	const summary = violations.map((v) => `${v.id} (${v.impact}): ${v.nodes.map((n) => n.target.join(' ')).join(', ')}`);
 	expect(summary, `axe violations on ${what}`).toEqual([]);

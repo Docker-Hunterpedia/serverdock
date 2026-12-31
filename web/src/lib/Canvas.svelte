@@ -26,10 +26,25 @@
 	const pos = $derived(place(ctx.list.map((s) => s.name), ctx.links, saved, dragging, cell));
 	const at = (name: string): Point => pos.get(name) ?? { x: 0, y: 0 };
 	const sizeOf = (name: string) => size[name] ?? { w: CARD_W, h: CARD_H };
+	/** The layout is never changed inside an observer's callback: Safari reports that as an error of the page. */
+	const nextFrame = (f: () => void) => {
+		let frame = 0;
+		const later = () => {
+			frame ||= requestAnimationFrame(() => {
+				frame = 0;
+				f();
+			});
+		};
+		return [later, () => cancelAnimationFrame(frame)] as const;
+	};
 	const measure = (name: string) => (el: HTMLElement) => {
-		const ro = new ResizeObserver(() => (size[name] = { w: el.offsetWidth, h: el.offsetHeight }));
+		const [later, stop] = nextFrame(() => (size[name] = { w: el.offsetWidth, h: el.offsetHeight }));
+		const ro = new ResizeObserver(later);
 		ro.observe(el);
-		return () => ro.disconnect();
+		return () => {
+			ro.disconnect();
+			stop();
+		};
 	};
 
 	// The cards are in the page in reading order (by place), so Tab goes across the board. The order is taken when
@@ -343,11 +358,13 @@
 		};
 		size();
 		addEventListener('resize', size);
-		const late = new ResizeObserver(size);
+		const [later, stop] = nextFrame(size);
+		const late = new ResizeObserver(later);
 		late.observe(document.body);
 		return () => {
 			removeEventListener('resize', size);
 			late.disconnect();
+			stop();
 			stopListening();
 		};
 	});

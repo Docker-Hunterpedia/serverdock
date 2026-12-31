@@ -31,7 +31,7 @@ async function openBuilds(page: Page, server: TestServer, ref = REF) {
 	await page.goto(`${server.baseURL}/services/${ref}/builds`);
 	await expect(page.getByRole('heading', { name: 'Source', level: 2 })).toBeVisible();
 }
-const noHScroll = async (page: Page) => expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBeLessThanOrEqual(0);
+const noHScroll = (page: Page) => expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth), { message: 'no sideways scroll' }).toBeLessThanOrEqual(0);
 /** Every button and link a user presses is at least 44 px high (the shell's own skip links excepted). */
 async function expectTargets(page: Page, scope: ReturnType<Page['locator']>) {
 	const small = await scope.locator('button:visible, a.primary:visible, select:visible, input:visible:not([type=checkbox]):not([type=radio])').evaluateAll((els) =>

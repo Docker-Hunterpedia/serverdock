@@ -88,7 +88,8 @@ test.describe('The page of a project', () => {
 		await dlg.getByRole('button', { name: 'Stop', exact: true }).click();
 		await expect(page.getByRole('status').filter({ hasText: 'Stop queued for shop/api.' })).toBeVisible();
 
-		await card(page, 'worker').getByRole('button', { name: 'Actions for worker' }).click();
+		// By key: on a small phone the message above makes the board lower, so this card lies under the zoom buttons until the board is moved.
+		await card(page, 'worker').getByRole('button', { name: 'Actions for worker' }).press('Enter');
 		await expect(menu('worker').getByRole('menuitem', { name: 'Restart' })).toHaveCount(0);
 		await menu('worker').getByRole('menuitem', { name: 'Start', exact: true }).click();
 		await expect(page.getByRole('status').filter({ hasText: 'Start queued for shop/worker.' })).toBeVisible();
