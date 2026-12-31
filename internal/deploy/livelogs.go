@@ -2,6 +2,7 @@ package deploy
 
 import (
 	"bufio"
+	"bytes"
 	"context"
 	"database/sql"
 	"errors"
@@ -106,8 +107,10 @@ type LogServers interface {
 type logTarget struct {
 	service   int64
 	container string
-	src       LiveLogSource
-	release   func()
+	// containers is how many the live version has.
+	containers int
+	src        LiveLogSource
+	release    func()
 }
 
 func (t logTarget) done() {
@@ -230,7 +233,7 @@ func (l *LiveLogs) target(ctx context.Context, ref, instance string) (t logTarge
 		}
 		return t, ErrNoContainer
 	}
-	t.container = best
+	t.container, t.containers = best, max(len(wanted), 1)
 	return t, nil
 }
 
@@ -320,17 +323,26 @@ type LiveOut struct {
 type SearchIn struct {
 	Services  []string `json:"services,omitempty" doc:"<project>/<service> names; empty means every service (at most 20)"`
 	Instance  string   `json:"instance,omitempty" doc:"the container to search, like web.2 or worker.1, of exactly one service; default: web.1"`
-	Query     string   `json:"query" doc:"an RE2 regular expression (or plain text), at most 200 characters"`
+	Query     string   `json:"query" doc:"an RE2 regular expression (or plain text), at most 200 characters; may be empty with since or until, to read"`
+	Since     string   `json:"since,omitempty" doc:"only output from this time on (RFC 3339)"`
+	Until     string   `json:"until,omitempty" doc:"the last lines before this time (RFC 3339), from 15 minutes before it unless since is given"`
 	Literal   bool     `json:"literal,omitempty" doc:"match the query as plain text, not a regular expression"`
 	Matchcase bool     `json:"match_case,omitempty" doc:"case-sensitive; the default ignores case"`
-	Tail      int      `json:"tail,omitempty" doc:"how many of each container's most recent lines to search, 1 to 5000 (default 1000)"`
+	Tail      int      `json:"tail,omitempty" doc:"how many of each container's most recent lines to search, 1 to 5000 (default 1000); with until the last 1,000 before it are read"`
 	Sources   []string `json:"sources,omitempty" doc:"output (the containers' output, the default) and/or requests (the request log; not for AI clients)"`
 }
 
 // Validate implements actions.Validator.
 func (in SearchIn) Validate() error {
-	if strings.TrimSpace(in.Query) == "" || len(in.Query) > SearchMaxQuery {
-		return fmt.Errorf("query must be 1 to %d characters", SearchMaxQuery)
+	span, err := in.span()
+	if err != nil {
+		return err
+	}
+	switch {
+	case len(in.Query) > SearchMaxQuery, strings.TrimSpace(in.Query) == "" && span == (aiSpan{}):
+		return fmt.Errorf("query must be 1 to %d characters, or give since or until", SearchMaxQuery)
+	case span != (aiSpan{}) && slices.Contains(in.Sources, sourceRequests):
+		return errors.New("since and until are for the output: the request log has its own times")
 	}
 	if len(in.Services) > SearchMaxServices {
 		return fmt.Errorf("at most %d services", SearchMaxServices)
@@ -358,8 +370,36 @@ func (in SearchIn) Validate() error {
 	return nil
 }
 
+// span is the time asked for; zero when neither is given.
+func (in SearchIn) span() (s aiSpan, err error) {
+	for _, v := range []struct {
+		name, text string
+		to         *time.Time
+	}{{"since", in.Since, &s.since}, {"until", in.Until, &s.until}} {
+		if v.text == "" {
+			continue
+		}
+		at, err := time.Parse(time.RFC3339Nano, v.text)
+		if err != nil || at.Unix() <= 0 {
+			return aiSpan{}, fmt.Errorf("%s must be a time like 2026-12-23T14:02:00Z", v.name)
+		}
+		*v.to = at
+	}
+	if !s.since.IsZero() && !s.until.IsZero() && !s.until.After(s.since) {
+		return aiSpan{}, errors.New("until must be after since")
+	}
+	s.from = s.since
+	if s.from.IsZero() && !s.until.IsZero() {
+		s.from = s.until.Add(-agent.LogWindowSpan)
+	}
+	return s, nil
+}
+
 func (in SearchIn) pattern() (*regexp.Regexp, error) {
 	q := in.Query
+	if strings.TrimSpace(q) == "" {
+		q = "" // reading: every line
+	}
 	if in.Literal {
 		q = regexp.QuoteMeta(q)
 	}
@@ -378,6 +418,8 @@ type SearchMatch struct {
 	Service string `json:"service"`
 	Line    string `json:"line"`
 	Source  string `json:"source,omitempty" doc:"requests for a line of the request log; empty for the container's output"`
+	Time    string `json:"time,omitempty" doc:"when the line was written, by the clock of the app's server; only in a search with since or until"`
+	at      time.Time
 }
 
 // SearchServiceOut says what was searched in one service.
@@ -386,13 +428,15 @@ type SearchServiceOut struct {
 	Searched int    `json:"searched" doc:"lines read"`
 	Note     string `json:"note,omitempty" doc:"why it was not searched or was searched in part"`
 	Source   string `json:"source,omitempty" doc:"requests for the request log"`
+	Oldest   string `json:"oldest,omitempty" doc:"the time of the oldest line read; only in a search with since or until"`
 }
 
 // SearchOut is the output of logs.search.
 type SearchOut struct {
 	Matches   []SearchMatch      `json:"matches"`
 	Services  []SearchServiceOut `json:"services"`
-	Truncated bool               `json:"truncated" doc:"more lines matched than the 500 returned"`
+	Truncated bool               `json:"truncated" doc:"more lines matched than the 500 returned: with since or until the newest are given"`
+	Note      string             `json:"note,omitempty" doc:"what holds for the whole search"`
 }
 
 // RegisterLogActions registers logs.live and logs.search.
@@ -450,6 +494,10 @@ func (l *LiveLogs) search(ctx context.Context, actor actions.Actor, in SearchIn)
 	if err != nil {
 		return SearchOut{}, actions.InvalidInput("%v", err)
 	}
+	span, err := in.span()
+	if err != nil {
+		return SearchOut{}, actions.InvalidInput("%v", err)
+	}
 	release, err := l.oneSearch(actor)
 	if err != nil {
 		return SearchOut{}, err
@@ -477,7 +525,7 @@ func (l *LiveLogs) search(ctx context.Context, actor actions.Actor, in SearchIn)
 	out := SearchOut{Matches: []SearchMatch{}, Services: []SearchServiceOut{}}
 	if len(refs) > SearchMaxServices {
 		refs = refs[:SearchMaxServices]
-		out.Truncated = true
+		out.Note = searchFirstServices
 	}
 	ctx, cancel := context.WithTimeout(ctx, searchTimeout)
 	defer cancel()
@@ -491,6 +539,11 @@ func (l *LiveLogs) search(ctx context.Context, actor actions.Actor, in SearchIn)
 	}
 	for _, ref := range refs {
 		so := SearchServiceOut{Service: ref}
+		if ctx.Err() != nil {
+			so.Note = searchNoTime
+			out.Services = append(out.Services, so)
+			continue
+		}
 		tg, err := l.target(ctx, ref, in.Instance)
 		if err != nil {
 			var ue *actions.UserError
@@ -508,6 +561,23 @@ func (l *LiveLogs) search(ctx context.Context, actor actions.Actor, in SearchIn)
 			out.Services = append(out.Services, so)
 			continue
 		}
+		var notes []string
+		if in.Instance == "" && tg.containers > 1 {
+			notes = append(notes, fmt.Sprintf("Only one of %d containers was read. Choose another one above.", tg.containers))
+		}
+		if span != (aiSpan{}) {
+			if live := l.wentLive(ctx, ref, span.from); live != "" {
+				notes = append(notes, live)
+			}
+			so, matches, trimmed := searchTimed(ctx, tg, ref, span, tail, rd, re, in.Query)
+			tg.done()
+			var newest bool
+			out.Matches, newest = newestMatches(append(out.Matches, matches...))
+			out.Truncated = out.Truncated || trimmed || newest
+			so.Note = strings.TrimSpace(strings.Join(append(notes, so.Note), " "))
+			out.Services = append(out.Services, so)
+			continue
+		}
 		rc, err := tg.src.LogsOnce(ctx, tg.container, tail)
 		if err != nil {
 			tg.done()
@@ -515,8 +585,12 @@ func (l *LiveLogs) search(ctx context.Context, actor actions.Actor, in SearchIn)
 			out.Services = append(out.Services, so)
 			continue
 		}
-		sc := bufio.NewScanner(io.LimitReader(rc, searchReadCap))
+		// A last line without its end is not searched when the read was cut there: it can
+		// hold the start of a secret.
+		read := &cutReader{r: rc, left: searchReadCap}
+		sc := bufio.NewScanner(read)
 		sc.Buffer(make([]byte, 64<<10), 1<<20)
+		sc.Split(read.lines)
 		// The first line is not searched: Docker's tail counts pieces of 16 KiB, so it can be
 		// the second half of a longer one, where half a secret is not recognised.
 		skipped := sc.Scan()
@@ -534,23 +608,48 @@ func (l *LiveLogs) search(ctx context.Context, actor actions.Actor, in SearchIn)
 			}
 			out.Matches = append(out.Matches, SearchMatch{Service: ref, Line: line})
 		}
-		if err := sc.Err(); err != nil && ctx.Err() == nil {
-			so.Note = "searched in part: a line was too long or the read failed"
+		switch {
+		case ctx.Err() != nil || read.left <= 0:
+			notes = append(notes, searchReadInPart)
+		case sc.Err() != nil:
+			notes = append(notes, "searched in part: a line was too long or the read failed")
 		}
-		if ctx.Err() != nil {
-			so.Note = "searched in part: the search took longer than 20 seconds"
+		if skipped {
+			notes = append(notes, "the first line read is not searched: it can be the second half of a longer one")
 		}
-		if skipped && so.Note == "" {
-			so.Note = "the first line read is not searched: it can be the second half of a longer one"
-		}
+		so.Note = strings.Join(notes, " ")
 		rc.Close()
 		tg.done()
 		out.Services = append(out.Services, so)
-		if ctx.Err() != nil {
-			break
-		}
 	}
 	return out, nil
+}
+
+// cutReader reads at most left bytes and remembers that the stream did not end by itself.
+type cutReader struct {
+	r      io.Reader
+	left   int
+	failed bool
+}
+
+func (c *cutReader) Read(p []byte) (int, error) {
+	if c.left <= 0 {
+		return 0, io.EOF
+	}
+	n, err := c.r.Read(p[:min(len(p), c.left)])
+	c.left -= n
+	if err != nil && !errors.Is(err, io.EOF) {
+		c.failed = true
+	}
+	return n, err
+}
+
+// lines is bufio.ScanLines without the unfinished last line of a cut stream.
+func (c *cutReader) lines(data []byte, atEOF bool) (int, []byte, error) {
+	if atEOF && len(data) > 0 && (c.failed || c.left <= 0) && bytes.IndexByte(data, '\n') < 0 {
+		return len(data), nil, nil
+	}
+	return bufio.ScanLines(data, atEOF)
 }
 
 // searchRequestLogs adds the matching lines of the apps' request logs, newest first.

@@ -414,6 +414,9 @@ type ServerView struct {
 	Routes *Routes
 	Synced bool
 	AsOf   time.Time
+	// Offset is the server's clock minus this one, when OffsetKnown.
+	Offset      time.Duration
+	OffsetKnown bool
 }
 
 // View implements DomainServers.View. The server counts as synced only when its current session
@@ -423,6 +426,7 @@ func (ss *ServerSync) View(ctx context.Context, server string) ServerView {
 	st, ok := ss.Status(server)
 	if ok {
 		v.AsOf = st.ReadAt
+		v.Offset, v.OffsetKnown = time.Duration(st.OffsetMS)*time.Millisecond, st.Measured
 	}
 	if s, cur := ss.cfg.Resolver.CurrentSynced(ctx, RemoteServer(server)); cur && ok && st.Seq == s.Seq {
 		v.Synced = true

@@ -302,6 +302,7 @@ type ServiceOut struct {
 	Warnings    []Warning `json:"warnings"`
 	// Server is the enrolled server the service runs on; "local" for this server.
 	Server       string `json:"server" doc:"the server the service runs on: local, or the name of an enrolled server"`
+	ClockOffsetS int64  `json:"clock_offset_s,omitempty" doc:"how many seconds the clock of the app's server is ahead of ServerDock's (negative: behind); absent when within 10 seconds or not known"`
 	ServerStatus string `json:"server_status,omitempty" doc:"for a service on an enrolled server: connected, offline, revoked, syncing or another reason a deploy would be refused now"`
 	// A service on another server shows "unknown" unless that server's current session has finished
 	// its sync; the last state this process saw and its age say what was known.
@@ -332,6 +333,9 @@ type OOMOut struct {
 	Deploy   int    `json:"deploy,omitempty" doc:"the number of the deploy whose container was killed; absent when the event named none, in which case nothing is known about its limit"`
 	Live     bool   `json:"live,omitempty" doc:"that deploy is the service's live version (false: a candidate or an older version)"`
 	MemoryMB int    `json:"memory_mb,omitempty" doc:"the memory limit that deploy ran with; absent when it had none. Only meaningful when deploy is set"`
+	// The time around the kill by the clock of the app's server (plan 0069), for logs.search.
+	LogsFrom  string `json:"logs_from,omitempty" doc:"from when to read the output before the kill, by the clock of the app's server; absent when that clock differs too much or is not known"`
+	LogsUntil string `json:"logs_until,omitempty" doc:"until when"`
 }
 
 // LastDeployOut is the newest deploy of a service, enough for a list row and the
@@ -1149,6 +1153,15 @@ func (d *svcDeps) outWith(ctx context.Context, r svcRow, mounts []SnapMount) Ser
 		o.Metrics = "not_available"
 		o.ServerStatus = d.serverStatus(r.server.String)
 	}
+	var offset time.Duration
+	offsetKnown := !r.server.Valid
+	if r.server.Valid && d.Servers != nil {
+		v := d.Servers.View(ctx, r.server.String)
+		offset, offsetKnown = v.Offset, v.OffsetKnown
+		if offsetKnown && offset.Abs() > 10*time.Second {
+			o.ClockOffsetS = int64(offset / time.Second)
+		}
+	}
 	o.EnvLost, o.FilesLost, o.Database = r.envLost, r.filesLost, r.database
 	o.DatabaseEngine = r.engine
 	o.RestoreHeld = r.restoreHeld
@@ -1187,6 +1200,9 @@ func (d *svcDeps) outWith(ctx context.Context, r svcRow, mounts []SnapMount) Ser
 		o.LastOOMAt = r.lastOOM.String
 		if at, ok := OOMEntry(r.lastOOM.String, r.lastOK.String, d.Now()); ok {
 			o.OOM = oomOut(r, at)
+			if from, until, ok := crashWindow(at, offset, offsetKnown); ok {
+				o.OOM.LogsFrom, o.OOM.LogsUntil = from.UTC().Format(timeLayout), until.UTC().Format(timeLayout)
+			}
 		}
 	}
 	if r.last.number.Valid {
