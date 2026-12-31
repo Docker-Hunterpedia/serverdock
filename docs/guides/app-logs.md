@@ -44,6 +44,8 @@ On the Overview, under **Needs attention**:
 - For an app that ran out of memory, **See the output before it** opens this page with the five minutes before the kill. When the clock of the app's server differs too much, **Open its output** opens the Logs tab.
 - For an app that has exited or keeps restarting, **Open its output** opens the Logs tab. Press **Start live output** to see the newest lines. A last line without a line end is not shown there: set **To** under **Read or search output** to read it. ServerDock does not know the time of that crash.
 
+On a failed deploy, **Go to its last output** moves to the log lower on the same page.
+
 ## Older agents
 
 A connected server whose ServerDock is too old cannot read by time. The page says so and does not show other lines instead. Update the server, or leave both times empty.

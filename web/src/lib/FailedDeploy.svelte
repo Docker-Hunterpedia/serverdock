@@ -20,8 +20,11 @@
 	// `announce` and `say` are the page's own status and alert: the card adds no live region of its own for them.
 	type Props = { data: DeployGet; project: string; name: string; stale: boolean;
 		/** Why the buttons do nothing while the page is stale. */
-		staleWhy: string; announce: (text: string) => unknown; say: (error: string) => Promise<void> };
-	let { data, project, name, stale, staleWhy, announce, say }: Props = $props();
+		staleWhy: string; announce: (text: string) => unknown; say: (error: string) => Promise<void>;
+		/** The deploy's kept log was read and holds output of the container. */
+		hasOutput?: boolean;
+	};
+	let { data, project, name, stale, staleWhy, announce, say, hasOutput = false }: Props = $props();
 	const d = $derived(data.deploy);
 	const ref = $derived(`${project}/${name}`);
 
@@ -44,6 +47,7 @@
 		lowered: data.config_file?.lowered,
 		changesData: data.changes_data,
 		hasCommands: !!data.commands?.length,
+		hasOutput,
 		service: r.s,
 		newest: r.newest,
 		hostMB: r.host,

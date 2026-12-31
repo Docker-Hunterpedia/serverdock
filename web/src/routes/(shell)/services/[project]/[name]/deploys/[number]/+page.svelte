@@ -345,7 +345,7 @@
 
 	{#if d && watch.data && safety}
 		{#if d.status === 'failed'}
-			{#key `${ref}#${d.number}`}<FailedDeploy data={watch.data} {project} {name} {stale} {staleWhy} announce={(t) => watch.announce(t)} {say} />{/key}
+			{#key `${ref}#${d.number}`}<FailedDeploy data={watch.data} {project} {name} {stale} {staleWhy} announce={(t) => watch.announce(t)} {say} hasOutput={!unfinished && !!logParts?.output.trim()} />{/key}
 		{/if}
 		<div class="row">
 		<Card id="what" title="What happened" testid="what-happened">

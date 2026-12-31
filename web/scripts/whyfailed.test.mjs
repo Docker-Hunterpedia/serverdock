@@ -235,3 +235,13 @@ test('a person who may not start the stopped app is offered nothing that deploys
 	assert.equal(again(i).call, 'deploy');
 	assert.deepEqual(again({ ...i, startRefused: why }), { note: why, link: ['/services/shop/api', 'Open shop/api'], why: true, pending: [] });
 });
+
+test('the last output is linked on the same page only when the kept log holds some (plan 0069, D7)', () => {
+	const links = (code, over) => whyFailed(input(code, over)).links.filter((l) => l.href === '#log-title');
+	for (const code of ['oom', 'exited', 'health_timeout']) {
+		assert.deepEqual(links(code, { hasOutput: true }), [{ href: '#log-title', label: 'Go to its last output' }], code);
+		assert.deepEqual(links(code, {}), [], code);
+	}
+	assert.deepEqual(links('pull_failed', { hasOutput: true }), []);
+	assert.deepEqual(links('build_failed', { hasOutput: true }), []);
+});
