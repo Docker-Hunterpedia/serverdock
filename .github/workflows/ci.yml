@@ -647,7 +647,7 @@ jobs:
         # Only packages that have integration-tagged tests; add new ones here.
         # internal/deploy: its Docker tests alone, one after another; go-test (deploy) runs the others.
         run: |
-          go test -race -tags integration -count=1 -timeout 20m -skip '^TestRealCancelledLoadStopsAndFreesSpace$' ./internal/agent/dockerapi/... ./internal/agentops/... ./internal/backup/... ./internal/build/... ./internal/uploads ./internal/siteops
+          go test -race -tags integration -count=1 -timeout 20m -skip '^TestRealCancelledLoadStopsAndFreesSpace$' ./internal/agent/dockerapi/... ./internal/agentops/... ./internal/backup/... ./internal/build/... ./internal/uploads ./internal/siteops ./internal/volumes
       - name: go test -race -tags integration, a cancelled load frees its space
         # Alone: it measures the free space of the whole machine, and the packages above pull images at the same time.
         if: ${{ !cancelled() }}
