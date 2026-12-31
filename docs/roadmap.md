@@ -125,20 +125,20 @@ Big features added by the maintainer on 2026-12-11 ("record all the features for
 
 ## Phase 3 — No SSH, move in, protect, many servers
 
-Set by the maintainer on 2026-12-28, in four parts, each released by itself: [plan 0048](plans/0048-phase-3.md). AI works through MCP only: no API key and no chat in the panel ([ADR 0053](decisions/0053-ai-through-mcp-only.md)). Everything new ships with its guide on the website. Details of the server care items are in [features.md §15](features.md#15-server-care-and-shielddock-maintainer-2026-12-28).
+Set by the maintainer on 2026-12-28, in four parts: [plan 0048](plans/0048-phase-3.md). 3A is v0.3.0. Since 2026-12-31 the other parts are split by what is ready: **v0.4.0** brings database health, load data, known problems with end of support and app dependencies, SSH protection, missed pushes caught up by themselves and the deploy lock; **v0.5.0 or later** brings moving in, uptime and the status page, rollouts and the rest. AI works through MCP only: no API key and no chat in the panel ([ADR 0053](decisions/0053-ai-through-mcp-only.md)). Everything new ships with its guide on the website. Details of the server care items are in [features.md §15](features.md#15-server-care-and-shielddock-maintainer-2026-12-28).
 
 ### 3A — No SSH, project page, guides
 
 - [x] **Every server command as a button** ([ADR 0054](decisions/0054-root-helper-for-buttons.md)): a page for each server with system services, logs, check and repair, firewall, updates, disk, terminal and settings. Risky ones ask for a 2FA code. Only the first install and resetting a lost login stay commands
 - [x] **Restore ServerDock from a backup** in the panel, with a try first
-- [ ] Update button in the top bar when a new version is out
-- [ ] **New project page:** canvas and grid, one menu for each service, a service page with sections and a filter
-- [ ] **Shared variables** for a project and for an environment
-- [ ] **Networks** ([ADR 0056](decisions/0056-networks-of-ones-own.md)): the automatic ones shown, own ones in a project, shared ones between projects
+- [x] Update button in the top bar when a new version is out
+- [x] **New project page:** canvas and grid, one menu for each service, a service page with sections and a filter
+- [x] **Shared variables** for a project and for an environment
+- [x] **Networks** ([ADR 0056](decisions/0056-networks-of-ones-own.md)): the automatic ones shown, own ones in a project, shared ones between projects
 - [ ] **Plain explanations without AI** for common failures, such as "stopped because it reached its 512 MB limit", and **"Ask your AI"**, which copies a ready question for the MCP client a person already uses
-- [ ] **Missed pushes are shown** after a restart or an update of ServerDock: "a newer commit is there", with a Deploy button ([plan 0066](plans/0066-missed-pushes.md))
-- [ ] **A backup does not wait for hours on a locked table**, and names it; **a warning when a memory limit is lower than what the app uses**; **a "Deploy started" notification**, off by default ([plan 0067](plans/0067-locks-limits-and-deploy-started.md))
-- [ ] **Logs by time** ("since" and "until") in the panel and for MCP, and **the seconds passed while a service stops** ([plan 0069](plans/0069-logs-by-time-and-time-while-stopping.md))
+- [x] **Missed pushes are shown** after a restart or an update of ServerDock: "a newer commit is there", with a Deploy button ([plan 0066](plans/0066-missed-pushes.md))
+- [x] **A backup does not wait for hours on a locked table**, and names it; **a warning when a memory limit is lower than what the app uses**; **a "Deploy started" notification**, off by default ([plan 0067](plans/0067-locks-limits-and-deploy-started.md))
+- [x] **Logs by time** ("since" and "until") in the panel and for MCP, and **the seconds passed while a service stops** ([plan 0069](plans/0069-logs-by-time-and-time-while-stopping.md))
 - [x] **Restore tests:** a damaged archive or a cut-off download never touches live data and is never called a success; binary MySQL data comes back complete
 - [ ] **Guides on the website** for every topic, and a link from each panel page to its guide *(31 guides are live since 2026-12-28)*
 

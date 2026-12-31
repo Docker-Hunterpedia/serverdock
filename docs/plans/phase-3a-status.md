@@ -69,6 +69,7 @@ The release security review did not review `uninstall.go` or the root helper fil
 
 ## Decided by the maintainer
 
+- 2026-12-31: after v0.3.0 the rest is split. **v0.4.0:** database health, load data, known problems with end of support and app dependencies, SSH protection, missed pushes by themselves, the deploy lock, the "not available" page. **v0.5.0 or later:** moving in, uptime, other servers and the rest ([plan 0048](0048-phase-3.md#parts-and-releases)).
 - 2026-12-30: these screens are approved as they are at `9a34d8f1`: the server pages (overview, services, logs, updates, disk, terminal, settings, check everything), the reason of a failed deploy, and the lost login page. **Only accessibility fixes and real faults may change them.** Anything else on them needs a new question to the maintainer.
 - 2026-12-30: still to be shown with demo data before the pull request, each as soon as it is merged into `feat/phase-3a`: [x] firewall, [x] networks, [x] project page with its service menu, [x] restore (all four approved on 2026-12-31, with the memory line and the link "Go to its last output" on "Why it failed", and the Overview's links to a crashed app's output), [x] Stop and Start (approved at `822f1486`; from now on only accessibility fixes and real faults change it).
 - 2026-12-30: the scope of v0.3.0 is closed. Project page, networks and restore first. Missed pushes only shown in v0.3.0; by itself in v0.4.0. "Is this blocked?" for AI clients only when an administrator allows it for that token.
