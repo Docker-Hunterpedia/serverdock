@@ -37,6 +37,8 @@ type sshRig struct {
 	// restartFails: a reload or restart reports a failure and leaves the unit dead.
 	// wayFails: the way back's unit does not run at all (a time-out on D-Bus).
 	restartFails, wayFails bool
+	// reloadKills: a reload kills the running sshd (a start works).
+	reloadKills bool
 	// lockedOut: the way back could not take the lock.
 	lockedOut bool
 	// loaded says the running SSH refuses passwords.
@@ -143,6 +145,16 @@ func (r *sshRig) start(unit string) bool {
 	return r.load()
 }
 
+// reload is the running sshd reading its files again.
+func (r *sshRig) reload() bool {
+	if r.reloadKills {
+		r.units["ssh.service"].active, r.units["ssh.service"].failed = false, true
+		r.loaded = false // a dead daemon holds no settings
+		return false
+	}
+	return r.start("ssh.service")
+}
+
 // restore is the restore unit: the lock, and its own script on the fake root.
 func (r *sshRig) restore() bool {
 	if r.wayFails {
@@ -176,6 +188,10 @@ func (r *sshRig) undo() bool {
 		r.broken = false
 	}
 	if r.units["ssh.service"].active {
+		if r.reloadKills {
+			r.wayFailed[hostjob.SSHUndoUnit] = true
+			return r.reload()
+		}
 		return r.load()
 	}
 	r.loaded = false
@@ -257,17 +273,18 @@ func (r *sshRig) systemd(argv []string) {
 			r.units["ssh.service"].active, r.units["ssh.service"].failed = false, true
 			set(1)
 		default:
-			done(r.start("ssh.service"))
+			done(r.reload())
 		}
 	case argv[1] == "start":
 		ok := true
 		for _, u := range argv[2:] {
-			switch {
-			case u == hostjob.SSHUndoUnit:
-				ok = r.undo() && ok
-			case r.units[u] != nil:
+			if r.units[u] != nil {
 				ok = r.start(u) && ok
 			}
+		}
+		// The way back's unit is ordered after SSH's: it runs once they have started.
+		if slices.Contains(argv[2:], hostjob.SSHUndoUnit) {
+			ok = r.undo() && ok
 		}
 		done(ok)
 	}

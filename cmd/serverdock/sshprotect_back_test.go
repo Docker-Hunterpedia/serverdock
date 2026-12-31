@@ -295,3 +295,20 @@ func TestSSHNeverLoosensTheServersOwn(t *testing.T) {
 		}
 	}
 }
+
+// A reload that kills sshd: the way back's own reload kills it too, and the plain start that
+// follows reads the old files. That is "put back", not "could not be put back".
+func TestSSHReloadThatKills(t *testing.T) {
+	r := newSSHRig(t)
+	r.reloadKills = true
+	if got := r.set("off", "own"); got != hostjob.ReasonSSHDied {
+		t.Fatalf("set: %q\n%s", got, r.out.String())
+	}
+	r.open("after the reload")
+	if r.armed {
+		t.Error("the timer stayed")
+	}
+	if d, _ := r.list(); d.Protection.Notice != "" {
+		t.Errorf("notice %q", d.Protection.Notice)
+	}
+}

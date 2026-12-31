@@ -475,12 +475,21 @@ func (g sshGuard) goBack(ctx context.Context, active, listening []string) string
 	if len(listening) == 0 {
 		listening = places(g.sshdListen(ctx))
 	}
+	// The daemon died at the way back's own load.
+	dead := err != nil && slices.Contains(active, "ssh.service") && !slices.Contains(g.active(ctx), "ssh.service")
 	up := g.healthy(ctx, active, listening)
 	if !up {
 		// A plain start, with no reload, of what ran before.
 		_, _ = g.run(ctx, append([]string{"systemctl", "reset-failed"}, active...)...)
 		_, _ = g.run(ctx, append([]string{"systemctl", "start"}, active...)...)
 		up = g.healthy(ctx, active, listening)
+	}
+	// SSH answers again, and a daemon that was dead has read the files as they are since, at
+	// that start or through the socket: with the old file back in them, the failed load matters
+	// no more.
+	if dead && up && g.settled() && g.notice(ctx) != hostjob.SSHNoticeRestore {
+		_, _ = g.run(ctx, "systemctl", "reset-failed", hostjob.SSHUndoUnit)
+		err = nil
 	}
 	settled := g.settled()
 	if settled && up && err == nil {

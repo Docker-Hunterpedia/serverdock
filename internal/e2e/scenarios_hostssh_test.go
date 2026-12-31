@@ -440,8 +440,11 @@ func TestE2EHostSSH(t *testing.T) {
 				}
 			}
 			r.sh("rm /etc/ssh/sshd_config.d/99-sd-e2e-broken.conf", "repairing it")
-			if p := r.protection(); p.Notice == "" {
-				h.t.Errorf("no notice: %+v", p)
+			// With a daemon for every connection (Accept=yes, Ubuntu 22.04) nothing is loaded, so
+			// nothing fails to: the next connection reads the repaired files.
+			perConnection := mode == "socket" && h.rootSh("systemctl show -p Accept --value ssh.socket").Out == "yes\n"
+			if p := r.protection(); (p.Notice == "") != perConnection {
+				h.t.Errorf("the notice: %+v", p)
 			}
 			// What the person is told to run.
 			r.sh("systemctl reset-failed ssh.service ssh.socket; systemctl restart ssh.service", "loading it by hand")
@@ -575,6 +578,12 @@ func TestE2EHostSSH(t *testing.T) {
 	h.sub("a-restart-that-fails", func() {
 		r.startAs("socket")
 		r.sh("systemctl start ssh.service", "the service too")
+		if h.rootSh("systemctl is-active ssh.socket").Out != "active\n" {
+			// Ubuntu 22.04: the two conflict, so no restart is part of a change in socket mode.
+			h.logf("ssh.service stops ssh.socket here: there is no restart that could fail")
+			r.startAs("service")
+			return
+		}
 		r.sh("mkdir -p /etc/systemd/system/ssh.service.d && printf '[Service]\\nExecStartPre=/bin/false\\nRestart=no\\n' > /etc/systemd/system/ssh.service.d/zz-sd-e2e.conf && systemctl daemon-reload", "a start that fails")
 		_, reason := r.set("off", "own")
 		h.logf("a restart that fails: %q", reason)
