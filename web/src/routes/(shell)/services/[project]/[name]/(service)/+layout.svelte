@@ -1,4 +1,6 @@
 <script lang="ts">
+	import NewerCommit from '../../../../../../lib/NewerCommit.svelte';
+	import { deployLines } from '../../../../../../lib/pushcheck';
 	import { builtHere, NO_BUILD } from '../../../../../../lib/versions';
 	import StatusIcon from '../../../../../../lib/StatusIcon.svelte';
 	import { afterNavigate, beforeNavigate, goto } from '$app/navigation';
@@ -163,6 +165,9 @@
 	const KEPT_TABS = ['', 'deploys', 'settings'];
 	// Settings and the terminal hold nothing a member may use.
 	// A static site has no output to follow; only one built from an image can have commands around a deploy.
+	// The list stands beside the page only where the container has room for both (the same 35rem as the styles).
+	let splitWidth = $state(0);
+	const beside = $derived(screen.wide && splitWidth >= 35 * parseFloat(getComputedStyle(document.documentElement).fontSize));
 	const sections = $derived(SECTIONS.filter(([key]) => (!kept || KEPT_TABS.includes(key)) && ((key !== 'settings' && key !== 'terminal') || isAdmin()) && !(svc?.static && (key === 'logs' || key === 'terminal' || (key === 'jobs' && !svc.static.dir.startsWith('/'))))));
 	const sectionHref = (key: string) => (svc ? servicePath(svc) : '') + (key && `/${key}`);
 	const tabs = $derived(TABS.map((t) => sections.filter(([k]) => t.includes(k))).filter((t) => t.length > 0));
@@ -229,22 +234,38 @@
 		}
 	}
 
+	/** The button that was used may be gone (the line about a newer commit): focus goes to what says the outcome. */
+	async function keepFocus(ref: string) {
+		await tick();
+		if (ctx.ref === ref && document.activeElement === document.body) alerts?.focusStatus();
+	}
+
 	/** A git service has no image to name: Deploy builds the branch's newest commit (builds.start) and deploys it when it succeeds. */
 	async function buildAndDeploy() {
 		if (!svc?.git || !ctx.idle()) return;
 		const ref = ctx.ref;
+		// Read again when the question opens: what was last found about the branch stands in it.
+		const read = ctx.begin('Reading the service…');
+		if (!read) return;
+		await ctx.load(false);
+		read();
+		if (ctx.ref !== ref || !svc?.git || !ctx.idle()) return;
+		ctx.status = '';
 		const cur = svc;
+		const found = cur.push_check ? deployLines(cur.push_check) : [];
 		const ok = await confirmDialog?.ask({
 			title: `Build and deploy ${ref}?`,
 			lines: [
 				`Builds the newest commit of ${cur.git?.branch} from ${cur.git?.repo_url}, then deploys it when the build succeeds. The build runs in the background; its log is on the Builds tab.`,
+				...found,
 				consequence(cur),
 				...alsoStarts(cur)
 			],
 			warnings: memoryWarnings(cur),
 			confirm: 'Build and deploy'
 		});
-		if (!ok || ctx.ref !== ref) return;
+		if (ctx.ref !== ref) return;
+		if (!ok) return keepFocus(ref);
 		const end = ctx.begin('Build request sent, waiting for the answer…');
 		if (!end) return;
 		try {
@@ -252,6 +273,7 @@
 			if (ctx.ref === ref) {
 				await ctx.load(false);
 				ctx.say(out.status === 'duplicate' ? `That commit was already built or queued: build #${out.build}. See the Builds tab.` : `Build #${out.build} queued. It builds, then deploys. See the Builds tab for its log.`);
+				await keepFocus(ref);
 			}
 		} catch (e) {
 			if (ctx.ref === ref) await ctx.fail(e);
@@ -520,6 +542,9 @@
 		{#if svc.refused_push}
 			<div class="banner" data-testid="refused-push"><p><StatusIcon name="warn" /> A push from {absolute(svc.refused_push.at)} was not deployed{#if svc.refused_push.commit}{' '}(commit <code>{svc.refused_push.commit.slice(0, 7)}</code>){/if}{#if svc.refused_push.reason === 'held'}{' '}because the app was waiting after a restore of the server{:else if svc.refused_push.reason === 'stopped'}{' '}because the service was stopped{:else if svc.refused_push.reason === 'moved'}{' '}because the app was being moved{/if}.{#if String(svc.state) !== 'moved'}{#if !svc.git}{' '}{svc.refused_push.reason === 'stopped' && wantedStopped(svc) ? 'Start the service, then run the CI job again to deploy it.' : svc.refused_push.reason === 'held' ? 'Redeploy the app first if it still waits, then run the CI job again to deploy it.' : 'Run the CI job again to deploy it.'}{:else if !folder}{' '}<button type="button" onclick={() => (refusal ? ctx.alert(refusal) : deploy())} aria-disabled={ctx.busy || refusal ? 'true' : undefined}>Deploy<span class="sr"> what was pushed</span></button>{/if}{/if}</p></div>
 		{/if}
+		{#if svc.push_check && String(svc.state) !== 'moved'}
+			<NewerCommit check={svc.push_check} busy={ctx.busy} deploy={folder || ctx.noStart ? undefined : () => (refusal ? ctx.alert(refusal) : deploy())} />
+		{/if}
 		{#if svc.needs_attention === 'site_files_missing'}
 			<div class="banner" data-testid="needs-attention"><p><StatusIcon name="error" /> The site’s files are missing. ServerDock tries to publish them again by itself. {#if !ctx.noStart}<button type="button" onclick={() => ctx.redeploy?.()} aria-disabled={ctx.busy ? 'true' : undefined}>Redeploy the site</button>{/if}</p></div>
 		{/if}
@@ -556,12 +581,12 @@
 		<!-- On every tab: Environment and General are where a change is saved. -->
 		{#if pending && !kept}<p class="hint" data-testid="pending-changes"><span aria-hidden="true">○</span> {pending}</p>{/if}
 
-		<div class={{ split: !!setItems }}>
+		<div class={{ split: !!setItems }} bind:clientWidth={splitWidth}>
 			<div class={{ two: !!setItems }}>
-				<!-- On a wide screen the list stands at the right, so it comes after the page in reading order too. -->
-				{#if setItems && !screen.wide}<SideMenu label="Settings of {ctx.name}" items={setItems} current={page.url.hash ? `${sectionHref('')}${page.url.hash}` : ''} />{/if}
+				<!-- When the list stands at the right it comes after the page in reading order too. -->
+				{#if setItems && !beside}<SideMenu label="Settings of {ctx.name}" items={setItems} current={page.url.hash ? `${sectionHref('')}${page.url.hash}` : ''} />{/if}
 				<div class="pagebody">{#if !goneHere}{@render children()}{/if}</div>
-				{#if setItems && screen.wide}<SideMenu label="Settings of {ctx.name}" items={setItems} current={page.url.hash ? `${sectionHref('')}${page.url.hash}` : ''} />{/if}
+				{#if setItems && beside}<SideMenu label="Settings of {ctx.name}" items={setItems} current={page.url.hash ? `${sectionHref('')}${page.url.hash}` : ''} />{/if}
 			</div>
 		</div>
 	{/if}

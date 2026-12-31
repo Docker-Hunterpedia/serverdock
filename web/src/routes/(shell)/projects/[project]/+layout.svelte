@@ -1,4 +1,6 @@
 <script lang="ts">
+	import { getService } from '../../../../lib/services';
+	import { deployLines } from '../../../../lib/pushcheck';
 	// The frame of one project's pages (plan 0051): its name, what can be created, the tabs, and the menu of a service.
 	// The services are read on load, on return to the tab, on Refresh and after an action; no polling unless one is deploying.
 	import { page } from '$app/state';
@@ -32,6 +34,14 @@
 	let confirmDialog: ConfirmDialog | undefined = $state();
 	let busy = false;
 	let power: PowerDialog | undefined = $state();
+	let previewSaid: HTMLElement | undefined = $state();
+	let tabs: HTMLElement | undefined = $state();
+	// On a narrow window the tabs scroll sideways: the current one is brought into view.
+	$effect(() => {
+		void page.url.pathname;
+		const a = tabs?.querySelector<HTMLElement>('[aria-current]');
+		if (a && tabs) tabs.scrollLeft = a.offsetLeft - 48;
+	});
 	let over: ProjectDialog | undefined = $state();
 	const show = (what: Shown) => void over?.open(what);
 
@@ -84,17 +94,27 @@
 		}
 	}
 	const after = ' It runs in the background.';
+	/** Read again when the question opens: what was last found about the branch stands in it (plan 0066). */
+	async function buildAndDeploy(card: Service) {
+		const ref = card.service;
+		const end = begin('Reading the service…');
+		if (!end) return;
+		const s = await getService(ref).catch(() => card);
+		end();
+		ctx.status = '';
+		const found = s.push_check ? deployLines(s.push_check) : [];
+		await act(`Build and deploy ${ref}?`, [`Builds the newest commit of ${s.git?.branch}, then deploys it when the build succeeds.`, ...found, ...alsoStarts(s)], 'Build and deploy', async () => {
+			const out = await runAction<{ build: number; status: string }>('builds.start', { service: ref });
+			return out.status === 'duplicate' ? `That commit was already built or queued: build #${out.build}.` : `Build #${out.build} queued. It builds, then deploys.${after}`;
+		});
+	}
 	const todo: ServiceDo = {
 		get admin() {
 			return isAdmin();
 		},
 		deploy: (s: Service) => {
 			const ref = s.service;
-			if (s.git)
-				return void act(`Build and deploy ${ref}?`, [`Builds the newest commit of ${s.git.branch}, then deploys it when the build succeeds.`, ...alsoStarts(s)], 'Build and deploy', async () => {
-					const out = await runAction<{ build: number; status: string }>('builds.start', { service: ref });
-					return out.status === 'duplicate' ? `That commit was already built or queued: build #${out.build}.` : `Build #${out.build} queued. It builds, then deploys.${after}`;
-				});
+			if (s.git) return void buildAndDeploy(s);
 			const line = builtHere(s.image_ref)
 				? "Runs the image of the newest upload that built. To deploy new code, run serverdock up again in the app's folder."
 				: `Starts a new deploy. It pulls ${s.image_ref} again, so a moving tag such as latest may bring a newer version.`;
@@ -125,6 +145,7 @@
 		await tick();
 		const card = document.querySelector<HTMLElement>(`#main [data-service="${CSS.escape(name)}"] [data-open]`);
 		if (card) card.focus();
+		else if (ownPage) previewSaid?.focus();
 		else alerts?.focusStatus();
 	}
 
@@ -183,7 +204,7 @@
 </div>
 
 {#if ctx.known}
-	<nav aria-label="Project pages" class="tabs">
+	<nav aria-label="Project pages" class="tabs" bind:this={tabs}>
 		{#each TABS as [seg, label] (seg)}
 			{const href = $derived(seg ? `${root}/${seg}` : root)}
 			<a {href} aria-current={page.url.pathname.replace(/\/$/, '') === href ? 'page' : undefined}>{label}</a>
@@ -191,8 +212,9 @@
 	</nav>
 {/if}
 
-<!-- One of each on a page. -->
-{#if !ownPage}<Alerts error={ctx.error} status={ctx.status} bind:this={alerts} />{/if}
+<!-- Previews and Networks have their own messages and Refresh: one of each on a page. -->
+{#if !ownPage}<Alerts error={ctx.error} status={ctx.status} bind:this={alerts} />
+{:else}<p class="note" role="status" tabindex="-1" bind:this={previewSaid}>{ctx.status}</p>{/if}
 <ConfirmDialog bind:this={confirmDialog} />
 <PopMenu />
 <PowerDialog bind:this={power} queued={powerQueued} failed={heldFailed} {begin} say={(message) => (ctx.status = message)} />
@@ -213,6 +235,7 @@
 
 <style>
 	.tabs {
+		position: relative;
 		display: flex;
 		gap: 1.5rem;
 		margin-bottom: 1.25rem;

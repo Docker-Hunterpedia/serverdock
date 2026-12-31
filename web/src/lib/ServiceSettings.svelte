@@ -30,7 +30,7 @@
 	import ReachList from './ReachList.svelte';
 	import { useService } from './servicectx.svelte';
 	import MoveSection from './MoveSection.svelte';
-	import {
+	import { PORT_FIREWALL,
 		isKept,
 		getDocker,
 		getService,
@@ -370,7 +370,7 @@
 		const ok = await confirmDialog?.ask({
 			title: old ? `Change the public port of ${ref} to ${port}?` : `Expose ${ref} on port ${port}?`,
 			lines: [
-				`Applied now: exposes the app on the internet at ${appAddress(port)}, unless your host's firewall blocks the port.`,
+				`Applied now: exposes the app on the internet at ${appAddress(port)}. ${PORT_FIREWALL}`,
 				...(old ? [`It is no longer reachable at ${appAddress(old)}.`] : []),
 				'The app is served over plain HTTP on the same address as this panel. Browsers share cookies by host name, not by port.'
 			],
@@ -588,7 +588,7 @@
 		</section>
 		<section aria-labelledby="h-port" id="port">
 			<h2 id="h-port" tabindex="-1">Public port</h2>
-			<p class="note">{svc.public_port ? `Exposed at ${appAddress(svc.public_port)} (plain HTTP).` : 'Not exposed: the app is private.'} A change here is applied at once, after you confirm.</p>
+			<p class="note">{svc.public_port ? `Exposed at ${appAddress(svc.public_port)} (plain HTTP).` : 'It has no public port.'} A change here is applied at once, after you confirm.</p>
 			{#if svc.route_error}
 				<p class="banner" data-testid="port-route-error"><StatusIcon name="error" /> Route problem: {svc.route_error}</p>
 			{/if}
@@ -605,8 +605,8 @@
 					error={pError}
 					describedby="port-sec6"
 					hint={typedPort
-						? `Exposes the app on the internet at http://${panelHost()}:${typedPort}, unless your host's firewall blocks the port.`
-						: "A public port exposes the app on the internet at this server's address, unless your host's firewall blocks the port. 1024 to 65535, not 80 or 443."}
+						? `Exposes the app on the internet at http://${panelHost()}:${typedPort}. ${PORT_FIREWALL}`
+						: `A public port exposes the app on the internet at this server's address. ${PORT_FIREWALL} 1024 to 65535, not 80 or 443.`}
 				/>
 				<p id="port-sec6" class="hint sec6">
 					<StatusIcon name="warn" />

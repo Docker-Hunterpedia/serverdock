@@ -365,7 +365,7 @@ test.describe('Service detail: Settings', () => {
 		await page.getByRole('textbox', { name: 'Public port' }).fill('8090');
 		await page.getByRole('button', { name: 'Change public port' }).click();
 		const d = dialog(page, 'Change the public port of shop/api to 8090?');
-		await expect(d).toContainText("Applied now: exposes the app on the internet at http://127.0.0.1:8090, unless your host's firewall blocks the port.");
+		await expect(d).toContainText("Applied now: exposes the app on the internet at http://127.0.0.1:8090. ServerDock's firewall, when it is on, opens the port by itself; another firewall may still block it.");
 		await expect(d).toContainText('no longer reachable at http://127.0.0.1:8081');
 		await expectDialogStart(d);
 		await expectNoAxeViolations(page, 'public port dialog, change');
@@ -559,7 +559,7 @@ test.describe('Service detail: every dialog', () => {
 		{ name: 'Restart', sub: '', open: (p) => p.getByRole('button', { name: 'Restart', exact: true }), title: 'Restart shop/api?', says: [/down while its container restarts/], confirm: 'Restart now' },
 		{ name: 'Roll back', sub: '/deploys', open: (p) => p.locator('[data-row="7"]:visible').getByRole('button', { name: 'Roll back to #7' }), title: 'Roll back shop/api to #7?', says: [/deploy #7/, /registry\.example\.com\/shop\/api:2\.4\.1/, /once live/], confirm: 'Roll back to #7' },
 		{ name: 'Public port, change', sub: '/settings?part=network', open: (p) => p.getByRole('button', { name: 'Change public port' }), title: 'Change the public port of shop/api to 8090?', says: [/Applied now: exposes the app on the internet at http:\/\/127\.0\.0\.1:8090/, /no longer reachable at http:\/\/127\.0\.0\.1:8081/], confirm: 'Change to port 8090' },
-		{ name: 'Public port, expose', sub: '/settings?part=network', seed: 'plain', open: (p) => p.getByRole('button', { name: 'Expose on this port' }), title: 'Expose shop/api on port 8090?', says: [/Applied now: exposes the app on the internet at http:\/\/127\.0\.0\.1:8090, unless your host's firewall blocks the port/], confirm: 'Expose on port 8090' },
+		{ name: 'Public port, expose', sub: '/settings?part=network', seed: 'plain', open: (p) => p.getByRole('button', { name: 'Expose on this port' }), title: 'Expose shop/api on port 8090?', says: [/Applied now: exposes the app on the internet at http:\/\/127\.0\.0\.1:8090\. ServerDock's firewall, when it is on/], confirm: 'Expose on port 8090' },
 		{ name: 'Public port, stop exposing', sub: '/settings?part=network', open: (p) => p.getByRole('button', { name: 'Stop exposing' }), title: 'Stop exposing shop/api?', says: [/Applied now: the app is no longer reachable at http:\/\/127\.0\.0\.1:8081/], confirm: 'Stop exposing' },
 		{ name: 'Delete', sub: '/settings?part=delete', open: (p) => p.getByRole('button', { name: 'Delete service' }), title: 'Delete shop/api?', says: [/cannot be undone/, /stops and removes the containers of shop\/api/], confirm: 'Delete service' }
 	];
@@ -1219,6 +1219,46 @@ test.describe('Service detail: a push that was not deployed', () => {
 		await open(page, server.baseURL, 'shop/api');
 		await expect(notice(page)).toHaveText(/A push from 2026-12-26 14:02 UTC was not deployed\.$/);
 		await expect(notice(page).getByRole('button')).toHaveCount(0);
+	});
+});
+
+test.describe('Service detail: a newer commit after a start', () => {
+	const git = { repo_url: 'https://github.com/acme/api.git', branch: 'main' };
+	const found = { checked_at: '2026-12-30T10:02:00Z', host: 'github.com', branch: 'main', commit: 'a1b2c3d4e5f60718293a4b5c6d7e8f9012345678' };
+	const api = (push_check: Record<string, unknown>) => serviceFixture({ project: 'shop', name: 'api', git, push_check });
+	const live = [deployFixture({ number: 1, active: true, was_live: true })];
+
+	test('names the commit, and the question says what runs and what could not be checked', async ({ page, server, admin }) => {
+		await mockServiceDetail(page, api({ ...found, rolled_back: true, identity: 'unknown_id' }), live);
+		await signIn(page, server, admin);
+		await open(page, server.baseURL, 'shop/api');
+		const line = page.getByTestId('newer-commit');
+		await expect(line).toContainText('There is a newer commit on main: a1b2c3d. It was not built here. Checked 2026-12-30 10:02 UTC.');
+		await expect(line).toContainText('it learns that with the next push');
+		await expectNoAxeViolations(page, 'newer commit');
+		await line.getByRole('button', { name: 'Deploy the newer commit' }).click();
+		const ask = dialog(page, 'Build and deploy shop/api?');
+		await expect(ask).toContainText('This builds the newest commit of main: a1b2c3d, or a newer one if there is one.');
+		await expect(ask).toContainText('The version that runs now was rolled back to. Deploying replaces it.');
+		await expect(ask).toContainText('it learns that with the next push. Look at the commit at your Git host first. Checked 2026-12-30 10:02 UTC.');
+	});
+
+	test('another repository at the address: a warning, no commit, and the Deploy question warns too', async ({ page, server, admin }) => {
+		await mockServiceDetail(page, api({ checked_at: found.checked_at, host: 'github.com', branch: 'main', warning: 'other', warning_at: found.checked_at }), live);
+		await signIn(page, server, admin);
+		await open(page, server.baseURL, 'shop/api');
+		await expect(page.getByTestId('repo-warning')).toContainText('is not the one that pushed before');
+		await expect(page.getByTestId('newer-commit')).toHaveCount(0);
+		await expectNoAxeViolations(page, 'repository warning');
+		await page.getByRole('button', { name: 'Deploy', exact: true }).click();
+		await expect(dialog(page, 'Build and deploy shop/api?')).toContainText('Its name may belong to somebody else now.');
+	});
+
+	test('a host that did not answer is named', async ({ page, server, admin }) => {
+		await mockServiceDetail(page, api({ checked_at: found.checked_at, host: 'github.com', branch: 'main', problem: 'no_answer' }), live);
+		await signIn(page, server, admin);
+		await open(page, server.baseURL, 'shop/api');
+		await expect(page.getByTestId('push-check-failed')).toContainText('ServerDock could not ask github.com about new commits (no answer).');
 	});
 });
 

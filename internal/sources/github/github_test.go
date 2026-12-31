@@ -14,10 +14,12 @@ import (
 	"encoding/json"
 	"encoding/pem"
 	"errors"
+	"fmt"
 	"io"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -26,6 +28,7 @@ import (
 	"github.com/Docker-Hunterpedia/serverdock/internal/actions"
 	"github.com/Docker-Hunterpedia/serverdock/internal/audit"
 	"github.com/Docker-Hunterpedia/serverdock/internal/secretbox"
+	"github.com/Docker-Hunterpedia/serverdock/internal/sources/gitrefs"
 	"github.com/Docker-Hunterpedia/serverdock/internal/sources/webhook"
 	"github.com/Docker-Hunterpedia/serverdock/internal/store"
 	"github.com/Docker-Hunterpedia/serverdock/internal/store/storetest"
@@ -80,6 +83,12 @@ type fakeGH struct {
 	auths    []string
 	bodies   []string
 	statuses []map[string]string
+	// tokenNames puts the repository in the token answer; repoID answers GET /repos (plan 0066).
+	tokenNames bool
+	repoID     int
+	// fail answers the token request with this status and these headers.
+	fail       int
+	failHeader map[string]string
 }
 
 func (f *fakeGH) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -99,9 +108,20 @@ func (f *fakeGH) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	case r.Method == "GET" && strings.HasSuffix(r.URL.Path, "/installation"):
 		w.WriteHeader(404)
 		_, _ = w.Write([]byte(`{"message":"Not Found"}`))
+	case r.Method == "POST" && strings.HasPrefix(r.URL.Path, "/app/installations/") && f.fail != 0:
+		for k, v := range f.failHeader {
+			w.Header().Set(k, v)
+		}
+		w.WriteHeader(f.fail)
 	case r.Method == "POST" && strings.HasPrefix(r.URL.Path, "/app/installations/"):
 		w.WriteHeader(201)
-		_ = json.NewEncoder(w).Encode(map[string]any{"token": "ghs_INSTALLTOKEN_SENTINEL"})
+		out := map[string]any{"token": "ghs_INSTALLTOKEN_SENTINEL"}
+		if f.tokenNames {
+			out["repositories"] = []map[string]any{{"id": 555, "full_name": "Acme/App"}}
+		}
+		_ = json.NewEncoder(w).Encode(out)
+	case r.Method == "GET" && r.URL.Path == "/repos/acme/app" && f.repoID != 0:
+		_ = json.NewEncoder(w).Encode(map[string]any{"id": f.repoID, "full_name": "Acme/App"})
 	case r.Method == "POST" && strings.Contains(r.URL.Path, "/statuses/"):
 		var m map[string]string
 		_ = json.Unmarshal(b, &m)
@@ -307,6 +327,141 @@ func TestPushTurnsIntoBuildsOfMatchingServices(t *testing.T) {
 	}
 	if _, err := a.Push(ctx, hdr("55555555-dddd", ghSign(secret, body), "push"), body); !errors.Is(err, webhook.ErrUnauthorized) {
 		t.Fatalf("no app: %v", err)
+	}
+}
+
+// Plan 0066 P0: one delivery builds at most 20 apps, and says how many it left out.
+func TestPushSaysHowManyAppsAreLeftOut(t *testing.T) {
+	a, _, st := newApp(t)
+	connect(t, a)
+	exec := func(q string, args ...any) {
+		if _, err := st.W.Exec(q, args...); err != nil {
+			t.Fatal(err)
+		}
+	}
+	exec(`INSERT INTO projects(id, name, created_at) VALUES (1, 'p', 'x')`)
+	add := func(i int) {
+		exec(`INSERT INTO services(id, project_id, name, image_ref, health_kind, health_timeout_s, health_passes, strategy, drain_s, stop_grace_s, created_at, updated_at)
+			VALUES (?, 1, ?, 'serverdock.invalid/pending:none', 'tcp', 60, 3, 'blue_green', 10, 10, 'x', 'x')`, i, fmt.Sprintf("app%02d", i))
+		exec(`INSERT INTO git_sources(service_id, kind, repo_url, branch, github_installation, github_repo, auto_deploy, created_at, updated_at) VALUES (?, 'github', 'https://github.com/acme/app', 'main', 9001, 'acme/app', 1, 'x', 'x')`, i)
+	}
+	body := []byte(`{"ref":"refs/heads/main","after":"` + strings.Repeat("e", 40) + `","repository":{"full_name":"acme/app"},"installation":{"id":9001}}`)
+	push := func(delivery string) []webhook.Call {
+		h := http.Header{}
+		h.Set("X-Hub-Signature-256", ghSign([]byte("WEBHOOKSECRET-SENTINEL"), body))
+		h.Set("X-GitHub-Delivery", delivery)
+		h.Set("X-GitHub-Event", "push")
+		calls, err := a.Push(context.Background(), h, body)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return calls
+	}
+	for i := 1; i <= 20; i++ {
+		add(i)
+	}
+	if calls := push("11111111-aaaa"); len(calls) != 20 || calls[0].LeftOut != 0 {
+		t.Fatalf("20 apps: %d calls, %d left out", len(calls), calls[0].LeftOut)
+	}
+	var log strings.Builder
+	a.Log = slog.New(slog.NewTextHandler(&log, nil))
+	for i := 21; i <= 23; i++ {
+		add(i)
+	}
+	if calls := push("22222222-bbbb"); len(calls) != 20 || calls[0].LeftOut != 3 || !strings.Contains(log.String(), "left_out=3") {
+		t.Fatalf("23 apps: %d calls, %d left out, log %q", len(calls), calls[0].LeftOut, log.String())
+	}
+}
+
+// Plan 0066 D3: a verified push teaches the repository's id to the apps of that repository.
+func TestAPushTeachesTheRepositorysID(t *testing.T) {
+	a, _, st := newApp(t)
+	connect(t, a)
+	exec := func(q string) {
+		if _, err := st.W.Exec(q); err != nil {
+			t.Fatal(err)
+		}
+	}
+	exec(`INSERT INTO projects(id, name, created_at) VALUES (1, 'p', 'x')`)
+	for i, repo := range []string{"acme/app", "acme/other"} {
+		exec(fmt.Sprintf(`INSERT INTO services(id, project_id, name, image_ref, health_kind, health_timeout_s, health_passes, strategy, drain_s, stop_grace_s, created_at, updated_at)
+			VALUES (%d, 1, 'a%d', 'serverdock.invalid/pending:none', 'tcp', 60, 3, 'blue_green', 10, 10, 'x', 'x')`, i+1, i))
+		exec(fmt.Sprintf(`INSERT INTO git_sources(service_id, kind, repo_url, branch, github_installation, github_repo, auto_deploy, repo_warning, created_at, updated_at) VALUES (%d, 'github', 'https://github.com/%s', 'main', 9001, '%s', 0, 'other', 'x', 'x')`, i+1, repo, repo))
+	}
+	body := []byte(`{"ref":"refs/tags/v1","after":"` + strings.Repeat("e", 40) + `","repository":{"id":555,"full_name":"Acme/App"},"installation":{"id":9001}}`)
+	h := http.Header{}
+	h.Set("X-Hub-Signature-256", ghSign([]byte("WEBHOOKSECRET-SENTINEL"), body))
+	h.Set("X-GitHub-Delivery", "11111111-aaaa")
+	h.Set("X-GitHub-Event", "push")
+	if _, err := a.Push(context.Background(), h, body); err != nil {
+		t.Fatal(err)
+	}
+	var got string
+	if err := st.R.QueryRow(`SELECT group_concat(COALESCE(repo_id, '-') || ' ' || COALESCE(repo_warning, '-'), ', ') FROM (SELECT * FROM git_sources ORDER BY service_id)`).Scan(&got); err != nil || got != "555 -, - other" {
+		t.Fatalf("%q %v", got, err)
+	}
+}
+
+// Plan 0066 D3: the token's repository id comes from the token answer, else one GET; what
+// cannot be read is unknown, not an error.
+func TestTokenRepo(t *testing.T) {
+	for name, c := range map[string]struct {
+		tokenNames bool
+		repoID     int
+		id         int64
+		full       string
+		asked      bool
+	}{
+		"in the token answer": {tokenNames: true, id: 555, full: "Acme/App"},
+		"asked once":          {repoID: 77, id: 77, full: "Acme/App", asked: true},
+		"not readable":        {asked: true},
+	} {
+		a, gh, _ := newApp(t)
+		connect(t, a)
+		gh.mu.Lock()
+		gh.tokenNames, gh.repoID, gh.calls = c.tokenNames, c.repoID, nil
+		gh.mu.Unlock()
+		token, id, full, err := a.TokenRepo(context.Background(), 9001, "acme/app")
+		if err != nil || token != "ghs_INSTALLTOKEN_SENTINEL" || id != c.id || full != c.full {
+			t.Errorf("%s: %d %q %v", name, id, full, err)
+		}
+		gh.mu.Lock()
+		asked := slices.Contains(gh.calls, "GET /repos/acme/app")
+		gh.mu.Unlock()
+		if asked != c.asked {
+			t.Errorf("%s: asked %v", name, asked)
+		}
+	}
+}
+
+// GitHub failing or limiting is not a refused token.
+func TestGitHubFailingIsNotARefusal(t *testing.T) {
+	for name, c := range map[string]struct {
+		status int
+		header map[string]string
+		want   error
+	}{
+		"its error":       {502, nil, gitrefs.ErrNoAnswer},
+		"too many":        {429, nil, gitrefs.ErrBusy},
+		"the rate limit":  {403, map[string]string{"X-RateLimit-Remaining": "0"}, gitrefs.ErrBusy},
+		"wait":            {403, map[string]string{"Retry-After": "60"}, gitrefs.ErrBusy},
+		"a real refusal":  {403, nil, nil},
+		"no installation": {404, nil, nil},
+	} {
+		a, gh, _ := newApp(t)
+		connect(t, a)
+		gh.mu.Lock()
+		gh.fail, gh.failHeader = c.status, c.header
+		gh.mu.Unlock()
+		_, _, _, err := a.TokenRepo(context.Background(), 9001, "acme/app")
+		switch {
+		case err == nil:
+			t.Errorf("%s: no error", name)
+		case c.want == nil && gitrefs.HostDown(err):
+			t.Errorf("%s: %v", name, err)
+		case c.want != nil && !errors.Is(err, c.want):
+			t.Errorf("%s: %v, want %v", name, err, c.want)
+		}
 	}
 }
 

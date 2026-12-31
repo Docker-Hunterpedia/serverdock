@@ -2,11 +2,11 @@ package store
 
 import "testing"
 
-// Migration 0038 (plan 0053) on a filled database (schema 37): no service that exists is
+// Migration 0040 (plan 0053) on a filled database (schema 39): no service that exists is
 // separated or cut from the internet by it, and nothing is pending.
-func TestMigration0038OnAFilledDatabase(t *testing.T) {
+func TestMigration0040OnAFilledDatabase(t *testing.T) {
 	dir := t.TempDir()
-	s, err := openWithT(t, dir, Options{Migrations: builtin[:37]})
+	s, err := openWithT(t, dir, Options{Migrations: builtin[:39]})
 	if err != nil {
 		t.Fatal(err)
 	}

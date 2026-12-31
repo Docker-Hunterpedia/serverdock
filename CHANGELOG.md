@@ -8,10 +8,14 @@ All notable changes are listed here. Each release has an honest **Breaking chang
 - **A firewall for the server** (This server › Firewall): turn it on, limit who may use SSH and choose which ports stay open. A change that you do not keep within 60 seconds goes back by itself, also when ServerDock is stopped. It can take over from ufw. New command: `serverdock firewall off|enable|status`. [Guide](docs/guides/firewall.md).
 
 ### Added
+- **Pushes missed while ServerDock was down are shown.** After a start ServerDock looks once for a newer commit of each watched branch, says so with a Deploy button, and warns when the repository at that address is another one than before. It deploys nothing by itself. [Guide](https://serverdock.oday-bakkour.com/docs/guides/missed-pushes/).
 - **Stop and start a service.** A stopped service keeps its settings, data and domains, answers 503 "This service is stopped", and nothing starts it by itself. An administrator's Stop needs an administrator to start it, and an API token has to say `start: true` to deploy a stopped service. [Guide](https://serverdock.oday-bakkour.com/docs/guides/stop-and-start/).
 
 ### A limit below what the app used
 - A memory limit lower than what the app used in the last 7 days now gives a warning with both numbers: after saving, in the dialogs for Deploy, Build and deploy and Redeploy, and as a line in the deploy's Check step. Nothing is stopped. ServerDock needs an hour of measurements first, so it says nothing right after this update. [Guide](docs/guides/why-a-deploy-failed.md#a-limit-below-what-the-app-used).
+
+### Deploy started notifications
+- A notification channel can also be told when a deploy or rollback of its apps starts and how it ends. Off for every channel until you tick it under Settings > Notifications. [Guide](https://serverdock.oday-bakkour.com/docs/guides/notifications/).
 
 ### Alerts for failed deploys
 - A second failed deploy of an app within an hour is now sent too. It was held back as a repeat. One app sends at most five such messages in an hour; the fifth says that the rest are only in the panel.

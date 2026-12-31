@@ -4,7 +4,7 @@ Branch `wip/networks`, ready to merge. Delete this file and `reviews/networks-sy
 
 ## State
 
-Built. The security review's 12 points, the accessibility review's 16 points and the systems review's 9 required changes are in the code. The migration is `0038_networks.sql`. Differences from the plan are in `docs/plans/0053-networks.md`, "Built".
+Built. The security review's 12 points, the accessibility review's 16 points and the systems review's 9 required changes are in the code. The migration is `0040_networks.sql`. Differences from the plan are in `docs/plans/0053-networks.md`, "Built".
 
 The systems review was never finished by its reviewer and the changes since 45b5ee7 had no second review by security, accessibility or systems.
 
