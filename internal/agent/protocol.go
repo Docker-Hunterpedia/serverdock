@@ -158,6 +158,8 @@ const (
 	OpAdoptFile   = "adopt_file"
 	// Plan 0056: the values of another panel's apps, for a move. Local-only.
 	OpOldValues = "old_values"
+	// The report of what another panel runs, without any value. Local-only.
+	OpOldLook = "old_look"
 )
 
 // OpSpec describes one stream op. The zero value is local-only: the hub refuses
@@ -303,6 +305,7 @@ var opSpecs = []OpSpec{
 	{Name: OpAdoptRead, MaxResult: 2 << 20, Timeout: 2 * time.Minute},
 	// Plan 0056: at most AdoptMaxRead apps, each read like adopt_read.
 	{Name: OpOldValues, MaxResult: 2 << 20, Timeout: 2 * time.Minute},
+	{Name: OpOldLook, MaxResult: 2 << 20, Timeout: 2 * time.Minute},
 	// Each names one container by id and creation time. A stop is waited for, up to its grace
 	// time and 30 s more; a copy is bounded like a volume copy. A file is at most 32 KiB.
 	{Name: OpAdoptPolicy, Timeout: shortOpTimeout},

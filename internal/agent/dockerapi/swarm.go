@@ -103,3 +103,88 @@ func (c *Client) ServiceInspect(ctx context.Context, id string) (ServiceRef, err
 	return ServiceRef{ID: s.ID, Created: created, Image: s.Spec.TaskTemplate.ContainerSpec.Image,
 		Version: s.Version.Index, Updating: state != "" && state != "completed" && state != "rollback_completed"}, nil
 }
+
+// SwarmState is the Swarm state Docker reports ("inactive", "active", ...) and, on a
+// manager, the number of nodes.
+func (c *Client) SwarmState(ctx context.Context) (state string, nodes int, err error) {
+	body, err := c.inspectBody(ctx, "info", "/info")
+	if err != nil {
+		return "", 0, err
+	}
+	var i struct {
+		Swarm struct {
+			LocalNodeState string
+			Nodes          int
+		}
+	}
+	if err := json.Unmarshal(body, &i); err != nil {
+		return "", 0, errors.New("dockerapi: bad info answer")
+	}
+	return i.Swarm.LocalNodeState, i.Swarm.Nodes, nil
+}
+
+// SwarmService is one Swarm service as the look at another panel needs it. Env holds the
+// values of its variables: it stays in the agent.
+type SwarmService struct {
+	ID      string
+	Version struct{ Index uint64 }
+	// CreatedAt as Docker sends it.
+	CreatedAt string
+	Spec      struct {
+		Name   string
+		Labels map[string]string
+		Mode   struct {
+			Replicated *struct{ Replicas *uint64 }
+			Global     *struct{}
+		}
+		TaskTemplate struct {
+			ContainerSpec struct {
+				Image  string
+				Labels map[string]string
+				Env    []string
+				Mounts []struct {
+					Type, Source, Target string
+					ReadOnly             bool
+				}
+				CapabilityAdd []string
+			}
+			Resources struct {
+				Limits struct{ MemoryBytes int64 }
+			}
+			Placement struct{ Constraints []string }
+			Networks  []struct{ Target string }
+		}
+		Networks []struct{ Target string }
+	}
+	Endpoint struct {
+		Ports []struct {
+			PublishedPort, TargetPort int
+			Protocol                  string
+		}
+	}
+	// ServiceStatus is filled from API 1.41 with status=true.
+	ServiceStatus *struct{ RunningTasks, DesiredTasks uint64 }
+}
+
+// String keeps the variables' values out of logs and errors.
+func (SwarmService) String() string { return "[swarm service]" }
+
+// ServiceList lists the Swarm services with their settings. A daemon that is not a manager
+// has none.
+func (c *Client) ServiceList(ctx context.Context) ([]SwarmService, error) {
+	st, body, err := c.call(ctx, c.short, http.MethodGet, "/services?status=true", nil)
+	if err != nil {
+		return nil, err
+	}
+	if st == http.StatusServiceUnavailable {
+		return nil, nil
+	}
+	if err := statusErr("service list", st, body, http.StatusOK); err != nil {
+		return nil, err
+	}
+	var list []SwarmService
+	if err := json.Unmarshal(body, &list); err != nil {
+		return nil, errors.New("dockerapi: bad service list")
+	}
+	return list, nil
+}

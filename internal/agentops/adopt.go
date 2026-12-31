@@ -248,7 +248,9 @@ type AdoptReadResult struct {
 type AdoptDeps struct {
 	Docker *dockerapi.Client
 	Folder func(string) (string, error)
-	moving bool // old_values (plan 0056): what Swarm writes is accepted
+	// Instance marks the helper of old_look (plan 0056).
+	Instance string
+	moving   bool // old_values (plan 0056): what Swarm writes is accepted
 }
 
 // AdoptHandlers is the adoption's op, for this server's own agent only.
