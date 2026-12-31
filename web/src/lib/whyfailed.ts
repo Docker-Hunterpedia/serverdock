@@ -16,6 +16,8 @@ export type Why = {
 	links: WhyLink[];
 	/** One sentence: why there is no button, or what to do. */
 	note?: string;
+	/** For an app that ran out of its limit: how much it used lately (plan 0067). */
+	used?: string;
 	question: string;
 };
 
@@ -40,6 +42,7 @@ export type ServiceFacts = {
 	replicas?: number;
 	processes?: unknown[];
 	memory_mb?: number;
+	recent_memory_mb?: number;
 	active_deploy?: number | null;
 };
 
@@ -290,6 +293,7 @@ export function whyFailed(i: DeployInput): Why {
 				link(`/servers/${encodeURIComponent(server)}`, "Open the server's page");
 				break;
 			}
+			if (i.service?.recent_memory_mb) out.used = `In the last 7 days it used up to ${mb(i.service.recent_memory_mb)}.`;
 			if (!i.admin) {
 				out.note = 'An administrator can raise the limit.';
 				break;

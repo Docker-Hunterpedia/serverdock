@@ -9,8 +9,10 @@
 	import { ApiError, runAction } from './api';
 	import Alerts from './Alerts.svelte';
 	import { focusStatus } from './focus';
+	import GuideLink from './GuideLink.svelte';
+	import { docUrl } from './site';
 	import Field from './Field.svelte';
-	import { cpusText, mutationMessage, type DockerInfo, type ServiceChange, type SetResourcesInput } from './services';
+	import { cpusText, memoryWarnings, mutationMessage, type DockerInfo, type ServiceChange, type SetResourcesInput } from './services';
 	import { parseCpus, parseMemory } from './mounts';
 	import type { ServiceCtx } from './servicectx.svelte';
 
@@ -109,7 +111,8 @@
 <section aria-labelledby="h-resources">
 	<h2 id="h-resources" tabindex="-1">Resources</h2>
 	<p class="note">Changes are saved now and used by the next deploy.</p>
-	<Alerts error={summary} {links} {status} bind:this={alerts} />
+	<p><GuideLink href={docUrl('guides/why-a-deploy-failed/#a-limit-below-what-the-app-used')} about="a limit below what the app used" /></p>
+	<Alerts error={summary} {links} {status} warning={memoryWarnings(ctx.service)[0]} bind:this={alerts} />
 	{#if offer}
 		{#if !ctx.noStart}<p class="deploy-now"><button type="button" class="primary" onclick={deployNow} aria-disabled={ctx.busy ? 'true' : undefined}>Deploy now</button></p>{/if}
 	{/if}

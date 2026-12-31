@@ -4,6 +4,8 @@
 	export type FormSpec = {
 		title: string;
 		lines: string[];
+		/** Lines that need the warning icon as well as words, after the lines. */
+		warnings?: string[];
 		label: string;
 		value: string;
 		hint?: string;
@@ -152,6 +154,7 @@
 		<h2 id="form-title-{uid}" bind:this={heading} tabindex="-1">{checked && spec.check ? spec.check.titleChecked : spec.title}</h2>
 		<div id="form-body-{uid}">
 			{#each spec.lines as line, i (i)}<p>{line}</p>{/each}
+			{#each spec.warnings ?? [] as w, i (i)}<p class="warn"><StatusIcon name="warn" /> {w}</p>{/each}
 			{#if spec.list}
 				<p>{spec.list.heading}</p>
 				<ul class="vols">{#each spec.list.items as item, i (i)}<li>{item}</li>{/each}</ul>
@@ -194,6 +197,9 @@
 	}
 	h2 {
 		margin-top: 0;
+	}
+	.warn {
+		font-weight: 600;
 	}
 	h2:focus {
 		outline: none;

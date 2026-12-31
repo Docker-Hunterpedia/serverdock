@@ -53,6 +53,37 @@ Only an administrator sees it. It is not offered when the limit comes from `serv
 
 If the limit was saved but the server refused the deploy, ServerDock puts the old limit back and says so.
 
+## A limit below what the app used
+
+ServerDock warns when you set a memory limit that is lower than what the app used in the last 7 days:
+
+> The limit is 256 MB, and this app used up to 412 MB on 28 December. With this limit it may be stopped for using too much memory.
+
+![The Resources form with the warning that the limit is below what the app used.](images/why-a-deploy-failed-memory.webp)
+
+It is a warning, never a stop. The limit is saved as you typed it and the deploy runs. Some programs use less when they get less, so "may" is meant.
+
+You see it in **Settings › Resources** after saving, and in the dialogs for **Deploy**, **Build and deploy** and **Redeploy**. A deploy by an API token, the CLI, a webhook or an automatic update has no dialog: it gets a line in its **Check** step and a warning on its page.
+
+The dialogs know only the limit saved in the panel. A lower limit in `serverdock.toml` is judged by the deploy, not by the dialog.
+
+### Where the number comes from
+
+ServerDock reads each container's memory every 15 seconds. The number is the highest one reading of **one** container of the app, without the file cache, which the server can take back when memory is short.
+
+That is why it differs from the graph. The graph includes file cache the app is using, adds up all containers of the app, and over 30 days shows averages of 10 minutes. Extra processes are not part of the number, because they have their own limits.
+
+### When nothing is said
+
+- Less than one hour of running was measured in the last 7 days. This is also so right after the update that brought this warning.
+- The app runs on another server, or is a static site.
+- The server has more than 64 apps, and this one is not measured.
+- There is no memory limit, or the limit is at or above what was used.
+
+No warning does not mean the limit is enough: an app can need more tomorrow. An app that already runs into its limit is measured below it, so the number cannot say how much it would like to have.
+
+When a deploy failed because the app reached its limit, the card **Why it failed** also says how much the app used in the last 7 days.
+
 ## Ask your AI
 
 **Ask your AI** copies a question you can paste into your own AI client. You see the text on the page too. It holds the names of the app, the deploy number, where it stopped, the reason in fixed words and the memory limit. It holds no log text, no image name, no address, no variable and no secret.
