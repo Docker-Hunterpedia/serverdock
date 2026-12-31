@@ -135,8 +135,8 @@ for m in "$DATA"/bin/serverdock-release-*.txt; do
     printf %s "$id" | grep -qx '[0-9a-f]\{16\}' || continue
     ! tr -d ' \t\r' 2>/dev/null <"$KEYS/retired" | grep -qxF "$id" || continue
     out=$(openssl dgst -sha256 -verify "$k" -signature "$T/$n.sig" "$T/$n.txt" 2>&1) && [ "$out" = "Verified OK" ] || continue
-    # The keys sign other files too (the news file): only a manifest is read.
-    [ "$(head -n 1 "$T/$n.txt")" = "serverdock-release-manifest 1" ] || break
+    # The keys sign other files too (the news file): only a manifest, of any format number, is read.
+    head -n 1 "$T/$n.txt" | grep -qx 'serverdock-release-manifest [0-9][0-9]*' || break
     v=$(sed -n 's/^version \(.*\)$/\1/p' "$T/$n.txt" | head -n 1)
     ! vlt "$v" "$floor" || break
     line=$(sed -n "s/^file serverdock-linux-$A linux $A \([0-9]*\) \([0-9a-f]\{64\}\)\$/\1 \2/p" "$T/$n.txt")

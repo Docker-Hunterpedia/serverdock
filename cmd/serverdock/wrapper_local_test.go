@@ -107,13 +107,18 @@ func signedFile(first string, lines ...string) []byte {
 	return []byte(first + "\n" + strings.Join(lines, "\n") + "\n")
 }
 
+// The kind of file on the first line is exact, the format number is free (ADR 0017).
 func TestWrapperReadsOnlyAManifest(t *testing.T) {
 	w := newMovedWrapper(t, wrapperScript)
 	lines := movedManifestLines()
-	if !w.runs(signedFile(release.HeaderLine, lines...)) {
-		t.Fatal("a signed manifest was refused")
+	const kind = "serverdock-release-manifest "
+	for _, first := range []string{release.HeaderLine, kind + "2", kind + "10"} {
+		if !w.runs(signedFile(first, lines...)) {
+			t.Errorf("a signed manifest that starts with %q was refused", first)
+		}
 	}
-	for _, first := range []string{release.NewsHeaderLine, release.AgentHeaderLine, release.HeaderLine + "0", ""} {
+	for _, first := range []string{release.NewsHeaderLine, release.AgentHeaderLine, kind + "1x", kind + "1 ", kind + "1\t",
+		kind + "1\r", kind, strings.TrimSpace(kind), " " + release.HeaderLine, "x" + release.HeaderLine, ""} {
 		if w.runs(signedFile(first, lines...)) {
 			t.Errorf("a signed file that starts with %q was taken as a manifest", first)
 		}

@@ -7,7 +7,6 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/Docker-Hunterpedia/serverdock/internal/release"
 	"github.com/Docker-Hunterpedia/serverdock/internal/release/releasetest"
 )
 
@@ -724,21 +723,20 @@ ls /var/lib/serverdock-cli/cache | wc -l > /out/entries
 	})
 }
 
-// The wrapper ignores lines it does not know, but reads only a file with the manifest's first line.
-func TestWrapperNeedsTheManifestsFirstLine(t *testing.T) {
+func TestWrapperAcceptsAFutureFormatItCanVerify(t *testing.T) {
 	forEachImage(t, func(t *testing.T, img string) {
 		bin := stubBinaryText("future", 0)
-		for header, ok := range map[string]bool{release.HeaderLine: true, "serverdock-release-manifest 7": false} {
-			rel := newTestRelease(t, releaseOpts{bins: map[string][]byte{"amd64": bin, "arm64": bin}, rawManif: func(m []byte) []byte {
-				s := strings.Replace(string(m), release.HeaderLine, header, 1)
-				return []byte(s + "sbom sbom.cdx.json 123 " + strings.Repeat("a", 64) + "\n")
-			}})
-			h := newHostTree(t)
-			h.release(rel)
-			r := h.scenario(`run w /usr/local/bin/serverdock x`).run(t, img)
-			if got := r.status("w") == 0; got != ok {
-				t.Errorf("first line %q: accepted=%v, want %v: %s", header, got, ok, r.text("w"))
-			}
+		rel := newTestRelease(t, releaseOpts{bins: map[string][]byte{"amd64": bin, "arm64": bin}, rawManif: func(m []byte) []byte {
+			// A later format: a higher number, new keywords, the lines the wrapper needs kept.
+			s := strings.Replace(string(m), "serverdock-release-manifest 1", "serverdock-release-manifest 7", 1)
+			s = strings.Replace(s, "\n", "\nnotes this release has new lines the wrapper does not know\n", 1) + "sbom sbom.cdx.json 123 " + strings.Repeat("a", 64) + "\n"
+			return []byte(s)
+		}})
+		h := newHostTree(t)
+		h.release(rel)
+		r := h.scenario(`run w /usr/local/bin/serverdock x`).run(t, img)
+		if r.status("w") != 0 {
+			t.Fatalf("a signed manifest in a later format that keeps the version and arch lines must be accepted: %s", r.text("w"))
 		}
 	})
 }
