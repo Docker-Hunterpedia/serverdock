@@ -497,6 +497,9 @@ func (rn *run) commitTx(ctx context.Context) error {
 		rn.r.cfg.Nets.Settle(context.WithoutCancel(ctx), rn.r.server.Name, rn.svc.id)
 		if rn.snap.Move != 0 {
 			rn.r.cfg.Nets.RepairSoon(rn.r.server.Name)
+		} else {
+			// The app may have been the one that ran outside ServerDock since a restore.
+			rn.r.cfg.Nets.repairIfRestored(ctx, rn.r.server.Name)
 		}
 	}
 	if err == nil && rn.snap.Switch != nil {

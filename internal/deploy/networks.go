@@ -936,8 +936,14 @@ func (n *Nets) RepairOn(ctx context.Context, server string, h NetHost) {
 	}
 	var failed map[int64]error
 	if held {
+		// Only what is not as saved is said to be so: an "Apply now" that worked stays done.
+		differ, err := n.differing(ctx, h, server, ids)
+		if err != nil {
+			warn(err)
+			return
+		}
 		failed = map[int64]error{}
-		for _, id := range ids {
+		for _, id := range differ {
 			failed[id] = errors.New(outsideNetworks)
 		}
 	} else {

@@ -107,7 +107,9 @@ type ProjectNetworksOut struct {
 	Unsupported string `json:"unsupported,omitempty"`
 	Preview     bool   `json:"preview"`
 	// Doubt says why no pair of this server can be promised to be apart ("" none).
-	Doubt     string               `json:"doubt,omitempty" doc:"why separation cannot be promised on this server, in words"`
+	Doubt string `json:"doubt,omitempty" doc:"why separation cannot be promised on this server, in words"`
+	// Held says why what is pending here is not applied by itself, and what to do.
+	Held      string               `json:"held,omitempty" doc:"why pending networks of this server are not applied by themselves, and what to do"`
 	Preset    string               `json:"preset,omitempty" doc:"open or database when the saved networks are exactly that preset"`
 	Services  []NetworkServiceView `json:"services"`
 	Networks  []NetworkView        `json:"networks" doc:"the project's own networks, and every shared network of its server"`
@@ -658,6 +660,12 @@ func (a *netActions) read(ctx context.Context, admin bool, in ProjectNetworksIn)
 		out.Networks = append(out.Networks, v)
 	}
 	out.Preset = a.presetNow(ctx, p, m)
+	// Asked only when something is pending: after a restore it looks at every app of the server.
+	if connected && slices.ContainsFunc(out.Services, func(s NetworkServiceView) bool { return s.Pending }) {
+		if held, _, err := a.Nets.outsideUp(rctx, h.Ops); err == nil && held {
+			out.Held = outsideNetworks
+		}
+	}
 	slices.SortFunc(out.Services, func(x, y NetworkServiceView) int { return strings.Compare(x.Name, y.Name) })
 	slices.SortFunc(out.Elsewhere, func(x, y NetMember) int { return strings.Compare(x.Project+"/"+x.Service, y.Project+"/"+y.Service) })
 	return out, nil
@@ -748,6 +756,8 @@ type draft struct {
 	offline map[int64]bool
 	created []netRow // ids below zero until written
 	removed []int64
+	// fromProject is the project the change is made from, 0 for a change of the server's.
+	fromProject int64
 }
 
 func newDraft(m *netModel) *draft {
@@ -1003,6 +1013,12 @@ func (a *netActions) commit(ctx context.Context, h NetHost, server string, d *dr
 	if parting && seen.Filtering.FilterOff != "" {
 		return out, actions.Conflict("networks do not separate anything on this server: %s. Nothing was changed", agent.CleanText(seen.Filtering.FilterOff, 200))
 	}
+	// Every change applies what is pending on the server, which is said when it is another project's.
+	for _, id := range d.m.ids() {
+		if s := d.m.services[id]; s.pending() && !s.Static && d.fromProject != 0 && s.Project != d.fromProject {
+			lines = append(lines, s.ProjectName+"/"+s.Name+": its saved networks are not applied yet, and this applies them too")
+		}
+	}
 	// Only now is it confirmed: nobody is asked to agree to what will be refused.
 	if len(lines) > 0 && !slices.Equal(lines, confirm) {
 		return out, &actions.UserError{Kind: actions.ErrConflict, Code: codeConfirmReach, Msg: "confirm what this changes", Names: lines}
@@ -1115,6 +1131,7 @@ func (a *netActions) commit(ctx context.Context, h NetHost, server string, d *dr
 		}
 	}
 	failed := a.Nets.applyOn(actx, server, h, ids)
+	a.Nets.repairIfRestored(actx, server)
 	for _, id := range ids {
 		if err := failed[id]; err != nil {
 			s := d.m.services[id]
@@ -1213,6 +1230,7 @@ func (a *netActions) saveProject(ctx context.Context, in NetworksSaveIn) (Networ
 		return NetworksChangeOut{}, a.fail(err, "save")
 	}
 	return a.edit(ctx, p.server, in.Confirm, func(d *draft) error {
+		d.fromProject = p.id
 		for _, c := range in.Create {
 			id, err := d.create(c.Name, p.id)
 			if err != nil {
@@ -1261,6 +1279,7 @@ func (a *netActions) setService(ctx context.Context, in ServiceNetworksSetIn) (N
 		return NetworksChangeOut{}, a.fail(err, "set")
 	}
 	return a.edit(ctx, p.server, in.Confirm, func(d *draft) error {
+		d.fromProject = p.id
 		s, err := d.service(p.name, in.member().Service)
 		if err != nil {
 			return err
@@ -1288,6 +1307,7 @@ func (a *netActions) delete(ctx context.Context, in NetworksDeleteIn) (NetworksC
 		return NetworksChangeOut{}, a.fail(err, "delete")
 	}
 	return a.edit(ctx, p.server, in.Confirm, func(d *draft) error {
+		d.fromProject = p.id
 		n, err := d.visible(in.Network, p.id)
 		if err != nil || n.Project != p.id {
 			return actions.NotFound("the project has no such network")
@@ -1303,6 +1323,7 @@ func (a *netActions) preset(ctx context.Context, in NetworksPresetIn) (NetworksC
 		return NetworksChangeOut{}, a.fail(err, "preset")
 	}
 	return a.edit(ctx, p.server, in.Confirm, func(d *draft) error {
+		d.fromProject = p.id
 		for _, n := range d.m.networks {
 			if n.Project == p.id {
 				d.remove(n.ID)

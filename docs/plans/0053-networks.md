@@ -294,3 +294,12 @@ None open. Shared names as `db.<project>.internal` were approved on 2026-12-29.
 
 - **Restore (plan 0054).** The id of a network is AUTOINCREMENT, so a restore raises it with the others and no network made after the backup gets its name again. Ranges Docker has are avoided. While any container runs outside ServerDock after a restore, the automatic repair changes no network on that server and marks the services not applied; an outside container that is started again keeps the networks it has. "Apply now" and a deploy are a person's decision and apply the saved settings.
 - **Firewall (plan 0050).** Its table has only an `input` chain. Docker's forward rules, and so the separation between bridges, are not touched. Containers reach the server's own ports with and without the firewall, as the guide says.
+
+### The hold, after the systems review (2026-12-31)
+
+- While held, the repair reads each container and says "not applied" only of what differs from the saved settings. The project's page says why and what to do.
+- The repair runs again after "Apply now", after an outside app is removed and after a deploy, so the alert clears by itself.
+- "Apply now" (and every other change) names the services of other projects that it applies too.
+- Checked on real containers (`TestOutsideNetworksAreKeptUntilApplyNow`), and once by hand on Ubuntu 24.04 with systemd: a restore from the page with the firewall on, separated apps and an app added after the backup.
+- Later: `outsideUp` lists the containers once per service; `Prepare` does not check Docker's version for a service without internet.
+

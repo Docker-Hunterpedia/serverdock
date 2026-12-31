@@ -27472,6 +27472,10 @@
             },
             "type": "array"
           },
+          "held": {
+            "description": "why pending networks of this server are not applied by themselves, and what to do",
+            "type": "string"
+          },
           "networks": {
             "description": "the project's own networks, and every shared network of its server",
             "items": {

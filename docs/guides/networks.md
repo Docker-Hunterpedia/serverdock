@@ -73,7 +73,7 @@ The separation is done by Docker's firewall rules. ServerDock looks at this ever
 
 ## Good to know
 
-- A change that says **Not applied yet** has been saved but has not reached the containers. Choose **Apply now**, or deploy the service again.
+- A change that says **Not applied yet** has been saved but has not reached the containers. Choose **Apply now**, or deploy the service again. **Apply now** applies what is waiting on the whole server: when that includes services of other projects, the dialog names them first. After a restore of ServerDock, while an app runs outside it, the page says so: nothing is applied by itself until you deploy that app again or remove it.
 - Moving an app to another server keeps its own networks. It leaves shared networks, and the move asks you about that first. It never joins a shared network of the same name over there.
 - Moving an app into a project that exists puts it in that project's networks of the same names. The move names them first.
 - If you restore ServerDock from a backup, the saved networks are applied again. A separation or "No internet" that you set after the backup is gone.

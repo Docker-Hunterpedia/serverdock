@@ -7,12 +7,23 @@ package deploy
 
 import (
 	"context"
+	"slices"
 	"strconv"
 
+	"github.com/Docker-Hunterpedia/serverdock/internal/agentops"
+	"github.com/Docker-Hunterpedia/serverdock/internal/policy"
 	"github.com/Docker-Hunterpedia/serverdock/internal/statebackup"
 )
 
 const outsideNetworks = "an app runs outside ServerDock since the restore, so no network here is changed by itself: deploy it again or remove it, then press Apply now"
+
+// repairIfRestored starts the repair again after something that can end the hold: an "Apply
+// now", or an outside app that was removed or deployed again. The alert goes with it.
+func (n *Nets) repairIfRestored(ctx context.Context, server string) {
+	if m, err := statebackup.ReadMarks(context.WithoutCancel(ctx), n.cfg.DB.R); err == nil && m.Deploy > 0 {
+		n.RepairSoon(server)
+	}
+}
 
 // outsideUp says whether a container of one of the services runs outside ServerDock, and
 // which containers of them are outside (stopped or not).
@@ -52,4 +63,55 @@ func (n *Nets) outsideUp(ctx context.Context, ops NetOps, services ...int64) (up
 		}
 	}
 	return up, ids, nil
+}
+
+// differing lists which of the services have a container that is not on what is saved, or that
+// could not be read. It changes nothing.
+func (n *Nets) differing(ctx context.Context, h NetHost, server string, ids []int64) ([]int64, error) {
+	m, err := loadNetModel(ctx, n.cfg.DB.R, server)
+	if err != nil {
+		return nil, err
+	}
+	want := map[int64]*netService{}
+	for _, id := range ids {
+		if s := m.services[id]; s != nil && !s.Static {
+			want[id] = s
+		}
+	}
+	ctx, cancel := bounded(ctx)
+	defer cancel()
+	cs, err := containersOf(ctx, h.Ops, want)
+	if err != nil {
+		return nil, err
+	}
+	differ := map[int64]bool{}
+	for _, c := range cs {
+		res, err := apply(ctx, h.Ops, agentops.NetworkApplyArgs{Phase: agentops.PhaseRead, Container: c.id})
+		if err != nil || !asSaved(h.Instance, c, res.On) {
+			differ[c.service.ID] = true
+		}
+	}
+	return slices.DeleteFunc(slices.Clone(ids), func(id int64) bool { return !differ[id] }), nil
+}
+
+// asSaved says whether the networks of ServerDock that a container is on are the saved ones.
+func asSaved(instance string, c *netContainer, on []agentops.NetworkOn) bool {
+	var have, saved []string
+	off := false
+	for _, o := range on {
+		switch {
+		case o.Name == policy.OffNetworkName(instance):
+			off = true
+		case c.service.NoInternet && !o.Internal:
+			return false
+		case o.Ours && o.Name != policy.AppNetworkName(instance):
+			have = append(have, o.Name)
+		}
+	}
+	for _, j := range c.service.joins(instance, c.main) {
+		saved = append(saved, j.Name)
+	}
+	slices.Sort(have)
+	slices.Sort(saved)
+	return (c.service.NoInternet || !off) && slices.Equal(have, saved)
 }

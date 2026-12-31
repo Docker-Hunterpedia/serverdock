@@ -15370,6 +15370,8 @@ export interface components {
                 project: string;
                 service: string;
             }[];
+            /** @description why pending networks of this server are not applied by themselves, and what to do */
+            held?: string;
             /** @description the project's own networks, and every shared network of its server */
             networks: {
                 foreign: string[];

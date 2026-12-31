@@ -28,6 +28,7 @@ type isoOps struct {
 	// unfiltered and on are what the server answers when it is read.
 	filter agentops.Filtering
 	on     []agentops.NetworkOn
+	onBy   map[string][]agentops.NetworkOn // by container, over on
 	// applied is every apply's arguments, swept every sweep's keep list; members is what a
 	// sweep reports.
 	applied []agentops.NetworkApplyArgs
@@ -73,6 +74,22 @@ func (o *isoOps) NetworkApply(_ context.Context, a agentops.NetworkApplyArgs) (a
 	if a.Phase == agentops.PhaseConnect && a.Container == o.failOn {
 		return agentops.NetworkApplyResult{}, errors.New("docker said no")
 	}
+	if on, ok := o.onBy[a.Container]; ok {
+		return agentops.NetworkApplyResult{On: on}, nil
+	}
+	// Without an answer of the test's own, a read says what was last applied.
+	if a.Phase == agentops.PhaseRead && o.on == nil {
+		var on []agentops.NetworkOn
+		for i := len(o.applied) - 1; i >= 0; i-- {
+			if last := o.applied[i]; last.Container == a.Container && last.Phase != agentops.PhaseRead {
+				for _, j := range last.Networks {
+					on = append(on, agentops.NetworkOn{Name: j.Name, Ours: true, Internal: true})
+				}
+				break
+			}
+		}
+		return agentops.NetworkApplyResult{On: on}, nil
+	}
 	return agentops.NetworkApplyResult{On: o.on}, nil
 }
 
@@ -90,8 +107,8 @@ func (o *isoOps) NetworkSweep(_ context.Context, a agentops.NetworkSweepArgs) (a
 	return res, nil
 }
 
-func (o *isoOps) ProjectNetworkEnsure(context.Context, string, string, int64) (agentops.ProjectNetworkResult, error) {
-	return agentops.ProjectNetworkResult{ID: "p", Subnet: "10.8.0.0/25"}, nil
+func (o *isoOps) ProjectNetworkEnsure(_ context.Context, name, _ string, _ int64) (agentops.ProjectNetworkResult, error) {
+	return agentops.ProjectNetworkResult{ID: "p", Subnet: "10.8." + name[len(name)-1:] + ".0/25"}, nil // one range each
 }
 
 func (o *isoOps) NetworkRemove(context.Context, string) error { return nil }
