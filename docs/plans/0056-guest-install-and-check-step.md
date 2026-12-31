@@ -953,3 +953,12 @@ No further look at the plan is needed; the reviews of the code stay.
 ## Questions for the maintainer
 
 1. **Leave out the API key?** ADR 0055 calls it "the other way", and the mock shows it. Recommendation: **yes, leave it out** (D4). For another server the agent is needed for the data anyway. Both reviews call this safe to build on now. ADR 0055 needs its line, with what is worse about the agent (D4), before S10.
+
+## As built up to S4, where it differs
+
+- Records are read from Dokploy v0.32.1 only (newest migration 1798194426675). The fixed SQL goes to `psql` on its standard input: it is too long for one argument.
+- The agent turns login passwords into hashes, so no password leaves it.
+- The activity entry of `movein.read_records` names the action and "this server", not the panel's version and tables.
+- `movein.get` shows the saved look again without looking.
+- The look reads the old proxy's files through a helper container that is never started.
+- Volume sizes and the memory an app uses are not read yet.
