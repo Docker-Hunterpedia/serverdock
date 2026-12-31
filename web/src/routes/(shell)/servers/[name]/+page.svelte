@@ -27,6 +27,7 @@
 	import { removalLines, DNS_CHECK_STAYS, listZones, recordText, type Schemas, type Zones } from '../../../../lib/dns';
 	import { cpusText } from '../../../../lib/builds';
 	import { agentShape, canUpgrade, certDaysLeft, certNote, getServer, lastUpgradeText, reasonLines, size, statusMark, syncText, type ServerDetail, type SyncResult } from '../../../../lib/servers';
+	import { getHost } from '../../../../lib/overview';
 	import { listServices, loadErrorMessage, servicePath, type Service } from '../../../../lib/services';
 	import { absolute } from '../../../../lib/time';
 
@@ -100,6 +101,7 @@
 	beforeNavigate(() => confirmDialog?.close());
 	onDestroy(() => {
 		ctrl?.abort();
+		clearTimeout(cpuTimer);
 	});
 
 	const local = $derived(s?.kind === 'local');
@@ -122,7 +124,7 @@
 		if (!h) return [];
 		const out: { name: string; value: string; detail: string }[] = [];
 		if (typeof h.cpu_used_pct === 'number') out.push({ name: 'CPU', value: `${Math.round(h.cpu_used_pct)} %`, detail: h.cpu_count ? `${h.cpu_count} ${h.cpu_count === 1 ? 'core' : 'cores'}` : '' });
-		else out.push({ name: 'CPU', value: '…', detail: 'measured after 15 seconds' });
+		else out.push(cpuAgain ? { name: 'CPU', value: 'Unknown', detail: 'could not be measured' } : { name: 'CPU', value: '…', detail: 'measured after 15 seconds' });
 		if (h.mem_total_bytes && typeof h.mem_available_bytes === 'number') out.push({ name: 'Memory', value: sizeOf(h.mem_total_bytes - h.mem_available_bytes), detail: `of ${sizeOf(h.mem_total_bytes)}` });
 		if (h.disk_total_bytes && typeof h.disk_free_bytes === 'number') out.push({ name: 'Disk', value: pct(h.disk_total_bytes - h.disk_free_bytes, h.disk_total_bytes), detail: `${sizeOf(h.disk_free_bytes)} free` });
 		if (h.load_avg) out.push({ name: 'Load', value: h.load_avg[1].toFixed(2), detail: 'last 5 minutes' });
@@ -131,6 +133,19 @@
 			out.push({ name: 'Apps', value: String(running), detail: running === apps.length ? 'all running' : `running, ${apps.length - running} not` });
 		}
 		return out;
+	});
+	// The first answer has no CPU figure yet. It is read once more, when the page said it would be there.
+	let cpuAgain = $state(false);
+	let cpuTimer: ReturnType<typeof setTimeout> | undefined;
+	$effect(() => {
+		if (!own || cpuTimer !== undefined || !srv.host || typeof srv.host.cpu_used_pct === 'number') return;
+		cpuTimer = setTimeout(async () => {
+			await getHost(ctrl?.signal).then(
+				(h) => Object.assign(srv, { host: h, hostAt: Date.now() }),
+				() => {}
+			);
+			cpuAgain = true;
+		}, 15_000);
 	});
 	const images = $derived(free.items.find((i) => i.id === 'images'));
 	const security = $derived(srv.updates?.state === 'on' ? srv.updates.security : 0);

@@ -27,10 +27,15 @@ All notable changes are listed here. Each release has an honest **Breaking chang
 - **Go back** to how it was before the restore for 7 days, in the dashboard or with `sudo -u serverdock serverdock state back`.
 - A restore keeps apps added or deployed since the backup running. They are listed, and nothing of them is removed until you decide.
 
+### Signing out
+- A sign-out that the server did not confirm is no longer shown as done: the page says that you may still be signed
+  in. When another sign-in has happened in the same browser meanwhile, that session is ended.
+
 ### Your server without SSH
 - **The page of a server has tabs:** Overview, Services, Logs, Updates, Disk, Terminal and Settings, with a **Server** and a **Free space** menu. Restart a service, read the system's logs, free space, set the time zone, make a swap file, set automatic security updates, allow a backup folder, and add or remove SSH keys with buttons. For the server ServerDock runs on; other servers follow.
 - **Check everything** looks at ServerDock, Docker, your apps, the network, security and the disk, and has a **Fix** button where a button helps. **Repair ServerDock** puts back its own files from the signed release; **Repair update** finishes an update that was interrupted.
 - The buttons run a short, fixed list of jobs through a helper that runs as root only while a job runs. An upgraded server turns them on once: **Turn on server buttons**, or `sudo serverdock host-jobs enable`. `disable` turns them off.
+- A change whose window you close goes on, also through its later steps, and the server's page says how it ended. The server's pages are easier to use with a screen reader, the keyboard, zoom, a small phone and forced colours.
 - Linux updates moved from Settings › Updates to the server's **Updates** tab. The server's name is not typed any more; a two-factor code is asked instead when the last one is too old.
 - The terminal on the server can be turned on and off in the dashboard, with a code. Turned off at the server, only the server turns it on again.
 - New guide: [Manage your server from the dashboard](docs/guides/your-server.md).

@@ -1,6 +1,7 @@
 <script lang="ts">
 	// "Check everything" (plan 0049 S5 and S6): what the server found, with what the panel itself knows about its version,
 	// its backup, its apps and its domains, a button where a button helps, and the two repairs.
+	import { afterRunning } from '../../../../../lib/host/run.svelte';
 	import { onDestroy } from 'svelte';
 	import Card from '../../../../../lib/Card.svelte';
 	import StatusIcon from '../../../../../lib/StatusIcon.svelte';
@@ -36,7 +37,11 @@
 	let checking = $state(false);
 	let run: HostRun | undefined = $state();
 	let ctrl: AbortController | undefined;
-	onDestroy(() => ctrl?.abort());
+	let left = false;
+	onDestroy(() => {
+		left = true;
+		ctrl?.abort();
+	});
 
 	const states = ['ok', 'warning', 'problem', 'unknown'];
 	const fromServer = (l: CheckLine): Line => {
@@ -75,8 +80,8 @@
 	/** The jobs of the system updates are told by their own status. */
 	const followUpdates =
 		(id: number): Follow =>
-		async () => {
-			const j = (await hostStatus()).job;
+		async (signal) => {
+			const j = (await hostStatus(signal)).job;
 			if (!j || j.id < id || j.state === 'queued') return { state: 'queued' };
 			if (j.state === 'running') return { state: 'running' };
 			return j.state === 'succeeded' ? { state: 'done' } : { state: 'failed', text: j.error || 'The server did not say why.' };
@@ -144,19 +149,21 @@
 		error = '';
 		ctrl?.abort();
 		const c = (ctrl = new AbortController());
-		try {
-			const [h, mine] = await Promise.all([runAction<HostCheck>('host.check', {}, c.signal), panelLines(c.signal)]);
-			if (c !== ctrl) return;
-			out = h;
-			own = mine;
-			at = h.at;
-		} catch (e) {
-			if (c === ctrl) error = (await loadErrorMessage(e)) ?? '';
-		} finally {
-			if (c === ctrl) checking = false;
+		// One that fails does not take the other with it: what the panel knows itself is shown also then.
+		const [h, mine] = await Promise.allSettled([runAction<HostCheck>('host.check', {}, c.signal), panelLines(c.signal)]);
+		if (c !== ctrl) return;
+		if (mine.status === 'fulfilled') own = mine.value;
+		if (h.status === 'fulfilled') {
+			out = h.value;
+			at = h.value.at;
 		}
+		// What could not be read is said, and of each part what is shown in its place.
+		const why = async (e: unknown) => (e instanceof ApiError ? ((await loadErrorMessage(e)) ?? '') : 'Could not be read.');
+		if (h.status === 'rejected') error = `${await why(h.reason)} ${out ? 'What you see of the server is from the check before.' : 'The server could not be checked: below is only what ServerDock knows itself.'}`;
+		if (mine.status === 'rejected') error = `${error || (await why(mine.reason))} ServerDock’s own lines could not be read: ${own.length ? 'they are from the check before.' : 'they are missing.'}`;
+		if (c === ctrl) checking = false;
 	}
-	const again = () => void check();
+	const again = () => void (left || check());
 	const on = $derived(srv.jobs?.state === 'on');
 	let first = true;
 	$effect(() => {
@@ -166,10 +173,13 @@
 	});
 
 	const lines = $derived([...own, ...(out?.lines ?? []).map(fromServer)]);
-	const count = (s: State) => (out ? String(lines.filter((l) => l.state === s).length) : '…');
+	// Without the server's own answer no number would be true.
+	const count = (s: State) => (out ? String(lines.filter((l) => l.state === s).length) : error ? 'Unknown' : '…');
 	const ORDER: Record<State, number> = { problem: 0, warning: 1, unknown: 2, ok: 3 };
 	const inGroup = (id: string) => lines.filter((l) => l.group === id).sort((a, b) => ORDER[a.state] - ORDER[b.state]);
 	const nothing = $derived(out?.repair.known && out.repair.differs.length === 0);
+	// A change that was still going when this page opened is read again as it ends.
+	onDestroy(afterRunning(again));
 </script>
 
 <svelte:head><title>Check everything · This server · ServerDock</title></svelte:head>
@@ -182,7 +192,7 @@
 		</div>
 		<button type="button" class="primary" onclick={check} aria-disabled={checking ? 'true' : undefined}>Check again</button>
 	</div>
-	<div role="alert">{#if error}<p><StatusIcon name="error" /> {error}{out ? ' What you see is from the check before.' : ''}</p>{/if}</div>
+	<div role="alert">{#if error}<p><StatusIcon name="error" /> {error}</p>{/if}</div>
 
 	<dl class="strip" data-testid="check-counts">
 		<div><dt>Problems</dt><dd><span class={['fig', { bad: lines.some((l) => l.state === 'problem') }]}>{count('problem')}</span></dd></div>

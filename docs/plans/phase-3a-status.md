@@ -7,7 +7,7 @@ The maintainer paused Phase 3 on 2026-12-29 and had it go on on 2026-12-30. Bran
 | Part | Plan | State |
 |---|---|---|
 | Root helper, logs, time zone, disk, swap, updates, SSH keys, terminal switch, backup folder, check and repair | 0049 | Built, reviewed, run on Ubuntu 22.04, 24.04, 26.04 and Debian 12, 13 |
-| Server pages | 0049 S6 | Built. Their accessibility fixes wait in `wip/a11y` |
+| Server pages | 0049 S6 | Built, reviewed, with their accessibility fixes. Small points left open are at the end of the plan. Not tested: Safari, a real screen reader |
 | Lost login | 0055 part 2 | Built, reviewed |
 | Why it failed | 0055 part 1 | Built. The fixes of its reviews were not reviewed a second time |
 | Update button for ServerDock | 0054 part B | Built, all three reviews approved. Real updates, one that works and one that goes back, were watched in a browser on 2026-12-30; the two faults found are corrected |
@@ -24,7 +24,6 @@ Each part has its own branch on GitHub (`wip/...`, unfinished code, never merged
 
 | Order | Branch | Part | Plan | What is missing | Note |
 |---|---|---|---|---|---|
-| 2 | `wip/a11y` | Server pages, accessibility | 0049 S6 | A short second review, the full browser run | [server-pages](handover/server-pages.md) |
 | 3 | `wip/firewall` | Firewall | 0050 | Second systems review, the system scenario again | [firewall](handover/firewall.md) |
 | 4 | `wip/sshprotect` | SSH protection | 0060 | Waits for the firewall (shared pieces) | [sshprotect](handover/sshprotect.md) |
 | 5 | `wip/networks` | Networks | 0053 | 9 required points of the [systems review](handover/reviews/networks-systems.md), tests with real Docker | [networks](handover/networks.md) |
