@@ -46,7 +46,9 @@ If the download or the database fails after that, while the data is loading, the
 
 ## When a backup waits for a locked table
 
-A backup of Postgres or MySQL waits **30 minutes** for a locked table. Then it gives up, and the reason on the database's Backups page names a locked table, for example: *Table "orders" (schema "public") is locked, and 2 more.* The alert says the same. A phone notification does not carry the name. The earlier backups are kept, the next scheduled backup runs as usual, and an update that makes a backup first does not start.
+A backup of Postgres or MySQL waits **30 minutes** for a locked table. Then it gives up, and the reason on the database's Backups page names a locked table, for example: *Table "orders" (schema "public") is locked, and 2 more.* The alert says the same. ServerDock's own notification on a phone does not carry the name; other channels that also arrive on a phone (ntfy, Gotify, Pushover, Telegram) carry the whole reason. The earlier backups are kept, the next scheduled backup runs as usual, and an update that makes a backup first does not start.
+
+MySQL can also end a backup at once with *Deadlock found when trying to get lock (1213)*, when an `ALTER TABLE` waits for a table the backup has already looked at. It means the same: let the change finish, then run the backup again.
 
 The usual causes are a migration that is still running or a session that opened a transaction and never closed it. A long read is enough when an `ALTER TABLE` waits behind it: the backup then waits behind both. ServerDock asks which tables are locked right after giving up, so the table it names may not be the one the backup waited for.
 

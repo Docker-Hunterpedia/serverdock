@@ -48,6 +48,8 @@ func TestQuoteTable(t *testing.T) {
 		"public.app":             `"public?app"`,
 		"a\u202eb\u200bc":        `"a?b?c"`,
 		"الطلبات":                `"الطلبات"`,
+		"مُدُن":                  `"مُدُن"`,
+		"किताब":                  `"किताब"`,
 		"order_items $1-2 new":   `"order_items $1-2 new"`,
 		strings.Repeat("x", 200): `"` + strings.Repeat("x", 64) + `"`,
 		strings.Repeat("😀", 40):  `"` + strings.Repeat("?", 40) + `"`,
