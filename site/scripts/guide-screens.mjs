@@ -85,6 +85,8 @@ const SHOTS = [
 	['restore-from-s3-page', '/settings/backups/restore', null, main],
 	['safe-server-updates-card', '/servers/local/updates', null, main],
 	['server-shell-card', '/servers/local/terminal', null, panel('Terminal on the server')],
+	['firewall-overview', '/servers/local/firewall', null, main],
+	['firewall-rules', '/servers/local/firewall', press(/Keep open port 6379/), dialog],
 	['your-server-overview', '/servers/local', null, main, 760],
 	['your-server-services', '/servers/local/services', null, main],
 	['your-server-disk', '/servers/local/disk', null, main],

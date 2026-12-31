@@ -430,6 +430,11 @@ type Routes struct {
 	// ProjectPool is --project-pool, on this server's routes: no trusted proxy of an app may
 	// be in it. Set before the first apply.
 	ProjectPool netip.Prefix
+	appPorts    []int // the public HTTP ports of the last apply
+	// PortsSent, when set, is told after the public ports were sent to the server and
+	// confirmed: the first time, and whenever they changed (plan 0050). It is called under
+	// the route lock and must not wait. Set before the first apply.
+	PortsSent func()
 	// PortAlerts, when set, is told about public ports that need a person.
 	PortAlerts PortAlerts
 	// DatabaseCheck asks a running database whether it may be opened to the outside (plan
@@ -717,6 +722,24 @@ func (r *Routes) send(ctx context.Context, retry bool) error {
 	return err
 }
 
+// notePorts tells PortsSent when an app's public HTTP port opened or closed. Both ways of
+// sending, with domains and without, come here.
+func (r *Routes) notePorts(routes []agentops.Route, failedPorts []int) {
+	ports := make([]int, 0, len(routes))
+	for _, x := range routes {
+		if !slices.Contains(failedPorts, x.Port) {
+			ports = append(ports, x.Port)
+		}
+	}
+	slices.Sort(ports)
+	if !slices.Equal(ports, r.appPorts) {
+		r.appPorts = ports
+		if r.PortsSent != nil && r.ports.told {
+			r.PortsSent()
+		}
+	}
+}
+
 // sendPorts is send without the domain part.
 func (r *Routes) sendPorts(ctx context.Context, retry bool) error {
 	routes, err := r.build(ctx)
@@ -736,6 +759,7 @@ func (r *Routes) sendPorts(ctx context.Context, retry bool) error {
 		return fmt.Errorf("applying the app routes: %w", err)
 	}
 	r.lastHash, r.configRefused = h, res.ConfigError != ""
+	r.notePorts(routes, res.FailedPorts)
 	if res.LeftOut > 0 {
 		// A copy was down when the agent looked. Its stop and start may look like no change
 		// here, so the next apply sends again.

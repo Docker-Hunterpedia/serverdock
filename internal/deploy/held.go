@@ -102,6 +102,7 @@ var heldRules = map[string]heldRef{
 	"host.swap_remove": heldNone, "host.timezone_set": heldNone, "host.updates_set": heldNone,
 	"host.ssh_key_add": heldNone, "host.ssh_key_remove": heldNone, "host.terminal_on": heldNone, "host.terminal_off": heldNone,
 	"host.folder_allow": heldNone, "host.folder_remove": heldNone, "host.repair_serverdock": heldNone, "host.repair_packages": heldNone,
+	"host.firewall_set": heldNone, "host.firewall_keep": heldNone, "host.firewall_back": heldNone, "host.firewall_recorded": heldNone,
 	"host.update_recorded": heldNone, "host.updates_check": heldNone, "host.updates_upgrade": heldNone,
 	"housekeeping.run_now": heldNone, "housekeeping.set": heldNone, "housekeeping.set_task": heldNone,
 	"members.invite": heldNone, "members.invite_cancel": heldNone, "members.remove": heldNone,

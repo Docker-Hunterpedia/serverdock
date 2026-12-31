@@ -29,6 +29,8 @@ var pinnedReads = map[string]pinned{
 	"host.check":            {scope: ScopeAdmin, sessionOnly: true},
 	"state.restore_sources": {scope: ScopeAdmin, sessionOnly: true},
 	"state.restore_status":  {scope: ScopeAdmin, sessionOnly: true},
+	// Plan 0050: the server's firewall.
+	"host.firewall": {scope: ScopeAdmin, sessionOnly: true},
 }
 
 // pinnedChanges is the same for the actions of plan 0047 that change something.
@@ -54,6 +56,9 @@ var pinnedChanges = map[string]pinned{
 	// An SSH key and the terminal outlive the session: a code of their own each time (D4).
 	"host.ssh_key_add": {risk: RiskMutate, scope: ScopeAdmin, sensitive: true, sessionOnly: true, ownCode: true},
 	"host.terminal_on": {risk: RiskMutate, scope: ScopeAdmin, sensitive: true, sessionOnly: true, ownCode: true},
+	// Plan 0050: Keep and Go back take no code: they follow the change that asked for one.
+	"host.firewall_keep": {risk: RiskMutate, scope: ScopeAdmin, sensitive: true, sessionOnly: true},
+	"host.firewall_back": {risk: RiskMutate, scope: ScopeAdmin, sensitive: true, sessionOnly: true},
 }
 
 type pinned struct {
@@ -95,6 +100,7 @@ var pinnedRecentCode = map[string]pinned{
 	"host.terminal_off":              handOver,
 	"host.folder_allow":              handOver,
 	"host.folder_remove":             handOver,
+	"host.firewall_set":              handOver,
 	"host.repair_serverdock":         handOver,
 	"host.repair_packages":           handOver,
 	// Restarting the server and installing updates (plan 0049 D4, amends ADR 0052).

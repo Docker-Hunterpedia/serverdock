@@ -24,7 +24,7 @@ Each part has its own branch on GitHub (`wip/...`, unfinished code, never merged
 
 | Order | Branch | Part | Plan | What is missing | Note |
 |---|---|---|---|---|---|
-| 3 | `wip/firewall` | Firewall | 0050 | Second systems review, the system scenario again | [firewall](handover/firewall.md) |
+| 3 | `wip/firewall` | Firewall | 0050 | Third reviews done; to merge | [plan 0050](0050-server-firewall.md) |
 | 4 | `wip/sshprotect` | SSH protection | 0060 | Waits for the firewall (shared pieces) | [sshprotect](handover/sshprotect.md) |
 | 5 | `wip/networks` | Networks | 0053 | 9 required points of the [systems review](handover/reviews/networks-systems.md), tests with real Docker | [networks](handover/networks.md) |
 | 6 | `wip/project` | Project page, shared variables | 0051 | The project page (S3 to S5), reviews of S10 to S12 | [project](handover/project.md) |
