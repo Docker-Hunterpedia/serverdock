@@ -312,3 +312,26 @@ func TestSSHReloadThatKills(t *testing.T) {
 		t.Errorf("notice %q", d.Protection.Notice)
 	}
 }
+
+// Several changes in a few seconds, each a restart in socket mode, never reach systemd's start
+// limit: it would fail ssh.socket with the service, and port 22 would stay closed.
+func TestSSHRestartsStayUnderTheStartLimit(t *testing.T) {
+	r := newSSHRig(t)
+	r.startLimit = 1
+	for i := range 3 {
+		if got := r.set("off", "own"); got != "" {
+			t.Fatalf("set %d: %q\n%s", i, got, r.out.String())
+		}
+		c, _ := r.change()
+		if got := r.back(c.ID); got != "" {
+			t.Fatalf("back %d: %q", i, got)
+		}
+	}
+	r.open("after three changes")
+	// The units restart SSH too.
+	for name, text := range sshUnitTexts() {
+		if strings.Contains(text, "restart ssh.service; }") && !strings.Contains(text, "reset-failed ssh.service; /usr/bin/systemctl ") {
+			t.Errorf("%s restarts without a reset of the start counter:\n%s", name, text)
+		}
+	}
+}

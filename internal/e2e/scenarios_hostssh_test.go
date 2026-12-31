@@ -3,6 +3,7 @@ package e2e
 import (
 	"bytes"
 	"encoding/json"
+	"fmt"
 	"os"
 	"strings"
 	"testing"
@@ -652,6 +653,19 @@ func TestE2EHostSSH(t *testing.T) {
 			r.startAs(mode)
 		})
 	}
+
+	// Changes right after one another, each a restart in socket mode: systemd's start limit
+	// would fail ssh.socket with the service, and nothing would listen any more.
+	h.sub("changes-in-a-row", func() {
+		r.startAs("socket")
+		r.open("before") // the first connection starts the service
+		for i := range 4 {
+			id, reason := r.set("off", "own")
+			r.want(fmt.Sprintf("change %d", i), reason, "")
+			r.want(fmt.Sprintf("back %d", i), r.back(id), "")
+		}
+		r.open("after changes in a row")
+	})
 
 	h.sub("uninstall", func() {
 		r.startAs("socket")

@@ -25,7 +25,7 @@ const sshRestoreScript = "if [ -e " + hostjob.SSHOldFile + " ]; then /bin/mv -T 
 // sshLoadScript is sshGuard.load for a unit: constant text, the flag is ours.
 func sshLoadScript(flag string) string {
 	return "if /usr/bin/systemctl -q is-active ssh.socket; then ! /usr/bin/systemctl -q is-active ssh.service || " +
-		"{ /usr/sbin/sshd -t && /usr/bin/systemctl " + flag + "restart ssh.service; }; " +
+		"{ /usr/sbin/sshd -t && { /usr/bin/systemctl reset-failed ssh.service; /usr/bin/systemctl " + flag + "restart ssh.service; }; }; " +
 		"else /usr/bin/systemctl " + flag + "try-reload-or-restart ssh.service; fi"
 }
 

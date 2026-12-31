@@ -385,6 +385,9 @@ func (g sshGuard) load(ctx context.Context) error {
 	if _, err := g.run(ctx, "sshd", "-t"); err != nil {
 		return err
 	}
+	// A few restarts in a row reach systemd's start limit, which fails ssh.socket too and
+	// leaves nothing listening. The reset starts the count again; the unit runs, so it hides nothing.
+	_, _ = g.run(ctx, "systemctl", "reset-failed", "ssh.service")
 	_, err := g.run(ctx, "systemctl", "restart", "ssh.service")
 	return err
 }

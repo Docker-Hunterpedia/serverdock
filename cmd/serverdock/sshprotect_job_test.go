@@ -39,6 +39,9 @@ type sshRig struct {
 	restartFails, wayFails bool
 	// reloadKills: a reload kills the running sshd (a start works).
 	reloadKills bool
+	// startLimit: systemd refuses a restart after this many without a reset-failed, and then
+	// ssh.socket fails with the service and nothing listens.
+	startLimit, starts int
 	// lockedOut: the way back could not take the lock.
 	lockedOut bool
 	// loaded says the running SSH refuses passwords.
@@ -258,6 +261,9 @@ func (r *sshRig) systemd(argv []string) {
 		r.armed = false
 		set(0)
 	case argv[1] == "reset-failed":
+		if slices.Contains(argv[2:], "ssh.service") {
+			r.starts = 0
+		}
 		for _, u := range argv[2:] {
 			delete(r.wayFailed, u)
 			if r.units[u] != nil {
@@ -266,7 +272,15 @@ func (r *sshRig) systemd(argv []string) {
 		}
 		set(0)
 	case key == "systemctl restart ssh.service" || key == "systemctl try-reload-or-restart ssh.service":
+		if argv[1] == "restart" {
+			r.starts++
+		}
 		switch {
+		case r.startLimit > 0 && r.starts > r.startLimit:
+			for _, u := range r.units {
+				u.active, u.failed = false, true
+			}
+			set(1)
 		case argv[1] == "try-reload-or-restart" && !r.units["ssh.service"].active:
 			set(0)
 		case r.restartFails:
