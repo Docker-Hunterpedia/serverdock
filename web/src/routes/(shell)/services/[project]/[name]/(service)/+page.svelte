@@ -34,7 +34,7 @@
 	const clock = (iso: string) => (Number.isNaN(Date.parse(iso)) ? 'unknown' : new Date(iso).toISOString().slice(11, 16) + ' UTC');
 	const sec6 = $derived(svc?.warnings.find((w) => w.code === 'shares_panel_address'));
 	const forced = $derived(svc.strategy !== 'stop_first' && (svc.volumes ?? []).some((m) => !m.read_only) && (svc.effective_strategy ?? 'stop_first') === 'stop_first');
-	const down = $derived(several ? !several.webUp : svc.state === 'exited' || svc.state === 'missing');
+	const down = $derived(several ? !several.webUp : ['exited', 'missing', 'stopped'].includes(svc.state) || liveC?.state === 'exited');
 	const restarts = (n: number) => `${n} ${n === 1 ? 'restart' : 'restarts'}`;
 	const health = $derived.by(() => {
 		const h = svc.health;

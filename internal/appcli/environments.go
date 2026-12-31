@@ -47,8 +47,9 @@ func (c *cli) envs(ctx context.Context, args []string) error {
 // promote is services.promote; without --to the target is the app of the same name in production.
 func (c *cli) promote(ctx context.Context, args []string) error {
 	var to string
-	var noWait bool
+	var noWait, start bool
 	pos, err := c.parse("promote", args, 1, func(fl *flag.FlagSet) {
+		fl.BoolVar(&start, "start", false, "")
 		fl.StringVar(&to, "to", "", "")
 		fl.BoolVar(&noWait, "no-wait", false, "")
 	})
@@ -67,7 +68,7 @@ func (c *cli) promote(ctx context.Context, args []string) error {
 	}
 	c.note("Promoting %s to %s", from, to)
 	var d deploy.PromoteOut
-	if err := cl.call(ctx, "services.promote", m{"from": from, "to": to}, &d); err != nil {
+	if err := cl.call(ctx, "services.promote", alsoStart(m{"from": from, "to": to}, start), &d); err != nil {
 		var ae *apiError
 		if errors.As(err, &ae) && ae.Code == deploy.CodeOtherImage {
 			said := *ae // the message is what is printed

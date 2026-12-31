@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/Docker-Hunterpedia/serverdock/internal/checks"
 	"github.com/Docker-Hunterpedia/serverdock/internal/e2e/relset"
 )
 
@@ -164,6 +165,47 @@ func TestE2EHostRepair(t *testing.T) {
 			h.t.Errorf("after the repair: %+v", c.Repair)
 		}
 		h.expectCode(h.sd("doctor"), 0, "doctor after the repair")
+	})
+
+	// A server installed with 0.2.1 or older keeps its unit over an update from the dashboard: the repair and
+	// `upgrade --reinstall` are how it gets the start limit of now, and doctor says so until then.
+	h.sub("the-start-limit-reaches-an-installed-server", func() {
+		unitResult := func() (state, detail string) {
+			rep, _ := h.doctor()
+			for _, x := range rep.Results {
+				if x.ID == checks.IDUnit {
+					return x.State, x.Detail
+				}
+			}
+			return "", ""
+		}
+		old := func() {
+			h.must(h.rootSh("sed -i 's/^StartLimitBurst=10$/StartLimitBurst=5/' "+unitFile+" && systemctl daemon-reload"), "the unit as 0.2.1 wrote it")
+			state, detail := unitResult()
+			if got := h.systemctlShow("StartLimitBurst")["StartLimitBurst"]; got != "5" || state != "warn" || !strings.Contains(detail, `StartLimitBurst is "5"`) {
+				h.t.Fatalf("the old unit: burst %q, doctor %s: %s", got, state, detail)
+			}
+		}
+		fixed := func(by string) {
+			h.waitReady(2 * time.Minute)
+			state, detail := unitResult()
+			got := h.systemctlShow("StartLimitBurst")["StartLimitBurst"]
+			h.summary("after %s: StartLimitBurst=%s, doctor %s", by, got, state)
+			if got != "10" || state != "ok" {
+				h.t.Errorf("after %s: burst %q, doctor %s: %s", by, got, state, detail)
+			}
+		}
+		old()
+		if c := check(); !slices.Equal(c.differs(), []string{"unit"}) {
+			h.t.Errorf("Check everything found %v, want the unit", c.differs())
+		}
+		if j := run("host.repair_serverdock"); j.State != "succeeded" {
+			h.t.Fatalf("%+v\n%s", j, helperLog())
+		}
+		fixed("Repair ServerDock")
+		old()
+		h.must(h.upgrade("--version", relset.New, "--yes", "--reinstall"), "upgrade --reinstall")
+		fixed("upgrade --reinstall")
 	})
 
 	h.sub("a-file-of-somebody-else", func() {

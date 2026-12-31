@@ -61,6 +61,10 @@ func (p *Previews) seed(ctx context.Context, _ actions.Call, j jobs.Job) error {
 		if err != nil {
 			return fmt.Errorf("the database %s is not in both projects", agent.CleanText(name, 64))
 		}
+		// Plan 0052: nothing is seeded from a stopped database.
+		if err := jobs.RefuseStopped(ctx, p.DB.R, source); err != nil {
+			return fmt.Errorf("the database %s is stopped, so its data was not copied", agent.CleanText(name, 64))
+		}
 		// A run after a cut one loads the same backup. Which one, and that data may be there,
 		// is recorded right before the first byte: what fails earlier can take another.
 		id, ok := began[name]

@@ -104,6 +104,9 @@ type Options struct {
 	Log  io.Writer
 	// Only lists the versions to build; empty means all.
 	Only []string
+	// SPA embeds the dashboard, built anew for each version (it needs npm and web/node_modules), for
+	// the scenario a person watches in a browser.
+	SPA bool
 }
 
 func (o Options) logf(format string, a ...any) {
@@ -179,7 +182,16 @@ func Build(o Options) (*Set, error) {
 		if err := os.MkdirAll(dir, 0o755); err != nil {
 			return nil, err
 		}
-		if err := buildBinary(repo, filepath.Join(dir, "serverdock-linux-"+arch), r, base); err != nil {
+		if o.SPA {
+			// As in a release, the two versions' pages have other file names.
+			web := exec.Command("npm", "run", "build")
+			web.Dir = filepath.Join(repo, "web")
+			web.Env = append(os.Environ(), "SD_WEB_VERSION=e2e-"+r.Version)
+			if b, err := web.CombinedOutput(); err != nil {
+				return nil, fmt.Errorf("relset: the dashboard of %s: %v\n%s", r.Version, err, b)
+			}
+		}
+		if err := buildBinary(repo, filepath.Join(dir, "serverdock-linux-"+arch), r, base, o.SPA); err != nil {
 			return nil, err
 		}
 		other := "arm64"
@@ -299,7 +311,7 @@ func (s *Set) ArtifactDir(version string) string {
 
 // buildBinary builds the test-tagged server of one release. The extra migrations are added with -overlay, so the
 // tree is not touched. The build is static (CGO off), trimmed, with the version and floor stamped as release.mk does.
-func buildBinary(repo, dst string, r Release, base int) error {
+func buildBinary(repo, dst string, r Release, base int, spa bool) error {
 	tmp, err := os.MkdirTemp("", "relset-overlay-")
 	if err != nil {
 		return err
@@ -314,7 +326,11 @@ func buildBinary(repo, dst string, r Release, base int) error {
 		}
 		replace[filepath.Join(repo, migDir, name)] = src
 	}
-	args := []string{"build", "-trimpath", "-tags", "releasetestkeys,nobadger,nomysql,nopgx",
+	tags := "releasetestkeys,nobadger,nomysql,nopgx"
+	if spa {
+		tags += ",spa"
+	}
+	args := []string{"build", "-trimpath", "-tags", tags,
 		"-ldflags", fmt.Sprintf("-s -w -X main.version=%s -X main.floor=%s -X main.testNoSelfUpdate=1", r.Version, r.Floor), "-o", dst}
 	for i, e := range r.Edits {
 		path := filepath.Join(repo, filepath.FromSlash(e.File))

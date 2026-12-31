@@ -139,6 +139,8 @@ jobs:
           # the update button on a full disk (plan 0054)
           - TestE2EUpdateOnAFullDiskOfABadVersion
           - TestE2EUpdateOnAFullDiskOfAGoodVersion
+          # a rollback after other starts, and a crash loop that still ends (the unit's start limit)
+          - TestE2ERollbackAfterOtherStarts
           - TestE2EFloorLoweredOnlyByAllowBelowFloor
           - TestE2EMigrationCapReachedExit78
           - TestE2ELostTOTPAdminResetNewSetupToken
@@ -148,6 +150,7 @@ jobs:
           - TestE2EHostServer
           - TestE2EHostAccess
           - TestE2EHostRepair
+          - TestE2EStopAndStart
         exclude:
           # The longest scenarios (a 10 minute cap; the interrupted installs: each cut scenario has its own 5 minute
           # cap per command and stays under the 50 minute test timeout) are not about the distribution: they run on
