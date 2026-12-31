@@ -281,3 +281,11 @@ test.describe('Deploy detail: when there is no log to show', () => {
 		await expectNoAxeViolations(page, 'deploy page: not found');
 	});
 });
+
+// A link from the Overview (plan 0069, D7) says #log: it arrives also when nothing was kept.
+test('a link to the log arrives at its card when there is no kept log', async ({ page, server, admin }) => {
+	seedFailed(server);
+	await signIn(page, server, admin);
+	await page.goto(`${url(server.baseURL, 3)}#log`);
+	await expect(page.locator('#log-title')).toBeFocused();
+});

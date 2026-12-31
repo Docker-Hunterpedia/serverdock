@@ -9,6 +9,7 @@ import (
 	"context"
 	"database/sql"
 	"fmt"
+	"os"
 	"os/exec"
 	"strings"
 	"testing"
@@ -253,5 +254,81 @@ func TestOutsideAddedSince(t *testing.T) {
 	}
 	if !strings.Contains(itDocker(t, "volume", "ls", "-q"), policy.VolumeDockerName(o.g.inst, o.svc, "data")) {
 		t.Error("the volume was removed")
+	}
+}
+
+// Networks and a restore (plan 0053 with plan 0054). At the time of the backup web and its
+// database are on a network of their own. After it, a new app (api) with its own database
+// (store) was added, and both apps' database db was given to api on another network. After
+// the restore neither app loses a database by itself; "Apply now" separates as saved.
+func TestOutsideNetworksAreKeptUntilApplyNow(t *testing.T) {
+	n := newIsoRig(t)
+	ref := os.Getenv("SD_TEST_APP_IMAGE")
+	n.svc["p/store"] = addServiceTo(t, n.x.st, 1, "store")
+	mustExec(t, n.x.st, `UPDATE services SET container_port = 8080`)
+	d, err := n.x.deployService(t, n.svc["p/store"], itPeerSnapshot(ref, "/cgi-bin/id", 30))
+	if err != nil {
+		t.Fatal(err)
+	}
+	n.deploy["p/store"] = d
+	n.call("networks.save", map[string]any{"project": "p", "create": []map[string]any{{"name": "back", "services": []string{"web", "db"}}}})
+	n.call("networks.save", map[string]any{"project": "p", "create": []map[string]any{{"name": "later", "services": []string{"api", "store", "db"}}}})
+	web, api, db, store := n.container("p/web"), n.container("p/api"), n.container("p/db"), n.container("p/store")
+	n.nets.Wait()
+
+	uses := func(when string, want bool, from, to, name string) {
+		t.Helper()
+		if body, ok := isoFetch(from, name); (ok && body == "app-"+to[:12]) != want {
+			t.Errorf("%s: reaches %s: %v, want %v (%q)", when, name, !want, want, body)
+		}
+	}
+	uses("before", true, web, db, "db")
+	uses("before", true, api, db, "db")
+	uses("before", true, api, store, "store")
+
+	// The database as the backup had it: no api, no store, no network "later".
+	var mark int64
+	if err := n.x.st.R.QueryRow(`SELECT max(id) + 1000 FROM deploys`).Scan(&mark); err != nil {
+		t.Fatal(err)
+	}
+	mustExec(t, n.x.st, `DELETE FROM networks WHERE name = 'later'`)
+	for _, name := range []string{"p/api", "p/store"} {
+		mustExec(t, n.x.st, `UPDATE services SET active_deploy_id = NULL WHERE id = ?`, n.svc[name])
+		mustExec(t, n.x.st, `DELETE FROM deploys WHERE service_id = ?`, n.svc[name])
+		mustExec(t, n.x.st, `DELETE FROM services WHERE id = ?`, n.svc[name])
+	}
+	mustExec(t, n.x.st, `UPDATE services SET network_applied_rev = network_rev`)
+	mustExec(t, n.x.st, `UPDATE sqlite_sequence SET seq = ? WHERE name = 'deploys'`, mark)
+	mustExec(t, n.x.st, `INSERT INTO meta(key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value`, statebackup.OutsideKey,
+		fmt.Sprintf(`{"deploy":%d,"service":100000,"project":100000}`, mark))
+
+	nets := func() string {
+		var out []string
+		for _, c := range []string{web, api, db, store} {
+			out = append(out, itDocker(t, "inspect", "-f", `{{range $n, $v := .NetworkSettings.Networks}}{{$n}} {{end}}`, c))
+		}
+		return strings.Join(out, " | ")
+	}
+	before := nets()
+	n.nets.Repair(context.Background(), "")
+	if got := nets(); got != before {
+		t.Errorf("the repair changed networks:\n%s\n%s", before, got)
+	}
+	uses("after the restore", true, web, db, "db")
+	uses("after the restore", true, api, db, "db")
+	uses("after the restore", true, api, store, "store")
+	pending := func(name string) bool { return pendingNow(t, n.x.st, n.svc[name]) }
+	if !pending("p/db") || pending("p/web") {
+		t.Errorf("not applied is said of what differs only: db %v, web %v", pending("p/db"), pending("p/web"))
+	}
+
+	n.call("networks.save", map[string]any{"project": "p"}) // Apply now
+	n.nets.Wait()
+	uses("after Apply now", true, web, db, "db")
+	uses("after Apply now", false, api, db, "db")
+	uses("after Apply now", true, api, store, "store")
+	n.nets.Repair(context.Background(), "")
+	if pending("p/db") || pending("p/web") {
+		t.Error("applied, and said as not applied again")
 	}
 }

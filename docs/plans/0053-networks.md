@@ -265,5 +265,45 @@ None open. Shared names as `db.<project>.internal` were approved on 2026-12-29.
 - The service page has "Who can reach this app" with its own Internet line (`ServiceReach.svelte`); the Networks dialog has no "No internet" box.
 - **Security review changes.** Docker's filter is read on every view and apply (unit, `daemon.json`, `bridge-nf-call-iptables`, 26.0.0/26.0.1). Off: new separations are refused and the page says so; not judged: "Not certain", no refusal. Projects change in groups that share a network, so one failure holds up only its group. A failed repair leaves the service pending and raises the alert `networks_not_applied`. Tasks are always joined between create and start. The test helper dials only inside the source's ranges. `projects.networks` is not an MCP tool.
 - A move never joins a shared network; it names one of the same name on the new server. In an existing project it asks a tick for the own networks it joins. The new server's Docker version and filter are asked when the move is planned.
-- A custom `--project-pool` smaller than about a /18 has no room for own networks, because the last 64 free /25 stay for new projects.
+- A quarter of `--project-pool`, at most 64 free /25, stays for new projects. A network with no room is refused before it is saved.
+- **Systems review.** A connected server's reconciler applies before it starts; an agent without `networks/1` starts nothing that is to be separated, and the server's alert says so. A good deploy settles the pending state. Repair runs outside the container-event handler and the sync, one at a time per server, 3 minutes at most. The sweep and the making of networks take turns. An endpoint on a network that was removed or made again is made again. A migration column `networks.made` tells a new network from one to make again.
+- **Found by the new handler tests:** the agent's `network_apply` and `network_sweep` replies were refused by the strict decoder (an embedded struct), so no apply could succeed after the security changes.
+- **Real-container cases** of the systems review: `internal/deploy/networks_cases_integration_test.go` and `networks_daemon_integration_test.go`. The second needs a throwaway daemon and is skipped in CI. The tagged part of `split-tests.sh` has 35 minutes, and its two jobs 70.
 - **CI:** the job `integration-packages` of `ci.yml` needs `SD_TEST_BINARY` (a static `cmd/serverdock`). Its `internal/deploy` step and the step "networks on real containers" build and set it; the connection test fails in CI without it.
+
+## Later (left open by the reviews of 2026-12-31)
+
+- A container joined by hand to a **project** network is not seen for a service with no settings: the server lists own and shared networks and the bridge without internet only.
+- An endpoint whose network was removed and made again is taken off and then connected. A kill in between loses the fixed address until the next deploy.
+- The bridge without internet does not avoid a recorded range whose network is missing (`docker network prune` while a project is stopped).
+- The connection test's helper should be given this install's networks only.
+- A Start or Restart that applied everything does not end "Not applied yet"; a deploy, "Apply now" or a resync does.
+- A repair that gets no lease is logged and waits for the next sync.
+- One lock for all saves: one server that hangs delays the others.
+- After everything is opened again the revision stays above 0, so an old agent still refuses the service.
+- The three first real-container tests run twice in one CI job.
+- More than 100 containers on a server's own networks always reads "Not certain".
+
+## Built after the last reviews
+
+- A deploy makes the service's networks, and the bridge without internet, before it stops or starts anything. The server says before a save what room it has. The bridge comes from `--project-pool` where that is set.
+- A service the server lists on a network the settings do not put it in is in doubt, with a warning, never "No". "Other projects" says "None by the settings".
+- The guards of an adoption and of a move see services of other projects in `networks.save`, and the members of a deleted shared network.
+
+## Restore and firewall (merged 2026-12-31)
+
+- **Restore (plan 0054).** The id of a network is AUTOINCREMENT, so a restore raises it with the others and no network made after the backup gets its name again. Ranges Docker has are avoided. While any container runs outside ServerDock after a restore, the automatic repair changes no network on that server and marks the services not applied; an outside container that is started again keeps the networks it has. "Apply now" and a deploy are a person's decision and apply the saved settings.
+- **Firewall (plan 0050).** Its table has only an `input` chain. Docker's forward rules, and so the separation between bridges, are not touched. Containers reach the server's own ports with and without the firewall, as the guide says.
+
+### The hold, after the systems review (2026-12-31)
+
+- While held, the repair reads each container and says "not applied" only of what differs from the saved settings. The project's page says why and what to do.
+- The repair runs again after "Apply now", after an outside app is removed and after a deploy, so the alert clears by itself.
+- "Apply now" (and every other change) names the services of other projects that it applies too.
+- Checked on real containers (`TestOutsideNetworksAreKeptUntilApplyNow`), and once by hand on Ubuntu 24.04 with systemd: a restore from the page with the firewall on, separated apps and an app added after the backup.
+- Later: `outsideUp` lists the containers once per service; `Prepare` does not check Docker's version for a service without internet.
+
+
+### Joined with the project page (2026-12-31)
+
+Networks is a tab of the project page and an entry of the card menu. **Not built** of this plan's items there: "Show networks" (frames on the canvas) and the "cannot reach" mark on a "uses db" link, the card and the save dialog's link pairs.

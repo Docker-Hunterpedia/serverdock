@@ -545,7 +545,7 @@ func (c *Client) readLogs(ctx context.Context, id, owner string, q url.Values, w
 	if info.Config.Tty {
 		_, err = io.Copy(w, resp.Body)
 	} else {
-		err = Demux(w, resp.Body)
+		err = demuxLog(w, resp.Body, q.Get("follow") == "1")
 	}
 	if ctx.Err() != nil {
 		return ctx.Err()

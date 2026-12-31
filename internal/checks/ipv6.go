@@ -181,6 +181,73 @@ func FilterOff(fsys IPv6FS) (unit, daemon bool) {
 	return unit, bad
 }
 
+// bridgeNF4 makes the traffic on one bridge pass the firewall.
+const bridgeNF4 = "/proc/sys/net/bridge/bridge-nf-call-iptables"
+
+// IPv4Filtering says whether Docker filters between containers, as far as the server's
+// files show it (plan 0053). off: why it certainly does not, so nothing may be promised.
+// unknown: why it could not be checked. Both "": nothing speaks against it. Rules flushed
+// while Docker runs are not seen: reading them needs root.
+func IPv4Filtering(fsys IPv6FS) (off, unknown string) {
+	args, env, judged, err := dockerdArgs(fsys)
+	config := daemonJSON
+	if err != nil {
+		unknown = "Docker's systemd unit could not be read"
+		if !unitExists(fsys) {
+			unknown = "Docker has no systemd unit here"
+		}
+	} else {
+		for i, a := range args {
+			name, value, ok := strings.Cut(a, "=")
+			if name != "--iptables" {
+				continue
+			}
+			on, perr := strconv.ParseBool(value)
+			if ok && (perr != nil || !on) || !ok && i+1 < len(args) && args[i+1] != "" && !strings.HasPrefix(args[i+1], "-") {
+				return "Docker's systemd unit turns iptables off", ""
+			}
+		}
+		config = configFile(args)
+		_ = env
+	}
+	if !path.IsAbs(config) {
+		return "", "Docker's configuration file cannot be found"
+	}
+	b, rerr := fsys.ReadFile(config, ipv6FileLimit)
+	switch {
+	case errors.Is(rerr, fs.ErrNotExist):
+		judged = append(judged, path.Dir(config))
+	case rerr != nil:
+		return "", "Docker's daemon.json cannot be read"
+	default:
+		judged = append(judged, config)
+		if strings.TrimSpace(string(b)) == "" {
+			break
+		}
+		var d map[string]any
+		if json.Unmarshal(b, &d) != nil {
+			return "", "Docker's daemon.json cannot be read"
+		}
+		for k, v := range d {
+			if strings.EqualFold(k, "iptables") && v != true {
+				return "Docker's daemon.json turns iptables off", ""
+			}
+		}
+	}
+	switch v, nerr := sysctlValue(fsys, bridgeNF4); {
+	case nerr != nil:
+		if unknown == "" {
+			unknown = "net.bridge.bridge-nf-call-iptables cannot be read"
+		}
+	case v != "1":
+		return "net.bridge.bridge-nf-call-iptables is 0, so traffic on a bridge passes no rule", ""
+	}
+	if unknown == "" && unchangedSinceStart(fsys, judged) != nil {
+		unknown = "Docker's settings may have changed since it started (restart Docker)"
+	}
+	return "", unknown
+}
+
 // unitExists says whether there is a docker.service, readable or not.
 func unitExists(fsys IPv6FS) bool {
 	return slices.ContainsFunc(dockerUnitDirs[:], func(dir string) bool {

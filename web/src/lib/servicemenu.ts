@@ -1,5 +1,5 @@
 // What can be done with one service from the project page: the same menu on a card of the canvas and of the grid
-// (plan 0051 D2). Stop and Start are plan 0052's; plan 0053 adds its networks entry.
+// (plan 0051 D2). Stop and Start are plan 0052's, Networks plan 0053's.
 import type { MenuEntry } from './MenuButton.svelte';
 import { powerEntries, wantedStopped } from './power';
 import { isKept, servicePath, cannotStart, type Service } from './services';
@@ -38,6 +38,7 @@ export function serviceEntries(s: Service, on: ServiceDo): MenuEntry[] {
 	if (!kept && !s.static) out.push({ label: 'View logs', icon: 'list', onpick: () => on.show('logs', s) });
 	if (!kept) out.push({ label: 'Variables', icon: 'key', onpick: () => on.show('environment', s) });
 	if (!kept && !s.static && on.admin) out.push({ label: 'Terminal', icon: 'monitor', onpick: () => on.show('terminal', s) });
+	if (!kept && !s.static) out.push({ label: 'Networks', icon: 'servers', href: `/projects/${encodeURIComponent(s.project)}/networks` });
 	const site = websiteOf(s);
 	if (site && !kept) out.push({ label: 'Open website', icon: 'globe', href: site });
 	out.push({ label: 'Open', icon: 'services', href: at });

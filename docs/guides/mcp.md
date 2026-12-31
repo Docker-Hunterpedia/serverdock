@@ -42,7 +42,7 @@ With a token that may ask, Claude can also ask without this skill; the approval 
 
 - One tool per read action with read scope, named like the action with `_` for `.` (`system_info`, `services_list`, `deploys_get`, ...). `tools/list` shows them with their input schemas.
 - With a token that may ask, two more tools: `describe_change` and `propose_change` (see below).
-- With a token that may read logs, three more tools: `search_logs`, `deploy_log` and `trace_request` (see below).
+- With a token that may read logs, three more tools: `search_logs`, `deploy_log` and `trace_request` (see below). `search_logs` takes `since` and `until` to read about a time, and its answer names the time that was asked for.
 - No resources, no prompts, and no tool that changes something by itself.
 
 ## What protects you

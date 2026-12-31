@@ -21,6 +21,7 @@
 	import { cpu, mem } from '../../../../../../../lib/runtime';
 	import { useService } from '../../../../../../../lib/servicectx.svelte';
 	import { absolute } from '../../../../../../../lib/time';
+	import { fieldTime } from '../../../../../../../lib/logtimes';
 
 	type S = components['schemas'];
 	type Line = S['RequestsSearchOutput']['lines'][number] & { row?: number };
@@ -80,7 +81,7 @@
 		ctx.extraRefresh = undefined;
 	});
 
-	const stamp = (t: string) => (t ? new Date(t).toISOString().replace(/\.\d{3}Z$/, 'Z') : undefined);
+	const stamp = (d: Date | undefined) => d?.toISOString().replace(/\.\d{3}Z$/, 'Z');
 
 	async function search(cursor?: string) {
 		ctrl?.abort();
@@ -92,8 +93,8 @@
 			const { from, to, literal, match_case, query, ...rest } = filter;
 			asked = {
 				service: ref,
-				from: stamp(from),
-				to: stamp(to),
+				from: stamp(fieldTime(from)),
+				to: stamp(fieldTime(to)),
 				...Object.fromEntries(Object.entries(rest).filter(([, v]) => v.trim() !== '')),
 				...(query ? { query, literal, match_case } : {})
 			};
@@ -162,7 +163,7 @@
 	}
 	const set = (k: keyof Form, v: string | boolean) => Object.assign(g.form!, { [k]: v });
 
-	const around = (l: Line) => ({ from: stamp(new Date(new Date(l.time).getTime() - 3_600_000).toISOString()), to: stamp(new Date(new Date(l.time).getTime() + 300_000).toISOString()) });
+	const around = (l: Line) => ({ from: stamp(new Date(new Date(l.time).getTime() - 3_600_000)), to: stamp(new Date(new Date(l.time).getTime() + 300_000)) });
 	const columns = [
 		{ key: 'time', label: 'Time' },
 		{ key: 'request', label: 'Request' },
@@ -224,8 +225,8 @@
 					</div>
 					{@render q('ray', 'Cloudflare Ray ID', '')}
 					{@render q('query', 'Anywhere in the line', 'Plain text, or a pattern when "Plain text" is off.')}
-					<div class="field"><label for="q-from">From (your local time)</label><input id="q-from" type="datetime-local" bind:value={filter.from} /></div>
-					<div class="field"><label for="q-to">To (your local time)</label><input id="q-to" type="datetime-local" bind:value={filter.to} /></div>
+					<div class="field"><label for="q-from">From (UTC)</label><input id="q-from" type="datetime-local" bind:value={filter.from} /></div>
+					<div class="field"><label for="q-to">To (UTC)</label><input id="q-to" type="datetime-local" bind:value={filter.to} /></div>
 				</div>
 				<label class="chk"><input type="checkbox" bind:checked={filter.literal} /> Plain text</label>
 				<label class="chk"><input type="checkbox" bind:checked={filter.match_case} /> Match case</label>

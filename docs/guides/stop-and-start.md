@@ -8,7 +8,7 @@ On the service's page choose **Stop** (also under **Settings > Move or delete**,
 
 ![The question before a Stop, with the addresses that will answer that the service is stopped.](images/stop-and-start-dialog.webp)
 
-Stopping is queued work. The page says **Stopping** until no container of the service runs, then **Stopped**. If a backup is running, the Stop waits for it and the app keeps running meanwhile. If Docker cannot stop a container, the page says **Failed to stop** with the reason, and you can press **Retry stop**.
+Stopping is queued work. The page says **Stopping** until no container of the service runs, then **Stopped**. While Docker stops the containers it also shows how long that has taken and the longest it can take, such as **Stopping, 11 of 30 s**. The longest wait is the app's stop time in Settings, once for every five containers. The number changes each time the page asks the server. If a backup is running, the Stop waits for it and the app keeps running meanwhile. If Docker cannot stop a container, the page says **Failed to stop** with the reason, and you can press **Retry stop**.
 
 ## While it is stopped
 

@@ -47,9 +47,13 @@ else
 	awk -v n="$parts" -v w="$work" '{print > (w "/list" (NR % n))}' "$work/all"
 fi
 
+# The tagged part alone is one long list on a real Docker.
+limit=20m
+[ "$parts" != 0 ] || limit=35m
+
 part() {
 	local code=0
-	"$work/tests" -test.v -test.timeout 20m -test.run "^($(paste -sd'|' "$1"))\$" >"$1.log" 2>&1 || code=$?
+	"$work/tests" -test.v -test.timeout "$limit" -test.run "^($(paste -sd'|' "$1"))\$" >"$1.log" 2>&1 || code=$?
 	echo "$code" >"$1.code"
 }
 [ -z "$first" ] || part "$first"

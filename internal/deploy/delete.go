@@ -604,6 +604,9 @@ func (r *Runner) runDelete(ctx context.Context, c actions.Call, jobID int64) (Ru
 			} else {
 				r.removeProjectNetwork(ctx, project)
 				unlockP()
+				if r.cfg.Nets != nil { // its own networks went with its row (plan 0053)
+					r.cfg.Nets.Sweep(ctx, r.server.Name)
+				}
 			}
 		}
 	}

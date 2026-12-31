@@ -9,6 +9,7 @@ import (
 	"github.com/Docker-Hunterpedia/serverdock/internal/agent/proxy"
 	"github.com/Docker-Hunterpedia/serverdock/internal/appcli"
 	"github.com/Docker-Hunterpedia/serverdock/internal/lockfile"
+	"github.com/Docker-Hunterpedia/serverdock/internal/netprobe"
 	"github.com/Docker-Hunterpedia/serverdock/internal/release"
 	"github.com/Docker-Hunterpedia/serverdock/internal/vuln"
 )
@@ -37,6 +38,8 @@ func run(args []string, stdout, stderr io.Writer) int {
 	case "up":
 		restrictUmask()
 		return appcli.Up(args[1:], stdout, stderr)
+	case "net-probe": // the helper of a connection test runs this program (plan 0053)
+		return netprobe.Main(args[1:], stdout)
 	case "agent":
 		return agentMain(args[1:], stderr)
 	case "audit":
