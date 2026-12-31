@@ -598,6 +598,17 @@ func TestARedisLeftStoppedByACutRestoreCanBeRestored(t *testing.T) {
 	var pre int64
 	g.st.R.QueryRow(`SELECT pre_backup_id FROM restores ORDER BY id DESC LIMIT 1`).Scan(&pre)
 	g.ops.stopped, g.ops.restErr, runs = true, nil, len(g.ops.runs)
+	// Stopped by a person while the restore waited: it is not loaded, and so not started.
+	q, err := g.call(admin(), "backups.restore", map[string]any{"service": "shop/db", "backup": pre}, "shop/db")
+	if err != nil {
+		t.Fatal(err)
+	}
+	g.st.W.Exec(`UPDATE services SET stopped_at = 'x', stop_job_id = 999999 WHERE id = 1`)
+	loads := len(g.ops.restores)
+	if err := g.runJob(q.(QueuedOut).Job); err == nil || len(g.ops.restores) != loads {
+		t.Fatal("loaded into a stopped database:", err)
+	}
+	g.st.W.Exec(`UPDATE services SET stopped_at = NULL, stop_job_id = NULL WHERE id = 1`)
 	if err := restore(pre); err != nil {
 		t.Fatal(err)
 	}

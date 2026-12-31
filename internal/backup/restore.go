@@ -222,8 +222,12 @@ func (r *Runner) runRestore(ctx context.Context, job int64) (runOut, error) {
 // written: it is stopped, or it restarts over and over, and there is only half a file to back
 // up. It gives the container and the backup taken before that restore. Both are empty when the
 // service is not flagged, has no such backup, or runs: a Redis that runs may hold good data
-// and is backed up first.
+// and is backed up first. So is one that a person stopped (plan 0052): the restore must not
+// start it.
 func (r *Runner) leftByACutRestore(ctx context.Context, service, deployID int64) (string, int64) {
+	if jobs.RefuseStopped(ctx, r.d.DB.R, service) != nil {
+		return "", 0
+	}
 	var pre int64
 	if err := r.d.DB.R.QueryRowContext(ctx, `SELECT x.pre_backup_id FROM restores x JOIN backups b ON b.id = x.pre_backup_id JOIN services s ON s.id = x.service_id
 		WHERE x.service_id = ? AND s.needs_attention = ? AND b.state = 'verified' ORDER BY x.id DESC LIMIT 1`, service, deploy.AttentionRestoreInterrupted).Scan(&pre); err != nil {
