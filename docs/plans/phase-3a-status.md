@@ -6,10 +6,10 @@ The maintainer paused Phase 3 on 2026-12-29 and had it go on on 2026-12-30. **St
 
 **v0.3.0 is built and pushed.** Left before the pull request:
 
-1. **The remote-server group of the real Docker tests** (`internal/agentops`) was stopped in the middle: run it again. The groups deploy, networks, adopting, static sites and reading logs passed. `TestTasksInRealDocker` needs cgroup v2 and did not run here.
-2. **The last security look at what runs as root** was stopped before it reported. It has to cover `cmd/serverdock/uninstall.go`, which no review has seen, the root helper files that changed after their reviews (`hostjob*.go`, `hostunits.go`, `internal/hostjob`, `internal/hostfw`), and whether uninstall removes every new unit, socket, rule and file.
+1. Done on 2026-12-31: all groups of the real Docker tests, with an enrolled server, crashes (`kill -9`) and certificate renewal. `TestTasksInRealDocker` needs cgroup v2 and runs on GitHub only.
+2. Done on 2026-12-31: the last security look at what runs as root.
 3. The browser tests in all sizes ran before the last six small fixes for phones; after them, seven specs ran on two phone sizes and the desktop. GitHub's full run decides (`ci:full`).
-4. The maintainer's OK to open the pull request, then the steps in [the checklist](v0.3.0-checklist.md).
+4. The maintainer said on 2026-12-31: open the pull request when the tests pass. Then the steps in [the checklist](v0.3.0-checklist.md).
 
 **v0.4.0:** the parts below, and three plans that are not built: missed pushes by themselves ([0066](0066-missed-pushes.md) part 2), the deploy lock ([0074](0074-deploy-lock.md)), the "not available" page ([0075](0075-unavailable-page-reloads.md)). Their security and systems reviews were stopped before a result: start them again before any code.
 
@@ -78,7 +78,7 @@ List the changes to `make release` **separately** (they touch signing, and the m
 - **Release checks and test releases:** `.github/scripts/binary-size.sh` and its test (limit 28 to 40 MB), `.github/workflows/ci.yml`, `install-e2e.yml`, `internal/e2e/mkrelease/main.go`, `internal/e2e/relset/relset.go`.
 - **In the released program:** `web/package.json`, `web/package-lock.json` (new versions of Svelte, SvelteKit, Vite).
 
-The release security review did not review `uninstall.go` or the root helper files other than `hostjobs_repair.go` and `hostupdate`.
+The release security review did not cover `uninstall.go` and most root helper files. A last security look on 2026-12-31 did: no way to root, no lockout, nothing of root's left behind. Its one required point (uninstall did not name three settings it takes back) is corrected and approved.
 
 ## Decided by the maintainer
 
