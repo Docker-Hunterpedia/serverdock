@@ -51,7 +51,18 @@ CI does not build the website for a pull request: before each push that touches 
 
 ## For the pull request
 
-List the changes to `make release` **separately** (they touch signing, and the maintainer wants a security review of their own): the signed news file `serverdock-news.txt` in `build/release.sh`, `build/sesign/sesign.swift` (names the file in the Touch ID window; not compiled here), `Makefile` (`release-manifest`), `.github/workflows/release.yml` and `release-preflight.yml`, `.github/scripts/release_test.sh`, `internal/release` (news, reltool) and `RELEASING.md`.
+List the changes to `make release` **separately** (they touch signing, and the maintainer wants a security review of their own). The change is the signed news file `serverdock-news.txt`, and what trusts it:
+
+- **Release and signing:** `build/release.sh`, `build/sesign/sesign.swift` (names the file in the Touch ID window; not compiled here; build `bin/sesign` again after the merge), `Makefile` (`release-manifest`), `.github/workflows/release.yml` and `release-preflight.yml`, `.github/scripts/release_test.sh`, `internal/release` (`news.go`, `news_test.go`, `reltool`), `RELEASING.md`, `.github/CODEOWNERS`.
+- **Reads and shows the news:** `cmd/serverdock/maintenance.go`, `internal/housekeeping/actions.go`, `web/src/lib/UpdateDialog.svelte`, `update.svelte.ts`, `maintenance.ts`, `web/src/routes/(shell)/settings/updates/+page.svelte`; `CHANGELOG.md` is the source of the signed text.
+- **Root wrapper and service unit:** `cmd/serverdock/installtmpl.go` (checks signatures as root), `scripts_wrapper_test.go`, `wrapper_local_test.go`, `testdata/wrapper-v0.2.1.sh`, `internal/checks/doctor.go`. The wrapper now reads only the manifest format of today (ADR 0017, item 1).
+- **Update and rollback:** `internal/update/update.go`, `full_test.go`, `cmd/serverdock/selfupdate.go`, `updatesteps_test.go`, `upgrade.go`.
+- **Install and uninstall:** `cmd/serverdock/installenv.go`, `installplace.go`, `installstart.go`, `installhook_off.go`, `installhook_testkeys.go` (test build only: another download address for the repair), `installharness_test.go`, `uninstall.go`.
+- **Root helper, update and repair:** `cmd/serverdock/hostjobs_repair.go` and its test, `hostjobs_updates.go`, `hostjob.go`, `hostjobunits.go`, `hostunits.go`, `hostupdate.go`, `internal/hostjob/repair.go`, `internal/hostupdate/{actions,hostupdate,job,settle}.go`, `internal/jobs/hostupdate.go`.
+- **Release checks and test releases:** `.github/scripts/binary-size.sh` and its test (limit 28 to 40 MB), `.github/workflows/ci.yml`, `install-e2e.yml`, `internal/e2e/mkrelease/main.go`, `internal/e2e/relset/relset.go`.
+- **In the released program:** `web/package.json`, `web/package-lock.json` (new versions of Svelte, SvelteKit, Vite).
+
+The release security review did not review `uninstall.go` or the root helper files other than `hostjobs_repair.go` and `hostupdate`.
 
 ## Decided by the maintainer
 
