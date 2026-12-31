@@ -384,10 +384,12 @@ An uploaded dump is a program. It can run commands in the database's container, 
 - **Every dump runs with all rights of the database**, custom format too: the account that loads it is a superuser of that database server (Postgres and MongoDB) or `root` of MySQL. A dump from a stranger can make accounts and databases and can run programs in the database's container. The programs run as the database's system user there, never as root, and no dump text reaches a shell of the server. Loading as a lesser role was looked at and not done: ordinary dumps with extensions such as `pg_stat_statements` then fail.
 - The file is read before anything changes. SQL text that runs a shell command, switches or creates a database, or (Postgres) is not from a `pg_dump` with `\restrict` is refused. This catches honest mistakes, not attacks: hostile text can be written so that the reading does not see it.
 - An archive of files brings no setuid or setgid bit, no file capability and no other extended attribute into a volume.
+- What ServerDock itself asks a Postgres database runs with the search path `pg_catalog`. The one session that reads the dump has `public`, in a new, empty database that only a superuser can connect to while it is filled, and it logs none of its errors: they quote rows, and the database's log is shown to members and given to AI clients. A hostile dump can switch that log on again.
+- A database is not opened to the outside while a load of it runs. A state backup made during a load, restored later, ends that load without touching the database.
 - After the load ServerDock asks the database again that it refuses a wrong password, and says when it could not ask.
 - A backup is taken first. Access from outside is turned off and is not turned on by ServerDock again. New and changed accounts and new databases are listed; a dump that ran with all rights can hide from this list.
 - What the database program says is not passed on, because it can quote rows. The page gets a fixed sentence.
-- The upload lies on the server's disk unencrypted until the load ends, or for an hour without use.
+- The upload lies on the server's disk unencrypted until the load ends, or for an hour without use. If its app is deleted, the file goes when the upload or the load that has it ends, and at the latest after that hour or with the next upload.
 - A load says "done" only when the database holds something from a file that had something in it, or says that it cannot tell. Once a load is written down as complete, no restart empties the database.
 ## Server firewall (plan 0050)
 
