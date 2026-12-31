@@ -6,7 +6,7 @@ import { getReleases } from '../../lib/releases';
 
 const releases = await getReleases();
 const latest = releases[0];
-const names = (r: (typeof releases)[number]) => r.sections.filter((s) => s.slug !== 'breaking-changes');
+const names = (r: (typeof releases)[number]) => r.sections.filter((s) => !s.slug.startsWith('breaking-change'));
 ---
 
 <Base title="Changelog" description={`What is new in each version of ServerDock, and what to know before you update.${latest ? ` The current version is ${latest.id}.` : ''}`} path="/changelog/">
@@ -35,7 +35,7 @@ const names = (r: (typeof releases)[number]) => r.sections.filter((s) => s.slug 
 						<section class:list={['rel-break', { 'rel-break--none': r.breaksNothing || !r.breaking }]} aria-label={`Breaking changes in ${r.id}`}>
 							<h3>Breaking changes</h3>
 							{r.breaking ? <Fragment set:html={r === latest || r.breaksNothing ? r.breaking : r.breakingShort} /> : <p>None are listed for this version.</p>}
-							{r !== latest && !r.breaksNothing && r.breaking !== r.breakingShort && <p><a href={r.breakingHref}>Read them in full<span class="sr-only">: breaking changes in {r.id}</span></a></p>}
+							{r !== latest && !r.breaksNothing && r.breaking !== r.breakingShort && <p class="rel-more"><a href={r.breakingHref}>Read them in full<span class="sr-only">: breaking changes in {r.id}</span></a></p>}
 						</section>
 						{r === latest && names(r).length > 1 && (
 							<>

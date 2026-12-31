@@ -16,8 +16,10 @@ export interface Version {
 	summary: string;
 	/** The other paragraphs above the first heading, without the breaking changes and the release keys. */
 	intro: string;
-	/** What breaks: the section, or else the paragraph of the introduction. '' when neither is there. */
+	/** What breaks, from every place of the version that says so. '' when none does. */
 	breaking: string;
+	/** Whether more than one place says what breaks, so that no single anchor shows it all. */
+	breakingPlaces: number;
 	/** The first sentence of each breaking change. */
 	breakingShort: string;
 	/** True when the changelog says itself that nothing breaks. */
@@ -49,6 +51,36 @@ export function escapeTags(lines: string[]): string[] {
 	});
 }
 
+/**
+ * Everything a version says about breaking changes, in the order of the file: each "Breaking changes" section, each
+ * paragraph that starts with "**Breaking changes.**" and each list item that starts with "**Breaking changes:**".
+ * An introduction that says "None" speaks for the whole version, but for a section with something in it.
+ */
+export function breakingChanges(body: string[]): { breaking: string; breaksNothing: boolean; breakingPlaces: number } {
+	const parts: { kind: 'section' | 'paragraph' | 'item'; lines: string[] }[] = [];
+	let open: (typeof parts)[number] | null = null;
+	body.forEach((l, i) => {
+		const start = i === 0 || body[i - 1].trim() === '';
+		const item = /^- \*\*Breaking changes[:.]\*\*\s*(.*)$/i.exec(l);
+		const paragraph = start ? /^\*\*Breaking changes[:.]\*\*\s*(.*)$/i.exec(l) : null;
+		if (/^###\s/.test(l)) {
+			open = /^### Breaking changes?\b/i.test(l) ? { kind: 'section', lines: [] } : null;
+			if (open) parts.push(open);
+		} else if (open?.kind === 'section') open.lines.push(l);
+		else if (item || paragraph) {
+			open = { kind: item ? 'item' : 'paragraph', lines: [item ? `- ${item[1]}` : paragraph![1]] };
+			parts.push(open);
+		} else if (open?.kind === 'item' ? /^\S/.test(l) : start && /^\*\*[^*]+\.\*\*/.test(l)) open = null;
+		else open?.lines.push(l);
+	});
+	const all = parts.map((p) => ({ kind: p.kind, md: p.lines.join('\n').trim() })).filter((p) => p.md !== '');
+	const none = (md: string) => /^(- )?none\b/i.test(md);
+	const saysNone = all.some((p) => p.kind === 'paragraph' && none(p.md));
+	const real = all.filter((p) => !none(p.md) && !(saysNone && p.kind === 'item'));
+	const shown = real.length > 0 ? real : all.filter((p) => none(p.md)).slice(0, 1);
+	return { breaking: shown.map((p) => p.md).join('\n\n'), breaksNothing: real.length === 0 && shown.length > 0, breakingPlaces: shown.length };
+}
+
 /** The published versions, newest first. "Unreleased", release candidates and anything newer than status.json's release are left out. */
 export function readChangelog(text: string, latest: string | undefined = RELEASE?.version): Version[] {
 	const lines = escapeTags(text.split('\n'));
@@ -70,10 +102,7 @@ export function readChangelog(text: string, latest: string | undefined = RELEASE
 			else named[named.length - 1].md += `\n\n${md}`;
 		}
 		const summary = named[0]?.name === '' ? named.shift()!.md : '';
-		const from = body.indexOf('### Breaking changes');
-		const to = body.findIndex((l, j) => j > from && l.startsWith('### '));
-		const note = named.find((p) => p.name === 'Breaking changes')?.md.replace(/^\*\*[^*]+\*\*\s*/, '') ?? '';
-		const breaking = from < 0 ? note : body.slice(from + 1, to < 0 ? undefined : to).join('\n').trim();
+		const { breaking, breaksNothing, breakingPlaces } = breakingChanges(body);
 		out.push({
 			version: m[1],
 			date: m[3],
@@ -81,8 +110,9 @@ export function readChangelog(text: string, latest: string | undefined = RELEASE
 			summary,
 			intro: named.filter((p) => p.name !== 'Breaking changes' && p.name !== 'Release keys').map((p) => p.md).join('\n\n'),
 			breaking,
-			breakingShort: breaking.split(/\n(?=- )/).map(firstSentence).join('\n'),
-			breaksNothing: /^(- )?none\b/i.test(breaking),
+			breakingShort: breaking.split(/(\n(?=- )|\n\s*\n(?=\S))/).map((t, i) => (i % 2 ? t : firstSentence(t))).join(''),
+			breaksNothing,
+			breakingPlaces,
 		});
 	});
 	return out.sort((a, b) => compare(b.version, a.version));

@@ -669,6 +669,20 @@ const bare = (s) => s.replace(/[^\p{L}\p{N}]+/gu, '').toLowerCase();
 const bareMd = (s) => bare(s.replace(/\]\([^)]*\)/g, ''));
 const bareHtml = (s) => bare(s.replace(/<span class="sr-only">[^<]*<\/span>/g, '').replace(/<\/?[a-z][^>]*>/gi, '').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&#39;/g, "'").replace(/&amp;/g, '&'));
 
+/** The lines of a version that name a breaking change: in a section, or after "**Breaking changes.**" (":" in a list). "None" is not one, and in a paragraph it speaks for the list items too. */
+function breakingStatements(lines) {
+	const label = /^(- )?\*\*Breaking changes[.:]\*\*\s*/i;
+	const isNone = (l) => /^(- )?none\b/i.test(l);
+	const none = lines.some((l) => /^\*\*Breaking changes[.:]\*\*\s*none\b/i.test(l));
+	let inside = false;
+	return lines.flatMap((l) => {
+		if (/^###\s/.test(l)) inside = /^### Breaking change/i.test(l);
+		else if (inside && /^- /.test(l)) return [l.replace(label, '- ')];
+		else if (label.test(l) && !(none && l.startsWith('- '))) return [l.replace(label, '')];
+		return [];
+	}).filter((l) => !isNone(l));
+}
+
 /**
  * /changelog/ has a page for each final version of CHANGELOG.md up to status.json's release, with its whole
  * text, and nothing else: no "Unreleased", no release candidate, no newer version. It reads the file by itself,
@@ -679,9 +693,10 @@ export function gateChangelog(siteDir, dist) {
 	const index = join(base, 'index.html');
 	if (!existsSync(index)) return ['changelog/index.html is not built'];
 	const errs = [];
-	const latest = JSON.parse(read(join(siteDir, 'src', 'data', 'status.json'))).release?.version;
+	const { release } = JSON.parse(read(join(siteDir, 'src', 'data', 'status.json')));
+	const latest = release?.version;
 	const num = (v) => v.split('.').reduce((n, x) => n * 10000 + Number(x), 0);
-	const sections = read(join(siteDir, '..', 'CHANGELOG.md')).split(/^(?=## )/m).slice(1).map((s) => ({ name: s.slice(3).split(/\s/)[0], lines: s.split('\n').slice(1) }));
+	const sections = read(join(siteDir, '..', 'CHANGELOG.md')).split(/^(?=## )/m).slice(1).map((s) => ({ name: s.slice(3).split(/\s/)[0], date: /\d{4}-\d{2}-\d{2}/.exec(s.split('\n')[0])?.[0], lines: s.split('\n').slice(1) }));
 	const want = sections.filter((s) => latest && /^v\d+\.\d+\.\d+$/.test(s.name) && num(s.name.slice(1)) <= num(latest));
 	const pages = walk(base).filter((f) => f.endsWith('.html'));
 	const names = new Set(want.map((s) => s.name));
@@ -691,7 +706,8 @@ export function gateChangelog(siteDir, dist) {
 		if ((read(f).match(/<h1[\s>]/g) ?? []).length !== 1) errs.push(`changelog/${name}: must have one h1`);
 	}
 	const overview = read(index);
-	for (const { name, lines } of want) {
+	for (const { name, date, lines } of want) {
+		if (name === `v${latest}` && date !== release.date) errs.push(`CHANGELOG.md and status.json give ${name} two dates`);
 		const f = join(base, name, 'index.html');
 		if (!existsSync(f)) {
 			errs.push(`changelog/${name}/ is not built`);
@@ -701,12 +717,19 @@ export function gateChangelog(siteDir, dist) {
 		const text = bareHtml(read(f));
 		const lost = lines.filter((l) => !text.includes(bareMd(l))).length;
 		if (lost > 0) errs.push(`changelog/${name}/: ${lost} lines of its section are not on the page`);
+		// Every breaking change it names is in its box on the overview, at least with its first sentence.
+		const article = overview.split('<article').find((a) => a.includes(`aria-labelledby="${name}"`)) ?? '';
+		const box = bareHtml(/<section[^>]*rel-break[\s\S]*?<\/section>/.exec(article)?.[0] ?? '');
+		const missing = breakingStatements(lines).filter((l) => !box.includes(bareMd(l.split(/[.!?](?:\*\*)?\s/)[0]))).length;
+		if (missing > 0) errs.push(`changelog/index.html: ${missing} breaking changes of ${name} are not shown`);
 	}
-	// What is not out yet: neither the word nor a line of it, on a page or in the feed.
-	const hidden = sections.filter((s) => s.name === 'Unreleased').flatMap((s) => s.lines).filter((l) => /^\s*-\s/.test(l)).map(bareMd);
+	// What is not out yet: neither the heading nor a line of it, on a page or in the feed. A line that a published
+	// version has too, or one as short as "None.", says nothing about what is coming.
+	const out = bareMd(want.flatMap((s) => s.lines).join('\n'));
+	const hidden = sections.filter((s) => s.name === 'Unreleased').flatMap((s) => s.lines).filter((l) => !l.startsWith('#')).map(bareMd).filter((l) => l.length >= 20 && !out.includes(l));
 	for (const f of [...pages, join(base, 'atom.xml')]) {
 		if (!existsSync(f)) errs.push('changelog/atom.xml is not built');
-		else if (/unreleased/i.test(read(f)) || hidden.some((l) => bareHtml(read(f)).includes(l))) errs.push(`changelog/${rel(base, f)}: shows what is not released yet`);
+		else if (/>\s*(?:ServerDock )?\[?unreleased\]?\s*</i.test(read(f)) || hidden.some((l) => bareHtml(read(f)).includes(l))) errs.push(`changelog/${rel(base, f)}: shows what is not released yet`);
 	}
 	return errs;
 }

@@ -1,6 +1,9 @@
-import { existsSync, readdirSync, readFileSync } from 'node:fs';
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import AxeBuilder from '@axe-core/playwright';
 import { expect, test } from '@playwright/test';
+import { gateChangelog } from '../scripts/gates.mjs';
 
 if (!existsSync('dist/sitemap.xml')) throw new Error('run `npm run build` first');
 const PAGES = [...readFileSync('dist/sitemap.xml', 'utf8').matchAll(/<loc>https:\/\/[^/]+([^<]*)<\/loc>/g)].map((m) => m[1]);
@@ -87,7 +90,7 @@ test('the changelog shows each version with its breaking changes', async ({ page
 	expect(order).toEqual([...order].sort((a, b) => b - a));
 	await expect(page.locator('.rel-tag')).toHaveCount(1);
 	for (const n of names) await expect(page.getByRole('region', { name: `Breaking changes in ${n}` })).toBeVisible();
-	expect((await page.locator('main').innerText()).toLowerCase()).not.toContain('unreleased');
+	await expect(page.getByRole('heading', { name: /unreleased/i })).toHaveCount(0);
 	// Through the versions, from the newest to the oldest and back.
 	await page.getByRole('link', { name: `Everything in ${names[0]}` }).click();
 	for (const n of names.slice(1)) await page.getByRole('link', { name: `Older version ${n}` }).click();
@@ -95,6 +98,45 @@ test('the changelog shows each version with its breaking changes', async ({ page
 	await expect(page.getByRole('link', { name: /^Older version/ })).toHaveCount(0);
 	await page.getByRole('link', { name: `Newer version ${names.at(-2)}` }).click();
 	await expect(page.getByRole('heading', { level: 1 })).toHaveText(`ServerDock ${names.at(-2)}`);
+});
+
+test('gate 16 finds what is missing or too early on the changelog, and only that', ({}, info) => {
+	test.skip(info.project.name !== 'desktop');
+	const dir = mkdtempSync(join(tmpdir(), 'gate16-'));
+	const log = readFileSync('../CHANGELOG.md', 'utf8');
+	const { release } = JSON.parse(readFileSync('src/data/status.json', 'utf8'));
+	const head = `## v${release.version} — ${release.date}`;
+	mkdirSync(join(dir, 'site/src/data'), { recursive: true });
+	cpSync('src/data/status.json', join(dir, 'site/src/data/status.json'));
+	cpSync('dist/changelog', join(dir, 'dist/changelog'), { recursive: true });
+	const run = (text: string) => {
+		writeFileSync(join(dir, 'CHANGELOG.md'), text);
+		return gateChangelog(join(dir, 'site'), join(dir, 'dist')).join('\n');
+	};
+	const page = join(dir, `dist/changelog/v${release.version}/index.html`);
+	const html = readFileSync(page, 'utf8');
+	const coming = (lines: string) => (/^## Unreleased$/m.test(log) ? log.replace(/^## Unreleased$/m, `$&\n\n${lines}`) : log.replace(/^## /m, `## Unreleased\n\n${lines}\n\n## `));
+	try {
+		expect(run(log)).toBe('');
+		// Harmless: a short line, and one that a published version has too.
+		expect(run(coming('### Breaking changes\n- None.\n\n### Fixes\n- Checkboxes line up with their labels.'))).toBe('');
+		writeFileSync(page, html.replace('</main>', '<p>An unreleased lock is freed.</p></main>'));
+		expect(run(log)).toBe('');
+		// A real item that got out, and the heading itself.
+		writeFileSync(page, html.replace('</main>', '<p>Something nobody can install before the next version.</p></main>'));
+		expect(run(coming('- Something nobody can install before the next version.'))).toContain('not released yet');
+		writeFileSync(page, html.replace('</main>', '<h2>Unreleased</h2></main>'));
+		expect(run(log)).toContain('not released yet');
+		// A breaking change that is on the version's page, but not on the overview.
+		for (const more of ['### Breaking changes\n- The old port is closed now.', '**Breaking changes.** The old port is closed now.']) {
+			writeFileSync(page, html.replace('</main>', '<h2>Breaking changes</h2><p>Breaking changes. The old port is closed now.</p></main>'));
+			expect(run(log.replace(head, `${head}\n\n${more}`))).toBe(`changelog/index.html: 1 breaking changes of v${release.version} are not shown`);
+		}
+		writeFileSync(page, html);
+		expect(run(log.replace(head, head.replace(/\d+$/, '01')))).toContain('two dates');
+	} finally {
+		rmSync(dir, { recursive: true });
+	}
 });
 
 test('the header fits at tablet widths', async ({ page }, info) => {

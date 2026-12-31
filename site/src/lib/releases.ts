@@ -1,6 +1,6 @@
 import { getCollection } from 'astro:content';
 import { REPO } from '../config';
-import { addScrollCue, focusablePre, taskListRole } from './docs.mjs';
+import { addScrollCue, docDescription, focusablePre, taskListRole } from './docs.mjs';
 import type { Heading } from './load-doc';
 
 /** One published version, rendered. The HTML comes from CHANGELOG.md through the docs pipeline. */
@@ -12,13 +12,14 @@ export interface ReleaseNotes {
 	day: string;
 	breaksNothing: boolean;
 	summary: string;
-	summaryText: string;
+	/** The first paragraph as plain text, cut to a length; '' when there is none. */
+	summaryText: (max?: number) => string;
 	intro: string;
 	breaking: string;
 	/** The first sentence of each breaking change, and whether that leaves something out. */
 	breakingShort: string;
 	bodyHtml: string;
-	/** Where the breaking changes stand on the version's own page. */
+	/** Where the breaking changes stand on the version's own page: their section, or the page when more than one place names them. */
 	breakingHref: string;
 	/** Its headings. `label` leaves plan numbers out, unless two would then read the same. */
 	sections: (Heading & { label: string })[];
@@ -38,16 +39,19 @@ export async function getReleases(): Promise<ReleaseNotes[]> {
 			day: new Date(`${data.date}T00:00:00Z`).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric', timeZone: 'UTC' }),
 			breaksNothing: data.breaksNothing,
 			summary: data.summary,
-			summaryText: data.summaryText,
+			summaryText: (max?: number) => plain(data.summaryText, max),
 			intro: data.intro,
 			breaking: data.breaking,
 			breakingShort: data.breakingShort,
 			bodyHtml: taskListRole(addScrollCue(focusablePre(rendered?.html ?? ''))),
-			breakingHref: headings.some((h) => h.slug === 'breaking-changes') ? `${href}#breaking-changes` : href,
+			breakingHref: data.breakingPlaces === 1 && headings.some((h) => h.slug === 'breaking-changes') ? `${href}#breaking-changes` : href,
 			sections: labelled(headings.filter((h) => h.depth === 2)),
 		};
 	});
 }
+
+/** Markdown as plain text. "<version>" stays: docDescription would drop it as an HTML tag, so its "<" is hidden from it. */
+const plain = (md: string, max?: number) => docDescription(`# x\n\n${md.replace(/\\?</g, '\uE000')}`, max).replace(/\uE000/g, '<');
 
 /** "Terminal (plan 0047)" as "Terminal", for the lists of what is in a version. */
 function labelled(headings: Heading[]) {

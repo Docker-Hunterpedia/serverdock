@@ -1,7 +1,6 @@
 ---
 import Base from '../../layouts/Base.astro';
 import Toc from '../../components/Toc.astro';
-import { docDescription } from '../../lib/docs.mjs';
 import { getReleases } from '../../lib/releases';
 
 export async function getStaticPaths() {
@@ -13,7 +12,7 @@ const r = releases[at];
 const newer = releases[at - 1];
 const older = releases[at + 1];
 const toc = r.sections.length > 2 ? r.sections.map((s) => ({ href: `#${s.slug}`, label: s.label })) : [];
-const description = docDescription(`# ${r.id}\n\n${r.summaryText}`) || `What is new in ServerDock ${r.id}.`;
+const description = r.summaryText() || `What is new in ServerDock ${r.id}.`;
 ---
 
 <Base title={`${r.id}, changelog`} description={description} path={r.href}>

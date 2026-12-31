@@ -22,10 +22,10 @@ const changelogLoader: Loader = {
 			store.clear();
 			const html = async (md: string) => (await renderMarkdown(md, { fileURL: new URL(`file://${CHANGELOG}`) })).html;
 			for (const [order, v] of loadChangelog().entries()) {
-				const { page, version, date, breaksNothing } = v;
+				const { page, version, date, breaksNothing, breakingPlaces } = v;
 				store.set({
 					id: `v${version}`,
-					data: { order, version, date, breaksNothing, summary: await html(v.summary), intro: await html(v.intro), breaking: await html(v.breaking), breakingShort: await html(v.breakingShort), summaryText: v.summary },
+					data: { order, version, date, breaksNothing, breakingPlaces, summary: await html(v.summary), intro: await html(v.intro), breaking: await html(v.breaking), breakingShort: await html(v.breakingShort), summaryText: v.summary },
 					rendered: await renderMarkdown(page, { fileURL: new URL(`file://${CHANGELOG}`) }),
 				});
 			}

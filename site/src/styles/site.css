@@ -444,7 +444,7 @@ caption.sr-only { padding: 0; border: 0; }
 .rel-break ul { margin-bottom: 0; }
 .rel-break > * + * { margin-top: 0.5rem; }
 .rel-links { display: flex; flex-wrap: wrap; gap: 0 1.5rem; }
-.rel-links a { display: inline-flex; align-items: center; min-height: 2.75rem; }
+.rel-links a, .rel-more a { display: inline-flex; align-items: center; min-height: 2.75rem; }
 .rel-links a:first-child { font-weight: 500; }
 .rel-end { padding-top: 1.5rem; border-top: 1px solid var(--line); }
 .rel-doc #breaking-changes { padding-inline-start: 0.75rem; border-inline-start: 2px solid var(--amber); }
