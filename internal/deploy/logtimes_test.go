@@ -440,3 +440,23 @@ func TestAILogsNameTheTimeAsked(t *testing.T) {
 		}
 	}
 }
+
+// A time of another day than the one asked for says its date; within one day it does not.
+func TestSearchNoteTimeHasItsDateOnAnotherDay(t *testing.T) {
+	at := time.Date(2026, 12, 22, 23, 59, 7, 0, time.UTC)
+	day := func(d, h int) time.Time { return time.Date(2026, 12, d, h, 0, 0, 0, time.UTC) }
+	for name, c := range map[string]struct {
+		span aiSpan
+		want string
+	}{
+		"no time asked":     {aiSpan{}, "23:59:07 UTC"},
+		"the same day":      {aiSpan{from: day(22, 1), until: day(22, 23)}, "23:59:07 UTC"},
+		"To is another day": {aiSpan{until: day(23, 14)}, "2026-12-22 23:59:07 UTC"},
+		"over midnight":     {aiSpan{from: day(22, 1), until: day(23, 2)}, "2026-12-22 23:59:07 UTC"},
+		"only From":         {aiSpan{from: day(21, 1)}, "2026-12-22 23:59:07 UTC"},
+	} {
+		if got := c.span.clock(at); got != c.want {
+			t.Errorf("%s: %q, want %q", name, got, c.want)
+		}
+	}
+}

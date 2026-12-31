@@ -563,7 +563,12 @@ func (l *LiveLogs) search(ctx context.Context, actor actions.Actor, in SearchIn)
 		}
 		var notes []string
 		if in.Instance == "" && tg.containers > 1 {
-			notes = append(notes, fmt.Sprintf("Only one of %d containers was read. Choose another one above.", tg.containers))
+			// With every service searched the page has no picker to point to.
+			pick := "Choose another one above."
+			if len(in.Services) != 1 {
+				pick = "To choose another, search only that service."
+			}
+			notes = append(notes, fmt.Sprintf("Only one of %d containers was read. %s", tg.containers, pick))
 		}
 		if span != (aiSpan{}) {
 			if live := l.wentLive(ctx, ref, span.from); live != "" {

@@ -34,6 +34,17 @@ const (
 	clockShort          = "15:04:05 UTC"
 )
 
+// clock is a time of a note, with its date when that is not the day of both ends that were given.
+func (s aiSpan) clock(t time.Time) string {
+	day := t.UTC().Format(time.DateOnly)
+	for _, end := range []time.Time{s.from, s.until} {
+		if !end.IsZero() && end.UTC().Format(time.DateOnly) != day {
+			return day + " " + t.UTC().Format(clockShort)
+		}
+	}
+	return t.UTC().Format(clockShort)
+}
+
 // Why a line of a timed read is left out, in the order they are told.
 const (
 	leftFirst = iota
@@ -167,7 +178,7 @@ func (t timed) notes(span aiSpan, tail int, cutOff bool) (notes []string) {
 	case cutOff:
 		notes = append(notes, searchReadInPart)
 	case limit != "" && !t.oldest.IsZero():
-		at := t.oldest.UTC().Format(clockShort)
+		at := span.clock(t.oldest)
 		notes = append(notes, fmt.Sprintf("Cut: only the newest %s read, back to %s. Set To to that time to see older ones.", limit, at))
 	}
 	left := 0
@@ -181,9 +192,9 @@ func (t timed) notes(span aiSpan, tail int, cutOff bool) (notes []string) {
 			lines, words = grouped(n)+" lines", leftWhy[why][1]
 		}
 		if !t.leftAt[why].IsZero() {
-			at = " at " + t.leftAt[why].UTC().Format(clockShort)
+			at = " at " + span.clock(t.leftAt[why])
 			if n > 1 {
-				at = " from " + t.leftAt[why].UTC().Format(clockShort)
+				at = " from " + span.clock(t.leftAt[why])
 			}
 		}
 		verb := " was left out: "
@@ -199,7 +210,7 @@ func (t timed) notes(span aiSpan, tail int, cutOff bool) (notes []string) {
 		case t.read == 0 && left == 0:
 			notes = append(notes, "No line in this time. The app wrote nothing, or Docker no longer keeps it.")
 		case t.read > 0 && !span.from.IsZero() && t.oldest.Sub(span.from) > time.Minute:
-			notes = append(notes, "The oldest line in this time is from "+t.oldest.UTC().Format(clockShort)+". The app wrote nothing before, or Docker no longer keeps it.")
+			notes = append(notes, "The oldest line in this time is from "+span.clock(t.oldest)+". The app wrote nothing before, or Docker no longer keeps it.")
 		}
 	}
 	return notes
@@ -305,7 +316,11 @@ func (l *LiveLogs) wentLive(ctx context.Context, ref string, from time.Time) str
 	if from.After(live) && from.After(live.Add(offset)) {
 		return ""
 	}
-	return fmt.Sprintf("Deploy %d went live at %s. Output of the version before is not here; its last lines are on its deploy's page.", number, live.UTC().Format("15:04 UTC"))
+	at := live.UTC().Format("15:04 UTC")
+	if day := live.UTC().Format(time.DateOnly); day != from.UTC().Format(time.DateOnly) {
+		at = day + " " + at
+	}
+	return fmt.Sprintf("Deploy %d went live at %s. Output of the version before is not here; its last lines are on its deploy's page.", number, at)
 }
 
 // The window around a time a memory kill was seen (plan 0069, D7): 5 minutes before it to

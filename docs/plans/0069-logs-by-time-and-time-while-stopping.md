@@ -125,7 +125,7 @@ Elapsed time is `time.Since` in ServerDock's own process, which a clock change d
 
 **The number changes only with an answer of the server.** The page has no timer for it and guesses nothing. The follow of plan 0052 asks after 2 s in the first 10 s, then every 4 s, 6 s and 10 s (`followDelay`), so the count goes in such steps. A Compose app is several services; each has its own count.
 
-**D10. Screen readers.** The count is plain text **outside** any live region. The status line speaks three times at most, and never holds the count: at the start ("Stopping shop/web. This takes up to 30 seconds."), once when `over` first comes, and at the end (exists). This holds also when a deploy is followed at the same time. With a longest wait under 10 s only the end. Focus never moves. Text that updates by itself has no five-second exception in WCAG 2.2.2, so the number is only renewed together with the state, as the accessibility review decided.
+**D10. Screen readers.** The count is plain text **outside** any live region. The status line speaks three times at most, and never holds the count: at the start ("Stopping shop/web. This can take up to 30 seconds."), once when `over` first comes, and at the end (exists). This holds also when a deploy is followed at the same time. With a longest wait under 10 s only the end. Focus never moves. Text that updates by itself has no five-second exception in WCAG 2.2.2, so the number is only renewed together with the state, as the accessibility review decided.
 
 ## Data, roles, threats
 

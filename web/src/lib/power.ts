@@ -53,7 +53,7 @@ export function stopNews(ref: string, s: Counted | undefined, told: { start: boo
 	}
 	if (told.start) return '';
 	told.start = true;
-	return `Stopping ${ref}. This takes up to ${p.longest_s} seconds.`;
+	return `Stopping ${ref}. This can take up to ${p.longest_s} seconds.`;
 }
 
 /** A reason as the server gave it, without its full stop: the sentence that quotes it has its own. */

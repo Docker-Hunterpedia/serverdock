@@ -70,7 +70,7 @@ test('the status line speaks of a stop at its start and when the time is over, n
 	const told = { start: false, over: false };
 	const say = (s) => stopNews('shop/web', s, told);
 	const p = (elapsed_s, over = false, longest_s = 30) => stopping({ elapsed_s, longest_s, over });
-	assert.equal(say(p(0)), 'Stopping shop/web. This takes up to 30 seconds.');
+	assert.equal(say(p(0)), 'Stopping shop/web. This can take up to 30 seconds.');
 	assert.equal(say(p(2)), '');
 	assert.equal(say(p(30, true)), 'The 30 seconds are over. Waiting for Docker to end shop/web.');
 	assert.equal(say(p(30, true)), '');

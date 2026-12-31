@@ -140,6 +140,9 @@
 	const offset = $derived(ctx.service?.clock_offset_s ?? 0);
 	/** Whether what is shown was asked by time, and without a text. */
 	let timed = $state(false);
+	let worded = $state(false);
+	/** A refusal that is not about the text: it belongs to the form, not to a field. */
+	let formError = $state('');
 
 	// What was found belongs to another choice now.
 	function forget() {
@@ -170,7 +173,7 @@
 
 	async function read() {
 		if (searching) return;
-		qError = fromError = toError = '';
+		qError = fromError = toError = formError = '';
 		// A date without its time, or the other way round, leaves the value empty.
 		const half = 'Enter the date and the time, or leave the field empty.';
 		if (fromEl?.validity.badInput) fromError = half;
@@ -193,12 +196,17 @@
 			if (mine !== asked) return;
 			result = r;
 			timed = byTime;
+			worded = !!text;
 			const m = r.matches.length;
 			const count = `${m}${r.truncated ? '+' : ''}`;
 			const services = `${r.services.length} ${r.services.length === 1 ? 'service' : 'services'}`;
 			const lines = r.services.reduce((n, s) => n + s.searched, 0);
 			const when = byTime ? ` ${span(since, until)}` : '';
-			searchStatus = byTime && !text ? `Read ${lines.toLocaleString('en-US')} ${lines === 1 ? 'line' : 'lines'}${when}.` : `${count} matching ${m === 1 ? 'line' : 'lines'} in ${services}${byTime ? `,${when}` : ''}.`;
+			// The notes are not a live region: the status line sends a screen reader to them.
+			const noted = !!r.note || r.services.some((s) => s.note);
+			const said = byTime && !text ? `Read ${lines.toLocaleString('en-US')} ${lines === 1 ? 'line' : 'lines'}${when}.` : `${count} matching ${m === 1 ? 'line' : 'lines'} in ${services}${byTime ? `,${when}` : ''}.`;
+			if (noted && lines === 0) searchStatus = `No lines shown${when}. See the notes below.`;
+			else searchStatus = noted || r.truncated ? `${said} Not everything may be shown: see the notes below.` : said;
 		} catch (err) {
 			if (mine !== asked) return;
 			searchStatus = '';
@@ -207,8 +215,11 @@
 				await goto(`/signed-out?reason=${signedOutReason(err.code)}`);
 				return;
 			}
-			qError = err.code === 'network' ? 'Could not reach the server.' : err.message;
-			await refuse('q');
+			const why = err.code === 'network' ? 'Could not reach the server.' : err.message;
+			if (text && err.code === 'invalid_input') {
+				qError = why;
+				await refuse('q');
+			} else formError = why;
 		} finally {
 			searching = false;
 		}
@@ -241,11 +252,17 @@
 		}
 		({ from, to } = fields);
 		await tick();
+		if (searching) {
+			searchStatus = 'A search is still running. Press Read when it ends.';
+			return;
+		}
 		await read();
 	}
 	type Match = SearchResult['matches'][number] & { i: number };
 	const matches = $derived((result?.matches ?? []).map((m, i) => ({ ...m, i })) as Match[]);
 	const notes = $derived((result?.services ?? []).filter((s) => s.note));
+	const differs = $derived(!!(offset && ctx.service?.server));
+	const timeAbout = $derived(['time-hint', ...(own ? ['your-time'] : []), ...(differs ? ['clock-differs'] : [])].join(' '));
 </script>
 
 <Card id="live" title="Live output" subpage testid="live-logs">
@@ -292,12 +309,12 @@
 			</div>
 		{/if}
 		<div class="times">
-			<Field id="from" label="From (UTC)" type="datetime-local" step={1} bind:value={from} bind:el={fromEl} error={fromError} describedby={own ? 'your-time' : undefined} />
-			<Field id="to" label="To (UTC)" type="datetime-local" step={1} bind:value={to} bind:el={toEl} error={toError} describedby={own ? 'time-hint your-time' : 'time-hint'} />
+			<Field id="from" label="From (UTC)" type="datetime-local" step={1} bind:value={from} bind:el={fromEl} error={fromError} describedby={timeAbout} />
+			<Field id="to" label="To (UTC)" type="datetime-local" step={1} bind:value={to} bind:el={toEl} error={toError} describedby={timeAbout} />
 		</div>
 		<p id="time-hint" class="hint">Both are optional. To includes that second. Times are by the clock of the server the app runs on.</p>
 		{#if own}<p id="your-time" class="hint" data-testid="your-time">{own}</p>{/if}
-		{#if offset && ctx.service?.server}<p class="note" data-testid="clock-differs">The clock of {ctx.service.server} is {clockDiffers(offset)}.</p>{/if}
+		{#if differs}<p id="clock-differs" class="note" data-testid="clock-differs">The clock of {ctx.service?.server} is {clockDiffers(offset)}.</p>{/if}
 		{#if toTime}
 			<p class="hint" data-testid="tail-fixed">At most the last 1,000 lines up to that time.</p>
 		{:else}
@@ -314,13 +331,14 @@
 			<button type="submit" class="primary" aria-disabled={searching ? 'true' : undefined}>{searching ? 'Searching…' : (from || to) && !query.trim() ? 'Read' : 'Search'}</button>
 			<button type="button" onclick={clearTimes}>Clear times</button>
 		</div>
+		{#if formError}<p class="error" role="alert">{formError}</p>{/if}
 	</form>
 	<p role="status" class="small" data-testid="search-status">{searchStatus}</p>
 	{#if result}
 		{#if result.note}<p class="note"><span aria-hidden="true">◌</span> {result.note}</p>{/if}
 		{#each notes as n (n.service)}<p class="note"><span aria-hidden="true">◌</span> {n.service}: {n.note}</p>{/each}
 		<ResponsiveTable
-			caption="Matching lines, oldest first"
+			caption={timed && !worded ? 'Lines, oldest first' : 'Matching lines, oldest first'}
 			columns={[
 				...(timed ? [{ key: 'time', label: 'Time (UTC)' }] : []),
 				{ key: 'service', label: 'Service' },
@@ -329,7 +347,7 @@
 			rows={matches}
 			rowKey={(m: Match) => m.i}
 			rowLabel={(m: Match) => m.service}
-			empty={timed ? 'No lines.' : 'No line matched.'}
+			empty={notes.length || result.note ? 'No line to show. See the notes above.' : timed ? 'No lines.' : 'No line matched.'}
 		>
 			{#snippet cell(m: Match, key: string)}
 				{#if key === 'time'}<span class="when">{m.time ? stamp(m.time) : ''}</span>{:else if key === 'service'}{m.service}{:else}<code class="line">{m.line}</code>{/if}

@@ -83,8 +83,10 @@ export class ServiceCtx {
 	}
 	/** Says the start of a stop and that its time is over, when the status line is free for it. */
 	private tellStop(s: Service | undefined) {
+		// Under an alert the news is not used up.
+		if (this.error && s?.state === 'stopping') return;
 		const news = stopNews(this.ref, s, this.toldStop);
-		if (news && !this.error) this.status = news;
+		if (news) this.status = news;
 	}
 	/** Following was given up (10 minutes, or no answer): the page says to use Refresh. */
 	get followStopped() {
@@ -173,7 +175,9 @@ export class ServiceCtx {
 			if (s && JSON.stringify(s) !== JSON.stringify(this.service)) this.service = s;
 			if (deploys && JSON.stringify(deploys) !== JSON.stringify(this.deploys)) this.deploys = deploys;
 			const ends = [this.deployEnd(deploys), this.restartEnd(s), this.powerEnd(s)].filter((e) => !!e);
-			if (!ends.length) return this.tellStop(s);
+			// Also when the work ends: the next stop on this page is news again.
+			if (s) this.tellStop(s);
+			if (!ends.length) return;
 			if (this.ctrl) void this.loadRuntime(this.ctrl, ref, !!this.live);
 			const text = ends.map((e) => e.text).join(' ');
 			// Without moving focus, and without taking away an alert the person still reads.

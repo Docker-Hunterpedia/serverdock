@@ -55,7 +55,7 @@ test('reads by time: To includes its second, lines have their time, and what was
 	// The browser of the tests is on UTC: there is no other time to tell.
 	await expect(page.getByTestId('your-time')).toHaveCount(0);
 	await page.getByRole('button', { name: 'Read', exact: true }).click();
-	await expect(page.getByTestId('search-status')).toHaveText('Read 1 line from 14:02:00 to 14:02:00 UTC.');
+	await expect(page.getByTestId('search-status')).toHaveText('Read 1 line from 14:02:00 to 14:02:00 UTC. Not everything may be shown: see the notes below.');
 	expect(asked).toEqual([{ query: '', literal: true, since: '2026-11-20T14:02:00.000Z', until: '2026-11-20T14:02:01.000Z', services: ['shop/api'] }]);
 	await expect(row(page, '2026-11-20 14:02:00')).toBeVisible();
 	await expect(card(page)).toContainText('shop/api: Cut: only the newest 1,000 lines were read');
@@ -157,6 +157,62 @@ test.describe('a browser in another time zone', () => {
 	});
 });
 
+// A screen reader hears the status line only: what was left out must reach it, and nothing may say "no line" then.
+const answers = async (page: Page, matches: unknown[], searched: number, note: string, truncated = false) =>
+	page.route('**/api/v1/actions/logs.search', (r) => answer(r, { matches, services: [{ service: 'shop/api', searched, note }], truncated }));
+const NOT_ALL = 'Not everything may be shown: see the notes below.';
+const one = { service: 'shop/api', line: 'a line', time: '2026-11-20T14:02:00.6Z' };
+
+for (const [what, matches, searched, note, truncated] of [
+	['a cut read', [one], 240, 'Cut: only the newest 1,000 lines were read, back to 14:02:00 UTC.', false],
+	['more than 500', [one], 240, '', true]
+] as const) {
+	test(`the status line says that not everything may be shown: ${what}`, async ({ page, server, admin }) => {
+		await signIn(page, server, admin);
+		await mockServiceDetail(page, app, live);
+		await answers(page, [...matches], searched, note, truncated);
+		await open(page, server.baseURL);
+		await page.getByLabel('From (UTC)').fill('2026-11-20T14:02');
+		await page.getByLabel('To (UTC)').fill('2026-11-20T14:05');
+		await page.getByRole('button', { name: 'Read', exact: true }).click();
+		await expect(page.getByTestId('search-status')).toHaveText(`Read 240 lines from 14:02:00 to 14:05:00 UTC. ${NOT_ALL}`);
+		await expect(card(page).locator('caption')).toHaveText('Lines, oldest first');
+	});
+}
+
+for (const [what, searched, note] of [
+	['nothing was read', 0, 'Not read: this server is too old to read by time.'],
+	['the only line was left out', 1, '1 line at 14:02:00 UTC was left out: it had no end yet.']
+] as const) {
+	test(`never "no lines" when ${what}`, async ({ page, server, admin }) => {
+		await signIn(page, server, admin);
+		await mockServiceDetail(page, app, live);
+		await answers(page, [], searched, note);
+		await open(page, server.baseURL);
+		await page.getByLabel('From (UTC)').fill('2026-11-20T14:02');
+		await page.getByLabel('To (UTC)').fill('2026-11-20T14:05');
+		await page.getByRole('button', { name: 'Read', exact: true }).click();
+		const status = page.getByTestId('search-status');
+		await expect(status).toHaveText(searched ? `Read 1 line from 14:02:00 to 14:05:00 UTC. ${NOT_ALL}` : 'No lines shown from 14:02:00 to 14:05:00 UTC. See the notes below.');
+		await expect(row(page, 'No line to show. See the notes above.')).toBeVisible();
+		await expect(card(page)).not.toContainText('No lines.');
+	});
+}
+
+test('the time fields are read and cleared with the keyboard, and each says whose clock it is', async ({ page, server, admin }) => {
+	await signIn(page, server, admin);
+	await mockServiceDetail(page, app, live);
+	const asked = await search(page);
+	await open(page, server.baseURL);
+	for (const label of ['From (UTC)', 'To (UTC)']) await expect(page.getByLabel(label)).toHaveAccessibleDescription(/clock of the server/);
+	await page.getByLabel('To (UTC)').fill('2026-11-20T14:05');
+	await page.getByLabel('To (UTC)').press('Enter');
+	await expect(page.getByTestId('search-status')).toContainText('up to 14:05:00 UTC');
+	expect(asked).toHaveLength(1);
+	await page.getByRole('button', { name: 'Clear times' }).press('Enter');
+	await expect(page.getByLabel('To (UTC)')).toHaveValue('');
+});
+
 // ---- the seconds of a stop ----
 
 const stopping = (progress?: { elapsed_s: number; longest_s: number; over: boolean }) =>
@@ -209,7 +265,7 @@ test('the seconds change only with an answer, and are never read out', async ({ 
 	await page.clock.runFor(2500);
 	await expect(page.getByTestId('stopped')).toContainText('This service is stopped.');
 	const spoken = await said(page);
-	expect(spoken).toEqual(['Stopping shop/api. This takes up to 30 seconds.', 'The 30 seconds are over. Waiting for Docker to end shop/api.', expect.stringMatching(/shop\/api.*stopped/i)]);
+	expect(spoken).toEqual(['Stopping shop/api. This can take up to 30 seconds.', 'The 30 seconds are over. Waiting for Docker to end shop/api.', expect.stringMatching(/shop\/api.*stopped/i)]);
 });
 
 test('after an answer that failed no old number is shown', async ({ page, server, admin, allow5xx }) => {
@@ -227,4 +283,43 @@ test('after an answer that failed no old number is shown', async ({ page, server
 	await page.clock.fastForward('11:00');
 	await page.clock.runFor(15_000);
 	await expect(page.getByTestId('stopping')).not.toContainText(' of 30 s');
+});
+
+test('Refresh after the follow gave up brings the count back', async ({ page, server, admin, allow5xx }) => {
+	allow5xx();
+	await signIn(page, server, admin);
+	await page.clock.install();
+	const now = await stops(page);
+	await page.goto(`${server.baseURL}/services/shop/api`);
+	const banner = page.getByTestId('stopping');
+	await expect(banner).toHaveText('Stopping, 0 of 30 s');
+	now.fail = true;
+	for (let i = 0; i < 6; i++) await page.clock.runFor(3000);
+	await expect(banner).toHaveText('Stopping. Use Refresh to see how it goes.');
+	now.fail = false;
+	now.service = stopping({ elapsed_s: 9, longest_s: 30, over: false });
+	await page.getByRole('button', { name: 'Refresh' }).click();
+	await expect(banner).toHaveText('Stopping, 9 of 30 s');
+	now.service = stopping({ elapsed_s: 14, longest_s: 30, over: false });
+	await page.clock.runFor(5000);
+	await expect(banner).toHaveText('Stopping, 14 of 30 s');
+});
+
+test('a second stop on the same page is said too', async ({ page, server, admin, allow5xx }) => {
+	allow5xx();
+	await signIn(page, server, admin);
+	await page.clock.install();
+	const now = await stops(page);
+	await page.goto(`${server.baseURL}/services/shop/api`);
+	await expect(page.getByTestId('stopping')).toHaveText('Stopping, 0 of 30 s');
+	now.service = serviceFixture({ project: 'shop', name: 'api', state: 'stop_failed', stop: { at: '2026-11-20T14:02:00.000Z', reason: 'Docker did not answer' } });
+	for (let i = 0; i < 2; i++) await page.clock.runFor(2500);
+	await expect(page.getByTestId('stopped')).toContainText('Failed to stop');
+	now.service = stopping({ elapsed_s: 0, longest_s: 30, over: false });
+	await mockAction(page, 'services.stop', { service: 'shop/api', job: 7, status: 'queued' });
+	await page.getByRole('button', { name: 'Retry stop' }).click();
+	await page.getByRole('dialog').getByRole('button', { name: /^(Retry stop|Stop)$/ }).click();
+	await expect(page.getByTestId('stopping')).toHaveText('Stopping, 0 of 30 s');
+	for (let i = 0; i < 2; i++) await page.clock.runFor(2500);
+	expect((await said(page)).filter((t) => t.startsWith('Stopping shop/api.'))).toHaveLength(2);
 });
