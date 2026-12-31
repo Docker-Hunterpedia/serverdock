@@ -579,7 +579,12 @@ func (h *handlers) restoreInto(ctx context.Context, a BackupArgs, key []byte, li
 		return nil, h.fail(ctx, "exec_create", err)
 	}
 	var stderr stderrTail
-	if err := h.Docker.ExecStdin(ctx, execID, checked, io.Discard, &stderr); err != nil {
+	var in io.Reader = checked
+	if a.Dump.Engine == "mysql" {
+		// Behind the check, which is of the copy as it was uploaded (gtid.go).
+		in = WithoutGTIDPurged(checked)
+	}
+	if err := h.Docker.ExecStdin(ctx, execID, in, io.Discard, &stderr); err != nil {
 		var oe *agent.OpError
 		if errors.As(err, &oe) || errors.Is(err, stream.ErrTampered) || errors.Is(err, stream.ErrTruncated) || errors.Is(err, stream.ErrFormat) ||
 			errors.Is(err, gzip.ErrChecksum) || errors.Is(err, gzip.ErrHeader) || errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {

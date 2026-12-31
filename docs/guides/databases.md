@@ -44,6 +44,8 @@ Before the database is touched, ServerDock downloads the whole backup, decrypts 
 
 If the download or the database fails after that, while the data is loading, the restore fails and the database can be partly restored. ServerDock says so and names the backup it took just before. That backup is kept while the database is marked this way. A Redis can be left stopped by this: restore the named backup, and it starts again.
 
+**MySQL: keep room on the disk.** A restore of a MySQL database is written to its binary log, as other changes are. It can need about the size of the data once more on the disk until MySQL removes the old log, which takes up to 30 days by default. The one exception is a backup of MySQL 9 made by an earlier ServerDock version: it is not written to the log.
+
 ## When a backup waits for a locked table
 
 A backup of Postgres or MySQL waits **30 minutes** for a locked table. Then it gives up, and the reason on the database's Backups page names a locked table, for example: *Table "orders" (schema "public") is locked, and 2 more.* The alert says the same. ServerDock's own notification on a phone does not carry the name; other channels that also arrive on a phone (ntfy, Gotify, Pushover, Telegram) carry the whole reason. The earlier backups are kept, the next scheduled backup runs as usual, and an update that makes a backup first does not start.

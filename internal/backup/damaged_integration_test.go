@@ -40,6 +40,13 @@ type liveDB struct {
 
 func newLiveDB(t *testing.T, engine string, ready []string) *liveDB {
 	t.Helper()
+	return newLiveDBOf(t, engine, "", ready)
+}
+
+// newLiveDBOf is newLiveDB with another image of the engine than the one new databases get.
+// Without one, SD_IT_MYSQL_IMAGE picks MySQL's: CI runs the restore tests on MySQL 9 too.
+func newLiveDBOf(t *testing.T, engine, image string, ready []string) *liveDB {
+	t.Helper()
 	b := make([]byte, 16)
 	_, _ = rand.Read(b)
 	inst := hex.EncodeToString(b)
@@ -64,6 +71,12 @@ func newLiveDB(t *testing.T, engine string, ready []string) *liveDB {
 	g.run.openKeyFn = nil
 
 	tpl, _ := databases.TemplateFor(engine)
+	if image == "" && engine == databases.MySQL {
+		image = os.Getenv("SD_IT_MYSQL_IMAGE")
+	}
+	if image != "" {
+		tpl.Image = image
+	}
 	if exec.Command("docker", "image", "inspect", tpl.Image).Run() != nil {
 		itDocker(t, "pull", "-q", tpl.Image)
 	}

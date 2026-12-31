@@ -51,6 +51,7 @@ type itOps struct {
 	volumes []string // the anonymous volumes of every test container
 
 	wrongDump, wrongRestore bool // the next backup or restore signs in with a wrong password
+	oldMySQLDump            bool // copies are made as before transaction ids were left out
 }
 
 // wrong replaces the password in a dump's environment.
@@ -77,6 +78,13 @@ func (o *itOps) BackupRun(ctx context.Context, a agentops.BackupArgs) (agentops.
 	}
 	if o.wrongDump {
 		a.Dump.Env = wrong(a.Dump.Env)
+	}
+	if o.oldMySQLDump {
+		n := len(a.Dump.Cmd)
+		a.Dump.Cmd = slices.DeleteFunc(slices.Clone(a.Dump.Cmd), func(s string) bool { return s == "--loose-set-gtid-purged=OFF" })
+		if len(a.Dump.Cmd) != n-1 {
+			o.t.Fatal("the dump command has no flag for transaction ids to leave out")
+		}
 	}
 	return o.Client.BackupRun(ctx, a)
 }
