@@ -658,9 +658,10 @@ test.describe('Review fixes', () => {
 		seedService(server, { project: 'shop', name: 'api', containerPort: 8080 });
 		await signIn(page, server, admin);
 		await addVolume(page, server, [{ kind: 'volume', name: 'data', target: '/data' }]);
+		// A forced click does not wait for the target to stand still. The app scrolls smoothly, so the click could be aimed
+		// at the radio while the scroll to it was still under way and land beside it: nothing scrolls smoothly here.
+		await page.emulateMedia({ reducedMotion: 'reduce' });
 		await openSettings(page, server, 'general');
-		// The sections above load after the page: a forced click must not meet one that is still moving.
-		await page.waitForLoadState('networkidle');
 		await page.getByRole('radio', { name: 'Blue-green' }).click({ force: true });
 		await expect(page.getByRole('status').filter({ hasText: 'Blue-green is not available: a writable mount forces stop-first.' })).toBeVisible();
 		await expect(page.getByRole('radio', { name: 'Stop-first' })).toBeChecked();
