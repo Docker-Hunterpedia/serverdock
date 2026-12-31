@@ -100,3 +100,27 @@ test('a sign-out the server did not confirm is said to have failed; a newer sess
 	assert.deepEqual(await run([['error', 524]]), ['still in', 1, 1]);
 	assert.deepEqual(await run([['revoked', 401]]), ['out', 1, 1]);
 });
+
+test('after a sign-out that failed, the page does not act in the newer session it met', async () => {
+	const answer = globalThis.fetch;
+	for (const second of ['csrf', 'none']) {
+		status = 200;
+		await api.getSession();
+		const mine = `token-${token}`;
+		let outs = 0;
+		let sent;
+		globalThis.fetch = async (to, init) => {
+			if (to.endsWith('/logout')) {
+				if (++outs === 2 && second === 'none') throw new TypeError('no connection');
+				return new Response(JSON.stringify({ error: { code: 'csrf', message: 'refused' } }), { status: 403 });
+			}
+			if (to.endsWith('/reauth')) sent = init.headers['X-SD-CSRF'];
+			return answer(to, init);
+		};
+		await assert.rejects(api.logout());
+		await api.reauth('123456');
+		globalThis.fetch = answer;
+		assert.equal(outs, 2);
+		assert.equal(sent, mine);
+	}
+});

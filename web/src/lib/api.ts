@@ -319,6 +319,7 @@ export const reauth = (code: string) => call<{ mfa_fresh_until?: string }>('POST
 export async function logout() {
 	sessionEnded(true); // before the request: nothing is sent for this session from now on
 	const end = () => call<unknown>('POST', '/api/v1/auth/logout');
+	const mine = csrf;
 	try {
 		try {
 			await end();
@@ -329,7 +330,11 @@ export async function logout() {
 			await end();
 		}
 	} catch (e) {
-		if (!(e instanceof ApiError && e.status === 401)) throw e; // 401: there is no session any more
+		if (!(e instanceof ApiError && e.status === 401)) {
+			csrf = mine; // the page is still that of this person: nothing it sends may run in the newer session
+			throw e;
+		}
+		// 401: there is no session any more
 	}
 	csrf = '';
 }
