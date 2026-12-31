@@ -201,4 +201,4 @@ UTC in the two fields, with the person's own time under them. The count follows 
 - Still so, as before: Docker's `tail` can begin in the middle of a long line, and when the other output's line comes before the rest of it, that rest is not the first line and is not left out.
 - "Deploy N went live" is said only when an earlier version had gone live: a first deploy has nothing that is missing.
 - S3 and S4 are `TestIntegrationLogsByTimeAndStop` (real Docker). The window of the kill came from a server with one clock; other clocks are tested with a given difference.
-- Not done here: S6 (the Requests tab in UTC).
+- S6: the guide's picture of the request search has the filters closed, so it did not change.

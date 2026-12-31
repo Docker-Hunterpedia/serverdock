@@ -59,7 +59,7 @@ Fill in what you know and press **Search requests**. The newest lines come first
 
 - **Status:** a number such as `404`, a group such as `5xx`, or `errors`.
 - **Text in the path**, **Request ID**, and **Visitor address or range**.
-- **More filters:** the method, what the protection did, the Cloudflare Ray ID, a time from and to, and **Anywhere in the line**, as plain text or as a pattern.
+- **More filters:** the method, what the protection did, the Cloudflare Ray ID, a time from and to (**From (UTC)** and **To (UTC)**, the same clock as the list), and **Anywhere in the line**, as plain text or as a pattern.
 
 One search reads up to 5,000 lines, then says how far back it came. **Read older lines** goes on from there. The page also says how far back the log goes and how many lines were not written.
 

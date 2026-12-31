@@ -18,6 +18,7 @@ All notable changes are listed here. Each release has an honest **Breaking chang
 - A crash on the Overview links to the output before it, and a failed deploy to its last output.
 - With a time set, a search with more than 500 matches keeps the newest ones.
 - While a service stops, its page shows the seconds passed and the longest wait.
+- From and To on the Requests tab are in UTC, as the list. Before this they were read as your own time.
 - A line longer than 16 KiB stays in one piece when the app writes to its other output at the same time.
 
 ### Restoring a database
