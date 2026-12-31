@@ -31,6 +31,7 @@ type rig struct {
 	cancelled []int64
 	down      bool
 	page      bool   // the answer always has another page
+	renamed   bool   // the answer names its problems by another word
 	during    func() // run while a question is being answered
 	lock      string
 	file      string   // the name of the lock file
@@ -65,7 +66,7 @@ func newRig(t *testing.T) *rig {
 		body, _ := io.ReadAll(q.Body)
 		r.mu.Lock()
 		r.sent = append(r.sent, q.URL.Path+" "+string(body))
-		during, down, page := r.during, r.down, r.page
+		during, down, page, renamed := r.during, r.down, r.page, r.renamed
 		r.mu.Unlock()
 		if down {
 			w.WriteHeader(http.StatusBadGateway)
@@ -84,7 +85,11 @@ func newRig(t *testing.T) *rig {
 			for _, x := range in.Queries {
 				res := map[string]any{}
 				if x.Package.Name == "lodash" && x.Version == "4.17.20" {
-					res["vulns"] = []Ref{{ID: "GHSA-aaaa", Modified: "2026-01-01T00:00:00Z"}}
+					key := "vulns"
+					if renamed {
+						key = "vulnerabilities"
+					}
+					res[key] = []Ref{{ID: "GHSA-aaaa", Modified: "2026-01-01T00:00:00Z"}}
 				}
 				if page {
 					res["next_page_token"] = "more"
@@ -201,6 +206,17 @@ func TestCheckFindsAndSendsOnlyNamesAndVersions(t *testing.T) {
 	r.run(false)
 	if len(r.sent) != 1 {
 		t.Fatal(r.sent)
+	}
+}
+
+// An answer that changed its form is not "no problems".
+func TestAnAnswerWithAnotherWordForProblemsIsNotAnAnswer(t *testing.T) {
+	r := newRig(t)
+	r.on()
+	r.renamed = true
+	r.run(true)
+	if s := r.status(); s.State == StateOK {
+		t.Fatalf("%+v", s)
 	}
 }
 
@@ -514,7 +530,7 @@ func TestNamesThatStayHereAreNeverSent(t *testing.T) {
 	if sent := strings.Join(r.sent, ""); strings.Contains(sent, "lodash") || !strings.Contains(sent, "secret") {
 		t.Fatal(sent)
 	}
-	if got := withhold([]lockfile.Package{{Ecosystem: lockfile.PyPI, Name: "acme-tool", Version: "1"}}, []string{"Acme_"}); len(got) != 0 {
+	if got := withhold([]lockfile.Package{{Ecosystem: lockfile.PyPI, Name: "acme-tool", Version: "1"}, {Ecosystem: lockfile.PyPI, Name: "acme-x", Version: "1"}}, []string{"Acme__t", "acme-._x"}); len(got) != 0 {
 		t.Fatal(got)
 	}
 	for _, bad := range [][]string{{""}, {"a b"}, {strings.Repeat("a", 101)}, make([]string, 21)} {

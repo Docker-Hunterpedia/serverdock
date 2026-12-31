@@ -100,6 +100,35 @@ type query struct {
 	PageToken string `json:"page_token,omitempty"`
 }
 
+// batchResult is one question's answer. One with no field at all means no problems, so one
+// with a field that is not known is no answer: the problems may stand under it.
+type batchResult struct {
+	Vulns []Ref
+	Next  string
+}
+
+func (r *batchResult) UnmarshalJSON(b []byte) error {
+	var fields map[string]json.RawMessage
+	if err := json.Unmarshal(b, &fields); err != nil {
+		return err
+	}
+	for name, v := range fields {
+		var into any
+		switch name {
+		case "vulns":
+			into = &r.Vulns
+		case "next_page_token":
+			into = &r.Next
+		default:
+			return ErrOSV
+		}
+		if err := json.Unmarshal(v, into); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 // Query asks about each key; before is called before every request and ends the asking with
 // its error. complete false: not every question was answered, which is never "none".
 // A key that does not pass the check is not sent and makes the answer incomplete.
@@ -133,10 +162,7 @@ func (o *OSV) Query(ctx context.Context, keys []Key, before func(context.Context
 			}
 			chunk := send[i:min(i+batchSize, len(send))]
 			var out struct {
-				Results []struct {
-					Vulns []Ref  `json:"vulns"`
-					Next  string `json:"next_page_token"`
-				} `json:"results"`
+				Results []batchResult `json:"results"`
 			}
 			if err := o.do(ctx, http.MethodPost, "/v1/querybatch", map[string]any{"queries": chunk}, maxBatch, &out); err != nil {
 				return nil, false, err

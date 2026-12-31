@@ -349,11 +349,30 @@ func withhold(list []lockfile.Package, prefixes []string) []lockfile.Package {
 	return slices.DeleteFunc(list, func(p lockfile.Package) bool {
 		form := strings.ToLower
 		if p.Ecosystem == lockfile.PyPI {
-			form = func(s string) string { return strings.NewReplacer("_", "-", ".", "-").Replace(strings.ToLower(s)) }
+			form = pypiRuns
 		}
 		name := form(p.Name)
 		return slices.ContainsFunc(prefixes, func(x string) bool { return strings.HasPrefix(name, form(x)) })
 	})
+}
+
+// pypiRuns writes every run of "-", "_" and "." as one "-". The one at the end stays: it is
+// part of what a beginning says.
+func pypiRuns(s string) string {
+	var b strings.Builder
+	dash := false
+	for _, c := range strings.ToLower(s) {
+		if c == '-' || c == '_' || c == '.' {
+			if !dash {
+				b.WriteByte('-')
+			}
+			dash = true
+			continue
+		}
+		dash = false
+		b.WriteRune(c)
+	}
+	return b.String()
 }
 
 func fileProblem(name, why string) string {
