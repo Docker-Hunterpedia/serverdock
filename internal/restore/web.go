@@ -21,6 +21,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"syscall"
 	"time"
 
 	"github.com/Docker-Hunterpedia/serverdock/internal/actions"
@@ -127,6 +128,8 @@ type Config struct {
 	// SystemUpdate says that an update of the operating system has not ended, whether or not
 	// its job has.
 	SystemUpdate func() (bool, error)
+	// Placeable is statebackup.Placeable; a test sets it.
+	Placeable func(data string) error
 	// InKept is how long a fetched or uploaded file stays; an hour when 0.
 	InKept time.Duration
 	// Outside lists the apps that run outside the restored state.
@@ -178,6 +181,9 @@ func NewWeb(cfg Config) *Web {
 	}
 	if cfg.Wait == 0 {
 		cfg.Wait = quiesceWait
+	}
+	if cfg.Placeable == nil {
+		cfg.Placeable = statebackup.Placeable
 	}
 	if cfg.InKept == 0 {
 		cfg.InKept = inKept
@@ -557,6 +563,7 @@ func refuse(format string, a ...any) error { return &userError{fmt.Sprintf(forma
 func reason(err error) string {
 	var u *userError
 	var parts *store.SchemaError
+	var mount *statebackup.MountError
 	switch {
 	case errors.As(err, &u):
 		return u.msg
@@ -568,8 +575,11 @@ func reason(err error) string {
 		return "The file is damaged or was changed."
 	case errors.Is(err, statebackup.ErrNewerSchema):
 		return "A newer ServerDock made this backup. Update first."
-	case errors.Is(err, statebackup.ErrNoSpace):
+	case errors.Is(err, statebackup.ErrNoSpace), errors.Is(err, syscall.ENOSPC), errors.Is(err, syscall.EDQUOT),
+		err != nil && strings.Contains(err.Error(), "database or disk is full"):
 		return "There is not enough free space."
+	case errors.As(err, &mount):
+		return "DATA/" + mount.Name + " is on its own disk or mount, so a restore cannot put files in place."
 	}
 	return "The backup could not be read. The server's log says why."
 }
@@ -679,6 +689,10 @@ func (w *Web) examine(ctx context.Context, t *try, passphrase string) (path, sha
 		c, err := Compare(ctx, w.cfg.DB.R, back.DB)
 		cmp = &c
 		return err
+	}
+	// Told now, not after the job has waited for the others.
+	if err = w.cfg.Placeable(w.cfg.Data); err != nil {
+		return
 	}
 	var rep statebackup.Report
 	if t.Source == SourceKept {
@@ -1127,7 +1141,8 @@ func interrupted(j *statebackup.Journal, job int64) string {
 	switch {
 	case j != nil && job == j.Job && j.Phase == statebackup.PhaseReturned:
 		return "the restore did not finish: " + j.Error + ". ServerDock is as it was before"
-	case j != nil && job < j.Job && j.Kind == statebackup.KindBack && j.Phase == statebackup.PhaseDone:
+	// Settle runs before the trial is called passed, so a going back is often still on trial.
+	case j != nil && job < j.Job && j.Kind == statebackup.KindBack && (j.Phase == statebackup.PhaseDone || j.Phase == statebackup.PhaseTrial):
 		// The state that was put back holds the job of the restore that had replaced it.
 		return "ended by a restart"
 	}

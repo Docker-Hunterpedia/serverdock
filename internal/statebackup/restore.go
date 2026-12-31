@@ -1184,6 +1184,16 @@ func endOldAccess(ctx context.Context, tx *sql.Tx, now time.Time) (ended Ended, 
 	return ended, nil
 }
 
+// MountError says that a folder placing renames into or out of is its own file system.
+type MountError struct{ Name string }
+
+func (e *MountError) Error() string {
+	return fmt.Sprintf("statebackup: DATA/%s is on another file system than DATA, so a restore cannot put files in place; nothing was changed", e.Name)
+}
+
+// Placeable says whether a restore of data could put its files in place.
+func Placeable(data string) error { return sameFileSystem(data) }
+
 // sameFileSystem refuses before anything is prepared when a folder that placing renames into
 // or out of is its own file system: every such rename would fail after the restart.
 func sameFileSystem(data string) error {
@@ -1211,7 +1221,7 @@ func sameFileSystem(data string) error {
 			return err
 		}
 		if there && d != root {
-			return fmt.Errorf("statebackup: DATA/%s is on another file system than DATA, so a restore cannot put files in place; nothing was changed", n)
+			return &MountError{Name: n}
 		}
 	}
 	return nil

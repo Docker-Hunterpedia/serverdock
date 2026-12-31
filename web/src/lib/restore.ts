@@ -65,3 +65,5 @@ export const ALWAYS = [
 /** Left by the restore page for the signed-out and sign-in screens: the restore ends every session. */
 export const RESTORE_SENT = 'sd-restore';
 export const RESTORE_HELP = 'sd-restore-help';
+/** What is left there when it was a going back, not the time of a backup. */
+export const SENT_BACK = 'back';

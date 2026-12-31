@@ -32,6 +32,7 @@ Sign in with the account as it was when the backup was made. Then open **Check y
 - An app **deployed after** the backup is not reachable until you deploy it again. If it has a volume, ServerDock stops the old container first, so two versions never write to the same data.
 - An app **added after** the backup runs on outside ServerDock. **Remove** takes its containers away; its volumes stay.
 - Apps deleted after the backup come back, stopped.
+- An app that was stopped when the backup was made: if it runs now, it keeps running and its page offers **Start** and a new **Stop**; if it does not run, it stays stopped. Confirming that a held app may run again also starts one that the backup calls stopped.
 - Public ports wait until you confirm them, and database access from outside is closed.
 - API tokens stop working: make them again. Previews are removed.
 - Some apps from templates go into maintenance, because their first account may be unclaimed. For each: add a site login, deploy, end maintenance, check your account, then remove the login.

@@ -9,12 +9,14 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
+	"fmt"
 	"io"
 	"io/fs"
 	"os"
 	"path/filepath"
 	"slices"
 	"strings"
+	"syscall"
 	"testing"
 	"testing/iotest"
 	"time"
@@ -264,5 +266,42 @@ func TestTheJobLooksAtTheFreeSpaceAgain(t *testing.T) {
 	}
 	if liveSums(t, g.data) != before {
 		t.Error("the live data changed")
+	}
+}
+
+// A full disk and a folder on its own mount are named, and the second already at the practice
+// run.
+func TestReasonsThatAreNotTheBackup(t *testing.T) {
+	for _, c := range []struct {
+		err  error
+		want string
+	}{
+		{fmt.Errorf("writing: %w", syscall.ENOSPC), "not enough free space"},
+		{fmt.Errorf("writing: %w", syscall.EDQUOT), "not enough free space"},
+		{errors.New("database or disk is full (13)"), "not enough free space"},
+		{fmt.Errorf("preparing: %w", &statebackup.MountError{Name: "pki"}), "DATA/pki is on its own disk or mount"},
+	} {
+		if got := reason(c.err); !strings.Contains(got, c.want) {
+			t.Errorf("%v: %q", c.err, got)
+		}
+	}
+	g := newWebRig(t)
+	before := liveSums(t, g.data)
+	g.web.cfg.Placeable = func(string) error { return &statebackup.MountError{Name: "backups"} }
+	v := g.tried("s1", TryIn{Source: SourceServer, Name: g.archive, Passphrase: pass})
+	if !strings.Contains(v.Error, "DATA/backups is on its own disk or mount") {
+		t.Errorf("the practice run says %q", v.Error)
+	}
+	notRestored(t, g, v, before)
+}
+
+// Settle runs before a going back is called passed: the undone restore's job is not told that
+// nothing was changed.
+func TestInterruptedWhileGoingBackIsOnTrial(t *testing.T) {
+	for _, phase := range []string{statebackup.PhaseTrial, statebackup.PhaseDone} {
+		j := &statebackup.Journal{Kind: statebackup.KindBack, Phase: phase, Job: 12}
+		if got := interrupted(j, 9); got != "ended by a restart" {
+			t.Errorf("%s: %q", phase, got)
+		}
 	}
 }

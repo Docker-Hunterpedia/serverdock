@@ -211,7 +211,8 @@ export function putStateArchive(id: string, file: File, signal: AbortSignal, onp
 				if (env.id === id) return resolve();
 				return reject(new ApiError(xhr.status, 'error', 'the file did not arrive: the answer was not from ServerDock. Upload it again'));
 			}
-			reject(new ApiError(xhr.status, env.error?.code ?? 'error', env.error?.message ?? xhr.statusText));
+			// Something in between answered: its status text is empty over HTTP/2.
+			reject(new ApiError(xhr.status, env.error?.code ?? 'error', env.error?.message ?? `the upload failed (HTTP ${xhr.status}). Try again`));
 		};
 		xhr.open('PUT', `/api/v1/state-archive/${encodeURIComponent(id)}`);
 		xhr.setRequestHeader('Accept', 'application/json');

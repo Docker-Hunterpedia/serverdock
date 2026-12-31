@@ -107,14 +107,14 @@ func TestE2ERestoreFromDashboard(t *testing.T) {
 	}
 
 	// ---- two restores that do not start ----
-	// Every start of the restored state is killed while it is on trial, as a state that
-	// crashes would end it: two tries, then the start that returns the old state.
-	kill := `last=; while sleep 0.05; do grep -qE '"phase": *"trial"' ` + dataDir + `/restore/journal.json 2>/dev/null || continue; ` +
-		`pid=$(systemctl show -p MainPID --value serverdock); if [ "$pid" != 0 ] && [ "$pid" != "$last" ]; then kill -9 "$pid"; last=$pid; fi; done`
+	// Every start of the restored state dies just before it would count as passed, as a state
+	// that crashes would end it: two tries, then the start that returns the old state. The
+	// test build reads this file (testDieOnRestoreTrial).
+	const dies = "/etc/serverdock-e2e/restore-trial-dies"
 	failing := func(round string) {
 		t.Helper()
 		view := upload()
-		h.must(h.sudo("systemd-run", "--unit=sd-killer-"+round, "sh", "-c", kill), "starting the killer")
+		h.must(h.rootSh("mkdir -p /etc/serverdock-e2e && echo yes > "+dies+" && chmod 644 "+dies), "making the trial die")
 		restarts, _ := h.status()
 		h.confirmRestore(p, "state.restore", view.ID, passphrase)
 		if !h.waitFor("the old state to be returned", 4*time.Minute, 2*time.Second, func() bool {
@@ -122,7 +122,7 @@ func TestE2ERestoreFromDashboard(t *testing.T) {
 		}) {
 			t.Fatalf("the journal says %s", h.readRoot(dataDir+"/restore/journal.json"))
 		}
-		h.must(h.sudo("systemctl", "stop", "sd-killer-"+round), "stopping the killer")
+		h.must(h.rootSh("rm -f "+dies), "letting a trial pass again")
 		h.waitReady(3 * time.Minute)
 		now, _ := h.status()
 		if n := now.Service.NRestarts - restarts.Service.NRestarts; n != 3 {

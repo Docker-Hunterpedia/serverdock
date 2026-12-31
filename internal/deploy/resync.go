@@ -547,7 +547,12 @@ func (p *pass) finishLocked(sv *rsvc) {
 		return // another version may still run: the active container is not started
 	case outside:
 		// Another version is there, outside ServerDock since a restore: the active container
-		// is not started either. What a failed "Deploy again" stopped comes back.
+		// is not started either. A Stop by a person is finished here too (plan 0052), and
+		// then nothing of it comes back; else what a failed "Deploy again" stopped does.
+		if sv.stopped && !sv.restoredStop {
+			p.keepStopped(sv, mine)
+			return
+		}
 		p.restartOutside(sv, mine)
 		return
 	}

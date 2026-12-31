@@ -34,6 +34,7 @@ type Server = {
 	/** The answer to state.restore: a 409 with these words, a job, no answer at all, or held until release() is called. */
 	restore: { refuse: string } | { job: number } | 'lost' | 'held';
 	release: () => void;
+	holdRemove?: boolean;
 };
 const json = (status: number, body: unknown) => ({ status, contentType: 'application/json', body: JSON.stringify(body) });
 const running = (step: string) => ({ id: 7, step, state: 'running' });
@@ -49,7 +50,7 @@ async function fake(page: Page, over: Record<string, unknown> = {}) {
 		if (server.down) return route.abort();
 		if (server.signedOut) return route.fulfill(json(401, { error: { code: 'unauthenticated', message: 'Sign in.' } }));
 		let data: unknown = body.outside === false ? { ...server.status, outside: [], unasked_servers: [] } : server.status;
-		if (name === 'state.restore') {
+		if (name === 'state.restore' || name === 'state.restore_back') {
 			if (server.restore === 'lost') return route.abort();
 			if (server.restore === 'held') {
 				await new Promise<void>((done) => (server.release = done));
@@ -67,6 +68,7 @@ async function fake(page: Page, over: Record<string, unknown> = {}) {
 			data = { id: 't'.repeat(32) };
 		}
 		if (name === 'state.upload_begin') data = { id: 'u'.repeat(32) };
+		if (name === 'state.outside_remove' && server.holdRemove) await new Promise<void>((done) => (server.release = done));
 		if (name === 'state.outside_remove') {
 			server.status.outside = server.status.outside.filter((o) => o.service !== body.id);
 			data = { removed: 1 };
@@ -213,6 +215,12 @@ test.describe('Restore ServerDock', () => {
 		const link = page.getByRole('main').getByRole('link', { name: 'Sign in' });
 		await expect(link).toBeFocused();
 		await expect(page.getByRole('status').filter({ hasText: 'ServerDock is back. Sign in to see the result.' })).toHaveCount(1);
+		// The way that is usually taken out keeps the help for somebody who cannot sign in.
+		await page.context().clearCookies();
+		await link.click();
+		await expect(page.getByTestId('restore-help')).toContainText('2026-12-28 03:15 UTC');
+		await page.getByRole('link', { name: 'Sign in again' }).click();
+		await expect(page.getByTestId('restore-help')).toBeVisible();
 		forgetCutOff(problems);
 	});
 
@@ -298,6 +306,7 @@ test.describe('Restore ServerDock', () => {
 		await noScroll(page);
 		await page.getByRole('button', { name: 'Cancel upload' }).click();
 		await expect(page.getByRole('status').filter({ hasText: 'Upload cancelled.' })).toHaveCount(1);
+		await expect(page.getByRole('button', { name: 'Try it first' })).toBeFocused();
 		await expect(page.getByRole('progressbar')).toHaveCount(0);
 	});
 
@@ -318,6 +327,7 @@ test.describe('Restore ServerDock', () => {
 			await expect(page.getByText('can be restored')).toHaveCount(0);
 			await expect(page.getByRole('button', { name: 'Restore…' })).toHaveCount(0);
 			await expect(page.getByRole('status').filter({ hasText: 'The file is uploaded.' })).toHaveCount(0);
+			await expect(page.getByRole('status').filter({ hasText: /Upload/ })).toHaveCount(0);
 		}
 		expect(f.sent.filter((s) => s.name === 'state.restore_try')).toHaveLength(0);
 	});
@@ -334,6 +344,7 @@ test.describe('Restore ServerDock', () => {
 		await page.getByLabel('Backup passphrase').fill('correct horse battery staple');
 		await page.getByRole('button', { name: 'Try it first' }).click();
 		await expect(page.getByText('The file is damaged or was changed.')).toBeVisible();
+		await expect(page.getByText('Choose another backup, or check the passphrase.')).toBeVisible();
 		await expect(page.getByRole('status').filter({ hasText: 'Practice run failed.' })).toHaveCount(1);
 		await expect(page.getByRole('button', { name: 'Restore…' })).toHaveCount(0);
 		await expect(page.getByText('can be restored')).toHaveCount(0);
@@ -356,6 +367,82 @@ test.describe('Restore ServerDock', () => {
 		await expect(page.getByText('Nothing runs outside ServerDock any more.')).toBeVisible();
 		await page.getByRole('button', { name: 'Try going back (changes nothing)' }).click();
 		await expect(page.getByRole('heading', { name: 'Going back' })).toBeVisible();
+	});
+
+	test('an upload refused by something in between says what it answered', async ({ page, server, admin, allow5xx }) => {
+		allow5xx();
+		await fake(page);
+		await page.route(/\/api\/v1\/state-archive\//, (route) => route.fulfill({ status: 502, contentType: 'text/html', body: '<h1>Bad gateway</h1>' }));
+		await signIn(page, server, admin);
+		await page.goto(`${server.baseURL}${PAGE}`);
+		await page.getByRole('radio', { name: /Upload a file/ }).check();
+		await page.getByLabel('Backup file', { exact: true }).setInputFiles({ name: 'a.sdstate', mimeType: 'application/octet-stream', buffer: Buffer.alloc(1024) });
+		await page.getByLabel('Backup passphrase').fill('correct horse battery staple');
+		await page.getByRole('button', { name: 'Try it first' }).click();
+		await expect(page.getByRole('alert').filter({ hasText: 'HTTP 502' })).toBeVisible();
+		await expect(page.getByRole('status').filter({ hasText: /Upload/ })).toHaveCount(0);
+	});
+
+	test('going back says how to undo it and which password to use', async ({ page, server, admin, allow5xx }) => {
+		allow5xx();
+		const f = await fake(page, {
+			last: { id: 'abc', kind: 'restore', phase: 'done', source: 'server', backup_time: AT },
+			back: { name: 'pre-restore-20261229T000000.000Z', until: '2027-01-05T00:00:00.000Z' }
+		});
+		f.server.restore = { job: 7 };
+		await signIn(page, server, admin);
+		await page.goto(`${server.baseURL}${PAGE}`);
+		await expect(page.getByText('some may have to be started or deployed again.')).toBeVisible();
+		await page.getByRole('button', { name: 'Try going back (changes nothing)' }).click();
+		await page.getByRole('button', { name: 'Go back to before the restore…' }).click();
+		const dialog = page.getByRole('dialog', { name: 'Go back to before the restore?' });
+		await expect(dialog).toContainText('To undo this later, use the server commands below.');
+		await expect(dialog).not.toContainText('For 7 days');
+		await dialog.getByLabel(/to confirm/).fill('panel.example.com');
+		await dialog.getByLabel('Code from your authenticator').fill('123456');
+		await dialog.getByLabel(/open to more people/).check();
+		await dialog.getByRole('button', { name: 'Go back' }).click();
+		await expect(heading(page)).toBeVisible();
+		await page.context().clearCookies();
+		await page.goto(`${server.baseURL}/signed-out?reason=ended`);
+		await expect(page.getByTestId('restore-help')).toContainText('Use the password you had before the restore.');
+		await expect(page.getByTestId('restore-help')).toContainText('Or undo going back.');
+	});
+
+	test('a restore that was taken back says what to do next', async ({ page, server, admin, allow5xx }) => {
+		allow5xx();
+		await fake(page, { last: { id: 'abc', kind: 'restore', phase: 'returned', source: 'server', backup_time: AT, error: 'the restore did not finish' } });
+		await signIn(page, server, admin);
+		await page.goto(`${server.baseURL}${PAGE}`);
+		await expect(page.getByText('Try the backup again, or choose another one.')).toBeVisible();
+		await expect(page.getByText('some may have to be started or deployed again.')).toHaveCount(0);
+	});
+
+	test('where nothing would start ServerDock again, the console lines are all there', async ({ page, server, admin, allow5xx }) => {
+		allow5xx();
+		await fake(page, { supervised: false });
+		await signIn(page, server, admin);
+		await page.goto(`${server.baseURL}${PAGE}`);
+		await expect(page.locator('pre')).toHaveText('sudo systemctl stop serverdock\nsudo -u serverdock serverdock state restore FILE\nsudo systemctl start serverdock');
+	});
+
+	test('a removal under way cannot be left with Escape or Cancel', async ({ page, server, admin, allow5xx }) => {
+		allow5xx();
+		const f = await fake(page, { outside: [{ service: 9, name: 'shop/new', known: false }] });
+		f.server.holdRemove = true;
+		await signIn(page, server, admin);
+		await page.goto(`${server.baseURL}${PAGE}`);
+		await page.getByRole('button', { name: /Remove… shop\/new/ }).click();
+		const dialog = page.getByRole('dialog', { name: 'Remove shop/new?' });
+		await dialog.getByLabel(/to confirm/).fill('shop/new');
+		await dialog.getByRole('button', { name: 'Remove', exact: true }).click();
+		await expect(dialog.getByRole('status')).toHaveText('Removing…');
+		await page.keyboard.press('Escape');
+		await page.keyboard.press('Escape');
+		await dialog.getByRole('button', { name: 'Cancel' }).click({ force: true });
+		await expect(dialog).toBeVisible();
+		f.server.release();
+		await expect(dialog).toBeHidden();
 	});
 
 	test('the signed-out screen says a restore happened once, and how to get in (focus)', async ({ page, server, admin, allow5xx }) => {

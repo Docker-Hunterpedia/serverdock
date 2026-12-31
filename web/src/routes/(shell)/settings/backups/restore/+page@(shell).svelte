@@ -14,7 +14,7 @@
 	import StatusIcon from '../../../../../lib/StatusIcon.svelte';
 	import StepUpDialog from '../../../../../lib/StepUpDialog.svelte';
 	import { sizeText } from '../../../../../lib/maintenance';
-	import { ALWAYS, CONSOLE_RESTORE_LINES, GO_BACK_LINES, RESTORE_SENT, RESTORE_STEPS, TRY_STEPS, groups, lostSentence, type RestoreSources, type RestoreStatus, type Source } from '../../../../../lib/restore';
+	import { ALWAYS, CONSOLE_RESTORE_LINES, GO_BACK_LINES, RESTORE_SENT, RESTORE_STEPS, SENT_BACK, TRY_STEPS, groups, lostSentence, type RestoreSources, type RestoreStatus, type Source } from '../../../../../lib/restore';
 	import { docUrl } from '../../../../../lib/site';
 	import { absolute } from '../../../../../lib/time';
 
@@ -240,7 +240,10 @@
 				}
 			});
 		} finally {
+			// The progress row goes away: the focus in it moves to where the next step starts.
+			const inside = !!document.activeElement?.closest('.upload');
 			upload = undefined;
+			if (inside) void focusTry();
 		}
 		say('The file is uploaded.');
 		return id;
@@ -272,11 +275,22 @@
 			say('Trying the backup.');
 			await practised(tryId);
 		} catch (e) {
-			if (e instanceof DOMException && e.name === 'AbortError') say('Upload cancelled.');
-			else await fail(e, 'Not tried: ');
+			if (e instanceof DOMException && e.name === 'AbortError') {
+				say('Upload cancelled.');
+				await focusTry();
+			} else {
+				// Nothing is under way any more: the status must not say it is.
+				say('');
+				await fail(e, 'Not tried: ');
+			}
 		} finally {
 			busy = false;
 		}
+	}
+
+	async function focusTry() {
+		await tick();
+		document.getElementById('try-go')?.focus();
 	}
 
 	function ask() {
@@ -304,7 +318,7 @@
 		busy = true;
 		const input = { try: run.id, name: typed, code, passphrase: back ? undefined : passphrase, open_apps: openOk };
 		// The signed-out screen says where to look: the session ends with the restore.
-		sessionStorage.setItem(RESTORE_SENT, !back && run.created ? absolute(run.created) : '');
+		sessionStorage.setItem(RESTORE_SENT, back ? SENT_BACK : run.created ? absolute(run.created) : '');
 		sentAt = Date.now();
 		try {
 			const out = await runAction<{ job: number }>(back ? 'state.restore_back' : 'state.restore', input, undefined, typed);
@@ -374,7 +388,7 @@
 	<Card id="running" title="Restoring ServerDock" landmark={false} subpage>
 		{#if signin}
 			<p class="res"><StatusIcon name="info" /> <span>ServerDock is back. Sign in to see the result.</span></p>
-			<p><a class="button primary" href="/login" bind:this={signInLink}>Sign in</a></p>
+			<p><a class="button primary" href="/signed-out?reason=ended" bind:this={signInLink}>Sign in</a></p>
 		{:else}
 			<ol class="steps">
 				{#each RESTORE_STEPS as s, i (s.id)}
@@ -411,7 +425,7 @@
 			{:else}
 				<p class="res"><StatusIcon name="ok" /> <span>{last.kind === 'back' ? 'ServerDock is as it was before the restore.' : `ServerDock is as it was in the backup of ${when(last.backup_time)}.`}</span></p>
 			{/if}
-			{#if last.phase === 'done' && nothingOutside && !removedAny}<p>All apps are as the backup knows them.</p>{/if}
+			{#if last.phase === 'done' && nothingOutside && !removedAny}<p>No app runs outside ServerDock. Look at <a href="/">your apps</a>: some may have to be started or deployed again.</p>{/if}
 			{#if status.back}
 				<p class="note">How it was before is kept until {absolute(status.back.until)}.</p>
 				<button type="button" onclick={() => tryIt(status!.back!.name)} aria-disabled={busy ? 'true' : undefined}>Try going back (changes nothing)</button>
@@ -473,7 +487,7 @@
 	<Card id="try" title="3. Try it first" landmark={false}>
 		<div class="textrow">
 			<p class="note">A practice run shows what would change and changes nothing.</p>
-			<button type="button" class={result ? '' : 'primary'} onclick={() => tryIt()} aria-disabled={busy || run?.state === 'running' ? 'true' : undefined}>Try it first</button>
+			<button type="button" id="try-go" class={result ? '' : 'primary'} onclick={() => tryIt()} aria-disabled={busy || run?.state === 'running' ? 'true' : undefined}>Try it first</button>
 		</div>
 		{#if upload}
 			<div class="upload">
@@ -529,7 +543,7 @@
 
 <Dialog bind:this={confirm} title={back ? 'Go back to before the restore?' : 'Restore ServerDock?'} dismissable={!busy} onclose={() => (code = '')}>
 	<p><strong>{lostSentence(back, run?.created)}</strong></p>
-	<p>For 7 days you can go back from this page.</p>
+	<p>{back ? 'To undo this later, use the server commands below.' : 'For 7 days you can go back from this page.'}</p>
 	<p>{back ? 'ServerDock returns to how it was before the restore.' : `ServerDock goes back to the backup of ${when(run?.created)}.`} The dashboard is away for usually under a minute, and everyone signs in again. Containers keep running and their data is not changed.</p>
 	{#if result}
 		{#each groups(result).filter((g) => g.warn) as g (g.title)}

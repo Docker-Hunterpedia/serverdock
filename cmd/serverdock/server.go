@@ -1912,6 +1912,7 @@ func runServer(ctx context.Context, cfg serverConfig, log *slog.Logger, ready fu
 			// A restore's trial is over only once the journal says so: if that cannot be
 			// written, nothing opens and this start counts as a failed try.
 			if restoreTrial {
+				testDieOnRestoreTrial()
 				if err := restore.Done(cfg.Data, restored.Journal, time.Now()); err != nil {
 					startFail <- fmt.Errorf("the end of the restore could not be written: %w", err)
 					return

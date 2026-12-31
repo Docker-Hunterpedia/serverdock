@@ -143,6 +143,24 @@ func TestStoppedOutsideStaysAfterAStop(t *testing.T) {
 	}
 }
 
+// A Stop of an app that runs outside, cut off before its container was down, is finished by
+// the resync, and nothing starts it afterwards.
+func TestResyncFinishesAStopOfAnOutsideApp(t *testing.T) {
+	g := newRecRig(t, func(_ *recRig, c *ReconcilerConfig) { c.Proxy = false })
+	setMarks(t, g.st, 1000, 1000, 1000)
+	svc := addService(t, g.st, "halted")
+	up := g.put(svc, 901, 1, "10.250.0.9", true)
+	mustExec(t, g.st, `UPDATE services SET stopped_at = 'x', stopped_by_kind = 'user', stopped_by_id = '1', stop_job_id = 1 WHERE id = ?`, svc)
+	for i := range 2 {
+		if _, err := g.rec.fullResync(context.Background(), true, nil); err != nil {
+			t.Fatal(err)
+		}
+		if g.runningC(up) {
+			t.Fatalf("resync %d: the stopped app runs", i+1)
+		}
+	}
+}
+
 // A connected server that cannot be reached is named, never passed over: the list says it was
 // not checked, a removal says the app may still run there, and an app that is found nowhere
 // is not reported as gone.
