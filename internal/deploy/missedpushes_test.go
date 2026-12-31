@@ -334,11 +334,11 @@ func TestMissedPushesSayWhatRuns(t *testing.T) {
 		change string
 		want   PushCheckOut
 	}{
-		"an image":         {`SELECT 1`, PushCheckOut{}},
-		"a commit":         {`UPDATE deploys SET snapshot_json = '{"image_ref":"serverdock.invalid/s1:b1","commit":"` + old + `"}'`, PushCheckOut{Running: old}},
-		"an image set":     {`UPDATE deploys SET snapshot_json = '{"image_ref":"nginx:1"}'`, PushCheckOut{NotFromBranch: true}},
-		"gone back":        {`UPDATE deploys SET kind = 'rollback', snapshot_json = '{"image_ref":"serverdock.invalid/s1:b1"}'`, PushCheckOut{RolledBack: true}},
-		"an uploaded dir":  {`UPDATE deploys SET snapshot_json = '{"image_ref":"serverdock.invalid/s1:b7"}'; INSERT INTO builds(service_id, number, status, trigger, source, ref, image_tag, actor_kind, actor_id, created_at) VALUES (1, 7, 'succeeded', 'user', 'upload', 'main', 'serverdock.invalid/s1:b7', 'user', '1', '2000-01-01T00:00:00.000000000Z')`, PushCheckOut{NotFromBranch: true}},
+		"an image":        {`SELECT 1`, PushCheckOut{}},
+		"a commit":        {`UPDATE deploys SET snapshot_json = '{"image_ref":"serverdock.invalid/s1:b1","commit":"` + old + `"}'`, PushCheckOut{Running: old}},
+		"an image set":    {`UPDATE deploys SET snapshot_json = '{"image_ref":"nginx:1"}'`, PushCheckOut{NotFromBranch: true}},
+		"gone back":       {`UPDATE deploys SET kind = 'rollback', snapshot_json = '{"image_ref":"serverdock.invalid/s1:b1"}'`, PushCheckOut{RolledBack: true}},
+		"an uploaded dir": {`UPDATE deploys SET snapshot_json = '{"image_ref":"serverdock.invalid/s1:b7"}'; INSERT INTO builds(service_id, number, status, trigger, source, ref, image_tag, actor_kind, actor_id, created_at) VALUES (1, 7, 'succeeded', 'user', 'upload', 'main', 'serverdock.invalid/s1:b7', 'user', '1', '2000-01-01T00:00:00.000000000Z')`, PushCheckOut{NotFromBranch: true}},
 	} {
 		r := newMissedRig(t)
 		r.app("web", acme)
