@@ -10,8 +10,9 @@ The maintainer paused Phase 3 on 2026-12-29 and had it go on on 2026-12-30. Bran
 | Server pages | 0049 S6 | Built. Their accessibility fixes wait in `wip/a11y` |
 | Lost login | 0055 part 2 | Built, reviewed |
 | Why it failed | 0055 part 1 | Built. The fixes of its reviews were not reviewed a second time |
-| Update button for ServerDock | 0054 part B | Built, all three reviews approved. No real update was watched in a browser |
+| Update button for ServerDock | 0054 part B | Built, all three reviews approved. Real updates, one that works and one that goes back, were watched in a browser on 2026-12-30; the two faults found are corrected |
 | Stop and Start | 0052 | Built, reviewed, run with real Docker on Ubuntu 24.04. Merged and approved by the maintainer 2026-12-30 |
+| Restore tests for databases and volumes (A22) | 0048 | Built, reviewed, run with real Docker (not MySQL 9). They found a real fault, also in v0.2.1, which is corrected: a damaged copy left a live database partly restored |
 | Program size limit 40 MB | ADR 0064 | Done |
 
 ## Not in this branch

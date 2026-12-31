@@ -38,6 +38,12 @@ Passwords are secret variables of the service. Someone with root on the server c
 
 These files cannot be changed. After a lost master key, save the service's config files with an empty list (`services.files_set`) and ServerDock writes them again. The variables were lost too: Postgres, MySQL and MongoDB keep their password in the data, so set the password variable to the one the database was made with. A restore of a ClickHouse needs free disk space of twice the backup's size.
 
+## Restoring a backup
+
+Before the database is touched, ServerDock downloads the whole backup, decrypts it and compares it with what it uploaded. A damaged, incomplete or unreadable backup is refused: the restore says **nothing was restored** and why. So a restore downloads the backup twice.
+
+If the download or the database fails after that, while the data is loading, the restore fails and the database can be partly restored. ServerDock says so and names the backup it took just before. That backup is kept while the database is marked this way. A Redis can be left stopped by this: restore the named backup, and it starts again.
+
 ## Restoring a Postgres backup
 
 A backup is loaded as the database's superuser. Loading it runs code that is in it, such as the functions behind `CHECK` constraints, domains, indexes and materialized views. If your database has **other users who may create tables or functions**, their code then runs with all rights inside the database's container.

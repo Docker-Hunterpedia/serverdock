@@ -19,9 +19,14 @@ type ScheduledPayload struct {
 	Service int64 `json:"service"`
 }
 
-// BackupJobTimeoutS bounds a backup or restore job: the agent op's own bound (6 h)
-// twice (a restore runs a pre-restore backup first), plus a margin.
+// BackupJobTimeoutS bounds a backup job: the agent op's own bound (6 h)
+// twice (an upload and its read-back), plus a margin.
 const BackupJobTimeoutS = 13 * 3600
+
+// RestoreJobTimeoutS bounds a restore in place: it has four long steps (the check of the copy,
+// the dump and upload of the backup taken first, its read-back, the load), each an op with a
+// bound of 6 hours. It is the most a job may have.
+const RestoreJobTimeoutS = 4 * 6 * 3600
 
 // EnqueueScheduledBackup queues the next scheduled backup of a service at runAfter.
 // At most one is queued per service: when one already is, it is moved to runAfter
