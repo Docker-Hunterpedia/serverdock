@@ -44,7 +44,7 @@ A wrong file fails the build and names the line. What is running is left alone.
 
 ## The switch
 
-A new Git source reads the file, so whoever can push to the branch can change the settings above. An administrator switches it off, or gives another path, under the service's Settings. A file switched off stays off for a Git source.
+A new Git source reads the file, so whoever can push to the branch can change the settings above. An administrator switches it off, or gives another path, on the service's page, under **Source and updates**. A file switched off stays off for a Git source.
 
 ![The Config file card of a service: the switch that reads serverdock.toml, the file path, and the settings the live version took from the file.](images/config-file-switch.webp)
 

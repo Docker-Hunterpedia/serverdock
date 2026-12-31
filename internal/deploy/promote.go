@@ -20,6 +20,7 @@ const CodeOtherImage = "other_image"
 
 // PromoteIn is the input of services.promote.
 type PromoteIn struct {
+	Start         bool   `json:"start,omitempty" doc:"of a stopped target: also start it. An API token has to say true; what an administrator stopped needs an administrator"`
 	From          string `json:"from" doc:"<project>/<service> whose live version is copied"`
 	To            string `json:"to" doc:"<project>/<service> that gets it"`
 	Deploy        int    `json:"deploy,omitempty" doc:"the number of the live deploy of from that you saw; when another version runs there now, nothing is promoted (409 live_changed). A signed-in person has to send it, and so does everybody with ack_other_image; a token that leaves out both promotes whatever runs there when the call arrives"`
@@ -266,7 +267,7 @@ func registerPromoteActions(r *actions.Registry, d *svcDeps) {
 		Name: "services.promote", Summary: "Deploy the exact image one service runs now on another service of the same server, with the target's own variables, files, limits and domains. Another program needs an administrator and ack_other_image. An image built here is the same program only when the same app built it, in an environment of the same project, from the repository, Dockerfile and folder the target has now.",
 		Risk: actions.RiskMutate, Scope: actions.ScopeWrite, Target: func(in PromoteIn) string { return in.To },
 		Execute: func(ctx context.Context, c actions.Call, in PromoteIn) (PromoteOut, error) {
-			return d.promote(ctx, c, in)
+			return d.promote(withStart(ctx, in.Start), c, in)
 		},
 	})
 	actions.Register(r, actions.Def[CloneIn, CloneOut]{

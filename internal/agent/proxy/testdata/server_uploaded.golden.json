@@ -61,6 +61,9 @@
             {
               "handle": [
                 {
+                  "handler": "serverdock_conn"
+                },
+                {
                   "handler": "reverse_proxy",
                   "stream_close_delay": "61m",
                   "upstreams": [

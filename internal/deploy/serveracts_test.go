@@ -45,6 +45,7 @@ func TestServerActsAuditRowsMatchTheRegistrys(t *testing.T) {
 	cases := map[string]json.RawMessage{
 		ActionRemoveContainer: json.RawMessage(`{"container":"` + strings.Repeat("ab", 32) + `","service":4242,"deploy":4243,"grace":1}`),
 		ActionFinishDeploy:    json.RawMessage(`{"service":4242,"deploy":4243}`),
+		ActionStartOutside:    json.RawMessage(`{"service":4242}`),
 	}
 	for action, raw := range cases {
 		if _, err := g.rec.cfg.Act.Invoke(context.Background(), action, raw, actions.Options{}); err != nil {
@@ -64,7 +65,7 @@ func TestServerActsAuditRowsMatchTheRegistrys(t *testing.T) {
 		_, _ = acts.Invoke(context.Background(), action, raw, actions.Options{})
 	}
 	remote, remoteTargets := shapesSince(t, g, mid)
-	if len(local) != 4 || len(remote) != len(local) {
+	if len(local) != 6 || len(remote) != len(local) {
 		t.Fatalf("rows: %d on this server, %d on a remote one", len(local), len(remote))
 	}
 	byAction := func(s []auditShape) map[string][]auditShape {

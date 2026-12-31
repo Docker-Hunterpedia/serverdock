@@ -8,7 +8,7 @@
 	// the polling lives in DeployWatch. Polling never moves focus; one status region
 	// announces stage changes and success, one alert announces a failure, once.
 	import { FOLDER_REASON, isAdmin, me, usesServerFolder } from '../../../../../../../lib/me.svelte';
-	import { getService } from '../../../../../../../lib/services';
+	import { memoryWarnings, getService } from '../../../../../../../lib/services';
 	import { beforeNavigate, goto } from '$app/navigation';
 	import { page } from '$app/state';
 	import { onDestroy, tick, untrack } from 'svelte';
@@ -115,13 +115,15 @@
 	// that was moved, or is held after a restore, is not started from here.
 	let folder = $state(false);
 	let noStart = $state(false);
+	let stopped = $state(false);
 	$effect(() => {
 		const of = ref;
-		folder = noStart = false;
+		folder = noStart = stopped = false;
 		getService(of).then((s) => {
 			if (of !== ref) return;
 			folder = !isAdmin() && usesServerFolder(s);
 			noStart = cannotStart(s, isAdmin());
+			stopped = !!s.stop && s.state !== 'stop_failed'; // a Stop that failed: it still runs
 		}, () => {});
 	});
 	const unfinished = $derived(d ? isUnfinished(d.status) : false);
@@ -130,7 +132,7 @@
 	const staleWhy = 'The status is unknown right now: this page could not reach the server. Use Check again.';
 	const stage = $derived(watch.data ? currentStage(watch.data) : '');
 	const pulling = $derived(!!watch.data && unfinished && d?.stage === 'pull' && watch.data.stages.find((s) => s.stage === 'pull')?.state === 'running');
-	const safety = $derived(d && watch.data ? appSafetyText(d, watch.previous, hasStarted(watch.data)) : undefined);
+	const safety = $derived(d && watch.data ? appSafetyText(d, watch.previous, hasStarted(watch.data), stopped) : undefined);
 	/** What is shown may be out of date: nothing on the page can be acted on until the server answers again. */
 	const stale = $derived(watch.unknown || !!watch.refused);
 	const retrying = $derived(watch.data?.stages.find((s) => isRetrying(s)));
@@ -203,7 +205,8 @@
 			return;
 		}
 		// A static site has no container and no strategy; if the service cannot be read, the usual words stay.
-		const site = !!(await getService(forRef).catch(() => undefined))?.static;
+		const read = await getService(forRef).catch(() => undefined);
+		const site = !!read?.static;
 		if (forRef !== ref) return;
 		const ok = await dialog?.ask({
 			title: `Redeploy ${forRef}?`,
@@ -212,6 +215,7 @@
 				`Redeploys the live version of ${forRef}: deploy #${cur.number} (${cur.image_ref}). It starts a new deploy that reuses that exact image with its settings${site ? '' : ', in a fresh container'}. Nothing is pulled again.`,
 				site ? 'The old files keep being served until the new ones are ready.' : strategyConsequence(cur.strategy || 'blue_green')
 			],
+			warnings: memoryWarnings(read),
 			confirm: 'Redeploy'
 		});
 		if (!ok || forRef !== ref) return;

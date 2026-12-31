@@ -41,7 +41,32 @@ const offerUpdate = (then) => async (p) => {
 	await then?.(p);
 };
 
+// A push missed while ServerDock was down: the demo itself has none.
+const missedPush = async (p) => {
+	await p.route('**/api/v1/actions/services.get', async (r) => {
+		const res = await r.fetch();
+		const body = await res.json();
+		body.data.push_check = { checked_at: '2026-12-30T10:02:00Z', host: 'git.example.com', branch: 'main', commit: 'a1b2c3d4e5f6a7b8c9d0e1f2a3b4c5d6e7f8a9b0', running: 'f0e1d2c3b4a5968778695a4b3c2d1e0f12345678' };
+		await r.fulfill({ response: res, json: body });
+	});
+	await p.reload();
+	await p.getByTestId('newer-commit').waitFor();
+};
+
+// A limit below what the app used: the demo's own apps have none, so that no other picture shows the warning.
+const memoryWarning = async (p) => {
+	await p.route('**/api/v1/actions/services.get', async (r) => {
+		const res = await r.fetch();
+		const out = await res.json();
+		Object.assign(out.data, { memory_mb: 256, recent_memory_mb: 412, warnings: [{ code: 'memory_below_use', message: 'The limit is 256 MB, and this app used up to 412 MB on 28 December. With this limit it may be stopped for using too much memory.' }] });
+		await r.fulfill({ response: res, json: out });
+	});
+	await p.reload();
+	await p.getByText('With this limit it may be stopped').waitFor();
+};
+
 const SHOTS = [
+	['missed-pushes-line', '/services/shop/web/builds', missedPush, (p) => [p.getByTestId('newer-commit')]],
 	['update-serverdock-page', '/settings/updates', offerUpdate(), panel('ServerDock updates')],
 	['update-serverdock-dialog', '/settings/updates', offerUpdate(async (p) => (await press('Update to 0.3.0')(p), await p.getByRole('dialog').getByRole('button', { name: 'Update now' }).waitFor())), dialog],
 	['first-deploy-panel-address', '/settings/panel', null, panel('Panel domain')],
@@ -55,6 +80,7 @@ const SHOTS = [
 	['end-of-support-list', '/shield/end-of-support', null, main],
 	['app-dependencies-list', '/shield/dependencies', null, main],
 	['why-a-deploy-failed-card', '/services/monitoring/grafana/deploys/3', press('Ask your AI'), panel('Why it failed')],
+	['why-a-deploy-failed-memory', '/services/shop/web/settings?part=resources', memoryWarning, panel('Resources')],
 	['builds-elsewhere-builders', '/settings/builds', null, panel('Builder servers')],
 	['cli-create-token', '/settings/security/tokens', press(/Create a token/), dialog],
 	['cloudflare-tunnel-card', '/servers/web1', null, panel('Cloudflare tunnel')],
@@ -78,6 +104,10 @@ const SHOTS = [
 	['people-list', '/settings/people', null, panel('People', 'Open invitations')],
 	['people-invite', '/settings/people', press(/Invite someone/), dialog],
 	['phone-app-devices', '/settings/devices', null, panel('Your devices')],
+	// The canvas fills the window, so the window is made as high as the picture and the cards are fitted to it.
+	['project-page-canvas', '/projects/shop', async (p) => (await p.setViewportSize({ width: 1100, height: 900 }), await p.waitForTimeout(400), await p.getByRole('button', { name: 'Fit to screen' }).click()), main, 900],
+	['project-page-grid', '/projects/shop/grid', null, main, 1048],
+	['project-settings', '/projects/shop/settings', null, main, 1048],
 	['previews-list', '/services/previews?project=shop', null, panel('Previews')],
 	['previews-settings', '/services/previews?project=shop', null, panel('Preview settings'), 848],
 	['public-ports-open', '/services/shop/web/settings?part=network', null, panel('TCP and UDP ports')],
@@ -85,20 +115,26 @@ const SHOTS = [
 	['request-logs-search', '/services/shop/web/requests', press('Search requests'), panel('Requests')],
 	['request-logs-settings', '/services/shop/web/requests', null, panel('Request log and ID settings')],
 	['request-logs-cloudflare', '/shield/cloudflare', null, panel('Zones', 'Look up')],
-	['restore-from-s3-targets', '/settings/backups/storage', null, panel('Backup targets')],
+	['restore-from-s3-page', '/settings/backups/restore', null, main],
 	['safe-server-updates-card', '/servers/local/updates', null, main],
 	['server-shell-card', '/servers/local/terminal', null, panel('Terminal on the server')],
+	['shared-variables', '/projects/shop/variables', null, main, 1048],
+	['firewall-overview', '/servers/local/firewall', null, main],
+	['firewall-rules', '/servers/local/firewall', press(/Keep open port 6379/), dialog],
 	['your-server-overview', '/servers/local', null, main, 760],
 	['your-server-services', '/servers/local/services', null, main],
 	['your-server-disk', '/servers/local/disk', null, main],
 	['your-server-settings', '/servers/local/settings', null, main],
 	['your-server-check', '/servers/local/check', null, main],
+	['notifications-list', '/settings/notifications', null, panel('Channels')],
+	['notifications-form', '/settings/notifications', press(/Add channel/), dialog],
 	['static-sites-new', '/services/new', (p) => p.getByText('Static site', { exact: true }).click(), panel('Repository and name')],
 	['templates-catalog', '/templates', null, main, 682],
 	['templates-install', '/templates/ghost', null, main],
 	['terminal-open', '/services/shop/web/terminal', null, panel('Terminal')],
 	['volume-backups-card', '/services/shop/web/settings?part=storage', null, panel('Volume backups')],
 	['volume-backups-targets', '/settings/backups/storage', null, panel('Backup targets')],
+	['stop-and-start-dialog', '/services/shop/web', press(/^Stop$/), dialog],
 	['workers-and-copies-card', '/services/shop/web/settings?part=resources', null, panel('Copies and workers')],
 	['add-a-server-dialog', '/servers', press(/Add server/), dialog],
 	['add-a-server-list', '/servers', null, main],

@@ -5,7 +5,7 @@ Branch `wip/vulns`. Stopped on 2026-12-30: this is v0.5.0, and v0.3.0 comes firs
 ## State
 
 - The points of the first security, systems and accessibility reviews and of the second security review ([reviews/vulns-security.md](reviews/vulns-security.md)) are worked in, with its recommended field "Never send names that begin with". What solved each is in the "review" sections of the two plans.
-- Migrations `0035_security.sql` and `0036_dependencies.sql` follow `feat/phase-3a` without a gap. The decision is ADR 0061.
+- Migrations `0040_security.sql` and `0041_dependencies.sql` follow `feat/phase-3a` without a gap. The decision is ADR 0061.
 - Program size: about 200 KB more (gzip), within the 40 MB limit (ADR 0064).
 
 ## Tested, on 4c135a70

@@ -7,9 +7,11 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"time"
 
 	"github.com/Docker-Hunterpedia/serverdock/internal/actions"
 	"github.com/Docker-Hunterpedia/serverdock/internal/jobs"
+	"github.com/Docker-Hunterpedia/serverdock/internal/secretbox"
 )
 
 // Plan 0046, "The name stays": when the last app of a project has moved, the two projects swap
@@ -86,7 +88,7 @@ const notSwapped = "the names of the two projects were not swapped: "
 // row between them, whether the pair is swapped now. job is the one job that may be there: the
 // commit's own. If another is, or the projects are not as they were confirmed, nothing is
 // swapped and the answer says why.
-func swapNames(ctx context.Context, tx *sql.Tx, move, job int64, swapped bool) (skipped string, err error) {
+func swapNames(ctx context.Context, tx *sql.Tx, box *secretbox.Box, move, job int64, swapped bool) (skipped string, err error) {
 	a, b, err := projectsOfMove(ctx, tx, move)
 	if err != nil {
 		return "", err
@@ -113,6 +115,14 @@ func swapNames(ctx context.Context, tx *sql.Tx, move, job int64, swapped bool) (
 		if _, err := tx.ExecContext(ctx, `UPDATE projects SET name = ? WHERE id = ?`, q.name, q.id); err != nil {
 			return "", err
 		}
+	}
+	// Shared variables follow the public name: to the new app's row, and back on the way back.
+	from, to := a, b
+	if !swapped {
+		from, to = b, a
+	}
+	if err := moveShared(ctx, tx, box, from, to, jobs.FormatTime(time.Now())); err != nil {
+		return "", err
 	}
 	_, err = tx.ExecContext(ctx, `UPDATE app_moves SET swapped = ?1 WHERE mode = 'move' AND (id = ?2 OR state = 'switched' AND EXISTS
 		(SELECT 1 FROM services f, services t WHERE f.id = app_moves.from_service_id AND t.id = app_moves.to_service_id

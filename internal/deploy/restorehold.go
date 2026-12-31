@@ -46,6 +46,9 @@ func HoldRestored(ctx context.Context, db *store.Store, now time.Time) (held int
 		if _, err := tx.ExecContext(ctx, `UPDATE dependency_checks SET waiting = 'restored'`); err != nil {
 			return err
 		}
+		if _, err := tx.ExecContext(ctx, `UPDATE services SET stopped_by_kind = NULL WHERE restore_hold = 1 AND stopped_at IS NOT NULL`); err != nil {
+			return err
+		}
 		// The restored state may call an authority active that was replaced since (plan 0046 G).
 		if _, err := tx.ExecContext(ctx, `INSERT INTO meta(key, value) SELECT ?, id FROM internal_ca WHERE state = 'active'
 			ON CONFLICT(key) DO UPDATE SET value = excluded.value`, domainstore.CAUnconfirmedKey); err != nil {

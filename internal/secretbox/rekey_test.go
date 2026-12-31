@@ -148,6 +148,12 @@ func (r *rk) fill() {
 			if name == "zone_id" && c.Table == "cf_analytics" { // CHECK: 32 characters (plan 0040)
 				v = fmt.Sprintf("%032d", i)
 			}
+			if name == "scope" && c.Table == "shared_env_versions" { // CHECKed words (plan 0051)
+				v = "project"
+			}
+			if name == "names_json" { // CHECK: json
+				v = "[]"
+			}
 			if name == "id" { // github_app: CHECK (id = 1)
 				v = 1
 			}

@@ -50,7 +50,7 @@ func TestExistingKindsStayLoud(t *testing.T) {
 	e, f, _, st := rig(t)
 	seedService(t, st)
 	e.DeployFinished(1, 2, "failed", "build", "x", true)
-	e.BackupFinished(1, true, true)
+	e.BackupFinished(1, true, true, 0)
 	e.Disks([]Disk{{Name: "data", Label: "ServerDock's data directory", Free: 1 << 20, Total: 1 << 30}})
 	e.Certs([]Cert{{Domain: "a.example.com", NotAfter: time.Date(2026, 12, 11, 0, 0, 0, 0, time.UTC)}})
 	e.Notice(Alert{Key: "cleanup_failed:x", Kind: KindCleanupFailed, Title: "c"})

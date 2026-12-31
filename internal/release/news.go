@@ -5,13 +5,17 @@ import (
 	"errors"
 	"fmt"
 	"regexp"
+	"slices"
 	"strings"
 	"sync"
 )
 
 // The news file (plan 0054 D10): a few lines of "what is new" for the update dialog, signed with the
 // release keys like a manifest. It is a file of its own because older installs refuse an unknown line
-// in the manifest. Its first line differs from both manifests', so no parser accepts another's file.
+// in the manifest. It is signed with the same keys, so every reader of a signed file must check its first
+// line before it reads anything else. The root wrapper of v0.2.1 does not: it takes any line that starts
+// like a manifest's "version" or "file" line. So every line of news starts with "- " in the file, and
+// the text behind it may not start like a manifest line either.
 // Nothing needs it: a release without it, or with a bad one, updates as before.
 const (
 	// NewsHeaderLine is the first line of a news file.
@@ -24,18 +28,28 @@ const (
 	MaxNewsSize  = 4 << 10
 	MaxNewsLines = 6
 	MaxNewsLine  = 200
+
+	// newsBullet starts every line of news in the file.
+	newsBullet = "- "
 )
 
-// MarshalNews writes the canonical text: the header, the version, then one line each.
+// manifestWords start the lines of a manifest.
+var manifestWords = []string{"version ", "floor ", "file "}
+
+// MarshalNews writes the canonical text: the header, the version, then one "- " line each.
 func MarshalNews(version string, lines []string) ([]byte, error) {
-	b := []byte(NewsHeaderLine + "\n" + version + "\n" + strings.Join(lines, "\n") + "\n")
+	s := NewsHeaderLine + "\n" + version + "\n"
+	for _, l := range lines {
+		s += newsBullet + l + "\n"
+	}
+	b := []byte(s)
 	if _, _, err := ParseNews(b); err != nil {
 		return nil, err
 	}
 	return b, nil
 }
 
-// ParseNews reads a news file. Every line is printable ASCII: no control, direction or other
+// ParseNews reads a news file and returns the news without the "- " of each line. Every line is printable ASCII: no control, direction or other
 // characters that could make the text read as something else.
 func ParseNews(b []byte) (version string, lines []string, err error) {
 	if len(b) > MaxNewsSize {
@@ -56,7 +70,20 @@ func ParseNews(b []byte) (version string, lines []string, err error) {
 	if len(lines) > MaxNewsLines {
 		return "", nil, fmt.Errorf("release: the news file has more than %d lines of news", MaxNewsLines)
 	}
-	for _, l := range lines {
+	seen := map[string]bool{}
+	for i := range lines {
+		l, ok := strings.CutPrefix(lines[i], newsBullet)
+		if !ok {
+			return "", nil, errors.New("release: a news line does not start with \"- \"")
+		}
+		lines[i] = l
+		if slices.ContainsFunc(manifestWords, func(w string) bool { return strings.HasPrefix(l, w) }) {
+			return "", nil, errors.New("release: a news line starts like a line of a manifest (version, floor or file)")
+		}
+		if seen[l] {
+			return "", nil, errors.New("release: the same news line twice")
+		}
+		seen[l] = true
 		if len(l) > MaxNewsLine {
 			return "", nil, fmt.Errorf("release: a news line is longer than %d characters", MaxNewsLine)
 		}

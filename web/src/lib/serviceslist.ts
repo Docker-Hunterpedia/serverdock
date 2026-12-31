@@ -59,6 +59,10 @@ export function projectPills(rows: Row[]): Pill[] {
 	add('restarting', '', n((s) => s.state === 'restarting' && !partly(s)), (c) => `${c} restarting`, true);
 	add('exited', '', n((s) => s.state === 'exited' && !partly(s)), (c) => `${c} exited`, true);
 	add('missing', '', n((s) => s.state === 'missing' && !partly(s)), (c) => `${c} missing`, true);
+	add('stopfailed', '', n((s) => s.state === 'stop_failed'), (c) => `${c} failed to stop`, true);
+	add('startfailed', '', n((s) => s.state === 'start_failed'), (c) => `${c} failed to start`, true);
+	add('stopping', '…', n((s) => s.state === 'stopping' || s.state === 'starting'), (c) => `${c} stopping or starting`);
+	add('stopped', '■', n((s) => s.state === 'stopped'), (c) => `${c} stopped`);
 	add('unknown', '◌', n((s) => s.state === 'unknown'), (c) => `${c} unknown`);
 	add('notdeployed', '○', n((s) => s.state === 'not_deployed'), (c) => `${c} not deployed`);
 	add('moved', '→', n((s) => s.state === 'moved'), (c) => `${c} moved`);

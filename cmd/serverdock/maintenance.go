@@ -7,9 +7,12 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/Docker-Hunterpedia/serverdock/internal/checks"
+	"github.com/Docker-Hunterpedia/serverdock/internal/hostpanel"
 	"log/slog"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync/atomic"
 	"time"
 
@@ -22,6 +25,7 @@ import (
 	"github.com/Docker-Hunterpedia/serverdock/internal/jobs"
 	"github.com/Docker-Hunterpedia/serverdock/internal/policy"
 	"github.com/Docker-Hunterpedia/serverdock/internal/release"
+	"github.com/Docker-Hunterpedia/serverdock/internal/restore"
 	"github.com/Docker-Hunterpedia/serverdock/internal/secretbox"
 	"github.com/Docker-Hunterpedia/serverdock/internal/security"
 	"github.com/Docker-Hunterpedia/serverdock/internal/sources/webhook"
@@ -57,15 +61,18 @@ type maintenance struct {
 	backupRoots []targets.UnusableRoot
 	// portProblems are the public ports that need a person (plan 0043).
 	portProblems func() []deploy.PortProblem
-	bindRoots    []policy.UnusableRoot // the same for --bind-root
-	data         string
-	version      string
-	st           *store.Store
-	jobs         *jobs.Store
-	sched        *jobs.Scheduler
-	upd          *updater
-	log          *slog.Logger
-	now          func() time.Time
+	// missed counts what the look for missed pushes found after this start (plan 0066).
+	missed    func(context.Context) (newer, failed int, err error)
+	started   time.Time
+	bindRoots []policy.UnusableRoot // the same for --bind-root
+	data      string
+	version   string
+	st        *store.Store
+	jobs      *jobs.Store
+	sched     *jobs.Scheduler
+	upd       *updater
+	log       *slog.Logger
+	now       func() time.Time
 	// boot is what update.Boot decided at this start (stale files are shown).
 	boot update.Decision
 	// markDone replaces update.MarkDone (tests).
@@ -204,6 +211,10 @@ func (m *maintenance) runHousekeeping(ctx context.Context) error {
 	}
 	m.pruneAccess(ctx) // plan 0047
 	m.finishLeftover(ctx)
+	// Plan 0054: the states that a restore replaced go after 7 days, whatever tasks are on.
+	if err := restore.Expire(ctx, m.data, m.now()); err != nil {
+		m.log.Warn("an old state from before a restore could not be deleted", "err", err.Error())
+	}
 	err := housekeeping.Run(ctx, housekeeping.DB{R: m.st.R, W: m.st.W}, m.tasks(), m.now, m.log)
 	if _, qerr := m.jobs.EnsureRecurring(context.WithoutCancel(ctx), jobs.KindHousekeeping, m.now().Add(housekeeping.Interval)); qerr != nil {
 		m.log.Warn("the next housekeeping run could not be queued; it is queued again at the next start", "err", qerr.Error())
@@ -515,6 +526,14 @@ func (m *maintenance) status(ctx context.Context, who actions.Actor) (housekeepi
 	if m.portProblems != nil && who.Role() == actions.RoleAdmin && who.Scope() == actions.ScopeAdmin {
 		out.Attention = append(out.Attention, portAttention(m.portProblems())...)
 	}
+	// Plan 0066: what the look for missed pushes found is for admins too.
+	if m.missed != nil && who.Role() == actions.RoleAdmin {
+		newer, failed, err := m.missed(ctx)
+		if err != nil {
+			m.log.Warn("the newer commits could not be counted", "err", err.Error())
+		}
+		out.Attention = append(out.Attention, missedAttention(m.started, newer, failed)...)
+	}
 	if set := m.dismissedSet(ctx); len(set) > 0 {
 		kept := out.Attention[:0:0]
 		for _, a := range out.Attention {
@@ -622,6 +641,29 @@ func (m *maintenance) statusRaw(ctx context.Context) (housekeeping.MaintenanceOu
 	out.Attention = append(out.Attention, bindRootAttention(m.bindRoots)...)
 	out.Attention = append(out.Attention, backupRootAttention(m.backupRoots)...)
 	return out, nil
+}
+
+// missedAttention is the notice after a start: numbers only. Its key names the start, so
+// closing it does not hide the next one.
+func missedAttention(started time.Time, newer, failed int) []housekeeping.AttentionOut {
+	var parts []string
+	switch {
+	case newer == 1:
+		parts = append(parts, "1 app has a newer commit that was not built here.")
+	case newer > 1:
+		parts = append(parts, fmt.Sprintf("%d apps have a newer commit that was not built here.", newer))
+	}
+	switch {
+	case failed == 1:
+		parts = append(parts, "1 app could not be checked for newer commits.")
+	case failed > 1:
+		parts = append(parts, fmt.Sprintf("%d apps could not be checked for newer commits.", failed))
+	}
+	if parts == nil {
+		return nil
+	}
+	return []housekeeping.AttentionOut{{Code: "missed_pushes", Severity: "info", Link: "/services",
+		DismissKey: "missed_pushes:" + started.UTC().Format(time.RFC3339), Text: strings.Join(parts, " ")}}
 }
 
 // deferredNote is meta update_deferred.
@@ -760,8 +802,15 @@ func (m *maintenance) startUpdate(ctx context.Context, ver string) (int64, error
 	if s, _ := update.Read(m.data); s != nil && !s.Terminal() {
 		return 0, actions.Conflict("an update is already under way (update.json says %s)", s.Phase)
 	}
+	// Plan 0054: not on top of the starts a restore or an update has just cost.
+	if err := restore.TooSoon(m.data, time.Now()); err != nil {
+		return 0, actions.Conflict("%s", err.Error())
+	}
 	if j, ok, err := m.jobs.LatestOfKind(ctx, jobs.KindUpdate); err == nil && ok && (j.State == jobs.StateQueued || j.State == jobs.StateRunning) {
 		return 0, actions.Conflict("an update job is already %s (job %d)", j.State, j.ID)
+	}
+	if checks.HostChangeArmed(checks.OSFS{}) {
+		return 0, actions.Conflict("%s", hostpanel.TextDeadman)
 	}
 	if _, err := os.Stat(filepath.Join(m.data, update.BinDir, update.Binary)); err != nil {
 		return 0, actions.Conflict("this install cannot update itself: its program is not in %s/%s (an install made with install.sh is)", m.data, update.BinDir)

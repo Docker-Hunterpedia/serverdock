@@ -209,6 +209,9 @@ type Call struct {
 	Target  string
 	Action  string
 	Input   json.RawMessage
+	// LeftOut, on the first call only, counts the apps of the same push that are over the
+	// limit and get no build.
+	LeftOut int
 	// Forget, when set, is called when the call failed: the sender may repeat the delivery.
 	Forget func(ctx context.Context) error
 }

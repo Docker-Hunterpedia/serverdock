@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"net/http"
 	"strconv"
 	"strings"
 	"sync"
@@ -16,6 +17,7 @@ import (
 	"github.com/Docker-Hunterpedia/serverdock/internal/agent"
 	"github.com/Docker-Hunterpedia/serverdock/internal/build"
 	"github.com/Docker-Hunterpedia/serverdock/internal/jobs"
+	"github.com/Docker-Hunterpedia/serverdock/internal/netpolicy"
 	"github.com/Docker-Hunterpedia/serverdock/internal/secretbox"
 	"github.com/Docker-Hunterpedia/serverdock/internal/sources/commitstatus"
 	"github.com/Docker-Hunterpedia/serverdock/internal/sources/webhook"
@@ -75,10 +77,19 @@ type BuildEngine struct {
 	// link to PanelDomain's panel when one is set.
 	Statuses    CommitStatuses
 	PanelDomain func() string
-	Inv         *actions.SystemInvoker
-	Refresh     ActorRefresher
-	Log         *slog.Logger
-	Now         func() time.Time
+	// Policy is rule 10's policy for the questions about missed pushes (plan 0066);
+	// GitHTTP replaces its client and CheckPause the pause between two questions (tests).
+	Policy     func(ctx context.Context) (netpolicy.Policy, bool, error)
+	GitHTTP    *http.Client
+	CheckPause time.Duration
+	// CheckFor replaces the longest one look for missed pushes takes (tests).
+	CheckFor time.Duration
+	// Started is when this ServerDock started: an older check is not shown.
+	Started time.Time
+	Inv     *actions.SystemInvoker
+	Refresh ActorRefresher
+	Log     *slog.Logger
+	Now     func() time.Time
 	// Disk, if set, has its cached answer dropped when the build cache is emptied, and
 	// says how big the cache was (from its cached answer, never a new read).
 	Disk *DiskUse
@@ -260,6 +271,7 @@ func (in SetGitSourceIn) Validate() error {
 
 // BuildStartIn is the input of builds.start.
 type BuildStartIn struct {
+	Start   bool   `json:"start,omitempty" doc:"of a stopped service: also start it. An API token has to say true; what an administrator stopped needs an administrator"`
 	Service string `json:"service" doc:"<project>/<service>"`
 	Commit  string `json:"commit,omitempty" doc:"a full 40-character commit id to build; default: the branch's newest commit"`
 }
@@ -572,7 +584,14 @@ func (e *BuildEngine) saveGit(ctx context.Context, tx *sql.Tx, service int64, g 
 		ON CONFLICT(service_id) DO UPDATE SET kind = excluded.kind, repo_url = excluded.repo_url, branch = excluded.branch, dockerfile = excluded.dockerfile,
 			context_dir = excluded.context_dir, credential_id = excluded.credential_id, github_installation = excluded.github_installation,
 			github_repo = excluded.github_repo, auto_deploy = excluded.auto_deploy, status_provider = excluded.status_provider,
-			status_credential_id = excluded.status_credential_id, updated_at = excluded.updated_at, method = excluded.method`,
+			status_credential_id = excluded.status_credential_id, updated_at = excluded.updated_at, method = excluded.method,
+			-- Plan 0066: what was learned about one address or branch says nothing about another.
+			repo_id = CASE WHEN repo_url = excluded.repo_url THEN repo_id END,
+			repo_warning = CASE WHEN repo_url = excluded.repo_url THEN repo_warning END,
+			repo_warning_at = CASE WHEN repo_url = excluded.repo_url THEN repo_warning_at END,
+			check_at = CASE WHEN repo_url = excluded.repo_url AND branch = excluded.branch THEN check_at END,
+			check_commit = CASE WHEN repo_url = excluded.repo_url AND branch = excluded.branch THEN check_commit END,
+			check_result = CASE WHEN repo_url = excluded.repo_url AND branch = excluded.branch THEN check_result END`,
 		service, kind, repo.URL, g.Branch, g.Dockerfile, g.ContextDir, cred, inst, ghRepo, auto, statusProvider, statusCred, now, now, service, method)
 	if err != nil {
 		return false, err
@@ -712,6 +731,10 @@ func (e *BuildEngine) start(ctx context.Context, c actions.Call, d *svcDeps, in 
 	} else {
 		err = mayRun(ctx, d.DB.R, d.Hooks, r.id, 0, &c.Actor)
 	}
+	if err == nil {
+		// The build ends in a deploy (plan 0052).
+		err = mayStart(ctx, d.DB.R, r.id, c.Actor, saidStart(ctx))
+	}
 	if err != nil {
 		return BuildStartOut{}, err
 	}
@@ -734,6 +757,10 @@ func (e *BuildEngine) start(ctx context.Context, c actions.Call, d *svcDeps, in 
 			nb.StatusRepo = strings.TrimSuffix(strings.Trim(repo.Path, "/"), ".git")
 		}
 	}
+	// Asked again with the write: a Stop may have come in since, and the deploy this build
+	// ends in takes start: true as judged here.
+	said := saidStart(ctx)
+	nb.InTx = func(ctx context.Context, tx *sql.Tx) error { return mayStart(ctx, tx, r.id, c.Actor, said) }
 	q, err := e.Jobs.EnqueueBuild(ctx, nb)
 	switch {
 	case errors.Is(err, jobs.ErrHeld):
@@ -1023,7 +1050,7 @@ func registerBuildActions(r *actions.Registry, d *svcDeps, e *BuildEngine) {
 					trigger = jobs.TriggerGitHub
 				}
 			}
-			return e.start(ctx, c, d, in, trigger)
+			return e.start(withStart(ctx, in.Start), c, d, in, trigger)
 		},
 	})
 	actions.Register(r, actions.Def[ServiceRefIn, BuildsListOut]{

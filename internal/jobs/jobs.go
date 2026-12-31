@@ -24,6 +24,10 @@ const (
 	KindDeploy        = "deploy"
 	KindRestart       = "restart"
 	KindServiceDelete = "service_delete"
+	// KindServiceStop and KindServiceStart stop and start a service's containers (plan 0052).
+	// The wanted state (services.stopped_at) is written by the transaction that queues them.
+	KindServiceStop  = "service_stop"
+	KindServiceStart = "service_start"
 	// KindBuild builds a service's git source and, on success, queues a deploy of the
 	// built image (plan 0007). Its lock key is the service's.
 	KindBuild = "build"
@@ -63,7 +67,7 @@ const (
 // concurrency setting of plan 0007 D13 (builds now run one at a time).
 var LongKinds = []string{KindBuild, KindBackup, KindBackupScheduled, KindRestore, KindRestoreTest, KindRestoreTestScheduled, KindHousekeeping, KindAutoUpdate, KindNetdataRefresh,
 	KindVolumeBackup, KindVolumeBackupScheduled, KindVolumeRestore, KindDataDeploy, KindAdopt,
-	KindPreviewRead, KindPreviewSeed, KindSecurityCheck, KindDepsCheck}
+	KindPreviewRead, KindPreviewSeed, KindMissedPushes, KindSecurityCheck, KindDepsCheck}
 
 // Job states. There is deliberately no "unknown": a job interrupted by a restart
 // is always resolved by the boot pass (failed or succeeded).

@@ -110,7 +110,7 @@ test.describe('Builds tab: an app built from an uploaded folder', () => {
 		await expect(page.getByRole('status').filter({ hasText: 'Nothing to deploy: no upload has built yet.' })).toBeVisible();
 		await page.goto(`${server.baseURL}/services/${REF}`);
 		await expect(page.getByText('No upload has built yet. Run serverdock up in')).toBeVisible();
-		await expect(page.getByText('Built from an upload')).toBeVisible();
+		await expect(page.getByText('Built from an upload ·')).toBeVisible();
 		await page.goto(`${server.baseURL}/services/${REF}/settings`);
 		await expect(page.getByLabel('Image', { exact: true })).toHaveValue('');
 		await page.goto(`${server.baseURL}/services`);

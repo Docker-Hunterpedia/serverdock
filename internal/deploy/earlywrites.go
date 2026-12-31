@@ -28,10 +28,14 @@ func EarlyWritesNote(version string) string {
 }
 
 // AlertInterrupted tells tell about every deploy that the boot pass ended "interrupted", at or
-// after since: no run was there to say it.
+// after since: no run was there to say it. And about an app's newest deploy when a stop of
+// ServerDock ended it in the day before: the alerts may have been closed by then (plan 0067
+// D17b; the listener skips what it already told).
 func AlertInterrupted(ctx context.Context, st *store.Store, since time.Time, tell func(service int64, number int, status, stage, code string, final bool)) {
-	rows, err := st.R.QueryContext(ctx, `SELECT d.service_id, d.number, COALESCE((SELECT g.stage FROM deploy_stages g WHERE g.deploy_id = d.id AND g.state = 'failed' LIMIT 1), '')
-		FROM deploys d WHERE d.status = 'failed' AND d.reason_code = 'interrupted' AND d.finished_at >= ?`, jobs.FormatTime(since))
+	rows, err := st.R.QueryContext(ctx, `SELECT d.service_id, d.number, d.reason_code, COALESCE((SELECT g.stage FROM deploy_stages g WHERE g.deploy_id = d.id AND g.state = 'failed' LIMIT 1), '')
+		FROM deploys d WHERE d.status = 'failed' AND (d.reason_code = 'interrupted' AND d.finished_at >= ?
+		OR d.reason_code = ? AND d.finished_at >= ? AND d.number = (SELECT max(n.number) FROM deploys n WHERE n.service_id = d.service_id))`,
+		jobs.FormatTime(since), CodeShutdown, jobs.FormatTime(since.Add(-24*time.Hour)))
 	if err != nil {
 		return
 	}
@@ -39,9 +43,9 @@ func AlertInterrupted(ctx context.Context, st *store.Store, since time.Time, tel
 	for rows.Next() {
 		var service int64
 		var number int
-		var stage string
-		if rows.Scan(&service, &number, &stage) == nil {
-			tell(service, number, "failed", stage, "interrupted", true)
+		var code, stage string
+		if rows.Scan(&service, &number, &code, &stage) == nil {
+			tell(service, number, "failed", stage, code, true)
 		}
 	}
 }

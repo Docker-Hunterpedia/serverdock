@@ -87,6 +87,8 @@ test.describe('Settings: Resources', () => {
 		await page.getByRole('button', { name: 'Save resources' }).click();
 		await expect.poll(() => sent.length).toBe(2);
 		expect(sent[1]).toEqual({ service: REF, no_new_privileges: false });
+		// The answer scrolls to its message: the audit waits for that, or it moves the page while axe measures it.
+		await expect(page.getByRole('status').filter({ hasText: 'no memory limit' })).toBeFocused();
 		await expectNoAxeViolations(page, 'settings, resources saved');
 	});
 
@@ -154,7 +156,7 @@ test.describe('Settings: Network, Storage and Strategy', () => {
 		await expect(page.getByTestId('storage-unsaved')).toHaveCount(0);
 		await expect(dialog(page, 'Confirm it is you')).toHaveCount(0);
 		const settings = page.getByRole('navigation', { name: 'Settings of api' });
-		await settings.getByRole('link', { name: 'General' }).click();
+		await settings.getByRole('link', { name: 'Deploy' }).click();
 		// Strategy: blue-green is aria-disabled with its reason; a click or an arrow key that checks it is undone.
 		const bg = page.getByRole('radio', { name: 'Blue-green' });
 		const sf = page.getByRole('radio', { name: 'Stop-first' });
@@ -169,7 +171,7 @@ test.describe('Settings: Network, Storage and Strategy', () => {
 		await expect(sf).toBeChecked();
 		await expect(bg).not.toBeChecked();
 		await expectNoAxeViolations(page, 'settings, strategy forced');
-		await settings.getByRole('link', { name: 'Storage and backups' }).click();
+		await settings.getByRole('link', { name: 'Volumes and backups' }).click();
 		// Removing the volume: "Removed, not saved", undone, and a saved removal leaves it detached with its data kept.
 		await r.getByRole('button', { name: 'Remove data' }).click();
 		await expect(r).toContainText('Removed, not saved');
@@ -182,9 +184,9 @@ test.describe('Settings: Network, Storage and Strategy', () => {
 		await page.getByRole('button', { name: /Save storage/ }).click();
 		await expect(r).toContainText('⊘ Detached, data kept');
 		await expect(r.getByRole('button', { name: 'Reattach data' })).toBeVisible();
-		await settings.getByRole('link', { name: 'General' }).click();
+		await settings.getByRole('link', { name: 'Deploy' }).click();
 		await expect(page.getByRole('radio', { name: 'Blue-green' })).not.toHaveAttribute('aria-disabled', 'true');
-		await settings.getByRole('link', { name: 'Storage and backups' }).click();
+		await settings.getByRole('link', { name: 'Volumes and backups' }).click();
 		await expectNoAxeViolations(page, 'settings, storage detached');
 	});
 
@@ -656,6 +658,9 @@ test.describe('Review fixes', () => {
 		seedService(server, { project: 'shop', name: 'api', containerPort: 8080 });
 		await signIn(page, server, admin);
 		await addVolume(page, server, [{ kind: 'volume', name: 'data', target: '/data' }]);
+		// A forced click does not wait for the target to stand still. The app scrolls smoothly, so the click could be aimed
+		// at the radio while the scroll to it was still under way and land beside it: nothing scrolls smoothly here.
+		await page.emulateMedia({ reducedMotion: 'reduce' });
 		await openSettings(page, server, 'general');
 		await page.getByRole('radio', { name: 'Blue-green' }).click({ force: true });
 		await expect(page.getByRole('status').filter({ hasText: 'Blue-green is not available: a writable mount forces stop-first.' })).toBeVisible();

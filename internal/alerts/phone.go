@@ -10,7 +10,8 @@ import (
 
 // Plan 0047 E3: alerts on phones, beside the channels. A push waits until no alert is left
 // in the queue, so that mail never waits for a phone; of one alert only the newest waits.
-// Push has its own hourly cap and takes no slot of the channels'.
+// Push has its own hourly cap and takes no slot of the channels'; like the channels' cap it
+// keeps its last places (LoudReserve) from what is not the first word of a loud matter.
 
 // PushHourlyCap is how many alerts an hour are pushed.
 const PushHourlyCap = 30
@@ -30,6 +31,7 @@ type Phones interface {
 type phoneJob struct {
 	alert Alert
 	only  bool // there is no channel: the push's outcome is the alert's
+	later bool // not the first of its app's failed deploys: it leaves the reserve alone
 }
 
 // SetPhones connects the phones. Without it nothing is pushed.
@@ -52,7 +54,10 @@ func (e *Engine) queuePhone(j phoneJob) {
 	if e.closed {
 		return
 	}
-	if _, waits := e.waiting[j.alert.Key]; !waits {
+	old, waits := e.waiting[j.alert.Key]
+	if waits {
+		j.later = j.later && old.later // the one it replaces was not sent: its right goes on
+	} else {
 		if len(e.order) >= maxQueue {
 			return
 		}
@@ -74,7 +79,7 @@ func (e *Engine) nextPhone() func(context.Context) {
 }
 
 // takePhoneSlot applies push's own cap.
-func (e *Engine) takePhoneSlot(now time.Time) bool {
+func (e *Engine) takePhoneSlot(now time.Time, loud bool) bool {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	cut := now.Add(-time.Hour)
@@ -83,7 +88,11 @@ func (e *Engine) takePhoneSlot(now time.Time) bool {
 		i++
 	}
 	e.pushed = e.pushed[i:]
-	if len(e.pushed) >= PushHourlyCap {
+	limit := PushHourlyCap
+	if !loud {
+		limit -= LoudReserve
+	}
+	if len(e.pushed) >= limit {
 		return false
 	}
 	e.pushed = append(e.pushed, now)
@@ -96,7 +105,7 @@ func (e *Engine) sendPhone(ctx context.Context, j phoneJob) {
 	if phones == nil {
 		return
 	}
-	if !e.takePhoneSlot(now) {
+	if !e.takePhoneSlot(now, !j.later) {
 		if j.only {
 			e.suppress(ctx, a.Key)
 			e.outcome(ctx, a.Key, SendCapped, nil, nil, 0)

@@ -327,6 +327,8 @@ const VolumeBeingRemoved = "being removed"
 // The notes put before the reason of a failed data deploy whose container was started: what
 // was written to it then is only in the volume it ran on. Fixed words, which an alert repeats.
 const (
-	NewDataNote   = "the new version may have run: what was written to it then is in its kept volume, not in the database that runs now"
+	NewDataNote = "the new version may have run: what was written to it then is in its kept volume, not in the database that runs now"
+	// LockWaitNote starts the reason of a backup that gave up on a locked table (plan 0067).
+	LockWaitNote  = "the dump waited 30 minutes for a locked table and gave up."
 	OtherDataNote = "the volume switched to may have been started on: what was written to it then is only there, not in what runs now"
 )

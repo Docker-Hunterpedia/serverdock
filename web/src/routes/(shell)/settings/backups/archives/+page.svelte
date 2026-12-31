@@ -1,6 +1,6 @@
 <script lang="ts">
-	// Settings > Backups > Archives (mockup 03): the archives on this server and the copies in the S3 bucket. Restore is a
-	// console command, never a button.
+	// Settings > Backups > Archives (mockup 03): the archives on this server and the copies in the S3 bucket. Restoring has its
+	// own page (plan 0054).
 	import { getContext } from 'svelte';
 	import Card from '../../../../../lib/Card.svelte';
 	import type { MaintView } from '../../../../../lib/maintview.svelte';
@@ -17,7 +17,7 @@
 	<div class="stack">
 		<Card id="archives" title="Archives on this server">
 			<p>
-				Each holds the database, keys and certificates, encrypted with your passphrase. Your apps' volumes are not in it. Check or restore one from the server's console (<code>state restore --rehearse</code>), see
+				Each holds the database, keys and certificates, encrypted with your passphrase. Your apps' volumes are not in it. Try or restore one on the <a href="/settings/backups/restore">Restore page</a>, or on the server's console, see
 				<a href={docUrl('install/#state-backups-and-restore')} target="_blank" rel="noopener noreferrer">State backups and restore (opens the website)</a>.
 			</p>
 			{#if m.backup.archives.length}

@@ -11,8 +11,9 @@ import { ApiError, runAction, signedOutReason } from './api';
 import type { components } from './api-types';
 import { restartNews } from './processes';
 import { Poller } from './domainwatch.svelte';
-import { listDeploys, getService, loadErrorMessage, mutationMessage, isUnfinished, type DeployItem, type QueuedDeploy, type Service, cannotStart, MOVED_REASON, LEFT_REASON } from './services';
+import { listDeploys, getService, loadErrorMessage, mutationMessage, isUnfinished, type DeployItem, type QueuedDeploy, type Service, cannotStart, stateInfo, MOVED_REASON, LEFT_REASON } from './services';
 import { isAdmin } from './me.svelte';
+import { alsoStarts, powerEnd } from './power';
 
 const KEY = Symbol('service-detail');
 
@@ -43,6 +44,9 @@ export class ServiceCtx {
 	busy = $state(false);
 	/** Set by the layout: the Redeploy button's own action, with its dialog, for a card that offers it too. */
 	redeploy: (() => void) | undefined;
+	/** Set by the layout: Stop (with its question) and Start, for a card that offers them too. */
+	stop: (() => void) | undefined;
+	start: (() => void) | undefined;
 	/** Set by the layout: moves focus to the alert region. */
 	focusAlert: (() => void) | undefined;
 	/** Set by a sub-page that has its own data (Domains): the toolbar's Refresh asks it to reload too. */
@@ -54,6 +58,8 @@ export class ServiceCtx {
 	/** The deploy and the restart being followed. */
 	private followed: number | undefined;
 	private restarting = false;
+	/** A Stop or a Start is under way (plan 0052). */
+	private powering = false;
 	private polling = false;
 	private failures = 0;
 	private followCtrl: AbortController | undefined;
@@ -65,10 +71,10 @@ export class ServiceCtx {
 		followDelay
 	);
 	private get following() {
-		return this.followed !== undefined || this.restarting;
+		return this.followed !== undefined || this.restarting || this.powering;
 	}
 	private get followedWords() {
-		return this.followed !== undefined ? `deploy #${this.followed}` : 'the restart';
+		return this.followed !== undefined ? `deploy #${this.followed}` : this.restarting ? 'the restart' : 'the Stop or Start';
 	}
 	/** Following was given up (10 minutes, or no answer): the page says to use Refresh. */
 	get followStopped() {
@@ -76,10 +82,11 @@ export class ServiceCtx {
 	}
 
 	/** Follows work that is queued or running, until the server says how it ended. */
-	follow(work: { deploy?: number; restart?: boolean }) {
+	follow(work: { deploy?: number; restart?: boolean; power?: boolean }) {
 		const idle = !this.following;
 		if (work.deploy !== undefined) this.followed = work.deploy;
 		if (work.restart) this.restarting = true;
+		if (work.power) this.powering = true;
 		this.arm(idle);
 	}
 	private arm(start: boolean) {
@@ -95,6 +102,15 @@ export class ServiceCtx {
 		this.poller.restart();
 		this.followed = undefined;
 		this.restarting = false;
+		this.powering = false;
+	}
+
+	/** The end of a Stop or a Start, only from the state the server says. */
+	private powerEnd(s: Service | undefined): End | undefined {
+		if (!this.powering || !s) return;
+		const end = powerEnd(s, stateInfo(s.state).word);
+		if (end) this.powering = false;
+		return end;
 	}
 
 	/** The end of the followed deploy, when the history shows one. A replaced deploy is followed to its replacement. */
@@ -138,7 +154,7 @@ export class ServiceCtx {
 		try {
 			const deploys = this.followed === undefined ? undefined : await listDeploys(ref, signal);
 			const ended = !!deploys && !deploys.some((d) => isUnfinished(d.status) && d.number >= this.followed!);
-			const s = this.restarting || ended ? await getService(ref, signal) : undefined;
+			const s = this.restarting || this.powering || ended ? await getService(ref, signal) : undefined;
 			if (c.signal.aborted) return;
 			this.failures = 0;
 			// Something else read or saved the service meanwhile: what was asked here may be older.
@@ -146,7 +162,7 @@ export class ServiceCtx {
 			// Only a change is put on the page, so nothing on it is redrawn for the same answer.
 			if (s && JSON.stringify(s) !== JSON.stringify(this.service)) this.service = s;
 			if (deploys && JSON.stringify(deploys) !== JSON.stringify(this.deploys)) this.deploys = deploys;
-			const ends = [this.deployEnd(deploys), this.restartEnd(s)].filter((e) => !!e);
+			const ends = [this.deployEnd(deploys), this.restartEnd(s), this.powerEnd(s)].filter((e) => !!e);
 			if (!ends.length) return;
 			if (this.ctrl) void this.loadRuntime(this.ctrl, ref, !!this.live);
 			const text = ends.map((e) => e.text).join(' ');
@@ -207,6 +223,8 @@ export class ServiceCtx {
 				const end = this.deployEnd(d);
 				if (end) ended = ` ${end.text}`;
 				if (s.last_restart && !s.restart) this.restarting = false;
+				const power = this.powerEnd(s);
+				if (power) ended += ` ${power.text}`;
 				this.status = `Updated.${news}${ended}`;
 				if (this.following) this.arm(false);
 				else this.poller.destroy();
@@ -216,7 +234,8 @@ export class ServiceCtx {
 			const deploy = open.length ? Math.max(...open) : undefined;
 			const newDeploy = deploy !== undefined && deploy !== this.followed;
 			const newRestart = !!s.restart && !this.restarting;
-			if (newDeploy || newRestart) this.follow({ deploy, restart: newRestart });
+			const newPower = (s.state === 'stopping' || s.state === 'starting') && !this.powering;
+			if (newDeploy || newRestart || newPower) this.follow({ deploy, restart: newRestart, power: newPower });
 		} catch (e) {
 			if (c !== this.ctrl) return;
 			this.status = '';
@@ -331,14 +350,14 @@ export class ServiceCtx {
 				const b = await runAction<{ build: number }>('builds.start', { service: ref });
 				if (this.ref !== ref) return;
 				await this.load(false);
-				if (this.ref === ref) this.say(`Build #${b.build} queued. It builds, then deploys. See the Builds tab for its log.`);
+				if (this.ref === ref) this.say([`Build #${b.build} queued. It builds, then deploys. See the Builds tab for its log.`, ...alsoStarts(this.service)].join(' '));
 				return;
 			}
 			const out = await runAction<QueuedDeploy>(live ? 'services.redeploy' : 'services.deploy', { service: ref });
 			if (this.ref !== ref) return;
 			await this.load(false);
 			if (this.ref !== ref) return;
-			this.say(queuedMessage(live ? 'Redeploy' : 'Deploy', out));
+			this.say([queuedMessage(live ? 'Redeploy' : 'Deploy', out), ...alsoStarts(this.service)].join(' '));
 			this.follow({ deploy: out.deploy });
 		} catch (e) {
 			if (this.ref === ref) await this.fail(e);

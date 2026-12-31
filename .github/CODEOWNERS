@@ -2,6 +2,12 @@
 # (plan 0002 M1 step 1; "Require review from Code Owners" is a branch-protection setting).
 /.github/ @Docker-Hunterpedia
 
+# The release machinery (RELEASING.md): what builds, checks and signs a release.
+/build/ @Docker-Hunterpedia
+/internal/release/ @Docker-Hunterpedia
+/Makefile @Docker-Hunterpedia
+/RELEASING.md @Docker-Hunterpedia
+
 # The public website's security-relevant files (plan 0014): headers and CSP, the
 # build gates, the docs allowlist, and the deploy CLI with its lockfile.
 /site/public/_headers @Docker-Hunterpedia

@@ -9,6 +9,7 @@ import (
 
 	"github.com/Docker-Hunterpedia/serverdock/internal/actions"
 	"github.com/Docker-Hunterpedia/serverdock/internal/checks"
+	"github.com/Docker-Hunterpedia/serverdock/internal/hostfw"
 	. "github.com/Docker-Hunterpedia/serverdock/internal/hostjob"
 )
 
@@ -306,8 +307,30 @@ const (
 	AlertKeyAdded      = "An SSH key was added to the server"
 	AlertTerminalOn    = "The terminal on the server was turned on"
 	AlertFolder        = "A backup folder was allowed on the server"
+	AlertFirewall      = "The server's firewall was changed"
 	alertIfNotExpected = " If you did not expect this, undo it on the server's page and change your password and two-factor."
 )
+
+// firewallAlertText says what a change of the firewall asks for.
+func firewallAlertText(v map[string]string) string {
+	if v["state"] != On {
+		return "The firewall was turned off from the dashboard."
+	}
+	list := func(s string) string { return strings.ReplaceAll(s, ",", ", ") }
+	ssh := "everybody"
+	if v["ssh"] == hostfw.SSHThese {
+		ssh = "only " + list(v["addresses"])
+	}
+	keep := list(v["keep"])
+	if keep == "" {
+		keep = "none"
+	}
+	text := "Firewall rules were set from the dashboard: on. SSH for " + ssh + ". Ports kept open by hand: " + keep + "."
+	if v["ufw"] == Yes {
+		text += " ufw is turned off when the change is kept."
+	}
+	return text + " The change goes back unless it is kept within a minute."
+}
 
 // alert tells the administrators of what would outlive a stolen session. A job whose outcome
 // is not known may have done it, so it is told too.
@@ -322,6 +345,8 @@ func (d *Deps) alert(job int64, p Payload, state string) {
 		title, detail = AlertKeyAdded, "Account "+v["account"]+", key "+v["fingerprint"]+"."
 	case p.Job == JobTerminalSet && v["state"] == On:
 		title, detail = AlertTerminalOn, "For the account "+v["account"]+"."
+	case p.Job == JobFirewallSet:
+		title, detail = AlertFirewall, firewallAlertText(v)
 	case p.Job == JobFolderAdd:
 		title, detail = AlertFolder, "Folder "+v["path"]+"."
 	default:

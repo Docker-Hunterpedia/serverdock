@@ -118,9 +118,9 @@ test('A file that sets the limit after all: nothing is deployed, and the old lim
 });
 
 const NOT_OFFERED: [string, Partial<App>, string | RegExp][] = [
-	['a newer deploy', { newer: true }, 'Change the limit in Settings › Resources.'],
-	['a rollback', { deploy: failed('oom', { kind: 'rollback' }) }, 'Change the limit in Settings › Resources.'],
-	['an unknown kind', { deploy: failed('oom', { kind: 'later_kind' }) }, 'Change the limit in Settings › Resources.'],
+	['a newer deploy', { newer: true }, 'Change the limit under Resources on the app’s page.'],
+	['a rollback', { deploy: failed('oom', { kind: 'rollback' }) }, 'Change the limit under Resources on the app’s page.'],
+	['an unknown kind', { deploy: failed('oom', { kind: 'later_kind' }) }, 'Change the limit under Resources on the app’s page.'],
 	['the file sets the limit', { configFile: { keys: ['app.memory'] } }, 'The limit comes from serverdock.toml: change it there.'],
 	['another server', { service: { server: 'eu-1' } }, /runs on another server/],
 	['copies', { service: { replicas: 2 } }, /more than one container/],
@@ -289,7 +289,7 @@ test('Ask your AI copies the question by keyboard, says so, and shows it; it hol
 	});
 	await fake(page, { service: {}, deploy: failed('health_timeout') });
 	await open(page, server, admin);
-	await expect(card(page).getByRole('link', { name: 'Open the health check' })).toHaveAttribute('href', '/services/shop/api/settings#h-fields');
+	await expect(card(page).getByRole('link', { name: 'Open the health check' })).toHaveAttribute('href', '/services/shop/api#h-fields');
 	await page.getByTestId('ask-ai').focus();
 	await page.keyboard.press('Enter');
 	await expect(card(page).getByRole('status').filter({ hasText: 'Copied. Paste it into your AI.' })).toBeVisible();
@@ -348,4 +348,33 @@ test('A failed build has the same card: links, no button, and the question', asy
 	await expect(page.getByTestId('why-sentence')).toHaveText('The build command failed. The log below usually says why.');
 	await expect(page.getByTestId('why-question')).toHaveCount(0);
 	await expect(fix(page)).toHaveCount(0);
+});
+
+// Plan 0052: the card's buttons deploy, and a deploy by a person starts a stopped app.
+test('A stopped app: the dialog says that this also starts it', async ({ page, server, admin }) => {
+	const app: App = { service: { state: 'stopped', stop: { at: AT } }, deploy: failed('timeout') };
+	const sent = await fake(page, app);
+	await open(page, server, admin);
+	await fix(page).click();
+	await expect(dialog(page)).toContainText('It is stopped: this also starts it.');
+	await dialog(page).getByRole('button', { name: 'Deploy again' }).click();
+	await expect.poll(() => sent).toEqual([{ name: 'services.deploy', body: { service: 'shop/api' } }]);
+});
+
+test('An administrator stopped the app: a member is offered no button, and is told why', async ({ page, server, admin }) => {
+	await becomeMember(page, server, admin);
+	const app: App = { service: { state: 'stopped', stop: { at: AT, by_admin: true } }, deploy: failed('timeout') };
+	await fake(page, app);
+	await page.goto(`${server.baseURL}/services/shop/api/deploys/18`);
+	await expect(page.getByTestId('why-note')).toContainText('An administrator stopped this service; ask one to start it.');
+	await expect(fix(page)).toHaveCount(0);
+});
+
+test('A Stop that failed leaves the app running: the dialog speaks of the running app', async ({ page, server, admin }) => {
+	const app: App = { service: { state: 'stop_failed', stop: { at: AT, reason: 'no answer' } }, deploy: failed('timeout') };
+	await fake(page, app);
+	await open(page, server, admin);
+	await fix(page).click();
+	await expect(dialog(page)).toContainText('the app keeps serving until the new version is healthy');
+	await expect(dialog(page)).not.toContainText('It is stopped');
 });

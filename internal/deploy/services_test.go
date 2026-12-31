@@ -917,6 +917,8 @@ func TestServiceActionRiskAndScopeTable(t *testing.T) {
 		// Step 9: run again, run an earlier version, restart (write scope, like deploy).
 		"services.redeploy": {actions.RiskMutate, actions.ScopeWrite}, "services.rollback": {actions.RiskMutate, actions.ScopeWrite},
 		"services.restart": {actions.RiskMutate, actions.ScopeWrite},
+		// Plan 0052: Stop and Start, as a restart.
+		"services.stop": {actions.RiskMutate, actions.ScopeWrite}, "services.start": {actions.RiskMutate, actions.ScopeWrite},
 		// Step 9: delete is destructive, admin scope, fresh 2FA and Confirm; no token may run it.
 		"services.delete": {actions.RiskDestructive, actions.ScopeAdmin},
 		// Plan 0005 step 8: storage is admin, mutate and Sensitive (fresh 2FA, no tokens).
@@ -931,6 +933,7 @@ func TestServiceActionRiskAndScopeTable(t *testing.T) {
 		"environments.create": {actions.RiskMutate, actions.ScopeAdmin}, "environments.set": {actions.RiskMutate, actions.ScopeAdmin},
 		"environments.get": {actions.RiskRead, actions.ScopeRead}, "environments.diff": {actions.RiskRead, actions.ScopeWrite},
 		"environments.delete": {actions.RiskDestructive, actions.ScopeAdmin},
+		"projects.delete":     {actions.RiskDestructive, actions.ScopeAdmin},
 		// What a finished delete did to each volume (read by the Storage screen).
 		"services.delete_result": {actions.RiskRead, actions.ScopeAdmin},
 		// Plan 0005 step 10: limits are admin, mutate, not Sensitive (no secret, no host path).
@@ -971,7 +974,7 @@ func TestServiceActionRiskAndScopeTable(t *testing.T) {
 		"internal_ca.confirm": {actions.RiskMutate, actions.ScopeAdmin}, "internal_ca.confirm_server": {actions.RiskMutate, actions.ScopeAdmin},
 	}
 	sensitive := map[string]bool{"services.set_volumes": true, "services.auto_update_set": true, "services.auto_update_resume": true, "services.file_reveal": true, "projects.clone": true, "environments.create": true, "databases.open_access": true, "services.confirm_restored": true, "internal_ca.create": true, "internal_ca.replace": true, "internal_ca.remove": true, "internal_ca.confirm": true, "internal_ca.confirm_server": true, "moves.copy": true}
-	sessionOnly := map[string]bool{"databases.open_access": true, "services.confirm_restored": true, "internal_ca.create": true, "internal_ca.replace": true, "internal_ca.remove": true, "internal_ca.confirm": true, "internal_ca.confirm_server": true, "moves.move": true, "moves.go_back": true, "moves.copy": true}
+	sessionOnly := map[string]bool{"databases.open_access": true, "services.confirm_restored": true, "internal_ca.create": true, "internal_ca.replace": true, "internal_ca.remove": true, "internal_ca.confirm": true, "internal_ca.confirm_server": true, "moves.move": true, "moves.go_back": true, "moves.copy": true, "projects.delete": true}
 	for name, w := range want {
 		info, ok := g.reg.Lookup(name)
 		if !ok || info.Risk != w.risk || info.Scope != w.scope || info.Sensitive != sensitive[name] || info.SessionOnly != sessionOnly[name] || info.System != "" {

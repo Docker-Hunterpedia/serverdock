@@ -1,6 +1,6 @@
 # 0059 — The server's firewall is changed from the dashboard, with a go-back that needs nothing of ServerDock
 
-**Status:** Accepted (plan [0050](../plans/0050-server-firewall.md)). Amends [ADR 0019](0019-shielddock-abuse-and-host-protection.md) points 3 and 4. · **Date:** 2026-12-29
+**Status:** Accepted (plan [0050](../plans/0050-server-firewall.md)). Amends [ADR 0019](0019-abuse-and-host-protection.md) points 3 and 4. · **Date:** 2026-12-29
 
 **Context.** ADR 0019 said the panel never changes the host's firewall: it prints a command, and only a new SSH session proves the change did not lock anyone out. ADR 0054 added a root helper that runs a fixed list of jobs for the dashboard.
 

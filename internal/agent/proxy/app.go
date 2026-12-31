@@ -9,6 +9,8 @@ import (
 
 	"github.com/caddyserver/caddy/v2"
 	"github.com/caddyserver/caddy/v2/modules/caddyhttp"
+
+	"github.com/Docker-Hunterpedia/serverdock/internal/connproof"
 )
 
 // Plan 0004 step 6b, ADR 0004 addendum A: every app port is a listener of ONE
@@ -127,6 +129,8 @@ func (Handler) CaddyModule() caddy.ModuleInfo {
 // never calls next without setting the variable: an unset one expands to ""
 // and Caddy would fail the dial by accident, which this code does not rely on.
 func (h Handler) ServeHTTP(w http.ResponseWriter, r *http.Request, next caddyhttp.Handler) error {
+	// The panel proxy's own word about a connection never reaches an app (plan 0050 D5).
+	r.Header.Del(connproof.HeaderAccepted)
 	if h.Mode == modeHost {
 		return serveHost(w, r, next, h.Tunnel)
 	}
