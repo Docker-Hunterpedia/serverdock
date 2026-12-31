@@ -573,6 +573,26 @@ func (d *svcDeps) copyContents(ctx context.Context, tx *sql.Tx, out *MovePlanOut
 	} else if err := dropPasswords(ctx, tx, s.app, swaps, note, false); err != nil {
 		return err
 	}
+	// A project made for the copy gets no shared variables with names only: say which.
+	if s.newProject == 0 && s.secrets == CloneSecretNames && d.Box != nil {
+		rows, err := loadSharedRows(ctx, tx, "id", s.projectID)
+		if err != nil {
+			return err
+		}
+		for _, scope := range sharedScopes {
+			cur, err := currentShared(ctx, tx, d.Box, rows.owner(scope), scope)
+			if err != nil {
+				return err
+			}
+			var names []string
+			for _, v := range cur.Doc.Vars {
+				names = append(names, v.Name)
+			}
+			if len(names) > 0 {
+				note("shared variables of the %s are not copied, set them again: %s", scope, strings.Join(names, ", "))
+			}
+		}
+	}
 	in := CloneIn{Secrets: s.secrets}
 	vars, err := cloneVars(in, sources[i], swaps, note)
 	if err != nil {
