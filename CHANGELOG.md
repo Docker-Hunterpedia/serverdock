@@ -17,6 +17,7 @@ All notable changes are listed here. Each release has an honest **Breaking chang
 - A backup of Postgres or MySQL no longer waits for hours on a locked table. It gives up after 30 minutes, and the reason and the alert name a locked table. [Guide](https://serverdock.oday-bakkour.com/docs/guides/databases/#when-a-backup-waits-for-a-locked-table).
 
 ### Restoring a database
+- A MySQL 9 database can be restored into itself again: a backup no longer sets the server's transaction ids. Backups of MySQL 9 made before this still cannot be restored into the database they came from.
 - A restore now checks the whole backup before it touches the database. Before this, a backup that was damaged or cut off near its end was noticed only after part of it had been loaded: a MySQL, MongoDB or Redis database could be left partly restored. The download happens twice. A restore now has 24 hours to finish.
 - A Redis that a cut restore left stopped can be restored from the backup taken before it. Before, every try ended with "the database's live container is not running".
 - The backup taken before a restore is kept as long as the database is flagged as possibly half-restored. A ServerDock restart while the backup is still being checked no longer flags the database.

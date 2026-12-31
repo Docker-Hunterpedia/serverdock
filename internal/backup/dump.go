@@ -267,7 +267,9 @@ func dumpSpec(p prepared, restore bool) (agentops.DumpSpec, error) {
 			// --raw: without it mysql escapes backslashes and damages the JSON.
 			s.LockCmd = []string{"mysql", "-uroot", "-N", "-B", "--raw", "-e", mysqlLocks, p.info.DBName}
 			// --loose-: an image without the option keeps making backups.
-			s.Cmd = []string{"mysqldump", "--loose-init-command=SET SESSION lock_wait_timeout=" + strconv.Itoa(s.LockWaitS), "--single-transaction", "--routines", "--triggers", "--events", "--no-tablespaces", "-uroot", "--databases", p.info.DBName}
+			// Without the server's transaction ids (MySQL 9 has them on): a dump that sets
+			// them cannot be loaded back into the server it came from.
+			s.Cmd = []string{"mysqldump", "--loose-set-gtid-purged=OFF", "--loose-init-command=SET SESSION lock_wait_timeout=" + strconv.Itoa(s.LockWaitS), "--single-transaction", "--routines", "--triggers", "--events", "--no-tablespaces", "-uroot", "--databases", p.info.DBName}
 		}
 	case databases.Redis:
 		if pw := p.env[t.PassVar]; pw != "" {
