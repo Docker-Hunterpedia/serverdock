@@ -84,7 +84,7 @@ const SHOTS = [
 	['request-logs-search', '/services/shop/web/requests', press('Search requests'), panel('Requests')],
 	['request-logs-settings', '/services/shop/web/requests', null, panel('Request log and ID settings')],
 	['request-logs-cloudflare', '/shield/cloudflare', null, panel('Zones', 'Look up')],
-	['restore-from-s3-targets', '/settings/backups/storage', null, panel('Backup targets')],
+	['restore-from-s3-page', '/settings/backups/restore', null, main],
 	['safe-server-updates-card', '/servers/local/updates', null, main],
 	['server-shell-card', '/servers/local/terminal', null, panel('Terminal on the server')],
 	['your-server-overview', '/servers/local', null, main, 760],

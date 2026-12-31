@@ -28,6 +28,7 @@ const (
 	ActionFinishDeploy    = "reconciler.finish_deploy"
 	ActionStopStopped     = "reconciler.stop_stopped"
 	ActionRemoveNetwork   = "reconciler.remove_network"
+	ActionStartOutside    = "reconciler.start_outside"
 )
 
 // RemoveNetworkIn is the input of reconciler.remove_network.
@@ -96,7 +97,40 @@ type FinishDeployOut struct {
 	Started int `json:"started" doc:"how many stopped containers of the deploy were started"`
 }
 
-// RegisterReconcilerActions registers the reconciler's two system-only actions.
+// StartOutsideIn is the input of reconciler.start_outside (plan 0054).
+type StartOutsideIn struct {
+	Service int64 `json:"service" doc:"the service whose containers a failed deploy had stopped"`
+}
+
+// Validate implements actions.Validator.
+func (in StartOutsideIn) Validate() error {
+	if in.Service < 1 {
+		return errors.New("service must be an id")
+	}
+	return nil
+}
+
+// StartOutsideOut is the output of reconciler.start_outside.
+type StartOutsideOut struct {
+	Started int `json:"started" doc:"how many containers were started"`
+}
+
+func (rc *Reconciler) startOutside(ctx context.Context, in StartOutsideIn) (StartOutsideOut, error) {
+	var attention sql.NullString
+	if err := rc.cfg.DB.R.QueryRowContext(ctx, `SELECT needs_attention FROM services WHERE id = ?`, in.Service).Scan(&attention); err != nil {
+		return StartOutsideOut{}, errors.New("the service could not be read")
+	}
+	if attention.String == AttentionDeleteInterrupted || rc.cfg.Routes.State().DeleteFailed(in.Service) {
+		return StartOutsideOut{}, errors.New("the service is being deleted")
+	}
+	n, err := startStoppedOutside(ctx, rc.cfg.Ops, splitDB{rc.cfg.DB.R, rc.cfg.DB.W}, in.Service)
+	if err != nil {
+		err = errors.New(serviceOpText(ctx, rc.cfg.ServiceSecrets, in.Service, err, "the containers could not be started"))
+	}
+	return StartOutsideOut{Started: n}, err
+}
+
+// RegisterReconcilerActions registers the reconciler's system-only actions.
 func RegisterReconcilerActions(reg *actions.Registry, rc *Reconciler) {
 	actions.Register(reg, actions.Def[RemoveContainerIn, RemoveContainerOut]{
 		Name: ActionRemoveContainer, Summary: "Remove a container of this install that no deploy owns (only the reconciler can run this, as the system).",
@@ -110,6 +144,15 @@ func RegisterReconcilerActions(reg *actions.Registry, rc *Reconciler) {
 		},
 		Execute: func(ctx context.Context, _ actions.Call, in RemoveContainerIn) (RemoveContainerOut, error) {
 			return rc.removeContainer(ctx, in)
+		},
+	})
+	actions.Register(reg, actions.Def[StartOutsideIn, StartOutsideOut]{
+		Name: ActionStartOutside, Summary: "Start the containers that a failed deploy had stopped after a restore (only the reconciler can run this, as the system).",
+		Risk: actions.RiskMutate, Scope: actions.ScopeWrite, ConsoleOnly: true,
+		System: "reconciler: starts the containers from before a state restore that a deploy stopped and did not replace (plan 0054)",
+		Target: func(in StartOutsideIn) string { return fmt.Sprintf("service:%d", in.Service) },
+		Execute: func(ctx context.Context, _ actions.Call, in StartOutsideIn) (StartOutsideOut, error) {
+			return rc.startOutside(ctx, in)
 		},
 	})
 	actions.Register(reg, actions.Def[RemoveNetworkIn, RemoveNetworkOut]{

@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"time"
 
+	"github.com/Docker-Hunterpedia/serverdock/internal/actions"
 	"github.com/Docker-Hunterpedia/serverdock/internal/uploads"
 )
 
@@ -15,6 +16,49 @@ import (
 // which builds.upload_begin gave after the policy allowed it; the id belongs to the
 // credential that asked, and the body is read only once both are known.
 
+// PUT /api/v1/state-archive/{id} takes a state backup to restore (plan 0054). Unlike the
+// archive of an app it is for a signed-in administrator only.
+
+// StateReceiver is *restore.Web.
+type StateReceiver interface {
+	Check(session, id string) (int64, error)
+	Receive(session, id string, body io.Reader) error
+}
+
+// The time a state backup of at most 512 MiB has, and the longest without a byte.
+const (
+	stateUploadTotal = 30 * time.Minute
+	stateUploadStall = time.Minute
+)
+
+func (s *Server) putStateArchive(w http.ResponseWriter, r *http.Request) {
+	p := PrincipalFrom(r.Context())
+	actor, ok := actorFor(r, p)
+	// The route's own policy already refuses a token; the role is checked here again.
+	if !ok || actor.Kind() != actions.KindUser || actor.Role() != actions.RoleAdmin {
+		WriteError(w, http.StatusForbidden, "denied", "only a signed-in administrator can upload a backup")
+		return
+	}
+	id := r.PathValue("id")
+	size, err := s.cfg.StateUploads.Check(actor.SessionID(), id)
+	if err != nil {
+		WriteError(w, http.StatusNotFound, "not_found", err.Error())
+		return
+	}
+	if r.ContentLength > size {
+		WriteError(w, http.StatusRequestEntityTooLarge, "too_large", "the file is larger than announced")
+		return
+	}
+	rc := http.NewResponseController(w)
+	if err := s.cfg.StateUploads.Receive(actor.SessionID(), id, &paced{r: r.Body, rc: rc, stall: stateUploadStall, end: time.Now().Add(stateUploadTotal)}); err != nil {
+		s.log.Info("a state backup upload did not arrive", "err", err.Error())
+		WriteError(w, http.StatusBadRequest, "invalid_input", "the file did not arrive whole; upload it again")
+		return
+	}
+	_ = rc.SetReadDeadline(time.Time{})
+	WriteJSON(w, http.StatusOK, map[string]string{"id": id})
+}
+
 // UploadReceiver is *uploads.Store.
 type UploadReceiver interface {
 	Check(owner uploads.Owner, id string) error
@@ -22,10 +66,14 @@ type UploadReceiver interface {
 }
 
 func (s *Server) uploadRoutes() []Route {
-	if s.cfg.Uploads == nil {
-		return nil
+	var out []Route
+	if s.cfg.Uploads != nil {
+		out = append(out, Route{Method: "PUT", Pattern: uploadPattern, Auth: SessionOrToken, Handler: http.HandlerFunc(s.putUpload)})
 	}
-	return []Route{{Method: "PUT", Pattern: uploadPattern, Auth: SessionOrToken, Handler: http.HandlerFunc(s.putUpload)}}
+	if s.cfg.StateUploads != nil {
+		out = append(out, Route{Method: "PUT", Pattern: statePattern, Auth: Session, Handler: http.HandlerFunc(s.putStateArchive)})
+	}
+	return out
 }
 
 // paced gives each read a deadline: so long without a byte, and no later than end.

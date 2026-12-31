@@ -30,6 +30,7 @@ import (
 	"github.com/Docker-Hunterpedia/serverdock/internal/jobs"
 	"github.com/Docker-Hunterpedia/serverdock/internal/metrics"
 	"github.com/Docker-Hunterpedia/serverdock/internal/secretbox"
+	"github.com/Docker-Hunterpedia/serverdock/internal/statebackup"
 	"github.com/Docker-Hunterpedia/serverdock/internal/store"
 	"github.com/Docker-Hunterpedia/serverdock/internal/update"
 )
@@ -196,7 +197,7 @@ func openForReset(ctx context.Context, data string, log *slog.Logger) (resetAcce
 	// An ADR 0018 update trial that is not over: its rollback puts back the database from
 	// before the reset, and the old login with it. Read before the store is opened (which may
 	// migrate) and again under its lock.
-	if msg := unfinishedUpdate(data); msg != "" {
+	if msg := unfinishedWork(data); msg != "" {
 		return a, errors.New(msg)
 	}
 	// store.Open first: after a kill the database has a log that only a writer may merge, and
@@ -219,7 +220,7 @@ func openForReset(ctx context.Context, data string, log *slog.Logger) (resetAcce
 		return a, err
 	}
 	closeStore := sync.OnceFunc(func() { _ = stor.Close() })
-	if msg := unfinishedUpdate(data); msg != "" {
+	if msg := unfinishedWork(data); msg != "" {
 		closeStore()
 		return a, errors.New(msg)
 	}
@@ -232,6 +233,22 @@ func openForReset(ctx context.Context, data string, log *slog.Logger) (resetAcce
 	}
 	a.stor, a.db, a.close = stor, stor.R, closeStore
 	return a, nil
+}
+
+// unfinishedWork says why a reset must wait, or "": an update or a restore that is not over
+// puts another database in place at the next start, and with it the old login.
+func unfinishedWork(data string) string {
+	if msg := unfinishedUpdate(data); msg != "" {
+		return msg
+	}
+	j, err := statebackup.ReadJournal(data)
+	switch {
+	case err != nil:
+		return err.Error() + "; nothing was changed. Run `sudo -u serverdock serverdock state back`, or `sudo -u serverdock serverdock state restore` with a backup"
+	case j != nil && !j.Finished():
+		return "a restore of ServerDock is not finished; nothing was changed. Start ServerDock so that it finishes, then reset the login"
+	}
+	return ""
 }
 
 // unfinishedUpdate says why a reset must wait for an update, or "".

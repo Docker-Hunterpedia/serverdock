@@ -238,12 +238,15 @@ func schemaState(ctx context.Context, q interface {
 	return false, false, nil, refuse(errors.New("store: the database has tables but no meta or schema_migrations: not a ServerDock database"))
 }
 
+// ErrNewer is a database that a newer ServerDock wrote.
+var ErrNewer = errors.New("written by a newer version")
+
 // verifyApplied refuses an applied version we do not know (a newer ServerDock
 // wrote it) and any checksum mismatch (an edited migration).
 func verifyApplied(ms []Migration, rows []applied) (max int, err error) {
 	for _, a := range rows {
 		if a.version < 1 || a.version > len(ms) {
-			return 0, refuse(fmt.Errorf("store: the database has migration %d applied, but this ServerDock only knows up to %d: it was written by a newer version; refusing to start", a.version, len(ms)))
+			return 0, refuse(fmt.Errorf("store: the database has migration %d applied, but this ServerDock only knows up to %d: it was %w; refusing to start", a.version, len(ms), ErrNewer))
 		}
 		if want := sum(ms[a.version-1]); a.sha != want {
 			return 0, refuse(fmt.Errorf("store: migration %d (%s) was changed after it was applied (checksum mismatch); refusing to start", a.version, ms[a.version-1].Name))

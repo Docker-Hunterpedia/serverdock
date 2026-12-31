@@ -33,7 +33,8 @@ func TestEveryStartOfTheControlPlaneIsKnown(t *testing.T) {
 	}
 	want := []string{
 		"networks.go", "networks.go", "networks.go", // the ops themselves
-		"reconcileactions.go", "restart.go", "rundeploy.go", "stopfirst.go", "tasks.go",
+		// outside.go (plan 0054) starts through the ops its callers hand it: the wrapped ones.
+		"outside.go", "reconcileactions.go", "restart.go", "rundeploy.go", "stopfirst.go", "tasks.go",
 	}
 	if !slices.Equal(got, want) {
 		t.Errorf("starts are called from %v, want %v: check that a new one applies the networks first", got, want)

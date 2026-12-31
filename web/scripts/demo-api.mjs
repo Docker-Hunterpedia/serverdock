@@ -86,6 +86,25 @@ const SERVERS = [
 ];
 const backup = (id, min, over = {}) => ({ id, kind: 'scheduled', state: 'succeeded', started_at: ago(min), finished_at: ago(min - 1), dump_bytes: 48 * MIB, stored_bytes: 12 * MIB, sha256: sha(id).slice(7), ...over });
 
+let restore = {};
+const COMPARISON = {
+	counts: [{ what: 'Projects', now: 4, backup: 4 }, { what: 'Apps', now: 7, backup: 6 }, { what: 'People', now: 2, backup: 2 }],
+	added_apps: ['shop/newsletter'],
+	added_projects: [],
+	added_servers: [],
+	deployed_since: ['shop/web'],
+	deleted_since: ['blog/old-site'],
+	sign_in: [{ name: 'admin', why: 'admin' }, { name: 'sam', why: 'write' }],
+	lost_sign_in: [],
+	come_back: ['alex'],
+	role_changes: [{ name: 'sam', why: 'read now, write after' }],
+	credentials: ['sam: password'],
+	revoked_servers: [],
+	unchecked_servers: [],
+	opens: [{ name: 'shop/admin', why: 'no site login in the backup' }],
+	panel: []
+};
+
 /** Every read the panel makes. A function gets the request body. */
 const READS = {
 	...SERVER_READS,
@@ -95,6 +114,29 @@ const READS = {
 	'system.checks': () => ({ checks: [{ id: 'clock', title: 'Clock', detail: 'The clock matches the time servers.', docs: 'https://example.com/docs', state: 'ok' }, { id: 'supervised', title: 'ServerDock restarts by itself', detail: 'It runs under systemd.', docs: 'https://example.com/docs', state: 'ok' }] }),
 	'system.exposure': () => ({ checked_at: ago(0), containers: [] }),
 	'system.panel_cert': () => ({ fingerprint: 'DE:MO', created: ago(20 * DAY), not_after: ahead(340), renew_soon: false }),
+	// The restore page: try a backup to see the practice run; confirm the restore (any code) to see the page after one.
+	'state.restore_status': () => ({ supervised: true, name: 'panel.example.com', outside: [], unasked_servers: [], ...restore }),
+	'state.restore_try': (b) => {
+		restore.try = { id: 't'.repeat(32), source: b.source, name: b.name, state: 'ok', created: ago(3600 * 20), comparison: COMPARISON };
+		return { id: restore.try.id };
+	},
+	'state.restore': () => {
+		Object.assign(restore, {
+			try: undefined,
+			last: { id: 'demo', kind: 'restore', phase: 'done', source: 'storage', backup_time: ago(3600 * 20), job: 90 },
+			back: { name: 'pre-restore-demo', until: ahead(7) },
+			outside: [
+				{ service: 2, name: 'shop/web', known: true },
+				{ service: 99, name: 'shop/newsletter', known: false }
+			]
+		});
+		return { job: 90 };
+	},
+	'state.outside_remove': (b) => {
+		restore.outside = (restore.outside ?? []).filter((o) => o.service !== b.id);
+		return { removed: 1 };
+	},
+	'state.restore_sources': () => ({ storage_label: 'serverdock-backups at s3.example.com', storage: [{ name: 'state-20261228T031500.000Z.sdstate', size: 1843200, at: ago(3600 * 20) }, { name: 'state-20261227T031500.000Z.sdstate', size: 1839104, at: ago(3600 * 44) }], server: [{ name: 'state-20261228T031500.000Z.sdstate', size: 1843200, at: ago(3600 * 20) }], server_dir: '/var/lib/serverdock/backups/state' }),
 	'system.maintenance': () => ({ backup: { passphrase_set: true, daily_on: true, local_only: false, directory: '/var/lib/serverdock/backups/state', archives: [], stale: false, newest: ago(300) }, update: { current: '0.1.1', check_on: true, newer: false, stale_file: false, releases_url: 'https://example.com/releases', self_update: true, checked_at: ago(120) }, attention: [] }),
 	'overview.setup': () => ({ hidden: true, steps: [] }),
 	'activity.recent': () => ({
