@@ -56,7 +56,7 @@
 	async function said(message: string) {
 		[status, error] = [message, ''];
 		await tick();
-		document.getElementById('vars-said')?.focus();
+		if (message) document.getElementById('vars-said')?.focus();
 	}
 	async function refused(e: unknown) {
 		if (!(e instanceof ApiError)) throw e;
@@ -116,6 +116,11 @@
 			await said(`${n} saved. Services get it when they are deployed.`);
 		} catch (err) {
 			formRefused = await refused(err);
+			// Changed meanwhile: read again, so that saving once more does not ask for the form to be typed again.
+			if (err instanceof ApiError && err.status === 409) {
+				await read();
+				base = of(scope)?.version ?? 0;
+			}
 		} finally {
 			busy = false;
 		}
@@ -188,15 +193,21 @@
 	let textError = $state('');
 	function openText(s: Scope) {
 		[scope, textError, text] = [s, '', envLines(shown[s]?.vars ?? [])];
+		opened = text;
 		textDialog?.open();
 	}
 	/** A set with nothing in it has no value to protect, so no code is asked for. */
 	function asText(s: Scope) {
 		if (!of(s)?.variables.length) {
-			[scope, textError, text] = [s, '', ''];
+			[scope, textError, text, opened] = [s, '', '', ''];
 			return textDialog?.open();
 		}
 		withCode(s, openText);
+	}
+	/** The text as the dialog opened it, to know whether Escape would lose something. */
+	let opened = $state('');
+	async function escapeText() {
+		if (await confirmDialog?.ask({ title: 'Close and lose what you typed?', lines: ['It is not saved.'], confirm: 'Close', danger: true })) textDialog?.close();
 	}
 	async function saveText(e: SubmitEvent) {
 		e.preventDefault();
@@ -357,7 +368,7 @@
 	</form>
 </Dialog>
 
-<Dialog bind:this={textDialog} title="Edit {scope} variables" wide onclose={() => (text = '')}>
+<Dialog bind:this={textDialog} title="Edit {scope} variables" wide dismissable={text === opened} onrefuse={escapeText} onclose={() => (text = '')}>
 	<form onsubmit={saveText} novalidate>
 		<div class="field">
 			<label for="v-env">One NAME=value per line</label>

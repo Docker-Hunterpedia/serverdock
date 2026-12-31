@@ -20,9 +20,11 @@
 	let moved = $state.raw(new Map<string, Point>());
 	let dragging = $state('');
 	const saved = $derived(new Map([...(ctx.positions ?? []).map((p) => [p.service, { x: p.x, y: p.y }] as const), ...moved]));
-	const pos = $derived(place(ctx.list.map((s) => s.name), ctx.links, saved, dragging));
-	const at = (name: string): Point => pos.get(name) ?? { x: 0, y: 0 };
 	let size = $state<Record<string, { w: number; h: number }>>({});
+	// Larger text makes larger cards: the places ServerDock picks leave room for the largest of them.
+	const cell = $derived({ w: Math.max(CARD_W, ...Object.values(size).map((c) => c.w)), h: Math.max(CARD_H, ...Object.values(size).map((c) => c.h)) });
+	const pos = $derived(place(ctx.list.map((s) => s.name), ctx.links, saved, dragging, cell));
+	const at = (name: string): Point => pos.get(name) ?? { x: 0, y: 0 };
 	const sizeOf = (name: string) => size[name] ?? { w: CARD_W, h: CARD_H };
 	const measure = (name: string) => (el: HTMLElement) => {
 		const ro = new ResizeObserver(() => (size[name] = { w: el.offsetWidth, h: el.offsetHeight }));
@@ -144,7 +146,9 @@
 		if (w * k > el.clientWidth) view.x = 16 - x * k;
 		if (h * k > el.clientHeight - topRoom()) view.y = 16 + topRoom() - y * k;
 	}
-	const HUD = 72;
+	let controls: HTMLElement | undefined = $state();
+	/** The height the zoom and Arrange buttons take: they wrap into rows on a narrow window. */
+	const bottomRoom = () => (controls?.offsetHeight ?? 48) + 24;
 	let hint: HTMLElement | undefined = $state();
 	/** On a narrow window the hint lies over the top of the board, not in a corner. */
 	const topRoom = () => (hint && matchMedia('(max-width: 75rem)').matches ? hint.offsetHeight + 12 : 0);
@@ -158,7 +162,7 @@
 		else if (l + w > el.clientWidth - 8) view.x -= l + w - el.clientWidth + 16;
 		if (t < 8 + topRoom()) view.y += 16 + topRoom() - t;
 		// The zoom and Arrange buttons lie over the bottom of the board.
-		else if (t + h > el.clientHeight - HUD) view.y -= t + h - el.clientHeight + HUD + 8;
+		else if (t + h > el.clientHeight - bottomRoom()) view.y -= t + h - el.clientHeight + bottomRoom() + 8;
 	}
 	// Fit once the cards are there, and again when a service appears.
 	let count = 0;
@@ -397,7 +401,7 @@
 		</ul>
 	</div>
 
-	<div class="hud left">
+	<div class="hud left" bind:this={controls}>
 		<div class="box" role="group" aria-label="Zoom">
 			<button type="button" onclick={() => zoomBy(1 / 1.2)} title="Zoom out"><span aria-hidden="true">−</span><span class="sr">Zoom out</span></button>
 			<button type="button" class="pct" onclick={() => el && zoomAt(1, el.clientWidth / 2, el.clientHeight / 2)} title="Zoom to 100 %" aria-label="{Math.round(view.k * 100)} %, set zoom to 100 %">{Math.round(view.k * 100)} %</button>
@@ -453,7 +457,7 @@
 		position: absolute;
 		top: 0;
 		left: 0;
-		width: 272px;
+		width: 17rem;
 		padding: 0.75rem 0.875rem;
 		border: 1px solid var(--line-2);
 		border-radius: 0.75rem;

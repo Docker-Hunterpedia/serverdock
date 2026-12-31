@@ -165,6 +165,9 @@
 	const KEPT_TABS = ['', 'deploys', 'settings'];
 	// Settings and the terminal hold nothing a member may use.
 	// A static site has no output to follow; only one built from an image can have commands around a deploy.
+	// The list stands beside the page only where the container has room for both (the same 35rem as the styles).
+	let splitWidth = $state(0);
+	const beside = $derived(screen.wide && splitWidth >= 35 * parseFloat(getComputedStyle(document.documentElement).fontSize));
 	const sections = $derived(SECTIONS.filter(([key]) => (!kept || KEPT_TABS.includes(key)) && ((key !== 'settings' && key !== 'terminal') || isAdmin()) && !(svc?.static && (key === 'logs' || key === 'terminal' || (key === 'jobs' && !svc.static.dir.startsWith('/'))))));
 	const sectionHref = (key: string) => (svc ? servicePath(svc) : '') + (key && `/${key}`);
 	const tabs = $derived(TABS.map((t) => sections.filter(([k]) => t.includes(k))).filter((t) => t.length > 0));
@@ -578,12 +581,12 @@
 		<!-- On every tab: Environment and General are where a change is saved. -->
 		{#if pending && !kept}<p class="hint" data-testid="pending-changes"><span aria-hidden="true">○</span> {pending}</p>{/if}
 
-		<div class={{ split: !!setItems }}>
+		<div class={{ split: !!setItems }} bind:clientWidth={splitWidth}>
 			<div class={{ two: !!setItems }}>
-				<!-- On a wide screen the list stands at the right, so it comes after the page in reading order too. -->
-				{#if setItems && !screen.wide}<SideMenu label="Settings of {ctx.name}" items={setItems} current={page.url.hash ? `${sectionHref('')}${page.url.hash}` : ''} />{/if}
+				<!-- When the list stands at the right it comes after the page in reading order too. -->
+				{#if setItems && !beside}<SideMenu label="Settings of {ctx.name}" items={setItems} current={page.url.hash ? `${sectionHref('')}${page.url.hash}` : ''} />{/if}
 				<div class="pagebody">{#if !goneHere}{@render children()}{/if}</div>
-				{#if setItems && screen.wide}<SideMenu label="Settings of {ctx.name}" items={setItems} current={page.url.hash ? `${sectionHref('')}${page.url.hash}` : ''} />{/if}
+				{#if setItems && beside}<SideMenu label="Settings of {ctx.name}" items={setItems} current={page.url.hash ? `${sectionHref('')}${page.url.hash}` : ''} />{/if}
 			</div>
 		</div>
 	{/if}
