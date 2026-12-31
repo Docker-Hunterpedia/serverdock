@@ -423,6 +423,29 @@ caption.sr-only { padding: 0; border: 0; }
 .adr a:hover { text-decoration: underline; }
 .adr span:first-child { color: var(--faint); font: 0.75rem var(--mono); }
 
+/* ---- Changelog ---- */
+.rel { display: grid; gap: 1rem 3rem; padding-block: clamp(2rem, 4vw, 3rem); border-top: 1px solid var(--line); }
+.rel:first-child { padding-top: 0; border-top: 0; }
+.rel > * { min-width: 0; }
+.rel h2 { font-size: 1.625rem; }
+.rel h2 a { display: inline-flex; align-items: center; min-height: 2.75rem; text-decoration: none; }
+.rel h2 a:hover { text-decoration: underline; }
+.rel header p { color: var(--faint); font: 0.8125rem/1.6 var(--mono); }
+.rel header .rel-tag { color: var(--mark); }
+.rel-body { max-width: 46rem; }
+.rel .rel-sum, .rel .rel-sum p { color: var(--text); }
+.rel-body h3 { margin-top: 1.5rem; font-size: 1rem; }
+.rel-break { padding: 1rem 1.25rem; border: 1px solid var(--line-2); border-inline-start: 2px solid var(--amber); border-radius: var(--r); background: var(--surface); }
+.rel-break--none { border-color: var(--line); }
+.rel-break h3 { margin: 0; }
+.rel-break > * + * { margin-top: 0.5rem; }
+.rel-links { display: flex; flex-wrap: wrap; gap: 0 1.5rem; }
+.rel-links a { display: inline-flex; align-items: center; min-height: 2.75rem; }
+.rel-links a:first-child { font-weight: 500; }
+.rel-end { padding-top: 2rem; border-top: 1px solid var(--line); }
+.rel-doc #breaking-changes { padding-inline-start: 0.75rem; border-inline-start: 2px solid var(--amber); }
+@media (min-width: 48rem) { .rel { grid-template-columns: 9rem minmax(0, 1fr); } .rel header { position: sticky; top: 5.5rem; align-self: start; } }
+
 /* ---- Contrast, forced colours, print ---- */
 @media (prefers-contrast: more) { :root { --muted: #d4d4d8; --faint: #c4c4cc; --line: #6e6e77; --line-2: #8a8a93; } }
 @media (forced-colors: active) { .window-bar i, .kicker::before, .pill::before, .dot { background: CanvasText; } .btn { border-color: ButtonText; } }

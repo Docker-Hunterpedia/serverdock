@@ -1,0 +1,58 @@
+---
+import Base from '../../layouts/Base.astro';
+import PageHead from '../../components/PageHead.astro';
+import { REPO } from '../../config';
+import { getReleases, plainTitle } from '../../lib/releases';
+
+const releases = await getReleases();
+const latest = releases[0];
+const names = (r: (typeof releases)[number]) => r.sections.filter((s) => s.slug !== 'breaking-changes').map((s) => ({ ...s, text: plainTitle(s.text) }));
+---
+
+<Base title="Changelog" description={`What is new in each version of ServerDock, and what to know before you update.${latest ? ` The current version is ${latest.id}.` : ''}`} path="/changelog/">
+	<link slot="head" rel="alternate" type="application/atom+xml" title="ServerDock versions" href="/changelog/atom.xml" />
+	<PageHead kicker="Changelog" title="What is new in ServerDock.">
+		<p class="lead">Every version you can install, newest first. Read its breaking changes before you update.</p>
+		<div class="actions">
+			<a class="btn btn--primary" href="/docs/guides/update-serverdock/">How to update</a>
+			<a class="btn" href="/changelog/atom.xml">Atom feed</a>
+		</div>
+	</PageHead>
+	<div class="sec">
+		<div class="wrap">
+			{releases.map((r) => (
+				<article class:list={['rel', { 'rel--new': r === latest }]} aria-labelledby={r.id}>
+					<header>
+						<h2 id={r.id}><a href={r.href}>{r.id}</a></h2>
+						<p><time datetime={r.date}>{r.day}</time></p>
+						{r === latest && <p class="rel-tag">Latest version</p>}
+					</header>
+					<div class="rel-body doc">
+						{r.summary
+							? <div class="rel-sum" set:html={r.summary} />
+							: <p class="rel-sum">{names(r).map((s) => s.text).join(', ')}.</p>}
+						{r === latest && <Fragment set:html={r.intro} />}
+						<section class:list={['rel-break', { 'rel-break--none': r.breaksNothing || !r.breaking }]} aria-label={`Breaking changes in ${r.id}`}>
+							<h3>Breaking changes</h3>
+							{r.breaking ? <Fragment set:html={r === latest ? r.breaking : r.breakingShort} /> : <p>None are listed for this version.</p>}
+							{r !== latest && r.breaking !== r.breakingShort && <p><a href={r.breakingHref}>Read them in full<span class="sr-only">: breaking changes in {r.id}</span></a></p>}
+						</section>
+						{r === latest && names(r).length > 0 && (
+							<>
+								<h3>In this version</h3>
+								<ul class="chips" role="list">
+									{names(r).map((s) => <li><a href={`${r.href}#${s.slug}`}>{s.text}</a></li>)}
+								</ul>
+							</>
+						)}
+						<p class="rel-links">
+							<a href={r.href}>Everything in {r.id}</a>
+							<a href={r.github}>{r.id} on GitHub<span class="ext" aria-hidden="true"></span></a>
+						</p>
+					</div>
+				</article>
+			))}
+			<p class="note rel-end">Release candidates are test versions and are not listed here. They are <a href={`${REPO}/releases`}>on GitHub<span class="ext" aria-hidden="true"></span></a>.</p>
+		</div>
+	</div>
+</Base>

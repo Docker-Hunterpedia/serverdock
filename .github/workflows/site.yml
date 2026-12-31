@@ -12,6 +12,7 @@ on:
       - "templates/**" # the Templates page is built from it
       - "SECURITY.md"
       - "CONTRIBUTING.md"
+      - "CHANGELOG.md" # the Changelog pages are made from it
       - ".github/workflows/site.yml"
   workflow_dispatch:
 

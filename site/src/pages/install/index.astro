@@ -4,7 +4,7 @@ import PageHead from '../../components/PageHead.astro';
 import Cmd from '../../components/Cmd.astro';
 import TableRegion from '../../components/TableRegion.astro';
 import { RELEASE } from '../../lib/status';
-import { IDLE_RAM_MB, REPO } from '../../config';
+import { IDLE_RAM_MB } from '../../config';
 
 const base = 'https://github.com/Docker-Hunterpedia/serverdock/releases/latest/download';
 const verify = [
@@ -25,7 +25,7 @@ const description = `Install ServerDock v${RELEASE!.version} with one command on
 	<PageHead kicker="Install" title="One command on a fresh server.">
 		<p class="lead">Run it as a user who can use sudo. It checks a signed release before it runs anything.</p>
 		<div class="install-cmd"><Cmd /></div>
-		<p class="note">Latest release: v{RELEASE!.version} (<time datetime={RELEASE!.date}>{RELEASE!.date}</time>) · <a href={`${REPO}/releases/tag/v${RELEASE!.version}`}>release notes</a></p>
+		<p class="note">Latest release: v{RELEASE!.version} (<time datetime={RELEASE!.date}>{RELEASE!.date}</time>) · <a href={`/changelog/v${RELEASE!.version}/`}>release notes</a></p>
 		<dl class="facts">
 			<div><dt>Needs</dt><dd>root (sudo)</dd></div>
 			<div><dt>Changes</dt><dd>only what is listed below</dd></div>

@@ -1,0 +1,50 @@
+---
+import Base from '../../layouts/Base.astro';
+import Toc from '../../components/Toc.astro';
+import { docDescription } from '../../lib/docs.mjs';
+import { getReleases } from '../../lib/releases';
+
+export async function getStaticPaths() {
+	return (await getReleases()).map((r) => ({ params: { version: r.id } }));
+}
+const releases = await getReleases();
+const at = releases.findIndex((r) => r.id === Astro.params.version);
+const r = releases[at];
+const newer = releases[at - 1];
+const older = releases[at + 1];
+const toc = r.sections.length > 2 ? r.sections.map((s) => ({ href: `#${s.slug}`, label: s.text })) : [];
+const description = docDescription(`# ${r.id}\n\n${r.summaryText}`) || `What is new in ServerDock ${r.id}.`;
+---
+
+<Base title={`${r.id}, changelog`} description={description} path={r.href}>
+	<div class="sec">
+		<div class={`wrap docs${toc.length > 0 ? ' docs--toc' : ''}`}>
+			{['side-wide', 'side-narrow'].map((side) => {
+				const nav = (
+					<nav aria-label="Versions">
+						<a class="side-all" href="/changelog/">All versions</a>
+						<ul>{releases.map((v) => <li><a href={v.href} aria-current={v === r ? 'page' : undefined}>{v.id}</a></li>)}</ul>
+					</nav>
+				);
+				return <div class={`side ${side}`}>{side === 'side-wide' ? nav : <details><summary>Versions</summary>{nav}</details>}</div>;
+			})}
+			{toc.length > 0 && <Toc items={toc} />}
+			<div class="docs-main">
+				<div class="doc-head">
+					<h1>ServerDock {r.id}</h1>
+					<ul class="doc-meta">
+						<li><span><time datetime={r.date}>{r.day}</time>{at === 0 && ', latest version'}</span></li>
+						{r.sections.some((s) => s.slug === 'breaking-changes') && <li><a href="#breaking-changes">Breaking changes</a></li>}
+						<li><a href="/docs/guides/update-serverdock/">How to update</a></li>
+						<li><a href={r.github}>{r.id} on GitHub<span class="ext" aria-hidden="true"></span></a></li>
+					</ul>
+				</div>
+				<div class="doc rel-doc"><Fragment set:html={r.bodyHtml} /></div>
+				<nav class="pager" aria-label="Other versions">
+					{newer && <a href={newer.href} rel="next"><span>Newer version</span> {newer.id}</a>}
+					{older && <a class="pager-next" href={older.href} rel="prev"><span>Older version</span> {older.id}</a>}
+				</nav>
+			</div>
+		</div>
+	</div>
+</Base>

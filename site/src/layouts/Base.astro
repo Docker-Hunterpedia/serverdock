@@ -34,6 +34,7 @@ const canonical = SITE + path;
 		<meta property="og:image" content={`${SITE}/og.png`} />
 		<meta property="og:image:alt" content="ServerDock: Your servers. Under control. A self-hosted server manager built for a 1 GB VPS." />
 		<meta name="twitter:card" content="summary_large_image" />
+		<slot name="head" />
 		<script is:inline src="/site.js" defer></script>
 	</head>
 	<body>

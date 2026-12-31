@@ -20,7 +20,7 @@ export const FOOTER: readonly { title: string; items: NavItem[] }[] = [
 			{ href: '/templates/', label: 'Templates' },
 			{ href: '/install/', label: 'Install' },
 			{ href: '/roadmap/', label: 'Roadmap' },
-			{ href: `${REPO}/blob/main/CHANGELOG.md`, label: 'Changelog', external: true },
+			{ href: '/changelog/', label: 'Changelog' },
 		],
 	},
 	{

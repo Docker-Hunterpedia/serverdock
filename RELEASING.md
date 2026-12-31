@@ -228,7 +228,7 @@ Every "not released yet" notice in the README, the docs and the website hangs on
    - set `release` to `{ "version": "0.1.0", "date": "YYYY-MM-DD", "key_ids": ["…", "…"] }` (add `tested` and `minutes_to_panel` only from the rehearsal record) and `stage` to `"Early"`;
    - replace each `<!-- release-switch:pre -->` block in `README.md`, `SECURITY.md`, `CONTRIBUTING.md`, `docs/install.md` and `docs/guides/first-deploy.md` with its released text, and delete the markers;
    - tick the roadmap items whose gates are met.
-2. After step 6 (Publish) and a green `release-check.yml` on the **published** release: fill in the date, run `npm --prefix site test` and the site gates, and merge.
+2. After step 6 (Publish) and a green `release-check.yml` on the **published** release: fill in the date, run `npm --prefix site test` and the site gates, and merge. This also puts the version on the website's Changelog page, made from its `CHANGELOG.md` section.
 3. The site deploys from `main` as usual. Until that merge every surface still says "not published", which is true for the few minutes in between.
 
 **The CHANGELOG.** A tag needs its own `## v<version>` section on the tagged commit:

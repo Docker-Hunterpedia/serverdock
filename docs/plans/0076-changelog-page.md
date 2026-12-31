@@ -30,7 +30,7 @@
 
 | File | Change |
 |---|---|
-| `site/src/lib/changelog.mjs` | Reads `CHANGELOG.md`: versions, introduction, breaking changes; which versions are published. No dependency |
+| `site/src/lib/changelog.ts` | Reads `CHANGELOG.md`: versions, introduction, breaking changes; which versions are published. No dependency |
 | `site/src/content.config.ts` | A second collection, `changelog`: each part rendered by Astro's own Markdown pipeline |
 | `site/src/pages/changelog/` | `index.astro`, `[version].astro`, `atom.xml.ts` |
 | `site/src/nav.ts`, `Header.astro`, `Base.astro`, `sitemap.xml.ts`, home, install | Links, the feed's `<link>`, the sitemap |

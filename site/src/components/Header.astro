@@ -26,6 +26,7 @@ const current = (href: string) => (at.startsWith(href) ? 'page' : undefined);
 					<ul>
 						{MAIN_NAV.map((i) => <li><a href={i.href} aria-current={current(i.href)}>{i.label}</a></li>)}
 						<li><a href="/roadmap/">Roadmap</a></li>
+						<li><a href="/changelog/">Changelog</a></li>
 						<li><a href="/benchmarks/">Benchmarks</a></li>
 						<li><a href={REPO}>GitHub<span class="ext" aria-hidden="true"></span></a></li>
 					</ul>
