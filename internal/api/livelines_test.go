@@ -2,6 +2,7 @@ package api
 
 import (
 	"context"
+	"slices"
 	"strings"
 	"testing"
 
@@ -38,6 +39,8 @@ func TestLiveLongLines(t *testing.T) {
 		"behind the end of the buffer":          {fill(liveReadMax+10) + value, fill(liveLineMax)},
 		"across the buffer, short once cleaned": {noise(liveReadMax-6) + value + fill(100), liveLongLine},
 		"one line of three buffers":             {fill(3*liveReadMax-6) + value, fill(liveLineMax)},
+		// Cleaned it is a few bytes more than is shown: the cut would keep a part of the value.
+		"a little over what is shown once cleaned": {noise(liveReadMax-4104) + fill(4104-16) + value + fill(100), liveLongLine},
 	} {
 		// The second line is the other output's, with the same value: hidden there too.
 		got := read(c.line + "\n" + "err: " + value + "\n")
@@ -53,5 +56,30 @@ func TestLiveLongLines(t *testing.T) {
 	// A line that exactly fills the buffer with its end is an ordinary one.
 	if got := read(noise(liveReadMax-11) + "0123456789\nnext\n"); len(got) != 2 || got[1] != "next" || !strings.HasSuffix(got[0], "0123456789") {
 		t.Errorf("a line as long as the buffer: %q", got)
+	}
+}
+
+// Text without a line end can end anywhere: it is never shown, also before the agent's
+// own line about a failed stream.
+func TestLiveUnendedText(t *testing.T) {
+	const half = "key=SECRET-XY"
+	for in, want := range map[string][]string{
+		"one\n" + half: {"one", liveNoEnd},
+		"one\n" + half + agentStreamFailed + "\n": {"one", liveNoEnd, agentStreamFailed},
+		"one\n" + agentStreamFailed + "\n":        {"one", agentStreamFailed},
+		half:                                      {liveNoEnd},
+		"one\ntwo\n":                              {"one", "two"},
+		"one\n" + strings.Repeat("a", liveReadMax+5): {"one", strings.Repeat("a", liveLineMax)},
+	} {
+		lines := make(chan string, 8)
+		readLiveLines(context.Background(), strings.NewReader(in), func(s string) string { return agent.CleanLogText(s, liveLineMax) }, lines)
+		close(lines)
+		var got []string
+		for l := range lines {
+			got = append(got, l)
+		}
+		if !slices.Equal(got, want) {
+			t.Errorf("%.40q: %.60q, want %.60q", in, got, want)
+		}
 	}
 }

@@ -46,6 +46,14 @@ const (
 	// Shown for a line longer than liveReadMax that is short once cleaned: its end was
 	// read without the rest, so nothing of it can be trusted to be whole.
 	liveLongLine = "[a very long line is not shown]"
+	// Shown for text that had no line end when the stream ended: a broken connection can
+	// end it anywhere, and that cannot always be told from a clean end.
+	liveNoEnd = "[the last line had no end and is not shown]"
+	// How much of a longer line must fill what is shown, for its first part to be whole.
+	liveWholeMax = 48 << 10
+	// agentStreamFailed is what the agent writes when Docker's stream broke. It follows
+	// what came, also the unfinished start of a line.
+	agentStreamFailed = "serverdock-agent: log stream failed"
 )
 
 // liveSessionCheck is how often an open stream checks that its session is still
@@ -196,22 +204,44 @@ func (s *Server) liveLogs(w http.ResponseWriter, r *http.Request) {
 }
 
 // readLiveLines sends src's lines, cleaned. A line is cleaned as it was read and only then
-// cut (clean does both); of a line longer than the buffer only the first part is read.
+// cut (clean does both). Only a line that ended is shown, and of a line longer than the
+// buffer only the first part.
 func readLiveLines(ctx context.Context, src io.Reader, clean func(string) string, lines chan<- string) {
+	send := func(line string) bool {
+		select {
+		case lines <- line:
+			return true
+		case <-ctx.Done():
+			return false
+		}
+	}
 	br := bufio.NewReaderSize(src, liveReadMax)
 	long := false
 	for {
 		b, err := br.ReadSlice('\n')
 		more := errors.Is(err, bufio.ErrBufferFull)
 		if len(b) > 0 && !long {
-			line := clean(strings.TrimRight(string(b), "\r\n"))
-			// A cleaned line that was not cut ends where the read ended.
-			if more && len(line) <= liveLineMax-utf8.UTFMax {
+			text := strings.TrimRight(string(b), "\r\n")
+			before, failed := strings.CutSuffix(text, agentStreamFailed)
+			var line string
+			switch {
+			case more:
+				// A first part that is not cut ends where the read ended.
 				line = liveLongLine
+				if len(clean(text[:liveWholeMax])) > liveLineMax-utf8.UTFMax {
+					line = clean(text)
+				}
+			case err != nil:
+				line = liveNoEnd
+			case failed && before != "":
+				if !send(liveNoEnd) {
+					return
+				}
+				line = agentStreamFailed
+			default:
+				line = clean(text)
 			}
-			select {
-			case lines <- line:
-			case <-ctx.Done():
+			if !send(line) {
 				return
 			}
 		}
