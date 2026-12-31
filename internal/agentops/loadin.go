@@ -214,8 +214,13 @@ func (h *handlers) run(ctx context.Context, a LoadArgs, user string, argv, env [
 // ---- Postgres ----
 
 // Every psql and pg_restore of a load is a superuser's, so no name in what it runs is looked
-// up where a user of the database can write. A dump says its own search path.
-const pgPath = "-c search_path=pg_catalog"
+// up where a user of the database can write. The one session that reads the dump has
+// dumpPath: its database was just made, empty, for this load, and what runs there is the
+// dump's own text anyway; names without a schema go to public, as a person expects.
+const (
+	pgPath   = "-c search_path=pg_catalog"
+	dumpPath = "-c search_path=public"
+)
 
 // psql runs a script of ServerDock's own, connected to database db.
 func (h *handlers) psql(ctx context.Context, a LoadArgs, db, script string, vars ...string) (*loadOut, error) {
@@ -891,7 +896,7 @@ func (h *handlers) databaseLoadIn(ctx context.Context, raw json.RawMessage, out 
 		src, dropped := loadInput(a, fr, before)
 		env = append(env, "PGAPPNAME=serverdock-load-"+a.ID)
 		if a.Engine == "postgres" {
-			env = append(env, "PGOPTIONS=-c statement_timeout=0 "+pgPath)
+			env = append(env, "PGOPTIONS=-c statement_timeout=0 "+dumpPath)
 		}
 		code, _, stderr, err := h.run(ctx, a, user, argv, env, src)
 		if err != nil {
