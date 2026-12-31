@@ -10,8 +10,9 @@ The maintainer paused Phase 3 on 2026-12-29 and had it go on on 2026-12-30. Bran
 | Server pages | 0049 S6 | Built. Their accessibility fixes wait in `wip/a11y` |
 | Lost login | 0055 part 2 | Built, reviewed |
 | Why it failed | 0055 part 1 | Built. The fixes of its reviews were not reviewed a second time |
-| Update button for ServerDock | 0054 part B | Built, all three reviews approved. No real update was watched in a browser |
-| Stop and Start | 0052 | Built, reviewed, run with real Docker on Ubuntu 24.04. Merged 2026-12-30, waits for the maintainer's look |
+| Update button for ServerDock | 0054 part B | Built, all three reviews approved. Real updates, one that works and one that goes back, were watched in a browser on 2026-12-30; the two faults found are corrected |
+| Stop and Start | 0052 | Built, reviewed, run with real Docker on Ubuntu 24.04. Merged and approved by the maintainer 2026-12-30 |
+| Restore tests for databases and volumes (A22) | 0048 | Built, reviewed, run with real Docker (not MySQL 9). They found a real fault, also in v0.2.1, which is corrected: a damaged copy left a live database partly restored |
 | Program size limit 40 MB | ADR 0064 | Done |
 
 ## Not in this branch
@@ -51,7 +52,7 @@ List the changes to `make release` **separately** (they touch signing, and the m
 ## Decided by the maintainer
 
 - 2026-12-30: these screens are approved as they are at `9a34d8f1`: the server pages (overview, services, logs, updates, disk, terminal, settings, check everything), the reason of a failed deploy, and the lost login page. **Only accessibility fixes and real faults may change them.** Anything else on them needs a new question to the maintainer.
-- 2026-12-30: still to be shown with demo data before the pull request, each as soon as it is merged into `feat/phase-3a`: [ ] firewall, [ ] networks, [ ] project page with its service menu, [ ] restore, [ ] Stop and Start.
+- 2026-12-30: still to be shown with demo data before the pull request, each as soon as it is merged into `feat/phase-3a`: [ ] firewall, [ ] networks, [ ] project page with its service menu, [ ] restore, [x] Stop and Start (approved at `822f1486`; from now on only accessibility fixes and real faults change it).
 - 2026-12-30: the scope of v0.3.0 is closed. Project page, networks and restore first. Missed pushes only shown in v0.3.0; by itself in v0.4.0. "Is this blocked?" for AI clients only when an administrator allows it for that token.
 
 - Every server command becomes a button. Only the first install and a lost login stay commands.

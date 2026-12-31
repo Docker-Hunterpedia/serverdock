@@ -10,6 +10,11 @@ All notable changes are listed here. Each release has an honest **Breaking chang
 ### Breaking changes
 - ServerDock 0.2.1 and older do not open the database after this upgrade. Restoring the backup made before the upgrade also starts services that were stopped since.
 
+### Restoring a database
+- A restore now checks the whole backup before it touches the database. Before this, a backup that was damaged or cut off near its end was noticed only after part of it had been loaded: a MySQL, MongoDB or Redis database could be left partly restored. The download happens twice. A restore now has 24 hours to finish.
+- A Redis that a cut restore left stopped can be restored from the backup taken before it. Before, every try ended with "the database's live container is not running".
+- The backup taken before a restore is kept as long as the database is flagged as possibly half-restored. A ServerDock restart while the backup is still being checked no longer flags the database.
+
 ### Projects
 - **A project is one page** with **Canvas**, **Grid**, **Previews**, **Variables** and **Settings** tabs. [Guide](docs/guides/project-page.md).
 - On the canvas the cards can be dragged, or moved with the arrow keys or their menu, and keep their place for everyone who sees the project. Each card has a menu to deploy, restart and open the service. `/services/previews?project=` leads to the Previews tab.
@@ -39,6 +44,8 @@ All notable changes are listed here. Each release has an honest **Breaking chang
 - A release can carry a small signed list of what is new (`serverdock-news.txt`). Without it the window shows the link to the release notes.
 - API: `system.maintenance` gives `update.news` and `update.job.step`.
 - A full disk during an update is handled: ServerDock sets a little space aside for the way back, waits for free space instead of restarting until systemd gives up (versions before this one do not wait like that), and keeps the new version when it has passed its check. If it cannot record the result of the check, it does not open the new version half-way.
+- A page you had open during an update now shows the version that runs, without a reload. An update from 0.2.1 still runs on 0.2.1's pages: reload them once.
+- Fixed: an update that was rolled back shortly after other restarts could leave ServerDock and every site down, because systemd stopped trying after five starts in 10 minutes. The limit is now ten. An update does not change it on an installed server: afterwards use **Check everything > Repair ServerDock**, or `sudo serverdock upgrade --reinstall`. If the update from 0.2.1 is rolled back, wait 10 minutes before the next try.
 - New guide: [Update ServerDock](docs/guides/update-serverdock.md).
 
 ### Templates

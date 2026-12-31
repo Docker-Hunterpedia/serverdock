@@ -139,15 +139,15 @@ Set by the maintainer on 2026-12-28, in four parts, each released by itself: [pl
 - [ ] **Missed pushes are shown** after a restart or an update of ServerDock: "a newer commit is there", with a Deploy button ([plan 0066](plans/0066-missed-pushes.md))
 - [ ] **A backup does not wait for hours on a locked table**, and names it; **a warning when a memory limit is lower than what the app uses**; **a "Deploy started" notification**, off by default ([plan 0067](plans/0067-locks-limits-and-deploy-started.md))
 - [ ] **Logs by time** ("since" and "until") in the panel and for MCP, and **the seconds passed while a service stops** ([plan 0069](plans/0069-logs-by-time-and-time-while-stopping.md))
-- [ ] **Restore tests:** a damaged archive or a cut-off download never touches live data and is never called a success; binary MySQL data comes back complete
+- [x] **Restore tests:** a damaged archive or a cut-off download never touches live data and is never called a success; binary MySQL data comes back complete
 - [ ] **Guides on the website** for every topic, and a link from each panel page to its guide *(31 guides are live since 2026-12-28)*
 
 **Exit:** a new server cared for during a week without SSH after the install; a firewall change that locks the browser out goes back by itself.
 
 ### Website, right after v0.3.0
 
-- [ ] **Live demo** of the dashboard with sample data, inside the browser and on its own address (plan 0072)
-- [ ] **Compare page** with CapRover and Dokku, every cell with a source and a date (plan 0073)
+- [ ] **Live demo** of the dashboard with sample data, inside the browser and on its own address ([plan 0072](plans/0072-live-demo.md))
+- [ ] **Compare page** with CapRover and Dokku, every cell with a source and a date ([plan 0073](plans/0073-compare-page-caprover-dokku.md))
 
 ### 3B — Moving in
 
@@ -156,8 +156,8 @@ Set by the maintainer on 2026-12-28, in four parts, each released by itself: [pl
 - [ ] Free space for the upload and for the unpacked data checked before a load, with both numbers ([plan 0057](plans/0057-load-data.md))
 - [ ] **Deploy on a Git tag**, with name patterns for each service, and **a preview of any branch** without a pull request ([plan 0070](plans/0070-deploy-on-a-tag-and-branch-previews.md))
 - [ ] **Missed pushes are caught up by themselves**, also for open previews ([plan 0066](plans/0066-missed-pushes.md), part 2)
-- [ ] **Deploy lock** for a service, with a reason and who set it (plan 0074)
-- [ ] **The page for an app that is not available** or in maintenance reloads by itself, spread out (plan 0075)
+- [ ] **Deploy lock** for a service, with a reason and who set it ([plan 0074](plans/0074-deploy-lock.md))
+- [ ] **The page for an app that is not available** or in maintenance reloads by itself, spread out ([plan 0075](plans/0075-unavailable-page-reloads.md))
 - [ ] Project export/import between ServerDock installs
 
 **Exit:** a real Dokploy moved on the same server and to another one, with every domain answering, and one app moved back.

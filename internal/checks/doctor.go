@@ -30,7 +30,7 @@ import (
 func unitWanted() [][2]string {
 	return [][2]string{
 		{"Type", "notify"}, {"NotifyAccess", "main"}, {"User", "serverdock"}, {"Group", "serverdock"},
-		{"StartLimitBurst", "5"},
+		{"StartLimitBurst", "10"},
 		{"Restart", "always"}, {"RestartPreventExitStatus", "78"},
 		{"NoNewPrivileges", "yes"}, {"ProtectSystem", "strict"}, {"ProtectHome", "read-only"},
 		{"PrivateTmp", "yes"}, {"PrivateDevices", "yes"}, {"PrivateIPC", "yes"}, {"RemoveIPC", "yes"},
