@@ -1,7 +1,7 @@
 <script lang="ts">
 	import { goto } from '$app/navigation';
 	import { page } from '$app/state';
-	import { onMount, tick, onDestroy } from 'svelte';
+	import { onMount, tick, onDestroy, untrack } from 'svelte';
 	import { logout, signedOutReason } from '../../lib/api';
 	import ConfirmDialog from '../../lib/ConfirmDialog.svelte';
 	import { guard } from '../../lib/flow.svelte';
@@ -11,7 +11,7 @@
 	import ProjectBar from '../../lib/ProjectBar.svelte';
 	import type QuickSearch from '../../lib/QuickSearch.svelte';
 	import type UpdateDialog from '../../lib/UpdateDialog.svelte';
-	import { glanceAtUpdate, updateState } from '../../lib/update.svelte';
+	import { glanceAtUpdate, updateState, keepFocus } from '../../lib/update.svelte';
 	import { isAdmin } from '../../lib/me.svelte';
 	import { areaOf, areas, currentItem, type NavItem } from '../../lib/nav';
 	import { screen, setSidebar, sidebar } from '../../lib/screen.svelte';
@@ -84,6 +84,11 @@
 		});
 	}
 	const offer = $derived(updateState.newer && isAdmin());
+	// The Update button can go by itself (an update made elsewhere): focus that was on it is not left on the body.
+	$effect.pre(() => {
+		void offer;
+		untrack(keepFocus);
+	});
 	onMount(() => {
 		updateState.open = openUpdate;
 		if (isAdmin()) glanceAtUpdate();

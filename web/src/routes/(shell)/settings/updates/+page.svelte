@@ -14,7 +14,7 @@
 	import { sentence } from '../../../../lib/services';
 	import { docUrl } from '../../../../lib/site';
 	import { absolute } from '../../../../lib/time';
-	import { readOf, updateState } from '../../../../lib/update.svelte';
+	import { keepFocus, updateState } from '../../../../lib/update.svelte';
 
 	const view = new MaintView();
 	let alerts: Alerts | undefined = $state();
@@ -27,9 +27,11 @@
 	});
 	// The shell or the update dialog can learn of another version, or of the update's end, before this page does.
 	$effect(() => {
-		const read = updateState.read;
+		const last = updateState.last;
 		untrack(() => {
-			if (view.m && readOf(view.m) !== read) void view.load();
+			if (!view.m || !last || view.m === last) return;
+			keepFocus();
+			view.m = last;
 		});
 	});
 

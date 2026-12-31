@@ -58,7 +58,8 @@ await page.evaluate(
 await page.goto(`${base}/settings/updates`);
 await page.getByTestId('current').getByText(from).waitFor();
 
-// Two tabs opened before the update, never touched until it is over.
+// Two tabs opened before the update, never touched until it is over. A headless browser calls every tab visible, so
+// these keep polling: a tab that is really hidden reads when it is shown again, which this does not watch.
 const tabs = { settings: await context.newPage(), home: await context.newPage() };
 await tabs.settings.goto(`${base}/settings/updates`);
 await tabs.settings.getByTestId('current').getByText(from).waitFor();
@@ -99,6 +100,7 @@ const dialog = page.getByRole('dialog');
 await dialog.getByRole('button', { name: 'Update now' }).waitFor();
 await snap(page, 'dialog-offer');
 await dialog.getByRole('button', { name: 'Update now' }).click();
+note(`pressed Update now (${from} to ${to})`);
 // A second factor may be asked for first.
 const codeBox = page.getByRole('dialog').getByRole('textbox', { name: /code/i });
 if (await codeBox.waitFor({ timeout: 3000 }).then(() => true, () => false)) {
@@ -106,7 +108,6 @@ if (await codeBox.waitFor({ timeout: 3000 }).then(() => true, () => false)) {
 	await codeBox.fill(totp(Date.now() + 30_000));
 	await codeBox.press('Enter');
 }
-note(`pressed Update now (${from} to ${to})`);
 
 let last = '';
 const end = /is running\.|is back\.|did not start\.|interrupted|Not updated/;
@@ -145,7 +146,7 @@ await sleep(17_000);
 for (const [name, p] of Object.entries(tabs)) {
 	note(`old tab ${name}, still in the background: ${JSON.stringify(await read(p))}`);
 	await snap(p, `old-tab-${name}-untouched`);
-	// As a person who turns to the tab: it becomes visible and gets the focus.
+	// The nearest a headless browser gets to a person turning to the tab: the events, made here.
 	await p.bringToFront();
 	await p.evaluate(() => {
 		document.dispatchEvent(new Event('visibilitychange'));
