@@ -2,6 +2,12 @@
 
 Branch `wip/movein`, with `feat/phase-3a` merged in.
 
+## Stopped on 2026-12-31 at the maintainer's request (this section wins over older lines)
+
+Ships in **v0.5.0 or later**. A change for the five required points of the [security review of the records](reviews/movein-security.md) is committed (`d6cc8143`) and has not been looked at again. After it, and with networks merged in at `31e1e8e7`: old host names replaced whole and the networks of old apps planned (`d81e2845`), one internal way to make a database that came from another panel (`016dc721`), `movein.choose` with sealed values (`492c7373`), no preview for a moved app (`167f4246`). That is **a part of S6b**; everything builds, but the tests of these last commits were not reported.
+
+**Next:** 1. compare `d6cc8143` with the five points; 2. the tests; 3. finish S6b, then security looks at it; 4. S7, S10 and the rest. The migration must get the next free number.
+
 ## State
 
 ServerDock can be installed beside another panel. A signed-in administrator can, by the API only, look at what the other panel runs and read Dokploy's records. There is no page yet and no app can be moved.
