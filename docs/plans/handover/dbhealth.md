@@ -2,6 +2,10 @@
 
 Branch: `wip/dbhealth`. It ships after v0.3.0, so it is not merged into `feat/phase-3a`. Part B of the plan (staging with data) was not started. This branch adds no migration.
 
+## Stopped on 2026-12-31 at the maintainer's request (this section wins over older lines)
+
+Ships in **v0.4.0**. Both reviews approved and the maintainer approved the screens on 2026-12-31. `feat/phase-3a` with networks and the restore is merged in (`deafa956`) and everything builds. **Not done after this merge:** the tests, and a look whether the merge changed an approved screen (`Dialog.svelte` and `app.css` changed on phones).
+
 ## State
 
 Part A is built, with its guide and pictures. `feat/phase-3a` at `cc51bae1` is merged in. The second reviews: systems approved; security asked for two points about query texts, done with the minors of both in `a8464a3d`. Waiting for that commit to be looked at and the maintainer's yes on the screens.
