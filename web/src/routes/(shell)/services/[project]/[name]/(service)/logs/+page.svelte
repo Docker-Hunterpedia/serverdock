@@ -406,6 +406,12 @@
 	.times > :global(.field) {
 		flex: 1 1 15rem;
 		max-width: 20rem;
+		min-width: 0;
+	}
+	/* With seconds the browser's own width of such a field does not fit a 320 px page. */
+	.times :global(input) {
+		width: 100%;
+		min-width: 0;
 	}
 	.when {
 		white-space: nowrap;
