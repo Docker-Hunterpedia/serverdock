@@ -569,6 +569,8 @@ func reason(err error) string {
 		return u.msg
 	case errors.As(err, &parts):
 		return "This backup's database is not what ServerDock makes (" + strings.TrimPrefix(parts.Error(), "store: the database is not as ServerDock makes it: ") + "). It is not restored."
+	case errors.Is(err, errTooLong):
+		return "This backup holds a name longer than any server has. It is not restored."
 	case errors.Is(err, statebackup.ErrWrongPassphrase):
 		return "The passphrase is wrong for this backup."
 	case errors.Is(err, statebackup.ErrCorrupt), errors.Is(err, statebackup.ErrNotAuthentic):
@@ -971,11 +973,13 @@ func (w *Web) restore(ctx context.Context, job int64, p *pending) (err error) {
 		return refuse("%s.", capital(err.Error()))
 	}
 	// Who asked may have been removed, or signed out, since: the alert is there to be acted on.
-	if w.cfg.StillAllowed != nil {
-		if err := w.cfg.StillAllowed(ctx, p.session); err != nil {
-			w.cfg.Log.Warn("restore: who asked for it may not any more", "err", err.Error())
-			return refuse("Who asked for it is not signed in as an administrator any more.")
-		}
+	// A server that did not say how to ask restores nothing.
+	if w.cfg.StillAllowed == nil {
+		return refuse("Whether who asked for it still may cannot be checked.")
+	}
+	if err := w.cfg.StillAllowed(ctx, p.session); err != nil {
+		w.cfg.Log.Warn("restore: who asked for it may not any more", "err", err.Error())
+		return refuse("Who asked for it is not signed in as an administrator any more.")
 	}
 	w.cfg.Gate.Close()
 	closed = true

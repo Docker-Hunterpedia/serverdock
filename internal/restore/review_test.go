@@ -186,7 +186,14 @@ func TestTheJob(t *testing.T) {
 		return errors.New("removed")
 	}
 	refused(t, run(job), "not signed in as an administrator")
+	// A server that does not say how to ask restores nothing.
+	job, err = g.confirm(g.ready())
+	if err != nil {
+		t.Fatal(err)
+	}
 	g.web.cfg.StillAllowed = nil
+	refused(t, run(job), "cannot be checked")
+	g.web.cfg.StillAllowed = stillSignedIn
 	if g.run.paused != 0 || g.run.closed != 0 {
 		t.Errorf("%+v", g.run)
 	}
@@ -194,7 +201,7 @@ func TestTheJob(t *testing.T) {
 	if err := g.st.R.QueryRow(`SELECT count(*) FROM audit_log WHERE action = 'state.restore_started' AND phase = 'outcome'`).Scan(&started); err != nil {
 		t.Fatal(err)
 	}
-	if started != 2 || len(alerts) != 2 {
+	if started != 3 || len(alerts) != 3 {
 		t.Errorf("%d rows, alerts %v", started, alerts)
 	}
 
@@ -340,6 +347,71 @@ func TestTheRecordedRestoreNamesWhoAsked(t *testing.T) {
 	}
 }
 
+// The restored state has a user with the asker's id who is somebody else: the row is the
+// system's, and says who asked by name.
+func TestTheRecordedRestoreDoesNotNameSomebodyElse(t *testing.T) {
+	for name, then := range map[string]string{
+		"another name":                  `(2, 'other', 'x', 1, 'admin', 2)`,
+		"the same name, another person": `(2, 'mallory', 'x', 1, 'admin', 999)`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			g := newWebRig(t)
+			exec(t, g.st, `INSERT INTO users(id, username, password_hash, totp_confirmed_at, scope, created_at) VALUES (1, 'owner', 'x', 1, 'admin', 1)`)
+			exec(t, g.st, `INSERT INTO users(id, username, password_hash, totp_confirmed_at, scope, created_at) VALUES `+then)
+			g.again()
+			exec(t, g.st, `DELETE FROM users WHERE id = 2`)
+			exec(t, g.st, `INSERT INTO users(id, username, password_hash, totp_confirmed_at, scope, created_at) VALUES (2, 'mallory', 'x', 1, 'admin', 2)`)
+			job, err := g.web.Restore(context.Background(), "s1", "2", g.ready(), false)
+			if err != nil {
+				t.Fatal(err)
+			}
+			g.restart(job)
+			var kind, args string
+			if err := g.st.R.QueryRow(`SELECT actor_kind, args_json FROM audit_log WHERE action = 'state.restore_recorded' AND phase = 'intent' ORDER BY id DESC LIMIT 1`).Scan(&kind, &args); err != nil {
+				t.Fatal(err)
+			}
+			var rec struct{ By string }
+			if err := json.Unmarshal([]byte(args), &rec); err != nil || kind != "system" || rec.By != "mallory" {
+				t.Errorf("%s %q %v", kind, rec.By, err)
+			}
+		})
+	}
+}
+
+// What is restored is the file that was tried, not another good one in its place.
+func TestOnlyTheTriedFileIsRestored(t *testing.T) {
+	g := newWebRig(t)
+	g.queued()
+	job, err := g.confirm(g.ready())
+	if err != nil {
+		t.Fatal(err)
+	}
+	tried := filepath.Join(g.data, statebackup.StateDir, g.archive)
+	exec(t, g.st, `INSERT INTO projects(name, created_at) VALUES ('never-shown', 'x')`)
+	g.again()
+	other, err := os.ReadFile(filepath.Join(g.data, statebackup.StateDir, g.archive))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(tried, other, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	g.web.cfg.Exit = func() { t.Error("it restarted") }
+	refused(t, g.web.Run(limited(t), jobs.Job{ID: job}), "not the one that was tried")
+}
+
+// A prepared file with a name no server can have is refused before the names are read.
+func TestAnEndlessNameIsRefused(t *testing.T) {
+	g := newWebRig(t)
+	exec(t, g.st, `INSERT INTO projects(name, created_at) VALUES (?, 'x')`, strings.Repeat("a", 100_000))
+	g.again()
+	exec(t, g.st, `DELETE FROM projects`)
+	v := g.tried("s1", TryIn{Source: SourceServer, Name: g.archive, Passphrase: pass})
+	if v.State != "failed" || !strings.Contains(v.Error, "longer than any server has") {
+		t.Errorf("%+v", v)
+	}
+}
+
 // A file that brings a trigger is refused at the practice run, which names it.
 func TestABackupWithATriggerIsRefused(t *testing.T) {
 	g := newWebRig(t)
@@ -461,5 +533,18 @@ func TestDeployedSince(t *testing.T) {
 	g.ready()
 	if got := g.web.try.Comparison.DeployedSince; !slices.Equal(got, []string{"shop/web"}) {
 		t.Errorf("%v", got)
+	}
+}
+
+// An app that is closed now and open in the backup is named: more people reach it.
+func TestAnAppLeavingMaintenanceIsNamed(t *testing.T) {
+	g := newWebRig(t)
+	exec(t, g.st, `INSERT INTO projects(id, name, created_at) VALUES (1, 'shop', 'x') ON CONFLICT DO NOTHING`)
+	service(g, 7, "admin")
+	g.again()
+	exec(t, g.st, `UPDATE services SET maintenance = 1 WHERE id = 7`)
+	v := g.tried("s1", TryIn{Source: SourceServer, Name: g.archive, Passphrase: pass})
+	if v.State != "ok" || len(v.Comparison.Opens) != 1 || !strings.Contains(v.Comparison.Opens[0].Why, "no longer in maintenance") {
+		t.Errorf("%+v %+v", v, v.Comparison)
 	}
 }

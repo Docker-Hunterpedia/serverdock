@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/Docker-Hunterpedia/serverdock/internal/audit"
+	"github.com/Docker-Hunterpedia/serverdock/internal/auth"
 	"github.com/Docker-Hunterpedia/serverdock/internal/deploy"
 	"github.com/Docker-Hunterpedia/serverdock/internal/housekeeping"
 	"github.com/Docker-Hunterpedia/serverdock/internal/jobs"
@@ -359,5 +360,31 @@ func TestOldStatesGoWithTheBackupTaskOff(t *testing.T) {
 	_ = m.runHousekeeping(context.Background())
 	if _, err := os.Stat(dir); err == nil {
 		t.Error("the old state stayed")
+	}
+}
+
+// A login reset on a state that a restore will replace would be undone by the next start,
+// which brings the old login back (security review of plan 0054).
+func TestResetLoginRefusedWhileARestoreIsUnfinished(t *testing.T) {
+	cfg, name := stoppedServer(t)
+	journal := func(phase string) {
+		t.Helper()
+		if err := statebackup.WriteJournal(cfg.Data, &statebackup.Journal{Format: statebackup.JournalFormat, ID: "0123456789abcdef", Kind: statebackup.KindRestore,
+			Phase: phase, Source: "server", Kept: "pre-restore-20260101T000000.000Z", Started: time.Now()}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, phase := range []string{statebackup.PhaseStaged, statebackup.PhaseTrial, statebackup.PhaseReturning} {
+		journal(phase)
+		if code, out, errOut := resetLogin(resetEnv(name), name, "--data", cfg.Data); code != 1 || strings.Contains(out, auth.ResetCodePrefix) || !strings.Contains(errOut, "restore of ServerDock is not finished") {
+			t.Errorf("%s: %d %s %s", phase, code, out, errOut)
+		}
+	}
+	// One that begins while the command waits for the name.
+	journal(statebackup.PhaseDone)
+	env := resetEnv(name)
+	env.in = &atPrompt{answer: strings.NewReader(name + "\n"), do: func() { journal(statebackup.PhaseStaged) }}
+	if code, out, errOut := resetLogin(env, name, "--data", cfg.Data); code != 1 || strings.Contains(out, auth.ResetCodePrefix) || !strings.Contains(errOut, "not finished") {
+		t.Errorf("after the prompt: %d %s %s", code, out, errOut)
 	}
 }

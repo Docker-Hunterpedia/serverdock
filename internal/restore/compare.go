@@ -84,6 +84,19 @@ const maxCompared = 16 << 20
 
 var errTooMuch = errors.New("restore: the backup holds more names than a server can have")
 
+var errTooLong = errors.New("restore: the backup holds a name longer than any server has")
+
+// longNames asks, without reading them, whether the file holds a name or a rule that no
+// server has: one value of a prepared file must not be able to end the server.
+const longNames = `SELECT EXISTS (SELECT 1 FROM projects WHERE octet_length(name) > 1024)
+	OR EXISTS (SELECT 1 FROM services WHERE octet_length(name) > 1024)
+	OR EXISTS (SELECT 1 FROM servers WHERE octet_length(name) > 1024)
+	OR EXISTS (SELECT 1 FROM users WHERE octet_length(username) > 1024)
+	OR EXISTS (SELECT 1 FROM domains WHERE octet_length(name) > 1024)
+	OR EXISTS (SELECT 1 FROM site_logins WHERE octet_length(username) > 1024 OR octet_length(password_hash) > 4096)
+	OR EXISTS (SELECT 1 FROM guard_rules WHERE octet_length(match_json) > 1048576)
+	OR EXISTS (SELECT 1 FROM meta WHERE octet_length(key) > 1024 OR octet_length(value) > 1048576)`
+
 type both struct {
 	ctx        context.Context
 	live, back *sql.DB
@@ -114,6 +127,13 @@ func onlyIn(a, b map[string]string) []string {
 
 // Compare reads both databases; back is the backup as a restore would leave it.
 func Compare(ctx context.Context, live, back *sql.DB) (Comparison, error) {
+	var long bool
+	if err := back.QueryRowContext(ctx, longNames).Scan(&long); err != nil {
+		return Comparison{}, err
+	}
+	if long {
+		return Comparison{}, errTooLong
+	}
 	b := &both{ctx: ctx, live: live, back: back}
 	c := Comparison{SignIn: []Named{}, RoleChanges: []Named{}, Opens: []Named{}, Panel: []string{}, ComeBack: []string{}, Credentials: []string{}, Lost: []string{}}
 
@@ -258,8 +278,12 @@ func (c *Comparison) opens(b *both, nowApps, thenApps map[string]string) {
 			}
 		}
 	}
+	closed, oldClosed := b.pairs(`SELECT ` + appKey + `, 'on' FROM services s WHERE s.maintenance = 1`)
 	rules("", "all apps")
 	shared(func(k, name string) {
+		if closed[k] != "" && oldClosed[k] == "" {
+			add(name, "is no longer in maintenance")
+		}
 		if logins[k] != "" {
 			if oldLogins[k] == "" {
 				add(name, "has no site login afterwards")

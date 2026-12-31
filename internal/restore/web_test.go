@@ -33,6 +33,8 @@ func limited(t *testing.T) context.Context {
 	return ctx
 }
 
+func stillSignedIn(context.Context, string) error { return nil }
+
 type fakeRun struct {
 	paused, closed, exited int
 	others                 []jobs.RunningJob
@@ -103,7 +105,8 @@ func (g *webRig) open() {
 	g.st = st
 	g.t.Cleanup(func() { _ = st.Close() })
 	g.web = NewWeb(Config{Data: g.data, DB: st, Supervised: true, KnownSchema: store.KnownSchema(), Poll: time.Millisecond,
-		Name: func(context.Context) string { return "panel.example.com" },
+		Name:         func(context.Context) string { return "panel.example.com" },
+		StillAllowed: stillSignedIn,
 		UseCode: func(_ context.Context, _, code string) error {
 			if code != "123456" {
 				return errors.New("wrong code")

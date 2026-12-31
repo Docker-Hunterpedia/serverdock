@@ -30,10 +30,11 @@ type querier interface {
 	QueryContext(context.Context, string, ...any) (*sql.Rows, error)
 }
 
-// objects is every part of a database with the text that made it. The statistics tables of
-// ANALYZE hold numbers only and are left out.
+// objects is every part of a database with the text that made it. The two statistics tables of
+// ANALYZE hold numbers only and are left out: those tables, and nothing else that only has
+// such a name (a file can hold a trigger called so, and SQLite runs it).
 func objects(ctx context.Context, q querier) (map[string]string, error) {
-	rows, err := q.QueryContext(ctx, `SELECT type, name, tbl_name, ifnull(sql, '') FROM sqlite_master WHERE name NOT LIKE 'sqlite\_stat%' ESCAPE '\'`)
+	rows, err := q.QueryContext(ctx, `SELECT type, name, tbl_name, ifnull(sql, '') FROM sqlite_master WHERE NOT (type = 'table' AND name IN ('sqlite_stat1', 'sqlite_stat4'))`)
 	if err != nil {
 		return nil, err
 	}
