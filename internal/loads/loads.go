@@ -372,7 +372,11 @@ func (s *Store) dropLocked(ctx context.Context, id, why string, states ...string
 		return false
 	}
 	if n, _ := res.RowsAffected(); n == 0 {
-		return false
+		// No row at all: its app was deleted, and the file must not outlive it.
+		var there bool
+		if err := s.cfg.DB.R.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM loads WHERE id = ?)`, id).Scan(&there); err != nil || there {
+			return false
+		}
 	}
 	if c := s.cancel[id]; c != nil {
 		c()
@@ -380,6 +384,33 @@ func (s *Store) dropLocked(ctx context.Context, id, why string, states ...string
 	s.remove(id)
 	s.disarm()
 	return true
+}
+
+// orphans deletes the files that no row names: the app of each was deleted.
+func (s *Store) orphans(ctx context.Context) error {
+	files, err := os.ReadDir(s.cfg.Dir)
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	for _, f := range files {
+		if !validID(f.Name()) {
+			continue
+		}
+		var there bool
+		if err := s.cfg.DB.R.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM loads WHERE id = ?)`, f.Name()).Scan(&there); err != nil {
+			return err
+		}
+		if !there {
+			if c := s.cancel[f.Name()]; c != nil {
+				c()
+			}
+			s.remove(f.Name())
+		}
+	}
+	return nil
 }
 
 func (s *Store) remove(id string) {
@@ -397,6 +428,9 @@ func (s *Store) remove(id string) {
 // that had begun to change something is settled by the backup runner (D6), which needs no
 // file. The caller holds s.mu.
 func (s *Store) settle(ctx context.Context) error {
+	if err := s.orphans(ctx); err != nil {
+		return err
+	}
 	rows, err := s.cfg.DB.R.QueryContext(ctx, `SELECT id, stage FROM loads l WHERE state = 'running'
 		AND NOT EXISTS (SELECT 1 FROM jobs j WHERE j.id = l.job_id AND j.state IN ('queued', 'running'))`)
 	if err != nil {
@@ -675,16 +709,18 @@ func (s *Store) Receive(ctx context.Context, o Owner, id string, body io.Reader)
 	handed = true
 	go func() {
 		ready := false
+		var err error
 		defer func() {
 			if p := recover(); p != nil {
 				s.cfg.Log.Error("the first reading of an upload panicked", "panic", p)
-				read <- errors.New("the file could not be read")
+				err = errors.New("the file could not be read")
 			}
+			// Before the answer: whoever hears of a refusal finds the file and the slot gone.
 			end(ready)
+			read <- err
 		}()
-		err := s.read(work, l, path)
+		err = s.read(work, l, path)
 		ready = err == nil
-		read <- err
 	}()
 	wait := s.cfg.Wait
 	if wait <= 0 {

@@ -365,3 +365,72 @@ func TestBeginRefusesWithBothNumbers(t *testing.T) {
 		})
 	}
 }
+
+// Deleting the app removes the load's row with it. The file must not outlive that: a file
+// that waits goes with the timer or the next sweep, one that arrives when its upload ends,
+// and one that a job has when the job is over.
+func TestTheFileGoesWithADeletedApp(t *testing.T) {
+	ctx := context.Background()
+	gone := func(t *testing.T, r *rig, id string) {
+		t.Helper()
+		p, _ := r.Path(id)
+		for i := 0; ; i++ {
+			if _, err := os.Stat(p); errors.Is(err, os.ErrNotExist) {
+				return
+			}
+			if i > 200 {
+				t.Fatal("the file stayed")
+			}
+			time.Sleep(10 * time.Millisecond)
+		}
+	}
+	remove := func(t *testing.T, r *rig) {
+		t.Helper()
+		if _, err := r.st.W.Exec(`DELETE FROM services WHERE id = ?`, r.service); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, name := range []string{"waiting, the timer", "waiting, a sweep", "queued"} {
+		t.Run(name, func(t *testing.T) {
+			ttl := time.Hour
+			if name == "waiting, the timer" {
+				ttl = 200 * time.Millisecond
+			}
+			r := newRig(t, ttl)
+			id := r.begin(t, 5)
+			if _, err := r.Receive(ctx, ann, id, strings.NewReader("hello")); err != nil {
+				t.Fatal(err)
+			}
+			if name == "queued" {
+				if err := r.Claim(ctx, ann, id, false, false); err != nil {
+					t.Fatal(err)
+				}
+			}
+			remove(t, r)
+			if name != "waiting, the timer" {
+				r.Unclaim(ctx, id)
+				if err := r.Sweep(ctx); err != nil {
+					t.Fatal(err)
+				}
+			}
+			gone(t, r, id)
+		})
+	}
+	t.Run("arriving", func(t *testing.T) {
+		r := newRig(t, 0)
+		id := r.begin(t, 5)
+		in, out := io.Pipe()
+		done := make(chan error, 1)
+		go func() {
+			_, err := r.Receive(ctx, ann, id, in)
+			done <- err
+		}()
+		_, _ = out.Write([]byte("hel"))
+		remove(t, r)
+		_ = out.CloseWithError(os.ErrDeadlineExceeded)
+		if err := <-done; err == nil {
+			t.Fatal("received")
+		}
+		gone(t, r, id)
+	})
+}
