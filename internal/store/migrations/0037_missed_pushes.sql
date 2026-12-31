@@ -1,4 +1,4 @@
--- 0036: newer commits after a start (docs/plans/0066 Part 1). Never edited once merged.
+-- 0037: newer commits after a start (docs/plans/0066 Part 1). Never edited once merged.
 
 -- The host's fixed id of the repository, learned from a verified push of it. A name alone
 -- is no proof: somebody else can come to hold it.
