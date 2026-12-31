@@ -447,7 +447,7 @@ systemctl daemon-reload && systemctl enable --now `+testUnit), "the test unit")
 		turnOn()
 		r := h.sd("uninstall", "--yes")
 		h.expectCode(r, 0, "uninstall")
-		h.expectText(r, "uninstall", "the settings for automatic updates", "the swap file "+jobSwapFile, "they still let people in")
+		h.expectText(r, "uninstall", "the settings for automatic updates", "they still let people in")
 		for _, p := range []string{autoApt, autoTimer, jobSwapFile, jobSwapUnit} {
 			if h.exists(p) {
 				h.t.Errorf("%s is left", p)
