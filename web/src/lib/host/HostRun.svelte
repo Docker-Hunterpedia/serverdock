@@ -49,6 +49,7 @@
 	import StatusIcon from '../StatusIcon.svelte';
 	import { ApiError, reauth, runAction } from '../api';
 	import { closeOnLeave } from '../leave';
+	import { keepFocus } from '../update.svelte';
 	import { mutationMessage } from '../services';
 	import { busyWith, claim, dropped, howItEnded, isLost, release, runs, say, signedOut, work, type Live } from './run.svelte';
 
@@ -88,11 +89,20 @@
 		shown.watched++;
 	}
 	onDestroy(() => {
+		// The page took this away while the end was on screen, as the terminal's switch goes when it changed: the end is
+		// said on the page instead, and the focus is not left on nothing.
+		if (open && shown && shown.phase !== 'run') {
+			keepFocus();
+			say(shown.spec, shown.phase === 'done', shown.result, shown.phase === 'unknown');
+		}
 		gone = true;
 		if (!sending) turn++;
 		unwatch();
 	});
-	closeOnLeave(() => dialog?.close());
+	closeOnLeave(() => {
+		open = false; // left by the person: what was on screen is not said again
+		dialog?.close();
+	});
 
 	/** A code that was given a moment ago still counts, so it is not asked for again. */
 	async function codeCounts(): Promise<boolean> {
@@ -135,6 +145,9 @@
 			codeEl?.select();
 		} else if (where === 'typed') typedEl?.focus();
 	}
+	/** The first step's error is not a plain refusal of the whole change. A refused code is, and stays in the question. */
+	const ranPartly = (r: Run, x: unknown) =>
+		x instanceof ApiError && !x.needsStepUp && !['invalid_code', 'code_reused', 'rate_limited'].includes(x.code) && (!!r.apart || ['stopped', 'skipped', 'unknown'].includes(x.code) || x.status >= 500);
 	/** Puts the refusal of a code at its field; false: it is about something else. */
 	async function codeRefused(e: ApiError): Promise<boolean> {
 		if (e.needsStepUp) {
@@ -167,7 +180,7 @@
 		const l = claim(r);
 		let first: Went;
 		let asked = false;
-		let lost: unknown;
+		let failed: unknown;
 		try {
 			if (wantsCode && r.code === 'recent') {
 				await reauth(c);
@@ -182,8 +195,9 @@
 				return void (l.left || (await signedOut(x, wantsCode)));
 			}
 			if (dropped(l)) return;
-			// Asked, and no answer: it may run. It is looked up below, never said to be not started.
-			if (asked && isLost(x)) lost = x;
+			// Asked, and no answer: it may run, and is looked up below. An error that says part was done, or one of steps that
+			// do not depend on each other, ends this step only. Neither is said to be not started.
+			if (asked && (isLost(x) || ranPartly(r, x))) failed = x;
 			else {
 				release(l);
 				if (!(x instanceof ApiError)) throw x;
@@ -207,7 +221,7 @@
 			}
 		}
 		if (dropped(l)) return;
-		if (r.hand && lost === undefined) {
+		if (r.hand && failed === undefined) {
 			release(l);
 			if (mine === turn || shown === l) dialog?.close();
 			r.hand(first!);
@@ -219,7 +233,7 @@
 			await tick();
 			title?.closest('dialog')?.querySelector<HTMLElement>('h2')?.focus();
 		}
-		await work(l, first!, lost);
+		await work(l, first!, failed);
 	}
 
 	const WORD = { waiting: 'Waiting', now: 'Now', done: 'Done', failed: 'Failed', unknown: 'Unknown' };

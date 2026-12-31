@@ -811,3 +811,100 @@ for (const [what, fail] of [
 		await expect(page).toHaveURL(/\/signed-out\?reason=signed_out/);
 	});
 }
+
+test.describe('The pages of the server: what the third review asked', () => {
+	const local = (server: { baseURL: string }, sub: string) => `${server.baseURL}/servers/local${sub}`;
+	const end = (page: Page) => page.getByTestId('run-ended');
+	const card = (page: Page) => page.getByTestId('host-shell');
+
+	test('Terminal: how turning it on or off ended is said when its button goes away, and the heading has the focus', async ({ page, server, admin }) => {
+		const shell: Record<string, unknown> = { enabled: false };
+		const h = await fake(page, { 'terminal.list': () => ({ shell, terminals: [] }), 'host.terminal_on': queued, 'host.terminal_off': queued });
+		h.job = { ...DONE, state: 'running', outcome: 'running' };
+		await signIn(page, server, admin);
+		await page.goto(local(server, '/terminal'));
+		const dlg = page.getByRole('dialog');
+		await card(page).getByLabel('Linux user it runs as').selectOption('deploy');
+		await card(page).getByRole('button', { name: 'Turn on terminal' }).click();
+		await dlg.getByLabel('6-digit code').fill('123456');
+		const typed = dlg.getByLabel(/to confirm/);
+		if (await typed.count()) await typed.fill('vps-1');
+		await dlg.getByRole('button', { name: 'Turn terminal on' }).click();
+		await expect(dlg.getByTestId('run-steps')).toBeVisible();
+		h.job = { ...DONE, state: 'failed', outcome: 'failed' };
+		await expect(end(page)).toContainText('Failed. This server: Turning the terminal on', { timeout: 15_000 });
+		await expect(page.locator('#main h1')).toBeFocused();
+
+		Object.assign(shell, { enabled: true, account: 'deploy', server_name: 'vps-1' });
+		h.job = { ...DONE, state: 'running', outcome: 'running' };
+		await page.reload();
+		await card(page).getByRole('button', { name: 'Turn off the terminal' }).click();
+		await dlg.getByRole('button', { name: 'Turn terminal off' }).click();
+		await expect(dlg.getByTestId('run-steps')).toBeVisible();
+		delete shell.account;
+		shell.enabled = false;
+		h.job = DONE;
+		await expect(end(page)).toContainText('Done. This server: Turning the terminal off', { timeout: 15_000 });
+		await expect(page.locator('#main h1')).toBeFocused();
+	});
+
+	test('Terminal: "Try again" for the users leaves the focus on the heading', async ({ page, server, admin, allow5xx }) => {
+		allow5xx();
+		let broken = true;
+		await fake(page, { 'terminal.list': () => ({ shell: { enabled: false }, terminals: [] }), 'host.ssh_keys': () => (broken ? { refuse: [503, 'unavailable', 'The keys could not be read.'] } : SERVER_READS['host.ssh_keys']()) });
+		await signIn(page, server, admin);
+		await page.goto(local(server, '/terminal'));
+		broken = false;
+		await card(page).getByRole('button', { name: 'Try again' }).click();
+		await expect(page.locator('#main h1')).toBeFocused();
+	});
+
+	test('Disk: an empty item says no more than its size', async ({ page, server, admin }) => {
+		await fake(page, { 'host.server_settings': () => ({ ...SERVER_READS['host.server_settings'](), journal_bytes: 0 }) });
+		await signIn(page, server, admin);
+		await page.goto(local(server, '/disk'));
+		const row = page.locator('ul.items li').filter({ hasText: 'Old system logs' });
+		await expect(row.locator('.size')).toHaveText(/^0/);
+		await expect(row).not.toContainText('There is nothing to free.');
+		await expect(row.getByRole('button', { name: /^Free/ })).not.toHaveAttribute('aria-describedby', /./);
+	});
+
+	test('Clean all: a first step that was partly done is not "not started", and the others are still asked for', async ({ page, server, admin, allow5xx }) => {
+		allow5xx();
+		const h = await fake(page, {
+			'cleanup.run': () => ({ refuse: [503, 'unavailable', 'Docker did not remove image X; 3 removed before it'] }),
+			'docker.prune': () => ({ summary: 'Removed 1 container.' }),
+			'host.disk_clean_logs': queued,
+			'host.disk_clean_packages': queued
+		});
+		h.job = DONE;
+		await signIn(page, server, admin);
+		await page.goto(local(server, '/disk'));
+		await page.getByRole('button', { name: /^Clean all, up to/ }).click();
+		const dlg = page.getByRole('dialog');
+		await dlg.getByRole('button', { name: 'Clean all of these' }).click();
+		await expect(dlg.getByTestId('run-steps')).toContainText('3 removed before it');
+		await expect.poll(() => bodies(h, 'host.disk_clean_logs').length, { timeout: 15_000 }).toBe(1);
+		await expect(dlg).not.toContainText('not started');
+	});
+
+	test('SSH keys: a private key in the name, or a second line after the key, is refused and emptied', async ({ page, server, admin }) => {
+		const h = await fake(page, { 'host.ssh_key_add': queued });
+		await signIn(page, server, admin);
+		await page.goto(local(server, '/settings'));
+		await page.getByRole('button', { name: 'Add key' }).click();
+		const dlg = page.getByRole('dialog');
+		const key = `ssh-ed25519 ${'A'.repeat(40)}`;
+		const name = dlg.getByLabel('Name (optional)');
+		await name.fill('-----BEGIN OPENSSH PRIVATE KEY-----');
+		await dlg.getByLabel('Public key').fill(key);
+		await dlg.getByRole('button', { name: 'Continue' }).click();
+		await expect(dlg.getByRole('alert')).toContainText('private key');
+		await expect(name).toHaveValue('');
+		await dlg.getByLabel('Public key').fill(`${key}\nb3BlbnNzaC1rZXktdjE`);
+		await dlg.getByRole('button', { name: 'Continue' }).click();
+		await expect(dlg.getByLabel('Public key')).toHaveValue('');
+		await expect(dlg.getByRole('alert')).toContainText('Paste one line');
+		expect(bodies(h, 'host.ssh_key_add')).toHaveLength(0);
+	});
+});

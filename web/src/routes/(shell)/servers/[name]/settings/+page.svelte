@@ -150,7 +150,8 @@
 	// A public key that was sent on stays until the server has added it, so that a refusal or a question that was closed
 	// does not lose it. Cancel empties it, and so does leaving the page.
 	let sentOn = false;
-	const PUBLIC_KEY = /^(ssh-ed25519|ssh-rsa|ecdsa-sha2-\S+|sk-\S+)\s+([A-Za-z0-9+/=]{20,})(?:\s+(.*))?$/;
+	// One line: what follows on a second one is not taken for the key's name.
+	const PUBLIC_KEY = /^(ssh-ed25519|ssh-rsa|ecdsa-sha2-\S+|sk-\S+)[ \t]+([A-Za-z0-9+/=]{20,})(?:[ \t]+(.*))?$/;
 	function openAdd() {
 		keyError = '';
 		sentOn = false;
@@ -162,9 +163,11 @@
 		const pasted = keyText;
 		const text = pasted.trim();
 		const m = PUBLIC_KEY.exec(text);
-		keyError = /PRIVATE KEY/.test(text) ? 'This is a private key. Never paste it anywhere; paste the .pub file.' : !m ? 'Paste one line of a public key. It starts with ssh-ed25519, ecdsa-sha2 or ssh-rsa.' : '';
+		const inName = /PRIVATE KEY/.test(keyName);
+		keyError = inName || /PRIVATE KEY/.test(text) ? 'This is a private key. Never paste it anywhere; paste the .pub file.' : !m ? 'Paste one line of a public key. It starts with ssh-ed25519, ecdsa-sha2 or ssh-rsa.' : '';
 		if (keyError) {
-			keyText = ''; // whatever is not a public key line may be a private one
+			if (inName) keyName = '';
+			if (!m || /PRIVATE KEY/.test(text)) keyText = ''; // whatever is not a public key line may be a private one
 			await tick();
 			return keyEl?.focus();
 		}

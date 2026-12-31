@@ -91,6 +91,8 @@ function setCsrf(next: string) {
 	if (another) sessionEnded();
 }
 
+export const hasSession = () => csrf !== '';
+
 /** What a request refused for want of a code had sent. */
 type Sent = { to: string; body?: string; confirm?: string };
 /** Set while withStepUp asks again: that request then sends this, not what the form shows by now. */

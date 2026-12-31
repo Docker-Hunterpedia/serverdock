@@ -1,7 +1,7 @@
 <script lang="ts">
 	// What a page of the server needs before it can show anything: the server buttons (plan 0049). Off, it says so and turns
 	// them on where the panel can, or gives the command.
-	import type { Snippet } from 'svelte';
+	import { tick, type Snippet } from 'svelte';
 	import Card from '../Card.svelte';
 	import StatusIcon from '../StatusIcon.svelte';
 	import { runAction } from '../api';
@@ -13,6 +13,13 @@
 	let run: HostRun | undefined = $state();
 	const j = $derived(srv.jobs);
 
+	/** The button goes with the error: the heading takes the focus. */
+	async function retry(e: Event) {
+		const button = e.currentTarget as HTMLElement;
+		await readOwn();
+		await tick();
+		if (!button.isConnected && document.activeElement === document.body) document.querySelector<HTMLElement>('#main h1')?.focus();
+	}
 	const enable = () =>
 		run?.ask({
 			title: 'Turn on the server buttons?',
@@ -40,7 +47,7 @@
 			{:else if j.command}<p>Run this on the server: <code>{j.command}</code></p>{/if}
 		{:else if srv.jobsError}
 			<p role="alert"><StatusIcon name="error" /> {srv.jobsError}</p>
-			<button type="button" onclick={() => void readOwn()}>Try again</button>
+			<button type="button" onclick={retry}>Try again</button>
 		{:else}<p class="note">Reading…</p>{/if}
 	</Card>
 {/if}

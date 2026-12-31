@@ -99,9 +99,9 @@
 		<ul class="items" role="list">
 			{#each free.items as i (i.id)}
 				<li>
-					<span class="what"><b>{i.label}</b><span class="small">{i.detail}{#if i.why}{' '}<span id="why-{i.id}">{i.why}</span>{/if}</span></span>
+					<span class="what"><b>{i.label}</b><span class="small">{i.detail}{#if i.why && i.bytes !== 0}{' '}<span id="why-{i.id}">{i.why}</span>{/if}</span></span>
 					<span class="size">{freeSize(i)}</span>
-					<button type="button" onclick={() => space?.clean(i.id)} disabled={!canFree(i)} aria-describedby={i.why ? `why-${i.id}` : undefined}>Free<span class="sr"> {i.label.toLowerCase()}</span></button>
+					<button type="button" onclick={() => space?.clean(i.id)} disabled={!canFree(i)} aria-describedby={i.why && i.bytes !== 0 ? `why-${i.id}` : undefined}>Free<span class="sr"> {i.label.toLowerCase()}</span></button>
 				</li>
 			{/each}
 		</ul>

@@ -6,6 +6,7 @@
 	import { srv } from './current.svelte';
 	import { terminalOff, terminalOn } from './switches';
 	import { loadErrorMessage } from '../services';
+	import { keepFocus } from '../update.svelte';
 
 	type Props = { on: boolean; account?: string; id: string; /** Read already, or none: it is read here. */ accounts?: HostKeys['accounts']; primary?: boolean; /** Why the accounts given are none yet. */ why?: string; onchange: () => void };
 	let { on, account, id, accounts, primary = false, why = '', onchange }: Props = $props();
@@ -18,7 +19,10 @@
 	const user = $derived(chosen || account || (list.find((a) => !a.can_become_root) ?? list[0])?.name || '');
 	const picked = $derived(list.find((a) => a.name === user));
 	const host = $derived(srv.host?.hostname ?? '');
-	const reason = $derived(list.length || error ? '' : why || (accounts || own ? 'No Linux user was found, so the terminal cannot be turned on.' : 'Reading the Linux users…'));
+	const nameless = $derived(!!picked?.can_become_root && !host);
+	const reason = $derived(
+		nameless ? 'The server’s name is not known, so the terminal cannot be turned on for a user with root rights.' : list.length || error ? '' : why || (accounts || own ? 'No Linux user was found, so the terminal cannot be turned on.' : 'Reading the Linux users…')
+	);
 
 	async function read() {
 		error = '';
@@ -37,7 +41,7 @@
 {#if on}
 	<button type="button" onclick={() => run?.ask(terminalOff(onchange))}>Turn off<span class="sr"> the terminal</span></button>
 {:else}
-	{#if error}<p role="alert"><StatusIcon name="error" /> {error} <button type="button" onclick={read}>Try again</button></p>{/if}
+	{#if error}<p role="alert"><StatusIcon name="error" /> {error} <button type="button" onclick={() => { keepFocus(); void read(); }}>Try again</button></p>{/if}
 	<div class="field">
 		<label for={id}>Linux user it runs as</label>
 		<select {id} value={user} onchange={(e) => (chosen = e.currentTarget.value)} aria-disabled={!list.length ? 'true' : undefined} aria-describedby={picked?.can_become_root ? `${id}-root` : reason ? `${id}-why` : undefined}>

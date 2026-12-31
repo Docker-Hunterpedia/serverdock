@@ -14,11 +14,12 @@ export class ApiError extends Error {
 }
 export const signedOutReason = () => 'ended';
 export const onSessionEnd = () => {};
+export const hasSession = () => !!world.session;
 export const goto = async (to) => void world.went.push(to);
 export const mutationMessage = (e) => e.message;
 export const followJob = () => async () => ({ state: 'done' });
 export const jobsStatus = async () => (world.jobs ? world.jobs() : { state: 'on' });
-export const hostStatus = async () => ({ state: 'on' });
+export const hostStatus = async () => (world.updates ? world.updates() : { state: 'on' });
 export const world = { went: [] };
 `;
 
@@ -138,4 +139,31 @@ test('a page opened while a change goes on reads again when it ends, once, and n
 	assert.deepEqual([read, left], [1, 0]);
 	await chain([async () => {}]);
 	assert.equal(read, 1);
+});
+
+test('after a lost answer, nothing is said to have ended that is not known to have', { timeout: 10_000 }, async () => {
+	const lost = async () => {
+		const l = run.claim(spec([async () => {}]));
+		await run.work(l, undefined, new ApiError(524, 'error', ''));
+		return l.result;
+	};
+	assert.match(await lost(), /No job is running on the server now, but this work may still be going on: it may not have started, may still be running, or may have ended\./);
+	world.updates = () => {
+		throw new ApiError(500, 'internal', 'No.');
+	};
+	assert.match(await lost(), /The server.s jobs cannot be read either\./);
+	world.updates = undefined;
+});
+
+test('an outcome the server calls unknown ends as unknown', { timeout: 10_000 }, async () => {
+	const l = run.claim(spec([async () => {}]));
+	await run.work(l, undefined, new ApiError(409, 'unknown', 'Two may or may not be gone.'));
+	assert.equal(l.phase, 'unknown');
+});
+
+test('a late 401 does not send whoever signed in meanwhile to the signed-out page', async () => {
+	world.session = true;
+	await run.signedOut(new ApiError(401, 'revoked', ''), false);
+	assert.deepEqual(world.went, []);
+	world.session = false;
 });

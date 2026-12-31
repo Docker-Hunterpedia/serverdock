@@ -2,7 +2,7 @@
 // opening another tab neither loses how it ended nor stops the steps that are still to come. Only reloading or closing
 // the browser does. One runs at a time, and it belongs to the session that asked for it: when that ends, it is forgotten.
 import { goto } from '$app/navigation';
-import { ApiError, onSessionEnd, signedOutReason } from '../api';
+import { ApiError, hasSession, onSessionEnd, signedOutReason } from '../api';
 import { hostStatus } from '../hostupdates';
 import { mutationMessage } from '../services';
 import { followJob, jobsStatus, type Follow, type Job } from './jobs';
@@ -77,6 +77,8 @@ export function release(mine: Live) {
 
 /** The session ended: the sign-in is asked for again. A person who already left by the sign-out keeps that page's words. */
 export async function signedOut(e: ApiError, stepUp: boolean) {
+	// A late 401 of a session that is over: somebody is signed in again.
+	if (hasSession()) return;
 	if (location.pathname === '/signed-out' || location.pathname === '/login') return;
 	// Too many wrong codes end the session.
 	await goto(`/signed-out?reason=${e.code === 'revoked' && stepUp ? 'step_up' : signedOutReason(e.code)}`);
@@ -169,11 +171,14 @@ async function lookUp(mine: Live, at: At): Promise<{ text: string; stop: boolean
 	at.text = 'The answer was lost. Reading the server’s jobs.';
 	const out = await until(mine, async (signal) => {
 		const [jobs, updates] = await Promise.all([jobsStatus(signal), hostStatus(signal).catch(() => undefined)]);
-		return [jobs.job?.state, updates?.job?.state].some((s) => s === 'queued' || s === 'running');
+		if ([jobs.job?.state, updates?.job?.state].some((s) => s === 'queued' || s === 'running')) return 'busy';
+		return updates ? 'idle' : 'unread';
 	});
 	if (!out) return undefined;
+	const seen = 'value' in out ? out.value : 'unread';
+	// Not everything a change does is a job of the server, so "no job" does not say that it ended.
 	const jobs =
-		!('value' in out) ? 'The server’s jobs cannot be read either.' : out.value ? 'A job is running on the server now, and it may be this one: wait for it to end.' : 'No job is running on the server now: it may not have started, or it has ended already.';
+		seen === 'busy' ? 'A job is running on the server now, and it may be this one: wait for it to end.' : seen === 'idle' ? 'No job is running on the server now, but this work may still be going on: it may not have started, may still be running, or may have ended.' : 'The server’s jobs cannot be read either.';
 	const stop = 'refusal' in out && out.refusal.status === 403;
 	return { stop, text: `ServerDock does not know whether it started, because the answer was lost. ${jobs} Look at the result on this page before you try again.` };
 }
@@ -219,7 +224,7 @@ export async function work(mine: Live, first: Went, failed?: unknown) {
 				} else {
 					const e = x as ApiError;
 					stop = e.status === 403 && !e.needsStepUp;
-					at.state = 'failed';
+					at.state = e.code === 'unknown' ? 'unknown' : 'failed';
 					at.text = mutationMessage(e);
 				}
 			}
