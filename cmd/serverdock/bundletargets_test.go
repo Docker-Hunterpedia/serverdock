@@ -157,11 +157,14 @@ func TestBundleLooksForEverySealedValue(t *testing.T) {
 	exec(`INSERT INTO movein(id, kind, report_json, sealed, created_by, created_at) VALUES (3, 'dokploy', '{}', ?, '1', 'x')`,
 		seal("movein/3/sealed", `{"logins":[{"app_name":"a","user":"u","hash":"move-hash-sentinel"}],"schedules":[{"name":"n","command":"move-command-sentinel"}]}`))
 
+	exec(`INSERT INTO movein_groups(id, movein_id, name, position, state, sealed_choices, updated_at) VALUES (5, 3, 'shop', 0, 'chosen', ?, 'x')`,
+		seal("movein_groups/5/sealed_choices", `{"apps":{"a":{"values":{"K":"choice-value-sentinel"},"test_values":{"K":"choice-test-sentinel"},"login_hash":"choice-hash-sentinel"}}}`))
+
 	vals, err := appSecretValues(a.data)
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, want := range []string{"move-hash-sentinel", "move-command-sentinel"} {
+	for _, want := range []string{"move-hash-sentinel", "move-command-sentinel", "choice-value-sentinel", "choice-test-sentinel", "choice-hash-sentinel"} {
 		if !slices.Contains(vals, want) {
 			t.Errorf("%s is not looked for", want)
 		}

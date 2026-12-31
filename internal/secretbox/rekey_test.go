@@ -136,6 +136,9 @@ func (r *rk) fill() {
 			if name == "provider" && c.Table == "push_subscriptions" {
 				v = "google"
 			}
+			if name == "state" && c.Table == "movein_groups" { // CHECKed words (plan 0056)
+				v = "found"
+			}
 			if c.Table == "movein" { // CHECKed words (plan 0056)
 				switch name {
 				case "kind":

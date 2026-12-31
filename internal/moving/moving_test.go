@@ -9,6 +9,7 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -58,6 +59,7 @@ func (l *logBuffer) String() string {
 
 // seen is what a rig leaves behind beside its answers.
 type seen struct {
+	reg  *actions.Registry
 	dir  string
 	log  logBuffer
 	told int // calls of OnRead
@@ -84,6 +86,7 @@ func rig(t *testing.T, l *looker, asked *[]string, watch ...*seen) (*store.Store
 		t.Fatal(err)
 	}
 	reg := actions.New(al, logger)
+	w.reg = reg
 	box, err := secretbox.New([]byte(strings.Repeat("k", 32)))
 	if err != nil {
 		t.Fatal(err)
@@ -93,7 +96,11 @@ func rig(t *testing.T, l *looker, asked *[]string, watch ...*seen) (*store.Store
 		return movein.Answer{Answered: true, Status: 200}
 	}})
 	return st, func(a actions.Actor, name string) (View, error) {
-		res, err := reg.Invoke(context.Background(), a, name, json.RawMessage(`{}`), actions.Options{})
+		in := `{}`
+		if name == "movein.choose" {
+			in = `{"project":"shop","apps":[{"id":"a","name":"a"}]}`
+		}
+		res, err := reg.Invoke(context.Background(), a, name, json.RawMessage(in), actions.Options{})
 		if err != nil {
 			return View{}, err
 		}
@@ -153,7 +160,7 @@ func TestOnlyASignedInAdministrator(t *testing.T) {
 		actions.TokenActor("t", actions.RoleAdmin, actions.ScopeAdmin),
 		actions.MCPActor("m", actions.RoleAdmin),
 	} {
-		for _, name := range []string{"movein.look", "movein.get", "movein.read_records", "movein.forget_records"} {
+		for _, name := range []string{"movein.look", "movein.get", "movein.read_records", "movein.choose", "movein.forget_records"} {
 			if _, err := call(a, name); !errors.Is(err, actions.ErrDenied) {
 				t.Errorf("%s: %v", name, err)
 			}
@@ -310,4 +317,121 @@ func TestRecordsAreReadSealedAndForgotten(t *testing.T) {
 		t.Errorf("an unreadable report: %d %q", len(sealed), report)
 	}
 	clean("at the end")
+}
+
+// A choice is one group of apps with names, and values that are sealed and never come back.
+func TestAChoiceIsKeptWithItsValuesSealed(t *testing.T) {
+	l := &looker{rep: movein.Report{Kind: "docker", Apps: []movein.App{
+		{ID: "w", Name: "web", Image: "nginx:1", FromRegistry: movein.Yes, Uses: []string{"db"}},
+		{ID: "d", Name: "db", Image: "postgres:17", FromRegistry: movein.Yes},
+		{ID: "o", Name: "other", Image: "nginx:1", FromRegistry: movein.Yes},
+		{ID: "p", Name: "agent", Image: "nginx:1", FromRegistry: movein.Yes, Privileged: true},
+	}}}
+	var asked []string
+	w := &seen{}
+	st, _ := rig(t, l, &asked, w)
+	reg := w.reg
+	choose := func(in any) (View, error) {
+		raw, _ := json.Marshal(in)
+		res, err := reg.Invoke(context.Background(), admin(), "movein.choose", raw, actions.Options{})
+		if err != nil {
+			return View{}, err
+		}
+		return res.Out.(View), nil
+	}
+	app := func(id, name string) ChosenApp { return ChosenApp{ID: id, Name: name} }
+	web := ChosenApp{ID: "w", Name: "web", Values: []ChosenValue{{Name: "KEY", Value: "planted-value"}},
+		TestValues: []ChosenValue{{Name: "MAIL", Value: "planted-test-value"}}, Login: &ChosenLogin{User: "visitor", Password: "planted-password"}}
+	group := ChooseIn{Project: "shop", Apps: []ChosenApp{web, app("d", "db")}}
+	if _, err := choose(group); !errors.Is(err, actions.ErrConflict) {
+		t.Fatalf("before a look: %v", err)
+	}
+	if _, err := reg.Invoke(context.Background(), admin(), "movein.look", json.RawMessage(`{}`), actions.Options{}); err != nil {
+		t.Fatal(err)
+	}
+	for name, c := range map[string]struct {
+		in   ChooseIn
+		kind error
+	}{
+		"half a group":        {ChooseIn{Project: "shop", Apps: []ChosenApp{web}}, actions.ErrConflict},
+		"an app not seen":     {ChooseIn{Project: "shop", Apps: []ChosenApp{app("zz", "x")}}, actions.ErrConflict},
+		"one that cannot":     {ChooseIn{Project: "shop", Apps: []ChosenApp{app("p", "agent")}}, actions.ErrConflict},
+		"nothing moves":       {ChooseIn{Project: "shop", Apps: []ChosenApp{{ID: "o", Leave: true}}}, actions.ErrInvalidInput},
+		"one name twice":      {ChooseIn{Project: "shop", Apps: []ChosenApp{app("w", "a"), app("d", "a")}}, actions.ErrInvalidInput},
+		"a bad project":       {ChooseIn{Project: "Shop!", Apps: group.Apps}, actions.ErrInvalidInput},
+		"the sealed form":     {ChooseIn{Project: "shop", Apps: []ChosenApp{{ID: "o", Name: "o", Values: []ChosenValue{{Name: "K", Value: "enc:v1:planted"}}}}}, actions.ErrInvalidInput},
+		"a bad variable name": {ChooseIn{Project: "shop", Apps: []ChosenApp{{ID: "o", Name: "o", Values: []ChosenValue{{Name: "a b", Value: "planted"}}}}}, actions.ErrInvalidInput},
+		"a short password":    {ChooseIn{Project: "shop", Apps: []ChosenApp{{ID: "o", Name: "o", Login: &ChosenLogin{User: "u", Password: "x"}}}}, actions.ErrInvalidInput},
+	} {
+		_, err := choose(c.in)
+		if !errors.Is(err, c.kind) || strings.Contains(err.Error(), "planted") {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+	v, err := choose(group)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(v.Chosen) != 1 || v.Chosen[0].State != "chosen" || v.Chosen[0].Project != "shop" || v.Chosen[0].Apps[0].LoginUser != "visitor" ||
+		!slices.Equal(v.Chosen[0].Apps[0].Values, []string{"KEY"}) || !slices.Equal(v.Chosen[0].Apps[0].TestValues, []string{"MAIL"}) {
+		t.Fatalf("%+v", v.Chosen)
+	}
+	sealed := func() (n int, b []byte) {
+		t.Helper()
+		if err := st.R.QueryRow(`SELECT count(*), max(sealed_choices) FROM movein_groups`).Scan(&n, &b); err != nil {
+			t.Fatal(err)
+		}
+		return n, b
+	}
+	clean := func() {
+		t.Helper()
+		answer, _ := json.Marshal(v)
+		where := map[string]string{"the answer": string(answer), "the log": w.log.String()}
+		for _, f := range []string{"serverdock.db", "serverdock.db-wal"} {
+			b, err := os.ReadFile(filepath.Join(w.dir, f))
+			if err != nil {
+				t.Fatal(err)
+			}
+			where[f] = string(b)
+		}
+		for name, text := range where {
+			if strings.Contains(text, "planted") {
+				t.Errorf("a value in %s", name)
+			}
+		}
+	}
+	n, b := sealed()
+	if n != 1 || len(b) == 0 {
+		t.Fatalf("%d groups, %d sealed bytes", n, len(b))
+	}
+	clean()
+	// Another group cannot take a name in the same project.
+	if _, err := choose(ChooseIn{Project: "shop", Environment: "staging", Apps: []ChosenApp{app("o", "web")}}); !errors.Is(err, actions.ErrConflict) {
+		t.Errorf("a taken name: %v", err)
+	}
+	// A second choice of the same apps replaces the first, values and all.
+	group.Apps[0] = app("w", "site")
+	if v, err = choose(group); err != nil || len(v.Chosen) != 1 || v.Chosen[0].Apps[0].Name != "site" || len(v.Chosen[0].Apps[0].Values) != 0 {
+		t.Fatalf("%+v %v", v.Chosen, err)
+	}
+	if n, b = sealed(); n != 1 || b != nil {
+		t.Errorf("%d groups, %d sealed bytes", n, len(b))
+	}
+	// A group that was started is not replaced.
+	if _, err := st.W.Exec(`UPDATE movein_groups SET state = 'creating'`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := choose(group); !errors.Is(err, actions.ErrConflict) {
+		t.Errorf("a started group: %v", err)
+	}
+	// The values go when the move is over.
+	if _, err := st.W.Exec(`UPDATE movein_groups SET sealed_choices = x'01'; UPDATE movein SET state = 'cancelled'`); err != nil {
+		t.Fatal(err)
+	}
+	if err := Sweep(context.Background(), Deps{DB: st}); err != nil {
+		t.Fatal(err)
+	}
+	if _, b = sealed(); b != nil {
+		t.Error("the values of a cancelled move are kept")
+	}
 }

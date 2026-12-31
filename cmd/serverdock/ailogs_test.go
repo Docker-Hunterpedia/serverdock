@@ -129,6 +129,8 @@ func sealedEveryColumn(t *testing.T, st *store.Store, box *secretbox.Box) (map[s
 		one("internal_ca.issuer_key", "internal_ca/8/issuer_key", "issuer-key-sentinel"))
 	exec(`INSERT INTO movein(id, kind, report_json, sealed, created_by, created_at) VALUES (1, 'dokploy', '{}', ?, '1', 'x')`,
 		one("movein.sealed", "movein/1/sealed", "move-value-sentinel"))
+	exec(`INSERT INTO movein_groups(id, movein_id, name, position, state, sealed_choices, updated_at) VALUES (1, 1, 'shop', 0, 'chosen', ?, 'x')`,
+		one("movein_groups.sealed_choices", "movein_groups/1/sealed_choices", "choice-value-sentinel"))
 	exec(`INSERT INTO push_keys(id, public_key, private_enc, created_at) VALUES (1, zeroblob(65), ?, 1)`, one("push_keys.private_enc", "push_keys/1/private_enc", "push-key-sentinel"))
 	exec(`INSERT INTO push_subscriptions(public_id, user_id, session_ref, endpoint_hash, sub_enc, provider, origin, label, created_at)
 		VALUES (?, ?, 's', zeroblob(32), ?, 'google', 'o', 'phone', 1)`, hookID, user,

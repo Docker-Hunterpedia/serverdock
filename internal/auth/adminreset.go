@@ -496,6 +496,10 @@ func (s *Store) AdminReset(ctx context.Context, forgetApp bool) (ResetResult, er
 				cleanup = 'unknown' WHERE sealed IS NOT NULL`); err != nil {
 				return err
 			}
+			if _, err = tx.ExecContext(ctx, `UPDATE movein_groups SET sealed_choices = NULL, choices_json = NULL,
+				state = CASE state WHEN 'chosen' THEN 'found' ELSE state END WHERE sealed_choices IS NOT NULL`); err != nil {
+				return err
+			}
 			// Plan 0047: the explorer is off until it is turned on again.
 			if err := del("database_readers", &res.DatabaseReadersDeleted); err != nil {
 				return err

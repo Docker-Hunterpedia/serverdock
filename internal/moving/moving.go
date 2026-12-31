@@ -72,6 +72,8 @@ type View struct {
 	Groups   [][]string           `json:"groups" doc:"the ids of the apps that move together"`
 	// Records is nil until the old panel's database was read.
 	Records *RecordsView `json:"records,omitempty"`
+	// Chosen are the groups a person decided about, without any value.
+	Chosen []GroupView `json:"chosen"`
 }
 
 // RecordsView is what of the database's records a browser gets: no hash and no command.
@@ -169,6 +171,18 @@ func Register(r *actions.Registry, d Deps) {
 			one.Lock()
 			defer one.Unlock()
 			return readRecords(ctx, d)
+		},
+	})
+	actions.Register(r, actions.Def[ChooseIn, View]{
+		Name: "movein.choose",
+		Summary: "Say for one group of apps of the old panel what the new services are called, which stay, and type the values ServerDock cannot read. " +
+			"Values are kept sealed and never returned. Nothing is made yet.",
+		Risk: actions.RiskMutate, Scope: actions.ScopeAdmin, Sensitive: true, SessionOnly: true,
+		Target: func(in ChooseIn) string { return in.Project },
+		Execute: func(ctx context.Context, _ actions.Call, in ChooseIn) (View, error) {
+			one.Lock()
+			defer one.Unlock()
+			return choose(ctx, d, in)
 		},
 	})
 	actions.Register(r, actions.Def[NoInput, View]{
@@ -336,6 +350,11 @@ func Sweep(ctx context.Context, d Deps) error {
 	if d.Now != nil {
 		now = d.Now
 	}
+	// The values a person typed go when their move is over.
+	if _, err := d.DB.W.ExecContext(ctx, `UPDATE movein_groups SET sealed_choices = NULL
+		WHERE sealed_choices IS NOT NULL AND movein_id IN (SELECT id FROM movein WHERE state != 'open')`); err != nil {
+		return err
+	}
 	return forget(ctx, d, `records_at IS NOT NULL AND (state != 'open' OR records_at < ?)`, now().Add(-keepFor).UTC().Format(time.RFC3339))
 }
 
@@ -369,7 +388,7 @@ func save(ctx context.Context, d Deps, actor string, s saved) error {
 
 // read is the open move of this server, with the rules applied to what was saved.
 func read(ctx context.Context, d Deps) (View, error) {
-	v := View{Report: movein.Report{Apps: []movein.App{}, Hosts: []movein.Host{}}, Apps: []movein.AppVerdict{}, Hosts: []movein.HostVerdict{}, Groups: [][]string{}}
+	v := View{Report: movein.Report{Apps: []movein.App{}, Hosts: []movein.Host{}}, Apps: []movein.AppVerdict{}, Hosts: []movein.HostVerdict{}, Groups: [][]string{}, Chosen: []GroupView{}}
 	var body string
 	err := d.DB.R.QueryRowContext(ctx, `SELECT id, report_json FROM movein WHERE state = 'open' AND server_name IS NULL`).Scan(&v.ID, &body)
 	if errors.Is(err, sql.ErrNoRows) {
@@ -382,6 +401,13 @@ func read(ctx context.Context, d Deps) (View, error) {
 		return v, errors.New("movein: the saved report cannot be read: look again")
 	}
 	v.Open, v.LookedAt, v.Report = true, s.At, s.Report
+	groups, err := groupsOf(ctx, d.DB.R, v.ID)
+	if err != nil {
+		return v, err
+	}
+	for _, g := range groups {
+		v.Chosen = append(v.Chosen, g.GroupView)
+	}
 	byApp, f := facts(s)
 	if s.Records != nil {
 		rec := *s.Records

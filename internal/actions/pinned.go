@@ -41,6 +41,7 @@ var pinnedReads = map[string]pinned{
 // pinnedChanges is the same for the actions of plan 0047 that change something.
 var pinnedChanges = map[string]pinned{
 	"movein.forget_records": {risk: RiskMutate, scope: ScopeAdmin, sessionOnly: true},
+	"movein.choose":         {risk: RiskMutate, scope: ScopeAdmin, sensitive: true, sessionOnly: true},
 	// Plan 0051: one write changes what many services run.
 	"projects.variables_set": {risk: RiskMutate, scope: ScopeAdmin, sensitive: true, sessionOnly: true},
 	// Plan 0054: removes containers that nothing else describes. The name is typed.

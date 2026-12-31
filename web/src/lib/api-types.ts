@@ -3557,6 +3557,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/actions/movein.choose": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Say for one group of apps of the old panel what the new services are called, which stay, and type the values ServerDock cannot read. Values are kept sealed and never returned. Nothing is made yet. */
+        post: operations["movein.choose"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/actions/movein.forget_records": {
         parameters: {
             query?: never;
@@ -14122,6 +14139,210 @@ export interface components {
             }[];
             note?: string;
         };
+        MoveinChooseInput: {
+            /** @description every app of the group, those that stay included; all values of the choice, an earlier choice of these apps is replaced */
+            apps: {
+                /** @description the app's id in the saved look */
+                id: string;
+                /** @description the app stays with the old panel */
+                leave?: boolean;
+                login?: {
+                    /** Format: password */
+                    password: string;
+                    user: string;
+                } | null;
+                /** @description the new service's name */
+                name?: string;
+                /** @description values for the test copy only */
+                test_values?: {
+                    name: string;
+                    /** Format: password */
+                    value: string;
+                }[];
+                /** @description values ServerDock cannot read, or new ones */
+                values?: {
+                    name: string;
+                    /** Format: password */
+                    value: string;
+                }[];
+            }[];
+            /** @description empty: the project's production */
+            environment?: string;
+            project: string;
+        };
+        MoveinChooseOutput: {
+            apps: {
+                id: string;
+                reasons?: {
+                    code: string;
+                    text: string;
+                }[];
+                verdict: string;
+            }[];
+            chosen: {
+                apps: {
+                    id: string;
+                    leave?: boolean;
+                    login_user?: string;
+                    name?: string;
+                    test_values?: string[];
+                    /** @description the names of the values that were typed */
+                    values?: string[];
+                }[];
+                environment?: string;
+                id: number;
+                name: string;
+                project: string;
+                state: string;
+            }[];
+            /** @description the ids of the apps that move together */
+            groups: string[][];
+            hosts: {
+                apps?: string[];
+                forward_auth?: boolean;
+                name: string;
+                sign_in: string;
+                unmatched?: boolean;
+            }[];
+            id?: number;
+            looked_at?: string;
+            open: boolean;
+            records?: {
+                apps: {
+                    [key: string]: {
+                        /** @description the name its Docker things carry */
+                        app_name: string;
+                        auto_deploy?: boolean;
+                        branch?: string;
+                        build_type?: string;
+                        database?: string;
+                        dockerfile?: string;
+                        engine?: string;
+                        environment?: string;
+                        image?: string;
+                        /** @description application, compose or database */
+                        kind: string;
+                        name: string;
+                        needs_login?: boolean;
+                        project?: string;
+                        /** @description without a login */
+                        repository?: string;
+                        /** @description the old panel's word: github, git, docker, drop, raw */
+                        source?: string;
+                        user?: string;
+                    };
+                };
+                backups: {
+                    app_name?: string;
+                    enabled: boolean;
+                    engine: string;
+                    schedule: string;
+                }[];
+                /** @description the old panel's nightly clean-up: yes, no or not known */
+                cleanup: string;
+                destinations: string[];
+                logins: {
+                    app_name: string;
+                    user: string;
+                }[];
+                ports: {
+                    app_name: string;
+                    protocol: string;
+                    published: number;
+                    target: number;
+                }[];
+                read_at: string;
+                redirects: {
+                    app_name: string;
+                    permanent?: boolean;
+                    regex: string;
+                    replacement: string;
+                }[];
+                registries: string[];
+                schedules: {
+                    app_name?: string;
+                    cron: string;
+                    enabled: boolean;
+                    name: string;
+                }[];
+            } | null;
+            report: {
+                apps: {
+                    cap_add?: boolean;
+                    copies: number;
+                    /** @description when Docker made it (RFC 3339); a different time or id is a different app */
+                    created: string;
+                    devices?: boolean;
+                    docker_socket?: boolean;
+                    /** @description names only */
+                    env_names?: string[];
+                    from_registry: string;
+                    host_network?: boolean;
+                    id: string;
+                    image: string;
+                    image_bytes?: number;
+                    /** @description service or container */
+                    kind: string;
+                    /** @description labels from a fixed list */
+                    labels?: {
+                        [key: string]: string;
+                    };
+                    memory_limit?: number;
+                    memory_use?: number;
+                    mounts?: {
+                        /** @description -1: not known yet */
+                        bytes: number;
+                        read_only?: boolean;
+                        /** @description the volume's name or the folder */
+                        source: string;
+                        target: string;
+                        /** @description volume or bind */
+                        type: string;
+                    }[];
+                    name: string;
+                    networks?: string[];
+                    other_labels?: number;
+                    placement?: boolean;
+                    ports?: {
+                        proto: string;
+                        published: number;
+                        target: number;
+                    }[];
+                    privileged?: boolean;
+                    /** @description empty: not known */
+                    project?: string;
+                    running: number;
+                    /** @description the Compose project or stack */
+                    stack?: string;
+                    uses?: string[];
+                    /** @description a Swarm service's: it changes with every change of the service */
+                    version?: number;
+                }[];
+                hosts: {
+                    /** @description the id of the app it leads to; empty: not known */
+                    app?: string;
+                    locks?: string[];
+                    name: string;
+                    other_lock?: boolean;
+                    path?: string;
+                    /** @description labels, files or records */
+                    source: string;
+                }[];
+                /** @description dokploy, coolify or docker */
+                kind: string;
+                nodes?: number;
+                /** @description the old panel's image tag; it decides nothing */
+                old_version?: string;
+                proxy_port?: number;
+                proxy_read: boolean;
+                /** @description who can read the old proxy's settings: apps, port, users, closed or unknown */
+                readers: string;
+                /** @description the Swarm state Docker reports */
+                swarm?: string;
+                /** @description a bound was reached: there is more than is shown */
+                truncated?: boolean;
+            };
+        };
         MoveinForgetRecordsInput: Record<string, never>;
         MoveinForgetRecordsOutput: {
             apps: {
@@ -14131,6 +14352,22 @@ export interface components {
                     text: string;
                 }[];
                 verdict: string;
+            }[];
+            chosen: {
+                apps: {
+                    id: string;
+                    leave?: boolean;
+                    login_user?: string;
+                    name?: string;
+                    test_values?: string[];
+                    /** @description the names of the values that were typed */
+                    values?: string[];
+                }[];
+                environment?: string;
+                id: number;
+                name: string;
+                project: string;
+                state: string;
             }[];
             /** @description the ids of the apps that move together */
             groups: string[][];
@@ -14290,6 +14527,22 @@ export interface components {
                 }[];
                 verdict: string;
             }[];
+            chosen: {
+                apps: {
+                    id: string;
+                    leave?: boolean;
+                    login_user?: string;
+                    name?: string;
+                    test_values?: string[];
+                    /** @description the names of the values that were typed */
+                    values?: string[];
+                }[];
+                environment?: string;
+                id: number;
+                name: string;
+                project: string;
+                state: string;
+            }[];
             /** @description the ids of the apps that move together */
             groups: string[][];
             hosts: {
@@ -14448,6 +14701,22 @@ export interface components {
                 }[];
                 verdict: string;
             }[];
+            chosen: {
+                apps: {
+                    id: string;
+                    leave?: boolean;
+                    login_user?: string;
+                    name?: string;
+                    test_values?: string[];
+                    /** @description the names of the values that were typed */
+                    values?: string[];
+                }[];
+                environment?: string;
+                id: number;
+                name: string;
+                project: string;
+                state: string;
+            }[];
             /** @description the ids of the apps that move together */
             groups: string[][];
             hosts: {
@@ -14605,6 +14874,22 @@ export interface components {
                     text: string;
                 }[];
                 verdict: string;
+            }[];
+            chosen: {
+                apps: {
+                    id: string;
+                    leave?: boolean;
+                    login_user?: string;
+                    name?: string;
+                    test_values?: string[];
+                    /** @description the names of the values that were typed */
+                    values?: string[];
+                }[];
+                environment?: string;
+                id: number;
+                name: string;
+                project: string;
+                state: string;
             }[];
             /** @description the ids of the apps that move together */
             groups: string[][];
@@ -51522,6 +51807,123 @@ export interface operations {
                         /** @enum {string} */
                         audit: "recorded" | "unrecorded" | "not_audited";
                         data?: components["schemas"]["MetricsTopOutput"];
+                        plan?: {
+                            steps?: string[];
+                            summary?: string;
+                        };
+                        request_id: string;
+                    };
+                };
+            };
+            /** @description Error (invalid_input). */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (unauthenticated, token_expired, idle_expired, absolute_expired or revoked). */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (denied, mfa_required, confirm, csrf or origin). */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (unknown_action or not_found). */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (conflict or needs_ack). */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (misdirected). */
+            421: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (rate_limited). */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (action_failed). */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (audit_unavailable, busy or unavailable). */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    "movein.choose": {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description 1: report what the action would do, run nothing (only for actions with a dry run) */
+                "SD-Dry-Run"?: "1";
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["MoveinChooseInput"];
+            };
+        };
+        responses: {
+            /** @description The action ran (or, with SD-Dry-Run, its plan). */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @enum {string} */
+                        audit: "recorded" | "unrecorded" | "not_audited";
+                        data?: components["schemas"]["MoveinChooseOutput"];
                         plan?: {
                             steps?: string[];
                             summary?: string;

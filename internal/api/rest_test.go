@@ -259,7 +259,7 @@ func registerServiceActions(reg *actions.Registry, st *store.Store, now func() t
 	volumes.Register(reg, &volumes.Deps{DB: st, Now: now})
 	adopt.Register(reg, adopt.Deps{DB: st, Ops: noDocker{}})
 	adopt.RegisterStart(reg, adopt.Deps{DB: st})
-	moving.Register(reg, moving.Deps{DB: st, Look: noPanel{}})
+	moving.Register(reg, moving.Deps{DB: st, Box: box, Look: noPanel{}})
 }
 
 // registerM8Actions adds the plan 0011 (M8) actions for the OpenAPI document: metrics,

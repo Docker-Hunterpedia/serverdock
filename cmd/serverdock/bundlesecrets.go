@@ -79,8 +79,9 @@ func bundleDecoders() map[string]bundleDecoder {
 			out, err := pem(pt)
 			return append(out, encodings(pt)...), err
 		},
-		"push_subscriptions.sub_enc": jsonStrings,
-		"movein.sealed":              moveSecrets, // plan 0056
+		"push_subscriptions.sub_enc":   jsonStrings,
+		"movein.sealed":                moveSecrets, // plan 0056
+		"movein_groups.sealed_choices": choiceSecrets,
 		"meta.value": func(pt []byte) ([]string, error) { // the state archives' MAC key
 			return encodings(pt), nil
 		},
@@ -136,6 +137,34 @@ func moveSecrets(pt []byte) ([]string, error) {
 	for _, c := range doc.Schedules {
 		if c.Command != "" {
 			out = append(out, c.Command)
+		}
+	}
+	return out, nil
+}
+
+// choiceSecrets are the values a person typed for a move, and the hashes of new logins.
+func choiceSecrets(pt []byte) ([]string, error) {
+	var doc struct {
+		Apps map[string]struct {
+			Values     map[string]string `json:"values"`
+			TestValues map[string]string `json:"test_values"`
+			LoginHash  string            `json:"login_hash"`
+		} `json:"apps"`
+	}
+	if json.Unmarshal(pt, &doc) != nil {
+		return nil, errors.New("a sealed choice of a move was not understood")
+	}
+	var out []string
+	for _, a := range doc.Apps {
+		for _, m := range []map[string]string{a.Values, a.TestValues} {
+			for _, v := range m {
+				if v != "" {
+					out = append(out, v)
+				}
+			}
+		}
+		if a.LoginHash != "" {
+			out = append(out, a.LoginHash)
 		}
 	}
 	return out, nil
