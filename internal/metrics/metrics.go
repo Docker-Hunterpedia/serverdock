@@ -32,6 +32,8 @@ const (
 type Target struct {
 	ID      string
 	Service int64
+	// Process is set for a container of an extra process, which is no part of the peak (plan 0067 D6).
+	Process bool
 }
 
 // Point is one sample. CPU is the percentage of one core; Mem is bytes without
@@ -127,6 +129,9 @@ type series struct {
 	sumMem  float64
 	nMem    int
 	samples int
+	// peak is the highest sample of one container of the app without what the kernel can take
+	// back, since the last rollup (plan 0067 D6).
+	peak sql.NullInt64
 }
 
 // Config is what New needs.
@@ -211,6 +216,7 @@ func (c *Collector) Tick(ctx context.Context) {
 		cpuOK bool
 		mem   int64
 		memOK bool
+		peak  sql.NullInt64 // the largest single container of the app, never a sum
 	}
 	per := map[int64]*agg{}
 	var order []int64 // services in the order of the targets: the cap keeps the first ones
@@ -238,8 +244,11 @@ func (c *Collector) Tick(ctx context.Context) {
 			}
 		}
 		if m, ok := readMem(dir, c.buf[:]); ok {
-			a.mem += m
+			a.mem += m.use
 			a.memOK = true
+			if m.bare.Valid && !tg.Process && (!a.peak.Valid || m.bare.Int64 > a.peak.Int64) {
+				a.peak = m.bare
+			}
 		}
 	}
 	c.mu.Lock()
@@ -272,6 +281,9 @@ func (c *Collector) Tick(ctx context.Context) {
 			s.sumMem += float64(a.mem)
 			s.nMem++
 		}
+		if a.peak.Valid && (!s.peak.Valid || a.peak.Int64 > s.peak.Int64) {
+			s.peak = a.peak
+		}
 		s.samples++
 		s.fine.add(p)
 	}
@@ -284,7 +296,7 @@ func (c *Collector) Tick(ctx context.Context) {
 			if s.samples == 0 {
 				continue
 			}
-			r := rollupRow{service: svc, ts: bucket, samples: s.samples, cpu: sql.NullFloat64{}, mem: sql.NullInt64{}}
+			r := rollupRow{service: svc, ts: bucket, samples: s.samples, cpu: sql.NullFloat64{}, mem: sql.NullInt64{}, peak: s.peak}
 			if s.nCPU > 0 {
 				r.cpu = sql.NullFloat64{Float64: s.sumCPU / float64(s.nCPU), Valid: true}
 			}
@@ -292,7 +304,7 @@ func (c *Collector) Tick(ctx context.Context) {
 				r.mem = sql.NullInt64{Int64: int64(s.sumMem / float64(s.nMem)), Valid: true}
 			}
 			rows = append(rows, r)
-			s.sumCPU, s.nCPU, s.sumMem, s.nMem, s.samples = 0, 0, 0, 0, 0
+			s.sumCPU, s.nCPU, s.sumMem, s.nMem, s.samples, s.peak = 0, 0, 0, 0, 0, sql.NullInt64{}
 		}
 		// A dropped service with no target now (deleted or stopped) is forgotten.
 		for svc := range c.dropped {
@@ -341,6 +353,7 @@ type rollupRow struct {
 	samples int
 	cpu     sql.NullFloat64
 	mem     sql.NullInt64
+	peak    sql.NullInt64
 }
 
 func (c *Collector) writeRollup(ctx context.Context, now time.Time, rows []rollupRow) {
@@ -354,9 +367,12 @@ func (c *Collector) writeRollup(ctx context.Context, now time.Time, rows []rollu
 	}
 	err := c.cfg.Exec(ctx, func(tx *sql.Tx) error {
 		for _, r := range rows {
-			if _, err := tx.ExecContext(ctx, `INSERT INTO metrics_10m (service_id, ts, cpu_pct, mem_bytes, samples) VALUES (?, ?, ?, ?, ?)
-				ON CONFLICT(service_id, ts) DO UPDATE SET cpu_pct = excluded.cpu_pct, mem_bytes = excluded.mem_bytes, samples = excluded.samples`,
-				r.service, r.ts, r.cpu, r.mem, r.samples); err != nil {
+			// Two writes can meet in one row after a restart: the larger peak stays. SQLite's max
+			// gives NULL when one side is NULL, hence the COALESCE (plan 0067 D6).
+			if _, err := tx.ExecContext(ctx, `INSERT INTO metrics_10m (service_id, ts, cpu_pct, mem_bytes, samples, mem_peak_bytes) VALUES (?, ?, ?, ?, ?, ?)
+				ON CONFLICT(service_id, ts) DO UPDATE SET cpu_pct = excluded.cpu_pct, mem_bytes = excluded.mem_bytes, samples = excluded.samples,
+					mem_peak_bytes = COALESCE(max(mem_peak_bytes, excluded.mem_peak_bytes), mem_peak_bytes, excluded.mem_peak_bytes)`,
+				r.service, r.ts, r.cpu, r.mem, r.samples, r.peak); err != nil {
 				return err
 			}
 		}
@@ -519,33 +535,58 @@ func readCPU(dir string, buf []byte) (int64, bool) {
 	return 0, false
 }
 
-// readMem returns memory use without the inactive page cache (what docker stats shows).
-func readMem(dir string, buf []byte) (int64, bool) {
+// memory is one container's memory as one tick read it.
+type memory struct {
+	// use is without the inactive page cache (what docker stats shows).
+	use int64
+	// bare is without all the page cache and without the kernel's memory it can take back:
+	// what a limit cannot be met by dropping (plan 0067 D6). Unknown when a field is missing.
+	bare sql.NullInt64
+}
+
+func readMem(dir string, buf []byte) (memory, bool) {
 	if b, ok := readFile(filepath.Join(dir, "memory.current"), buf); ok { // v2
-		cur, err := strconv.ParseInt(strings.TrimSpace(string(b)), 10, 64)
-		if err != nil {
-			return 0, false
-		}
-		if st, ok := readFile(filepath.Join(dir, "memory.stat"), buf); ok {
-			if inact, ok := statField(st, "inactive_file"); ok && inact <= cur {
-				cur -= inact
+		return readStat(dir, b, buf, "inactive_file", "active_file", "slab_reclaimable")
+	}
+	if b, ok := readFile(filepath.Join(dir, "memory.usage_in_bytes"), buf); ok { // v1, which lists no reclaimable slab
+		return readStat(dir, b, buf, "total_inactive_file", "total_active_file", "")
+	}
+	return memory{}, false
+}
+
+// readStat takes the current usage and subtracts what memory.stat lists. current may share
+// buf, so it is parsed first.
+func readStat(dir string, current, buf []byte, inactive, active, slab string) (memory, bool) {
+	cur, err := strconv.ParseInt(strings.TrimSpace(string(current)), 10, 64)
+	if err != nil {
+		return memory{}, false
+	}
+	m := memory{use: cur}
+	st, ok := readFile(filepath.Join(dir, "memory.stat"), buf)
+	if !ok {
+		return m, true
+	}
+	inact, ok := statField(st, inactive)
+	if ok && inact <= cur {
+		m.use -= inact
+	}
+	act, okAct := statField(st, active)
+	var kernel int64
+	okSlab := true
+	if slab != "" {
+		kernel, okSlab = statField(st, slab)
+	}
+	if ok && okAct && okSlab {
+		// Each step alone, so that no sum can overflow; a result below 0 is no value.
+		if v := cur - inact; v >= 0 {
+			if v -= act; v >= 0 {
+				if v -= kernel; v >= 0 {
+					m.bare = sql.NullInt64{Int64: v, Valid: true}
+				}
 			}
 		}
-		return cur, true
 	}
-	if b, ok := readFile(filepath.Join(dir, "memory.usage_in_bytes"), buf); ok { // v1
-		cur, err := strconv.ParseInt(strings.TrimSpace(string(b)), 10, 64)
-		if err != nil {
-			return 0, false
-		}
-		if st, ok := readFile(filepath.Join(dir, "memory.stat"), buf); ok {
-			if inact, ok := statField(st, "total_inactive_file"); ok && inact <= cur {
-				cur -= inact
-			}
-		}
-		return cur, true
-	}
-	return 0, false
+	return m, true
 }
 
 // statField finds "key value" in a stat file without allocating.

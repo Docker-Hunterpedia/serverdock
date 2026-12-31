@@ -28,7 +28,7 @@
 	import { ApiError, changedSince, runAction } from '../../../../../../lib/api';
 	import { projectPath } from '../../../../../../lib/nav';
 	import { ServiceCtx, provideService, queuedMessage } from '../../../../../../lib/servicectx.svelte';
-	import {
+	import { memoryWarnings,
 		DATABASE_OPEN,
 		DATABASE_UNCHECKED,
 		SEC6_DOCS_URL,
@@ -262,6 +262,7 @@
 				consequence(cur),
 				...alsoStarts(cur)
 			],
+			warnings: memoryWarnings(cur),
 			confirm: 'Build and deploy'
 		});
 		if (!ok || ctx.ref !== ref) return;
@@ -288,6 +289,7 @@
 		const ok = await confirmDialog?.ask({
 			title: `Deploy ${ref}?`,
 			lines: [`Runs the image of the newest upload that built. Nothing is pulled. To deploy new code, run serverdock up again in the app's folder.`, strategyConsequence(svc.effective_strategy ?? svc.strategy), ...alsoStarts(svc)],
+			warnings: memoryWarnings(svc),
 			confirm: 'Deploy'
 		});
 		if (!ok || ctx.ref !== ref) return;
@@ -324,6 +326,7 @@
 					consequence(cur),
 					...alsoStarts(cur)
 				],
+				warnings: memoryWarnings(cur),
 				label: 'Tag or digest',
 				hint: `For example ${repo}:1.2 or ${repo}@sha256:…`,
 				value: cur.image_ref,
@@ -373,6 +376,7 @@
 				consequence(cur),
 				...alsoStarts(cur)
 			],
+			warnings: memoryWarnings(cur),
 			confirm: 'Redeploy'
 		});
 		if (!ok || ctx.ref !== ref) return;
