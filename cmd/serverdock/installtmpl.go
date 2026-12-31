@@ -14,6 +14,8 @@ const unitHeader = checks.UnitHeader
 // unitTemplate is the unit of plan 0009 (as step 1 tested it, with Type=notify and the
 // Revision 3 memory lines). GROUP is replaced by the checked Docker group; nothing else varies.
 // internal/checks' unitWanted must stay true for it (TestUnitMatchesDoctorsExpectations).
+// StartLimitBurst: an update that is rolled back is update.MaxAttempts+1 starts. There is room for two of
+// those and two other starts; systemd refuses the next one for good, and the panel and every site stay down.
 const unitTemplate = unitHeader + `
 # Put your changes in a drop-in (systemctl edit serverdock) or in /etc/serverdock/server.env.
 [Unit]
@@ -22,7 +24,7 @@ Documentation=https://github.com/Docker-Hunterpedia/serverdock/blob/main/docs/in
 Wants=network-online.target docker.service
 After=network-online.target docker.service
 StartLimitIntervalSec=10min
-StartLimitBurst=5
+StartLimitBurst=10
 
 [Service]
 Type=notify

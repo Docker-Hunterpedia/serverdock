@@ -29,9 +29,6 @@ func TestWatchedUpdate(t *testing.T) {
 	h.setServerEnv(appFlags + " --release-base-url " + h.srv.URL())
 	h.restartAndWait()
 	h.srv.SetLatest(to)
-	// As on a server that has run for a while: the install's own starts would otherwise count against
-	// the unit's start limit (5 in 10 minutes), and a failed trial's way back needs 4.
-	h.must(h.sudo("systemctl", "reset-failed", "serverdock"), "reset-failed")
 	if err := p.reauth(); err != nil {
 		t.Fatal(err)
 	}

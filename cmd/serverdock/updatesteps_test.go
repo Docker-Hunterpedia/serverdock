@@ -389,6 +389,28 @@ func TestDiskRetryOutlastsTheStartLimitWindow(t *testing.T) {
 	}
 }
 
+// A rolled-back update is MaxAttempts+1 starts. The unit leaves room for two of them and two other starts, and
+// a program that exits at once still reaches the limit well inside its window.
+func TestStartLimitLeavesRoomForRollbacks(t *testing.T) {
+	num := func(re string) int {
+		m := regexp.MustCompile(re).FindStringSubmatch(unitTemplate)
+		if m == nil {
+			t.Fatalf("the unit has no line %s", re)
+		}
+		n, _ := strconv.Atoi(m[1])
+		return n
+	}
+	burst := num(`(?m)^StartLimitBurst=(\d+)$`)
+	window := time.Duration(num(`(?m)^StartLimitIntervalSec=(\d+)min$`)) * time.Minute
+	pause := time.Duration(num(`(?m)^RestartSec=(\d+)s$`)) * time.Second
+	if want := 2*(update.MaxAttempts+1) + 2; burst < want {
+		t.Errorf("StartLimitBurst is %d, want at least %d", burst, want)
+	}
+	if loop := time.Duration(burst) * (pause + time.Second); loop >= window/2 {
+		t.Errorf("a quick crash loop takes %s to reach the limit, with a window of %s", loop, window)
+	}
+}
+
 // A passed update that could not be recorded is recorded by the next housekeeping run.
 func TestHousekeepingRecordsAPassedUpdate(t *testing.T) {
 	data := installedData(t)
