@@ -74,3 +74,29 @@ test('a 401 that comes late, for a session that is over, does not end the one af
 	globalThis.fetch = answer;
 	assert.equal(sent, mine);
 });
+
+test('a sign-out the server did not confirm is said to have failed; a newer session in the cookie is ended too', async () => {
+	const answer = globalThis.fetch;
+	const refuse = (code, st = 403) => new Response(JSON.stringify({ error: { code, message: 'refused' } }), { status: st });
+	const run = async (answers) => {
+		status = 200;
+		globalThis.fetch = answer;
+		await api.getSession();
+		const sent = [];
+		globalThis.fetch = async (to, init) => {
+			if (!to.endsWith('/logout')) return answer(to, init);
+			sent.push(init.headers['X-SD-CSRF']);
+			const next = answers.shift();
+			if (next === 'none') throw new TypeError('no connection');
+			return next ? refuse(...next) : new Response('{}', { status: 200 });
+		};
+		const out = await api.logout().then(() => 'out', () => 'still in');
+		globalThis.fetch = answer;
+		return [out, sent.length, new Set(sent).size];
+	};
+	assert.deepEqual(await run([['csrf']]), ['out', 2, 2]);
+	assert.deepEqual(await run([['csrf'], ['csrf']]), ['still in', 2, 2]);
+	assert.deepEqual(await run(['none']), ['still in', 1, 1]);
+	assert.deepEqual(await run([['error', 524]]), ['still in', 1, 1]);
+	assert.deepEqual(await run([['revoked', 401]]), ['out', 1, 1]);
+});

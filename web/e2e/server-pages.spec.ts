@@ -1,4 +1,4 @@
-import type { Page } from '@playwright/test';
+import type { Route, Page } from '@playwright/test';
 // @ts-expect-error the demo's answers are plain JavaScript
 import { SERVER_READS } from '../scripts/demo-server.mjs';
 import { expect, expectNoAxeViolations, signIn, test } from './fixtures';
@@ -790,3 +790,24 @@ test.describe('The pages of the server: a change that goes on belongs to who ask
 		await expect(field).toHaveValue('');
 	});
 });
+
+for (const [what, fail] of [
+	['is refused', (r: Route) => r.fulfill({ status: 500, contentType: 'application/json', body: JSON.stringify({ error: { code: 'internal', message: 'It broke.' } }) })],
+	['gets no answer', (r: Route) => r.abort()]
+] as const) {
+	test(`A sign-out that ${what} does not say "You signed out."`, async ({ page, server, admin, allow5xx }) => {
+		allow5xx();
+		await signIn(page, server, admin);
+		await page.route('**/api/v1/auth/logout', fail);
+		const out = async () => {
+			await page.getByRole('banner').getByRole('button', { name: 'Account menu' }).click();
+			await page.getByRole('banner').getByRole('button', { name: 'Sign out' }).click();
+		};
+		await out();
+		await expect(page.getByRole('alert').filter({ hasText: 'You may still be signed in' })).toBeVisible();
+		await expect(page).not.toHaveURL(/signed-out/);
+		await page.unroute('**/api/v1/auth/logout');
+		await out();
+		await expect(page).toHaveURL(/\/signed-out\?reason=signed_out/);
+	});
+}

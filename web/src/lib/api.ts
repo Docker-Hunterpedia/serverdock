@@ -313,14 +313,23 @@ export async function withStepUp<T>(fn: () => Promise<T>): Promise<T> {
 /** Step-up: a TOTP code extends the fresh-2FA window by 5 minutes. */
 export const reauth = (code: string) => call<{ mfa_fresh_until?: string }>('POST', '/api/v1/auth/reauth', { body: { code } });
 
-/** Signs out (always runs) and forgets the CSRF token. */
+/** Signs out and forgets the CSRF token. It throws when the server did not confirm it: the session may then live on. */
 export async function logout() {
 	sessionEnded(true); // before the request: nothing is sent for this session from now on
+	const end = () => call<unknown>('POST', '/api/v1/auth/logout');
 	try {
-		await call<unknown>('POST', '/api/v1/auth/logout');
-	} finally {
-		csrf = '';
+		try {
+			await end();
+		} catch (e) {
+			if (!(e instanceof ApiError && e.code === 'csrf')) throw e;
+			// The cookie is that of a newer sign-in: its token is read, and that session is the one to end.
+			await getSession();
+			await end();
+		}
+	} catch (e) {
+		if (!(e instanceof ApiError && e.status === 401)) throw e; // 401: there is no session any more
 	}
+	csrf = '';
 }
 
 export type SessionInfo = {

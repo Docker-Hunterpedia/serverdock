@@ -21,6 +21,7 @@
 	import { closed } from '../../lib/me.svelte';
 	import NeedsAdmin from '../../lib/NeedsAdmin.svelte';
 	import { confirmThisBrowser, forgetConfirmation } from '../../lib/push';
+	import StatusIcon from '../../lib/StatusIcon.svelte';
 	import SelfStatus from '../../lib/SelfStatus.svelte';
 	import StateBadge from '../../lib/StateBadge.svelte';
 
@@ -145,7 +146,15 @@
 		mainEl?.scrollIntoView();
 	}
 
+	/** The server did not confirm the sign-out. Said until the person goes elsewhere or tries again. */
+	let stillIn = $state(false);
+	$effect(() => {
+		void page.url.pathname;
+		stillIn = false;
+	});
 	async function signOut() {
+		stillIn = false;
+		const { unsavedCodes, unsavedSecret } = guard;
 		// Unsaved recovery codes are shown once: ask before ending the session, not after.
 		if (guard.unsavedCodes) {
 			const ok = await confirmDialog?.ask({
@@ -168,7 +177,9 @@
 		try {
 			await logout();
 		} catch {
-			/* the server clears the cookie even when the audit log is down; go on */
+			Object.assign(guard, { unsavedCodes, unsavedSecret });
+			stillIn = true;
+			return;
 		}
 		await goto('/signed-out?reason=signed_out');
 	}
@@ -279,6 +290,7 @@
 			<div class={['page', { infra: screen.wide && !sidebar.open && server }]}>
 				{#if screen.wide && !sidebar.open && server}<InfraServers {path} {server} />{/if}
 				<main id="main" tabindex="-1" bind:this={mainEl}>
+					<div role="alert">{#if stillIn}<p><StatusIcon name="error" /> You may still be signed in: the server did not confirm it. Try again.</p>{/if}</div>
 					{#if closed(path)}<NeedsAdmin />{:else}
 						<!-- Another service, database or project is another page: nothing read or typed for one is shown or sent for the next. -->
 						{#key `${JSON.stringify(page.params)}${page.url.searchParams.get('project')}`}{@render children()}{/key}
