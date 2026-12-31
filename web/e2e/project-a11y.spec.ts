@@ -1,6 +1,6 @@
 import type { Page } from '@playwright/test';
 import { expect, signIn, test } from './fixtures';
-import { mockAction, serviceFixture } from './seed';
+import { mockAction, serviceFixture, mockServiceDetail } from './seed';
 
 // The accessibility review of plan 0051: each test fails without the change it names.
 test.use({ storageState: { cookies: [], origins: [] } });
@@ -218,6 +218,59 @@ test("after a card was moved here, another person's place for it is shown on the
 	places[0] = { service: 'api', x: 400, y: 200 };
 	await page.getByRole('button', { name: 'Refresh' }).first().click();
 	await expect.poll(() => li.getAttribute('style')).not.toBe(mine);
+});
+
+test('second look: Enter in a field with an error gives the field a new focus, so the error is read', async ({ page, server, admin }) => {
+	await fake(page);
+	await mockAction(page, 'projects.variables', { project: 'shop', stale: [], scopes: [{ scope: 'project', version: 1, variables: [{ name: 'TOKEN', used_by: [] }] }] });
+	await signIn(page, server, admin);
+	await page.goto(`${server.baseURL}/projects/shop/variables`);
+	const enterAndCount = (id: string) =>
+		page.locator(id).evaluate((el) => {
+			(window as unknown as { focused: number }).focused = 0;
+			el.addEventListener('focus', () => (window as unknown as { focused: number }).focused++);
+		});
+	const count = () => page.evaluate(() => (window as unknown as { focused: number }).focused);
+	await page.getByRole('button', { name: 'Reveal values of project variables' }).click();
+	await page.locator('#var-code').fill('12');
+	await enterAndCount('#var-code');
+	await page.locator('#var-code').press('Enter');
+	await expect.poll(count).toBe(1);
+	await expect(page.locator('#var-code')).toBeFocused();
+	await page.getByRole('dialog').getByRole('button', { name: 'Cancel' }).click();
+	await page.getByRole('button', { name: /^Add variable/ }).first().click();
+	await page.locator('#v-name').fill('1 bad name');
+	await enterAndCount('#v-name');
+	await page.locator('#v-name').press('Enter');
+	await expect.poll(count).toBe(1);
+});
+
+test('second look: a restart that ends on a service with an older failed deploy is not told as a failed deploy', async ({ page, server, admin }) => {
+	let reads = 0;
+	const last = { number: 3, status: 'failed', trigger: 'manual', created_at: '2026-01-01T00:00:00Z', finished_at: '2026-01-01T00:01:00Z' };
+	await fake(page, () => [svc('api', { state: reads++ ? 'running' : 'restarting', last_deploy: last })]);
+	await page.clock.install();
+	await signIn(page, server, admin);
+	await page.goto(`${server.baseURL}/projects/shop`);
+	await expect(card(page, 'api')).toBeVisible();
+	await page.clock.runFor(4500);
+	await expect(page.getByRole('status').filter({ hasText: 'api: running.' })).toBeAttached();
+	await expect(page.locator('main')).not.toContainText('deploy #3 failed');
+});
+
+test('second look: a delete that stopped halfway is said on the card', async ({ page, server, admin }) => {
+	await fake(page, () => [svc('api', { needs_attention: 'delete_interrupted' }), svc('db', { needs_attention: 'delete_confirm_again' })]);
+	await signIn(page, server, admin);
+	await page.goto(`${server.baseURL}/projects/shop`);
+	await expect(card(page, 'api')).toContainText('A delete was interrupted');
+	await expect(card(page, 'db')).toContainText('Delete asks to be confirmed again');
+});
+
+test('second look: "Who can reach" does not say the internet cannot, where ports may be published', async ({ page, server, admin }) => {
+	await mockServiceDetail(page, serviceFixture({ project: 'shop', name: 'api', active_deploy: 1, container_port: 80, public_port: null }), []);
+	await signIn(page, server, admin);
+	await page.goto(`${server.baseURL}/services/shop/api`);
+	await expect(page.locator('main')).toContainText('No domain and no public port. Published ports and access from outside are not listed here.');
 });
 
 test('the smaller points: moves say the way, zoom and card buttons say their state, Clear keeps focus, Stop is last', async ({ page, server, admin }) => {

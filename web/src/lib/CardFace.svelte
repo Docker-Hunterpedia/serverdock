@@ -33,6 +33,10 @@
 		const d = s.domains?.find((x) => x.primary) ?? s.domains?.[0];
 		return d ? d.unicode || d.name : s.public_port ? appAddress(s.public_port) : '';
 	});
+	// A delete that stopped halfway must not look like a normal service.
+	const problem = $derived(
+		s.needs_attention === 'delete_interrupted' ? 'A delete was interrupted' : s.needs_attention === 'delete_confirm_again' ? 'Delete asks to be confirmed again' : s.restore_held ? 'Held after a restore' : s.oom ? 'Ran out of memory' : ''
+	);
 	const uid = $props.id();
 	let dots: HTMLButtonElement | undefined = $state();
 
@@ -58,7 +62,7 @@
 	{#if quiet}<span class="sr" id="{uid}-uses">Uses {uses.map((u) => u.to).join(' and ')}</span>
 	{:else}<p class="uses">Uses {#each uses as u, i (u.to)}{i ? ', ' : ''}<b title={u.names.join(', ')}>{u.to}</b>{/each}</p>{/if}
 {/if}
-{#if s.oom || s.restore_held}<p class="why"><StatusIcon name="warn" /> {s.restore_held ? 'Held after a restore' : 'Ran out of memory'}</p>{/if}
+{#if problem}<p class="why"><StatusIcon name="warn" /> {problem}</p>{/if}
 <p class="last">
 	{#if l}
 		{const m = $derived(deployStatusInfo(l.status))}

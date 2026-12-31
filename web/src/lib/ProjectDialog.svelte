@@ -80,7 +80,8 @@
 	// Back closes the dialog, and the page under it stays. A link that leads away asks first when something would be
 	// lost. A running terminal asks by itself (TerminalView), so it is not asked about twice.
 	beforeNavigate((nav) => {
-		if (!shown) return;
+		// A lost session is never asked about.
+		if (!shown || nav.to?.url.pathname === '/signed-out') return;
 		const terminal = shown.kind === 'terminal';
 		if (nav.type === 'popstate') {
 			if (terminal) return;

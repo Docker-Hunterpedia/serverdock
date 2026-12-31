@@ -166,7 +166,7 @@
 			);
 			const queued = (out.queued ?? []).map((q) => q.service.slice(q.service.indexOf('/') + 1));
 			// Queued is not deleted, and the page says so.
-			if (services.length) status = [queued.length ? `Delete queued for ${queued.join(', ')}.` : 'The deletes are already queued.', 'They are not deleted yet. The project goes with its last service; you can leave this page.', out.notice].filter(Boolean).join(' ');
+			if (services.length) status = [queued.length ? `Delete queued for ${queued.join(', ')}.` : 'The deletes are already queued.', 'They are not deleted yet. The project goes with its last service; you can leave this page. Use Refresh, or open a service, to see how it went.', out.notice].filter(Boolean).join(' ');
 			else if (out.notice) status = `${name} is deleted. ${out.notice}`;
 			else return await goto('/');
 			await ctx.load();

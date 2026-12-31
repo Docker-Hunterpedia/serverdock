@@ -80,11 +80,11 @@ export class ProjectCtx {
 
 	/** Takes the services just read, and says how each one that was at work has ended. */
 	private ended(next: Service[]): string {
-		const was = new Set(this.list.filter(working).map((s) => s.service));
+		const was = new Map(this.list.filter(working).map((s) => [s.service, s.last_deploy?.status === 'queued' || s.last_deploy?.status === 'running']));
 		this.services = next;
 		return next
 			.filter((s) => was.has(s.service) && !working(s))
-			.map((s) => (s.last_deploy?.status === 'failed' ? `${s.name}: deploy #${s.last_deploy.number} failed.` : `${s.name}: ${stateInfo(s.state).word.toLowerCase()}.`))
+			.map((s) => (was.get(s.service) && s.last_deploy?.status === 'failed' ? `${s.name}: deploy #${s.last_deploy.number} failed.` : `${s.name}: ${stateInfo(s.state).word.toLowerCase()}.`))
 			.join(' ');
 	}
 

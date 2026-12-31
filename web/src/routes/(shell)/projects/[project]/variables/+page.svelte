@@ -1,6 +1,6 @@
 <script lang="ts">
 	// The shared variables of a project (plan 0051 D4, D11). Names and users are read with the page; a value only after
-	// a one-time code, one set at a time, and it is forgotten when the page is left or hidden.
+	// a one-time code, one set at a time, and it is forgotten when the page is left or unloaded.
 	import { onDestroy, tick, untrack } from 'svelte';
 	import Card from '../../../../../lib/Card.svelte';
 	import ConfirmDialog from '../../../../../lib/ConfirmDialog.svelte';
@@ -40,7 +40,7 @@
 			if (msg !== undefined) error = `The variables could not be loaded: ${msg}`;
 		}
 	}
-	// Forgotten when the page is hidden too, as on the page of one service's variables.
+	// Forgotten on pagehide too: the page may be kept by the browser.
 	const forget = () => (shown = {});
 	$effect(() => {
 		void ctx.project;
@@ -87,11 +87,17 @@
 		base = of(s)?.version ?? 0;
 		editDialog?.open();
 	}
+	/** Focus, also when the field already has it (Enter was pressed there): only a new focus reads the error. */
+	function toField(id: string) {
+		const el = document.getElementById(id);
+		if (el && el === document.activeElement) el.blur();
+		el?.focus();
+	}
 	/** A problem with the name: the field takes the focus, so its description is read. */
 	async function nameProblem(message: string) {
 		formError = message;
 		await tick();
-		document.getElementById('v-name')?.focus();
+		toField('v-name');
 	}
 	const short = (v: string) => v.length > 0 && new TextEncoder().encode(v).length < 8;
 	async function save(e: SubmitEvent) {
@@ -153,7 +159,7 @@
 		if (code.length !== 6) {
 			codeError = 'Enter the 6 digits from your authenticator app.';
 			await tick();
-			return void document.getElementById('var-code')?.focus();
+			return void toField('var-code');
 		}
 		if (busy) return;
 		busy = true;
@@ -170,7 +176,7 @@
 			code = '';
 			codeError = await refused(err);
 			await tick();
-			document.getElementById('var-code')?.focus();
+			toField('var-code');
 		} finally {
 			busy = false;
 		}

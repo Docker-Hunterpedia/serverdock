@@ -139,12 +139,15 @@
 		const w = Math.max(...boxes.map((b) => b.x + b.w)) - x;
 		const h = Math.max(...boxes.map((b) => b.y + b.h)) - y;
 		// Room is left for the controls in the corners. On a phone the cards stay readable and the board is panned.
-		const k = clampK(Math.max(el.clientWidth < 600 ? 0.7 : 0.3, Math.min(1, (el.clientWidth - 48) / w, (el.clientHeight - 140) / h)));
-		view = { k, x: (el.clientWidth - w * k) / 2 - x * k, y: (el.clientHeight - h * k) / 2 - y * k };
+		const k = clampK(Math.max(el.clientWidth < 600 ? 0.7 : 0.3, Math.min(1, (el.clientWidth - 48) / w, (el.clientHeight - 140 - topRoom()) / h)));
+		view = { k, x: (el.clientWidth - w * k) / 2 - x * k, y: (el.clientHeight + topRoom() - h * k) / 2 - y * k };
 		if (w * k > el.clientWidth) view.x = 16 - x * k;
-		if (h * k > el.clientHeight) view.y = 16 - y * k;
+		if (h * k > el.clientHeight - topRoom()) view.y = 16 + topRoom() - y * k;
 	}
 	const HUD = 72;
+	let hint: HTMLElement | undefined = $state();
+	/** On a narrow window the hint lies over the top of the board, not in a corner. */
+	const topRoom = () => (hint && matchMedia('(max-width: 75rem)').matches ? hint.offsetHeight + 12 : 0);
 	/** A card that took the focus is brought into view. */
 	function reveal(name: string) {
 		if (!el) return;
@@ -153,7 +156,7 @@
 		const [l, t, w, h] = [p.x * view.k + view.x, p.y * view.k + view.y, s.w * view.k, s.h * view.k];
 		if (l < 8) view.x += 16 - l;
 		else if (l + w > el.clientWidth - 8) view.x -= l + w - el.clientWidth + 16;
-		if (t < 8) view.y += 16 - t;
+		if (t < 8 + topRoom()) view.y += 16 + topRoom() - t;
 		// The zoom and Arrange buttons lie over the bottom of the board.
 		else if (t + h > el.clientHeight - HUD) view.y -= t + h - el.clientHeight + HUD + 8;
 	}
@@ -403,7 +406,7 @@
 		</div>
 		<div class="box"><button type="button" class="word" onclick={arrange}><Icon name="arrange" /> Arrange</button></div>
 	</div>
-	<p class="hud hint">
+	<p class="hud hint" bind:this={hint}>
 		{#if ctx.linksFailed}The connections between the services could not be read.{:else if links.length || ctx.unread.length}Lines are read from each app's variables.{#if ctx.unread.length}{' '}Not known for {ctx.unread.join(', ')}.{/if}{/if}
 		<span class="mouse">Drag to move. Ctrl or ⌘ + scroll to zoom. Right click or Shift+F10 for actions. Arrow keys move a focused card.</span>
 		<span class="touch">Drag to move. Pinch to zoom. Use ⋯ for actions.</span>
@@ -540,6 +543,7 @@
 		bottom: 0.75rem;
 		max-width: min(34rem, 45%);
 		margin: 0;
+		background: var(--bg);
 		color: var(--faint);
 		font-size: 0.8125rem;
 		text-align: right;
