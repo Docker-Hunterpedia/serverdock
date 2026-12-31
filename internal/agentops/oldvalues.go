@@ -47,7 +47,7 @@ const (
 // OldHandlers is old_values, for this server's own agent only.
 func OldHandlers(d AdoptDeps) map[string]agent.Handler {
 	d.moving = true
-	return map[string]agent.Handler{agent.OpOldValues: (&adopter{d}).oldValues, agent.OpOldLook: (&adopter{d}).oldLook}
+	return map[string]agent.Handler{agent.OpOldValues: (&adopter{d}).oldValues, agent.OpOldLook: (&adopter{d}).oldLook, agent.OpOldRecords: (&adopter{d}).oldRecords}
 }
 
 // found is an old app resolved to the container to read, or the reason there is none.
