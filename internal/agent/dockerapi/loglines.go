@@ -207,6 +207,15 @@ func (d *logDemux) end(broken bool) error {
 	if err := d.flushLast(); err != nil {
 		return err
 	}
+	// A read with an end makes every line it keeps a whole one. A long line that has not
+	// ended must not become one: it can stop in the middle of a secret.
+	if l, ok := d.dst.(*lastLines); ok && (d.open >= 0 || d.part[0] != nil || d.part[1] != nil || d.part[2] != nil) {
+		if d.open >= 0 {
+			l.part = nil
+		}
+		l.open = true
+		return d.release()
+	}
 	if d.first >= 0 && d.part[d.first] != nil {
 		s := d.first
 		line := d.part[s]

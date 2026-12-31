@@ -536,6 +536,10 @@ func (l *DeployLogs) openTail(ctx context.Context, container string, tail int, b
 	if err != nil {
 		return nil, 0, fmt.Errorf("the container's log could not be read: %s", cleanErr(err))
 	}
+	src = struct {
+		io.Reader
+		io.Closer
+	}{agent.WithoutHalfLine(src), src}
 	first, err := io.ReadFull(src, buf[:len(agentErrLine)])
 	if err != nil && !errors.Is(err, io.EOF) && !errors.Is(err, io.ErrUnexpectedEOF) {
 		src.Close()

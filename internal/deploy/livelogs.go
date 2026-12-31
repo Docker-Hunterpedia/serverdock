@@ -592,7 +592,7 @@ func (l *LiveLogs) search(ctx context.Context, actor actions.Actor, in SearchIn)
 		}
 		// A last line without its end is not searched when the read was cut there: it can
 		// hold the start of a secret.
-		read := &cutReader{r: rc, left: searchReadCap}
+		read := &cutReader{r: agent.WithoutHalfLine(rc), left: searchReadCap}
 		sc := bufio.NewScanner(read)
 		sc.Buffer(make([]byte, 64<<10), 1<<20)
 		sc.Split(read.lines)

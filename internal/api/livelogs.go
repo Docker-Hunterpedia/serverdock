@@ -15,6 +15,7 @@ import (
 	"github.com/coder/websocket"
 
 	"github.com/Docker-Hunterpedia/serverdock/internal/actions"
+	"github.com/Docker-Hunterpedia/serverdock/internal/agent"
 	"github.com/Docker-Hunterpedia/serverdock/internal/audit"
 	"github.com/Docker-Hunterpedia/serverdock/internal/auth"
 	"github.com/Docker-Hunterpedia/serverdock/internal/deploy"
@@ -48,12 +49,11 @@ const (
 	liveLongLine = "[a very long line is not shown]"
 	// Shown for text that had no line end when the stream ended: a broken connection can
 	// end it anywhere, and that cannot always be told from a clean end.
-	liveNoEnd = "[the last line had no end and is not shown]"
+	liveNoEnd = "[the last line had no end and is not shown here: set To under Read or search output to read it]"
 	// How much of a longer line must fill what is shown, for its first part to be whole.
 	liveWholeMax = 48 << 10
-	// agentStreamFailed is what the agent writes when Docker's stream broke. It follows
-	// what came, also the unfinished start of a line.
-	agentStreamFailed = "serverdock-agent: log stream failed"
+	// agentStreamFailed follows what came, also the unfinished start of a line.
+	agentStreamFailed = agent.LogFailedLine
 )
 
 // liveSessionCheck is how often an open stream checks that its session is still
@@ -222,7 +222,7 @@ func readLiveLines(ctx context.Context, src io.Reader, clean func(string) string
 		more := errors.Is(err, bufio.ErrBufferFull)
 		if len(b) > 0 && !long {
 			text := strings.TrimRight(string(b), "\r\n")
-			before, failed := strings.CutSuffix(text, agentStreamFailed)
+			before, failed := agent.CutLogFailure(text)
 			var line string
 			switch {
 			case more:

@@ -2,10 +2,13 @@ package dockerapi
 
 import (
 	"bytes"
+	"encoding/binary"
 	"errors"
 	"io"
 	"strings"
 	"testing"
+
+	"github.com/Docker-Hunterpedia/serverdock/internal/agent"
 )
 
 func TestDemuxLogKeepsALongLineTogether(t *testing.T) {
@@ -88,6 +91,40 @@ func TestDemuxLogBrokenReadWritesNothingUnended(t *testing.T) {
 		var dst strings.Builder
 		if err := demuxLog(&dst, bytes.NewReader(c.in), false); !errors.Is(err, io.ErrUnexpectedEOF) || dst.String() != c.want {
 			t.Errorf("%s: %v, %d bytes, want %d", name, err, dst.Len(), len(c.want))
+		}
+	}
+}
+
+// A read with an end keeps the last lines as whole ones. A long line the app has not
+// finished must not become one: it can stop in the middle of a secret.
+func TestDemuxLogWindowLeavesAnUnfinishedLongLineOut(t *testing.T) {
+	frame := func(stream byte, p string) string {
+		var h [8]byte
+		h[0] = stream
+		binary.BigEndian.PutUint32(h[4:], uint32(len(p)))
+		return string(h[:]) + p
+	}
+	part := strings.Repeat("p", logPart-6) + "KEY=ha"
+	for name, c := range map[string]struct {
+		in, want string
+	}{
+		"not finished":     {frame(1, "whole\n") + frame(1, part), "whole\n" + agent.LogWindowOpenLine + "\n"},
+		"the first of all": {frame(1, part) + frame(2, "err\n"), "err\n" + agent.LogWindowOpenLine + "\n"},
+		"very long":        {frame(1, "whole\n") + strings.Repeat(frame(1, part), 6), "whole\n" + agent.LogWindowOpenLine + "\n"},
+		// A short piece without its end is the end of a run: it is the app's last words.
+		"the last words":      {frame(1, "whole\n") + frame(1, "last words"), "whole\nlast words\n"},
+		"a long line's words": {frame(1, part) + frame(1, "end"), part + "end\n"},
+	} {
+		var last lastLines
+		if err := demuxLog(&last, strings.NewReader(c.in), false); err != nil {
+			t.Fatal(name, err)
+		}
+		var out strings.Builder
+		if err := last.flush(&out); err != nil {
+			t.Fatal(name, err)
+		}
+		if out.String() != c.want {
+			t.Errorf("%s: %d bytes ending %q, want %d", name, out.Len(), out.String()[max(0, out.Len()-80):], len(c.want))
 		}
 	}
 }

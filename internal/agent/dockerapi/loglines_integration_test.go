@@ -60,3 +60,48 @@ func TestRealDockerLongLineKeptTogether(t *testing.T) {
 		}
 	}
 }
+
+// A read with an end shows a last line without a line break only when the app really ended
+// there. While the app runs, neither a short one nor the start of a long one is in it.
+func TestRealDockerWindowShowsAnUnendedLineOnlyAfterTheEnd(t *testing.T) {
+	sock := os.Getenv("DOCKER_SOCK")
+	if sock == "" {
+		sock = DefaultSocket
+	}
+	c := New(sock)
+	t.Cleanup(c.Close)
+	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+	defer cancel()
+	for name, k := range map[string]struct {
+		script, shows string
+		running       string // what a read gives while the app runs
+	}{
+		"sd-itest-unended-short": {`echo first; printf last-words-here; sleep 60`, "last-words-here", ""},
+		"sd-itest-unended-long":  {`echo first; head -c 16378 /dev/zero | tr '\0' x; printf SECRET-ACROSS; sleep 60`, "xSECRE", agent.LogWindowOpenLine},
+	} {
+		_ = exec.Command("docker", "rm", "-f", name).Run()
+		t.Cleanup(func() { _ = exec.Command("docker", "rm", "-f", name).Run() })
+		if out, err := exec.Command("docker", "run", "-d", "--name", name, "--log-driver", "local", "busybox:1", "sh", "-c", k.script).CombinedOutput(); err != nil {
+			t.Fatalf("%v: %.200s", err, out)
+		}
+		time.Sleep(3 * time.Second)
+		read := func() string {
+			var got strings.Builder
+			if err := c.LogsWindow(ctx, name, 100, agent.LogWindow{Timestamps: true, Until: time.Now().Unix() + 2}, &got); err != nil {
+				t.Fatal(name, err)
+			}
+			return got.String()
+		}
+		got := read()
+		if !strings.Contains(got, " first\n") || strings.Contains(got, k.shows) || strings.Contains(got, agent.LogWindowOpenLine) != (k.running != "") {
+			t.Errorf("%s while it runs: %d bytes, ends %q", name, len(got), got[max(0, len(got)-120):])
+		}
+		if out, err := exec.Command("docker", "kill", name).CombinedOutput(); err != nil {
+			t.Fatalf("%v: %.200s", err, out)
+		}
+		got = read()
+		if !strings.Contains(got, k.shows) {
+			t.Errorf("%s after its end: %d bytes, ends %q", name, len(got), got[max(0, len(got)-120):])
+		}
+	}
+}

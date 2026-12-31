@@ -28,7 +28,7 @@ ServerDock says what it left out under the form.
 | **Cut** | A limit of lines was reached. Set **To** to the time it names to see older lines. |
 | **Read in part** | The newest lines were not reached, because there was too much to read in time. Set a time in **To**, or read fewer lines. |
 | **Not read: too much output before that time** | Choose a later **From**. |
-| **A line was left out** | It was too long, had no end yet, or could have been half of a longer line. Live output shows it if it is among the newest 1,000 lines. |
+| **A line was left out** | It was too long, had no end yet, or could have been half of a longer line. Live output shows it if it is among the newest 1,000 lines. Live output does not show a last line without a line end: set **To** to read it, if the app stopped there. |
 | **The oldest line in this time is from …** | The app wrote nothing before that, or the lines are no longer kept. |
 | **Deploy … went live at …** | A newer version is running. The output of the one before is on its deploy's page. |
 | **Only one of 3 containers was read** | Choose another one in **Container to search**. |

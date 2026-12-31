@@ -382,6 +382,9 @@ func (l *LiveLogs) aiOutput(ctx context.Context, project, app string, span aiSpa
 		if got.failed {
 			out.note("%s: its output could not be read in full.", c.label)
 		}
+		if got.open {
+			out.note("%s: the app had not finished its last line, which is not there.", c.label)
+		}
 		if got.long > 0 {
 			out.note("%s: %d lines over 64 KiB were dropped.", c.label, got.long)
 		}
@@ -438,6 +441,7 @@ type aiGot struct {
 	skipped                bool // the first line was left out
 	keyed                  int  // lines dropped as part of a key
 	broken                 bool // the connection to the server ended first
+	open                   bool // the app had not finished its last line, which is not there
 }
 
 // limit says which limit of one read the container reached, "" for none. Docker's tail
@@ -464,7 +468,7 @@ func (g aiGot) lines1() int {
 // aiRead reads one container's stream, at most *budget bytes of it. A last line without its
 // end is dropped: a cut could leave the start of a secret.
 func aiRead(r io.Reader, where string, stamped bool, budget *int) (got aiGot) {
-	lim := &io.LimitedReader{R: r, N: int64(*budget)}
+	lim := &io.LimitedReader{R: agent.WithoutHalfLine(r), N: int64(*budget)}
 	br := bufio.NewReaderSize(lim, aiLongLine)
 	var buf []byte
 	var pem pemFilter
@@ -495,6 +499,11 @@ func aiRead(r io.Reader, where string, stamped bool, budget *int) (got aiGot) {
 			var rest string
 			var ok bool
 			var broken bool
+			if line == agent.LogWindowOpenLine {
+				got.open = true
+				got.pieces--
+				continue
+			}
 			if at, rest, ok, broken = unstamp(line); ok {
 				split = broken
 				got.pieces += (len(line) - dockerStampLen - len(rest)) / dockerStampLen

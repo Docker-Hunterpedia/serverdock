@@ -60,10 +60,13 @@ const (
 var leftWhy = [leftReasons][2]string{
 	leftFirst:      {"it can be the second half of a longer one. Live output shows it if it is among the newest 1,000 lines.", "they can be the second halves of longer ones. Live output shows them if they are among the newest 1,000 lines."},
 	leftLong:       {"it is longer than 64 KiB. Live output shows its start if it is among the newest 1,000 lines.", "they are longer than 64 KiB. Live output shows their starts if they are among the newest 1,000 lines."},
-	leftUnfinished: {"it had no end yet. Live output shows it if it is among the newest 1,000 lines.", "they had no end yet. Live output shows them if they are among the newest 1,000 lines."},
+	leftUnfinished: {"it had no end yet. If the app stopped there, set To to read it.", "they had no end yet. If the app stopped there, set To to read them."},
 	leftSplit:      {"a line of the other output stands inside it. Live output shows it if it is among the newest 1,000 lines.", "lines of the other output stand inside them. Live output shows them if they are among the newest 1,000 lines."},
 	leftNoStamp:    {"it came without Docker's time. Live output shows it if it is among the newest 1,000 lines.", "they came without Docker's time. Live output shows them if they are among the newest 1,000 lines."},
 }
+
+// leftOpen replaces leftUnfinished in a read with an end: setting To is no advice there.
+var leftOpen = [2]string{"the app had not finished writing it.", "the app had not finished writing them."}
 
 // timed is what one container's read about a time found.
 type timed struct {
@@ -93,7 +96,7 @@ func (t *timed) leave(why int, at time.Time, span aiSpan) {
 // Docker's time off before anything is removed (it can stand inside a long line and split a
 // secret), then the secrets, and only then the match.
 func readTimed(r io.Reader, ref string, span aiSpan, rd *redact.Redactor, re *regexp.Regexp) (t timed) {
-	lim := &io.LimitedReader{R: r, N: searchReadCap}
+	lim := &io.LimitedReader{R: agent.WithoutHalfLine(r), N: searchReadCap}
 	br := bufio.NewReaderSize(lim, aiLongLine)
 	var buf []byte
 	first, tooLong := true, false
@@ -119,6 +122,11 @@ func readTimed(r io.Reader, ref string, span aiSpan, rd *redact.Redactor, re *re
 		line := strings.TrimRight(string(buf), "\r\n")
 		buf = buf[:0]
 		at, rest, ok, split := unstamp(line)
+		// A read with an end: the agent did not send a line the app had not finished.
+		if !ok && line == agent.LogWindowOpenLine {
+			t.left[leftUnfinished]++
+			continue
+		}
 		// An app's lines carry Docker's time, so this one is the agent's own.
 		if !ok && strings.HasPrefix(line, "serverdock-agent: ") {
 			t.full, t.failed = t.full || line == agent.LogWindowFullLine, true
@@ -196,9 +204,13 @@ func (t timed) notes(span aiSpan, tail int, cutOff bool) (notes []string) {
 			continue
 		}
 		left += n
-		lines, at, words := "1 line", "", leftWhy[why][0]
+		why2 := leftWhy[why]
+		if why == leftUnfinished && !span.until.IsZero() {
+			why2 = leftOpen
+		}
+		lines, at, words := "1 line", "", why2[0]
 		if n > 1 {
-			lines, words = grouped(n)+" lines", leftWhy[why][1]
+			lines, words = grouped(n)+" lines", why2[1]
 		}
 		if !t.leftAt[why].IsZero() {
 			at = " at " + span.clock(t.leftAt[why])

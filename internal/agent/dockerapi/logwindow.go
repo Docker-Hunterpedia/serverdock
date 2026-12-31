@@ -85,6 +85,7 @@ type lastLines struct {
 	lines [][]byte
 	size  int
 	part  []byte
+	open  bool // the app had not finished its last line, which is left out
 }
 
 func (l *lastLines) Write(p []byte) (int, error) {
@@ -130,6 +131,10 @@ func (l *lastLines) flush(w io.Writer) error {
 		if _, err := w.Write(line); err != nil {
 			return err
 		}
+	}
+	if l.open {
+		_, err := io.WriteString(w, agent.LogWindowOpenLine+"\n")
+		return err
 	}
 	return nil
 }

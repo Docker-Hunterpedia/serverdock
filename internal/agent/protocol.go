@@ -460,6 +460,10 @@ var ErrLogWindowFull = errors.New("too much output before that time")
 // LogWindowFullLine is all that the stream of such a read holds.
 const LogWindowFullLine = "serverdock-agent: log_window_full: Too much output before that time. Choose a later start"
 
+// LogWindowOpenLine ends the stream of a read with Until whose last line the app had not
+// finished: that line is not in it.
+const LogWindowOpenLine = "serverdock-agent: the last line is not finished"
+
 // Following reports whether the log stream follows new output.
 func (o Op) Following() bool { return o.Follow == nil || *o.Follow }
 
