@@ -338,6 +338,11 @@ The gate keeps the firewall's own reason when its change waits, not one reason f
 
 An alert is closed only on a complete reading: a log that reaches back a day, and a port SSH was seen to listen on.
 
+## Found on Ubuntu 22.04 after the firewall merge
+
+- A reload that kills the daemon kills it again at the way back's own reload, so the undo unit fails although the old files are back and the plain start that follows answers. This is "the old settings are back" (`ssh_died`), not `ssh_not_restored`: the undo unit's failure is cleared when the daemon was dead, SSH answers and the files are as before. `TestSSHReloadThatKills`.
+- There `ssh.socket` and `ssh.service` conflict, and the socket starts a daemon for every connection (`Accept=yes`). So a change in socket mode restarts nothing: the container test leaves out the failing restart there, and expects no notice about a file that was not loaded.
+
 ## Guide
 
 `docs/guides/ssh-protection.md`: make a key, add it, turn passwords off, test in a new window, the way out through the console, what the failed count means and that the alert can be a day late.
