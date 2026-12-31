@@ -28,10 +28,20 @@ All notable changes are listed here. Each release has an honest **Breaking chang
 ### Breaking changes
 - **Security: two-factor at sign-in now counts for the whole session** (up to 7 days, or 12 hours without use). Deploys, domains, DNS, secrets, app terminals, deletes, new API tokens and invitations no longer ask for a code again. Changing how you sign in (password, authenticator, passkeys, recovery codes), making a person an administrator or a member, changing the panel's domain, setting the backup passphrase and opening a shell on the server still do. Somebody with your open session can now do all the rest, so sign out on shared computers and check Settings › Security. API tokens, AI clients and webhooks can do no more than before, and deleting still asks for the name. A queued job now runs while the sign-in that queued it counts, not only for 5 minutes. A session ended by the 5th wrong code, by the 20-session limit or by a change of the panel's name now cancels its jobs. [Decision](docs/decisions/0052-two-factor-at-sign-in-counts-for-the-session.md).
 
+### Restore ServerDock from the dashboard
+- **Settings › Backups › Restore ServerDock:** restore from storage, from this server or from an uploaded file. **Try it first** shows what would change and changes nothing. Then ServerDock restarts on the restored data, and goes back by itself if it cannot start on it.
+- **Go back** to how it was before the restore for 7 days, in the dashboard or with `sudo -u serverdock serverdock state back`.
+- A restore keeps apps added or deployed since the backup running. They are listed, and nothing of them is removed until you decide.
+
+### Signing out
+- A sign-out that the server did not confirm is no longer shown as done: the page says that you may still be signed
+  in. When another sign-in has happened in the same browser meanwhile, that session is ended.
+
 ### Your server without SSH
 - **The page of a server has tabs:** Overview, Services, Logs, Updates, Disk, Terminal and Settings, with a **Server** and a **Free space** menu. Restart a service, read the system's logs, free space, set the time zone, make a swap file, set automatic security updates, allow a backup folder, and add or remove SSH keys with buttons. For the server ServerDock runs on; other servers follow.
 - **Check everything** looks at ServerDock, Docker, your apps, the network, security and the disk, and has a **Fix** button where a button helps. **Repair ServerDock** puts back its own files from the signed release; **Repair update** finishes an update that was interrupted.
 - The buttons run a short, fixed list of jobs through a helper that runs as root only while a job runs. An upgraded server turns them on once: **Turn on server buttons**, or `sudo serverdock host-jobs enable`. `disable` turns them off.
+- A change whose window you close goes on, also through its later steps, and the server's page says how it ended. The server's pages are easier to use with a screen reader, the keyboard, zoom, a small phone and forced colours.
 - Linux updates moved from Settings › Updates to the server's **Updates** tab. The server's name is not typed any more; a two-factor code is asked instead when the last one is too old.
 - The terminal on the server can be turned on and off in the dashboard, with a code. Turned off at the server, only the server turns it on again.
 - New guide: [Manage your server from the dashboard](docs/guides/your-server.md).
@@ -73,6 +83,8 @@ The first passkey of an account can sign in, adding a first domain is easier, an
 - A service's page follows a restart or a deploy by itself.
 - Checkboxes line up with their labels.
 - Domains behind Cloudflare's proxy are described correctly.
+- **A restore that is interrupted no longer leaves a mix of old and new files.** The next start finishes it, or returns the earlier state by itself if ServerDock does not start on the restored one. New: `serverdock state back` returns to a state that a restore replaced.
+- **After a state restore, nothing is removed until you decide.** Apps added or deployed since the backup keep their containers: before, the first start removed them. **Deploy** replaces such an app and stops the old container only while the new one starts.
 - Warnings about pending updates, a needed restart and low disk space have a button to the page that fixes them, on ShieldDock and the Projects page. A command shows only when the button cannot be used, with the reason.
 - API: `shield.status` checks and `system.checks` give the command in a new `command` field; it is no longer part of `detail`.
 - Help links in the panel that opened a guide, the install page or the Compose page on GitHub now open the same page on https://serverdock.oday-bakkour.com.

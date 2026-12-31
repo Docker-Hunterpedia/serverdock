@@ -2,11 +2,13 @@
 	// The head of one server's page, its menus and its tabs (plan 0049 S6). What only the server that ServerDock runs on
 	// has (services, logs, updates, …) says so on the tabs of another server.
 	import { page } from '$app/state';
-	import { onDestroy, tick, type Snippet } from 'svelte';
+	import { onDestroy, onMount, tick, type Snippet } from 'svelte';
 	import Badge from '../../../../lib/Badge.svelte';
 	import Card from '../../../../lib/Card.svelte';
 	import GuideLink from '../../../../lib/GuideLink.svelte';
 	import PageHeading from '../../../../lib/PageHeading.svelte';
+	import StatusIcon from '../../../../lib/StatusIcon.svelte';
+	import { runs } from '../../../../lib/host/run.svelte';
 	import { ApiError } from '../../../../lib/api';
 	import ServerMenus from '../../../../lib/host/ServerMenus.svelte';
 	import { forget, readOwn, serverClock, srv, upText } from '../../../../lib/host/current.svelte';
@@ -31,6 +33,7 @@
 		['/terminal', 'Terminal'],
 		['/settings', 'Settings']
 	];
+	const tabTitle = $derived(TABS.find((t) => t[0] === sub)?.[1] ?? '');
 	const s = $derived(srv.name === name ? srv.s : undefined);
 	const mark = $derived(s ? statusMark(s.status, !!s.token_expires_at && new Date(s.token_expires_at).getTime() <= Date.now()) : undefined);
 	let now = $state(Date.now());
@@ -73,6 +76,20 @@
 			: [s?.agent_version && `ServerDock ${s.agent_version}`, s?.docker_version && `Docker ${s.docker_version}`].filter((x): x is string => !!x)
 	);
 
+	/** A change is told on the pages of the server it was about. */
+	// Filled a moment after the region is on the page: a region that arrives already filled is not read out.
+	let listening = $state(false);
+	onMount(() => {
+		const t = setTimeout(() => (listening = true), 150);
+		return () => clearTimeout(t);
+	});
+	const ended = $derived(listening && runs.ended?.server === name ? runs.ended : undefined);
+	/** The button goes with the message: the heading takes the focus. */
+	function dismiss() {
+		runs.ended = undefined;
+		document.querySelector<HTMLElement>('main h1')?.focus();
+	}
+
 	let strip: HTMLElement | undefined = $state();
 	// On a narrow screen the strip of tabs scrolls: the open tab is brought into view.
 	$effect(() => {
@@ -95,7 +112,7 @@
 		<div class="head server-head">
 			<div>
 				<p class="eyebrow"><a href="/infrastructure">Infrastructure</a> / <a href="/servers">Servers</a></p>
-				<PageHeading>{label} {#if mark}<Badge symbol={mark.symbol} icon={mark.icon} word={mark.word} tone={s?.status === 'instance_changed' ? 'strong' : s?.status === 'revoked' || s?.status === 'pending' ? 'dashed' : 'normal'} />{/if}</PageHeading>
+				<PageHeading>{label}<span class="sr">, {tabTitle}</span> {#if mark}<Badge symbol={mark.symbol} icon={mark.icon} word={mark.word} tone={s?.status === 'instance_changed' ? 'strong' : s?.status === 'revoked' || s?.status === 'pending' ? 'dashed' : 'normal'} />{/if}</PageHeading>
 				{#if facts.length}<ul class="facts" role="list" data-testid="server-facts">{#each facts as f, i (i)}<li>{f}</li>{/each}</ul>{/if}
 			</div>
 			<div class="actions">
@@ -109,6 +126,13 @@
 			</ul>
 		</nav>
 	{/if}
+	<!-- How a change ended whose dialog was closed. The status is always there, so that it is heard. -->
+	<div class={['run-end', { shown: !!ended }]}>
+		<div role="status" data-testid="run-ended">
+			{#if ended}<p><StatusIcon name={ended.ok ? 'ok' : ended.unknown ? 'info' : 'error'} /> <span>{ended.text}</span></p>{/if}
+		</div>
+		{#if ended}<button type="button" onclick={dismiss}>Dismiss<span class="sr"> the message about the last change</span></button>{/if}
+	</div>
 	{#if sub !== '' && loadError}<p class="note"><span aria-hidden="true">◌</span> Status unknown: could not read this server's row. {loadError}</p>{/if}
 	{#if sub === '' || local}
 		{@render children()}
@@ -156,5 +180,32 @@
 	.tabstrip {
 		position: relative;
 		margin-bottom: 1.125rem;
+	}
+	.run-end.shown {
+		display: flex;
+		flex-wrap: wrap;
+		align-items: center;
+		justify-content: space-between;
+		gap: 0.5rem 1rem;
+		margin: 0 0 1.125rem;
+		padding: 0.625rem 1rem;
+		border: 1px solid var(--field);
+		border-radius: 0.75rem;
+		overflow-wrap: anywhere;
+	}
+	.run-end p {
+		display: flex;
+		gap: 0.5rem;
+		margin: 0;
+	}
+	/* Touch: the links above the heading are targets of the project's size. */
+	@media (pointer: coarse), (max-width: 56.24rem) {
+		.server-head .eyebrow a {
+			display: inline-flex;
+			align-items: center;
+			justify-content: center;
+			min-width: var(--target);
+			min-height: var(--target);
+		}
 	}
 </style>

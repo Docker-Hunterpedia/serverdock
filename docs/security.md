@@ -282,7 +282,7 @@ Log text reaching MCP clients is covered by G13.
 |---|---|---|---|
 | `admin reset` used by a non-root local user | Needs the data-dir flock and write access to `DATA` (a 0700 directory owned by the service user) | M2 | Built (M2 step 7) |
 | `admin reset` leaving the panel half-configured, or reopening setup to the network without a token | It clears the administrator's password and TOTP, removes everyone else (named before the confirmation), deletes invitations, revokes sessions and tokens, and writes an audit row through the system invoker. **It writes no token itself**: the next server start writes a new 0600 setup token, and setup reopens only with it (`TestSetupReopensOnlyWithNewTokenAfterReset`) | M2 | **Built (M2 step 7, G4):** `TestAdminResetClearsExactlyTheAdminState`, `TestAdminExistsDefinition`. |
-| `state restore` from a forged archive | AEAD archive (X25519, HKDF, chunked AES-256-GCM) needs the passphrase; the header's argon2id parameters are capped before deriving; only allowed plain files are extracted; newer schemas refused; console only, holding the data-directory lock; what it replaces is kept | M7b | **Built (M7b, not reviewed):** [evidence](security-evidence.md#m7b-surface-as-built-with-the-tests-that-pin-it) |
+| `state restore` from a forged archive | AEAD archive (X25519, HKDF, chunked AES-256-GCM) needs the passphrase; the header's argon2id parameters are capped before deriving; only allowed plain files are extracted; newer schemas refused; on the console holding the data-directory lock, or from the dashboard ([below](#restore-from-the-dashboard)); what it replaces is kept | M7b | **Built (M7b, not reviewed):** [evidence](security-evidence.md#m7b-surface-as-built-with-the-tests-that-pin-it) |
 | A stolen state archive | Always encrypted; the server holds only the public key (and the archive MAC key, sealed with the master key: an archive forged with the public key alone is refused at restore, M1); argon2id 64 MiB slows passphrase guessing; a passphrase under 12 characters is refused and a weak one needs explicit consent | M7b | Built ([evidence](security-evidence.md#m7b-surface-as-built-with-the-tests-that-pin-it)). Archives stay on the server's disk (**accepted**; the panel says so) |
 
 ### A12 — A member, invitations and environments (plan 0039, ADR 0037)
@@ -454,3 +454,23 @@ Moved to the evidence page: [M4a close-out status](security-evidence.md#m4a-clos
 ## Debug access
 
 `--debug-listen` and `--debug-allow-remote` are removed. `--debug-socket PATH` serves `/debug/*` (memory, agent list, log proxy) on a unix socket created 0600 inside a directory that must be 0700 and owned by the service user; the server refuses a looser directory. There is no TCP debug listener. The log proxy can stream any container's logs, local or remote, so the socket counts as service-user-level access. It joins the M2 route matrix.
+
+## Restore from the dashboard
+
+Plan 0054, [decision 0063](decisions/0063-restore-from-the-dashboard.md). A signed-in administrator can replace the whole state. No API token, MCP client, webhook or member can, and nothing here is offered to the AI tools.
+
+| Threat | Answer | What stays |
+|---|---|---|
+| A stolen session restores an old or a prepared backup and gets its own administrators | A practice run first; a new one-time code, the typed name and the passphrase; an alert through the channels of the state that is replaced; activity rows in both states; the replaced state kept 7 days | A prepared upload has the attacker's own passphrase. An administrator with a code is already root through Docker |
+| The passphrase leaks | Kept in memory only; never in a job, journal, activity row, log or error | It is in the server's memory for the practice run and until the restore starts |
+| Guessing the passphrase | argon2id; five wrong ones in 15 minutes, counted for the whole server, stop further tries | |
+| A file that fills memory or disk | Key setting capped at 64 MiB; 512 MiB and free-space checks; one upload and one practice run at a time | |
+| A prepared database in the archive | Authenticated whole before use, integrity check, opened read only, migrated on a copy. Its tables, indexes, triggers and views must be exactly what the migrations of its version make, or it is refused and the part is named; this is checked before anything writes to it | Whoever knows the passphrase can put any rows in it. Restore only a backup you made |
+| The person who asked is removed or signed out while the job waits | Checked again before writes close; the restore stops and nothing changes | After that the restore goes on |
+| The restored log gives the act to another person with the same id | The row holds the name; the id is used only for the same account, otherwise the actor is `system` | |
+| A restore on top of an adoption, a move, a load or an unfinished update | Refused when confirmed and again before writes close; also for 10 minutes after one was taken back | |
+| Removed people, old passwords and old limits come back | Named in the practice run; a tick of its own for apps that open to more people; everyone signs in again | A person removed since can sign in until removed again |
+| Old keys stay on the disk | The replaced folder is 0700 and deleted after 7 days; its activity log is written to a file first | The replaced master keys stay in `DATA/keys/retired` |
+| Path tricks | Backup names come from the server's own lists, uploads get an id, no input is a path | |
+
+The upload route `PUT /api/v1/state-archive/{id}` takes a session only, checks the administrator role again, and takes exactly the announced size from the session that announced it.

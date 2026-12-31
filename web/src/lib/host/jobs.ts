@@ -1,6 +1,6 @@
 // What the pages of the server ask it (plan 0049): the types, and how a job on the server is followed to its end. A job
 // is said to be done only when the server recorded it; what was not seen is "unknown".
-import { giveUpAfter, runAction } from '../api';
+import { runAction } from '../api';
 import type { components } from '../api-types';
 import { bytes } from '../docker';
 import { hostStatus } from '../hostupdates';
@@ -22,16 +22,16 @@ export const readKeys = (signal?: AbortSignal) => runAction<HostKeys>('host.ssh_
 
 export type Seen = { state: 'queued' | 'running' | 'done' | 'failed' | 'unknown'; text?: string; job?: Job };
 /** One look at work that was asked for. It throws when the server did not answer. */
-export type Follow = () => Promise<Seen>;
+/** `signal` ends a look that takes too long. */
+export type Follow = (signal?: AbortSignal) => Promise<Seen>;
 
 const NOT_SEEN = 'Another job started since, so how this one ended is not known here. Look at the result on this page.';
 
 /** Follows a server job by its number. */
 export const followJob =
 	(id: number): Follow =>
-	async () => {
-		// A request that hangs would leave its window on "Working" for ever.
-		const j = (await jobsStatus(giveUpAfter(10_000))).job;
+	async (signal) => {
+		const j = (await jobsStatus(signal)).job;
 		if (!j || j.id < id) return { state: 'queued' };
 		if (j.id > id) return { state: 'unknown', text: NOT_SEEN };
 		if (j.state === 'queued') return { state: 'queued' };
@@ -43,12 +43,12 @@ export const followJob =
 /** Follows turning the server buttons on: the next check for updates does it, and records how it went. */
 export const followEnable =
 	(id: number, asked = Date.now()): Follow =>
-	async () => {
-		const s = await jobsStatus();
+	async (signal) => {
+		const s = await jobsStatus(signal);
 		if (s.state === 'on') return { state: 'done' };
 		// A minute of room for a browser whose clock is ahead.
 		if (s.setup?.state === 'failed' && Date.parse(s.setup.at) > asked - 60_000) return { state: 'failed', text: s.setup.message };
-		const j = (await hostStatus()).job;
+		const j = (await hostStatus(signal)).job;
 		if (j && j.id >= id && j.state !== 'queued' && j.state !== 'running') return { state: 'failed', text: j.error || 'The check for updates ended, and the buttons are not on. Run sudo serverdock host-jobs enable on the server.' };
 		return { state: j?.state === 'running' ? 'running' : 'queued' };
 	};
