@@ -30,6 +30,8 @@ A sign-in from the server itself or from one of its containers does not count: s
 
 If you do not use SSH, tick **I did not test SSH** and press **Keep**. The activity log keeps which of the two it was. Only the session that made the change can keep it; any administrator can press **Go back**.
 
+When no answer comes from ServerDock, the page says so: it is not known then whether the change was kept, and if it was not, it goes back by itself.
+
 Sessions that are already open stay open.
 
 ## Root sign-in
@@ -66,6 +68,6 @@ sudo rm /etc/ssh/sshd_config.d/00-serverdock.conf && sudo systemctl try-reload-o
 
 ## What it changes on the server
 
-One file, `/etc/ssh/sshd_config.d/00-serverdock.conf`. Uninstalling ServerDock removes it. `sudo serverdock host-jobs disable` stops the buttons and leaves SSH as it is. While a change waits, key changes, server updates, upgrades and uninstall are refused.
+One file, `/etc/ssh/sshd_config.d/00-serverdock.conf`. Uninstalling ServerDock removes it. `sudo serverdock host-jobs disable` stops the buttons and leaves SSH as it is. While a change waits, every other server button (the firewall too), updates of the server and of ServerDock, a restore, upgrade and uninstall are refused.
 
 ServerDock does not block addresses that keep failing (no fail2ban or CrowdSec).

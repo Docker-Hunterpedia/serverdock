@@ -94,7 +94,7 @@ An administrator turns off SSH sign-in by password, limits root's sign-in, and s
 | `ssh_root_only` | Root off, and no other account with `sudo` has a usable key |
 | `ssh_methods` | Password off and `PubkeyAuthentication no`, or a key alone is not enough (`Alone("publickey")` is false, also `publickey,keyboard-interactive`) |
 | `ssh_changed` | The settings are not the ones the person saw (digest) |
-| `change_waiting` | An SSH or a firewall change waits. Both jobs look at both folders |
+| `change_waiting` | An SSH change waits. While a firewall change waits, the firewall's reason is said. One gate refuses every job for either |
 | `ssh_console_off` | The marker of D7 exists |
 
 `without-password` (what `sshd -T` prints) and `prohibit-password` are **one value** everywhere.
@@ -324,7 +324,19 @@ S3 is the risky one: `security` and `systems` see it before it is merged, with t
 | Systems 9, tests | the played systemd answers as the real one; `TestE2EHostSSH` in the workflow; the restarts are `TestHostSSHBoot*` |
 | Should: marker under the lock, upgrade asks again, unfinished change, `KillMode`, record size, alert per address and "not judged" | done |
 
-The piece shared with the firewall (one gate without exemptions, one overdue rule, `internal/hostpanel`) is built after the firewall is merged.
+The piece shared with the firewall is built (after its merge):
+
+| Shared | Where |
+|---|---|
+| One gate, no job is exempt, both past-their-time changes end first | `waitingChange`, `runHostJob`; `TestHostJobsWaitForTheFirewall`, `TestFirewallSetWaitsForSSH` |
+| One look for upgrade, install, uninstall; self-update ends an overdue change too | `waitingChange`, `startUpdate`; `TestSelfUpdateEndsAChangeThatIsPastItsTime` |
+| No restore while either waits, each said by name | `SSHWaits`; `TestNoRestoreWhileAnSSHChangeWaits`, `TestSSHAndFirewallWaitingAreToldApart` |
+| Lock, transient timer, file write | `internal/hostchange` |
+| The Keep bar | `KeepBar.svelte`, with `backOnly` for a change that was not finished |
+
+The gate keeps the firewall's own reason when its change waits, not one reason for both, so that the firewall's screens say what they did before.
+
+An alert is closed only on a complete reading: a log that reaches back a day, and a port SSH was seen to listen on.
 
 ## Guide
 
