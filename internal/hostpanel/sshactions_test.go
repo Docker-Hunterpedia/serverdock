@@ -128,8 +128,8 @@ func TestSSHAlertsTold(t *testing.T) {
 		"fine": {SSHProtection{State: SSHReady, Listens: []string{"*:22"}}, []string{"way fine"}},
 		// Where SSH listens could not be read: that it is fine is not known.
 		"not seen": {SSHProtection{State: SSHReady}, nil},
-		"waiting": {SSHProtection{State: SSHWaiting}, nil},
-		"failed":  {SSHProtection{State: SSHReady, Notice: SSHNoticeNoAnswer}, []string{"way failed not_answering"}},
+		"waiting":  {SSHProtection{State: SSHWaiting}, nil},
+		"failed":   {SSHProtection{State: SSHReady, Notice: SSHNoticeNoAnswer}, []string{"way failed not_answering"}},
 	} {
 		told := &toldSSH{}
 		(&Deps{SSHAlerts: told}).judgeNotice(c.p)
