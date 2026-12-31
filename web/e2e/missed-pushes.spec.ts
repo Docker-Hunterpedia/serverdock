@@ -61,3 +61,16 @@ test('"Build now" on a warned repository asks first', async ({ page, server, adm
 	await page.getByRole('button', { name: 'Build now' }).click();
 	await expect(page.getByRole('dialog', { name: 'Build and deploy shop/api?' })).toContainText('Its name may belong to somebody else now.');
 });
+
+test('the project\'s card menu asks with the warning, and the Services list says to check the source', async ({ page, server, admin }) => {
+	const warned = api({ push_check: { checked_at: found.checked_at, host: 'github.com', branch: 'main', warning: 'other', warning_at: found.checked_at } });
+	await mockAction(page, 'services.list', { services: [warned] });
+	await mockAction(page, 'services.get', warned);
+	await signIn(page, server, admin);
+	await page.goto(`${server.baseURL}/services`);
+	await expect(page.getByTestId('svc-push-check').filter({ visible: true })).toHaveText([/Check the source/]);
+	await page.goto(`${server.baseURL}/projects/shop/grid`);
+	await page.getByRole('button', { name: 'Actions for api' }).click();
+	await page.getByRole('menuitem', { name: 'Deploy' }).click();
+	await expect(page.getByRole('dialog', { name: 'Build and deploy shop/api?' })).toContainText('Its name may belong to somebody else now.');
+});

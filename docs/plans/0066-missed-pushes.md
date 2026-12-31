@@ -137,6 +137,8 @@ The limit stays at 20 in v0.3.0. New is that it is said: the answer to GitHub an
 
 Idle memory and CPU: **0**: one row on the scheduler's timer, gone after the run. In the run one request at a time, about 1 MiB. Program under +25 KB gzip, panel JavaScript under +1.5 KB. No new dependency.
 
+Measured (Part 1, against feat/phase-3a without it): program **+28 KB** gzip -9, built without the web app, about 3 KB over the figure above, accepted for v0.3.0; panel JavaScript +1.3 KB, CSS +0.1 KB.
+
 ## Steps
 
 | Step | Content | Done when |

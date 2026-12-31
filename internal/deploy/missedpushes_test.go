@@ -509,3 +509,16 @@ func TestTheGitClientBoundsHeaders(t *testing.T) {
 		t.Fatalf("%v", err)
 	}
 }
+
+// The old app of a move is kept for the way back: it is not marked, also with a warning.
+func TestTheOldAppOfAMoveIsNotMarked(t *testing.T) {
+	m := newMoveRig(t)
+	m.switched(t)
+	mustExec(t, m.st, `INSERT OR IGNORE INTO git_sources(service_id, kind, repo_url, branch, dockerfile, context_dir, created_at, updated_at) VALUES (?, 'git', 'https://gitlab.example.com/a/b.git', 'main', 'Dockerfile', '.', 'x', 'x')`, m.old)
+	mustExec(t, m.st, `UPDATE git_sources SET repo_warning = 'other', repo_warning_at = 'x' WHERE service_id = ?`, m.old)
+	e := &BuildEngine{DB: m.st}
+	found, err := e.pushChecks(context.Background())
+	if err != nil || found[m.old] != nil {
+		t.Fatalf("%+v %v", found[m.old], err)
+	}
+}

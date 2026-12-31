@@ -8,7 +8,7 @@ Two to three minutes after a start, ServerDock asks each Git host for the newest
 
 ![A notice on the app's page: there is a newer commit on main, with a Deploy button.](images/missed-pushes-line.webp)
 
-**Deploy** builds the newest commit of the branch and deploys it, like a push would. Its question says what runs now. If the version that runs was rolled back to, or is an image you set, deploying replaces it. The Services list marks these apps with **Newer commit** or **Commits not checked**.
+**Deploy** builds the newest commit of the branch and deploys it, like a push would. Its question says what runs now. If the version that runs was rolled back to, or is an image you set, deploying replaces it. The Services list marks these apps with **Newer commit**, **Commits not checked** or, when there is a warning about the repository, **Check the source**.
 
 Use **Deploy**, or send the delivery again from the webhook's page at the Git host, not both: an old delivery that is sent after a newer deploy puts the older commit live again.
 

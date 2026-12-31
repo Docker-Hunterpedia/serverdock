@@ -421,7 +421,9 @@ func (e *BuildEngine) pushChecks(ctx context.Context) (map[int64]*PushCheckOut, 
 		COALESCE(`+watched+`, 0)
 		FROM git_sources g JOIN services s ON s.id = g.service_id LEFT JOIN webhooks w ON w.service_id = g.service_id
 		LEFT JOIN deploys d ON d.id = s.active_deploy_id
-		WHERE g.check_at IS NOT NULL OR g.repo_warning IS NOT NULL`)
+		WHERE (g.check_at IS NOT NULL OR g.repo_warning IS NOT NULL)
+		-- The old app of a move is only kept for the way back: nothing is built from it.
+		AND NOT EXISTS (SELECT 1 FROM app_moves m WHERE m.from_service_id = s.id AND m.state IN `+appWaits+`)`)
 	if err != nil {
 		return nil, err
 	}

@@ -352,7 +352,7 @@
 							{const menu = $derived(rowMenu(r))}
 							<span class="stm"><StateBadge state={r.state} instances={r.instances} />{#if menu.length}<MenuButton compact label="Actions for {r.service}" items={menu} />{/if}</span>
 							{#if r.restore_held}<span class="sl oom"><b>Held after a restore</b></span>{/if}
-							{#if r.push_check}<span class="sl" data-testid="svc-push-check"><Badge icon={r.push_check.commit ? 'info' : 'warn'} word={r.push_check.commit ? 'Newer commit' : 'Commits not checked'} /></span>{/if}
+							{#if r.push_check}<span class="sl" data-testid="svc-push-check"><Badge icon={r.push_check.commit ? 'info' : 'warn'} word={r.push_check.warning ? 'Check the source' : r.push_check.commit ? 'Newer commit' : 'Commits not checked'} /></span>{/if}
 							{#if r.oom}<span class="sl oom"><b>Out of memory {timeOfDay(r.oom.at)}</b></span>{/if}
 							{#if r.server && r.server !== 'local'}<span class="sl" data-testid="svc-server">on <a href={serverPath(r.server)}>{r.server}</a>{#if r.server_status && r.server_status !== 'connected'}{' · '}<span class="nw">{statusMark(r.server_status).word}</span>: its state may be out of date{/if}</span>{/if}
 						{:else if key === 'address'}
