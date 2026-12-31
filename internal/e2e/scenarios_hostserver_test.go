@@ -445,7 +445,9 @@ systemctl daemon-reload && systemctl enable --now `+testUnit), "the test unit")
 
 	h.sub("uninstall-takes-them-away", func() {
 		turnOn()
-		h.expectCode(h.sd("uninstall", "--yes"), 0, "uninstall")
+		r := h.sd("uninstall", "--yes")
+		h.expectCode(r, 0, "uninstall")
+		h.expectText(r, "uninstall", "the settings for automatic updates", "the swap file "+jobSwapFile, "they still let people in")
 		for _, p := range []string{autoApt, autoTimer, jobSwapFile, jobSwapUnit} {
 			if h.exists(p) {
 				h.t.Errorf("%s is left", p)
