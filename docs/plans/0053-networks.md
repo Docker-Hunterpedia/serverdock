@@ -303,3 +303,7 @@ None open. Shared names as `db.<project>.internal` were approved on 2026-12-29.
 - Checked on real containers (`TestOutsideNetworksAreKeptUntilApplyNow`), and once by hand on Ubuntu 24.04 with systemd: a restore from the page with the firewall on, separated apps and an app added after the backup.
 - Later: `outsideUp` lists the containers once per service; `Prepare` does not check Docker's version for a service without internet.
 
+
+### Joined with the project page (2026-12-31)
+
+Networks is a tab of the project page and an entry of the card menu. **Not built** of this plan's items there: "Show networks" (frames on the canvas) and the "cannot reach" mark on a "uses db" link, the card and the save dialog's link pairs.
