@@ -148,7 +148,7 @@ test('alert channels: the deploy messages are off for a new channel and kept on 
 	await signIn(page, server, admin);
 	await page.goto(`${server.baseURL}/settings/notifications`);
 	const list = page.getByTestId('channels');
-	await expect(list.getByText('Also when a deploy starts and ends').filter({ visible: true }).first()).toBeVisible();
+	await expect(list.getByText('Also told when deploys start and end').filter({ visible: true }).first()).toBeVisible();
 	await expect(list.getByRole('link', { name: 'Guide to notifications (opens in a new tab)' })).toHaveAttribute('href', /guides\/notifications\/$/);
 
 	const name = 'Also tell this channel when a deploy starts and how it ends';

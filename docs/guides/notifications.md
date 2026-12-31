@@ -34,7 +34,11 @@ Tick **Also tell this channel when a deploy starts and how it ends** to follow r
 - Previews and automatic image updates are not announced. Their failure alerts stay as they are.
 - A message holds the names and the deploy's number only: no person, commit, image or log line.
 
-A missing end is not a failure: if a message could not be delivered, it is not sent again. Look at the deploy in the panel. A deploy to an app with several services says this for each service, so tick it for the projects where you want to hear it.
+For an app built from Git, the start is sent when the deploy begins, after the build. A build that fails therefore has no start message.
+
+No end message does not mean that the deploy failed. A message that could not be delivered is not sent again, and none is sent if the channel was paused or narrowed meanwhile. Look at the deploy in the panel.
+
+A project with several apps, for example from a Compose file, sends a start and an end for each app. To hear about fewer, choose the channel's projects and apps.
 
 ## Limits
 

@@ -424,7 +424,7 @@
 				{#snippet cell(c: Channel, key: string)}
 					{#if key === 'name'}{c.name}
 					{:else if key === 'kind'}{KIND_WORDS[c.kind] ?? c.kind}
-					{:else if key === 'target'}<span class="wrap">{channelTarget(c)}</span>{#if c.projects?.length}<span class="small wrap">Only projects: {c.projects.join(', ')}</span>{/if}{#if c.apps?.length}<span class="small wrap">{c.projects?.length ? 'And apps' : 'Only apps'}: {c.apps.join(', ')}</span>{/if}{#if c.deploys}<span class="small">Also when a deploy starts and ends</span>{/if}{#if isEmptied(c)}<span class="small wrap"><StatusIcon name="warn" /> Only alerts about the server: its projects and apps are all deleted.</span>{/if}
+					{:else if key === 'target'}<span class="wrap">{channelTarget(c)}</span>{#if c.projects?.length}<span class="small wrap">Only projects: {c.projects.join(', ')}</span>{/if}{#if c.apps?.length}<span class="small wrap">{c.projects?.length ? 'And apps' : 'Only apps'}: {c.apps.join(', ')}</span>{/if}{#if c.deploys}<span class="small">Also told when deploys start and end</span>{/if}{#if isEmptied(c)}<span class="small wrap"><StatusIcon name="warn" /> Only alerts about the server: its projects and apps are all deleted.</span>{/if}
 					{:else if key === 'state'}
 						{#if !c.has_secret}<Badge icon="error" word="Secret missing: save it again" tone="strong" />
 						{:else if !c.enabled}<Badge symbol="○" word="Off" />
@@ -546,8 +546,11 @@
 							{/if}
 							<p class="note wrap" role="status">{uncovered.length ? `No channel gets the alerts of: ${uncovered.join(', ')}.` : ''}</p>
 						{/if}
-						<label class="chk"><input type="checkbox" bind:checked={deploys} aria-describedby="n-deploys-hint" /> Also tell this channel when a deploy starts and how it ends</label>
-						<p id="n-deploys-hint" class="hint">For the projects and apps of this channel, rollbacks included. Not for previews or automatic image updates. Sent silently where the service allows it, and not to devices under Settings &gt; Devices.</p>
+						<fieldset>
+							<legend>Deploy messages</legend>
+							<label class="chk"><input type="checkbox" bind:checked={deploys} aria-describedby="n-deploys-hint" /> Also tell this channel when a deploy starts and how it ends</label>
+							<p id="n-deploys-hint" class="hint">For the projects and apps of this channel, rollbacks included. Not for previews or automatic image updates. Sent silently where the service allows it, and not to devices under Settings &gt; Devices.</p>
+						</fieldset>
 						<label class="chk"><input type="checkbox" bind:checked={disabled} /> Paused: keep the channel but send nothing to it</label>
 						<div class="actions">
 							<button type="submit" class="primary" aria-disabled={busy ? 'true' : undefined}>{busy ? 'Saving…' : mode === 'add' ? 'Add channel' : 'Save changes'}</button>
