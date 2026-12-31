@@ -32,6 +32,7 @@ const (
 	searchOldAgent      = "Not read: the agent on this server cannot look at a past time yet. Update it, or leave both times empty."
 	searchJustConnected = "Not read: this server has just connected. Try again in a moment."
 	searchUnreadable    = "Not read: its output could not be read."
+	searchConnection    = "Not read: the connection to this server ended. Try again."
 	clockShort          = "15:04:05 UTC"
 )
 
@@ -75,6 +76,7 @@ type timed struct {
 	leftAt                     [leftReasons]time.Time // of the first one
 	full, failed               bool                   // the agent's own lines
 	complete                   bool                   // the stream ended where it should
+	broken                     bool                   // the connection to the server ended first
 	trimmed                    bool                   // older matches were dropped
 }
 
@@ -107,6 +109,7 @@ func readTimed(r io.Reader, ref string, span aiSpan, rd *redact.Redactor, re *re
 		}
 		if err != nil {
 			t.complete = errors.Is(err, io.EOF) && lim.N > 0
+			t.broken = errors.Is(err, io.ErrUnexpectedEOF)
 			if len(buf) > 0 {
 				at, _, _, _ := unstamp(string(buf))
 				t.leave(leftUnfinished, at, span)
@@ -255,6 +258,9 @@ func searchTimed(ctx context.Context, tg logTarget, ref string, span aiSpan, tai
 	t := readTimed(rc, ref, span, rd, re)
 	cutOff := ctx.Err() != nil || !t.complete
 	switch {
+	case t.broken && ctx.Err() == nil:
+		so.Note = searchConnection
+		return so, nil, false
 	// With an end, the last lines before it are what was asked: others must not pass for them.
 	case t.full || cutOff && !span.until.IsZero():
 		so.Note = searchTooMuchBefore

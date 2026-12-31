@@ -344,11 +344,18 @@ func (l *LiveLogs) aiOutput(ctx context.Context, project, app string, span aiSpa
 		}
 		got := aiRead(rc, c.label, stamped, &budget)
 		_ = rc.Close()
+		lost := got.broken && ctx.Err() == nil && rctx.Err() == nil
 		if rctx.Err() != nil {
 			got.complete = false
 		}
 		cancel()
 		readLeft -= time.Since(start)
+		if lost && past {
+			out.Lines = nil
+			out.noPast = true
+			out.note("%s: the connection to this server ended, so no lines are given. Try again.", c.label)
+			return nil, nil
+		}
 		if got.full || (win.Until != 0 && !got.complete) {
 			out.Lines = nil
 			suggest := "."
@@ -367,7 +374,9 @@ func (l *LiveLogs) aiOutput(ctx context.Context, project, app string, span aiSpa
 		}
 		out.Containers++
 		out.Read += got.read
-		if !got.complete {
+		if lost {
+			out.note("%s: the connection to this server ended; its newest lines are not there.", c.label)
+		} else if !got.complete {
 			out.note("%s was read in part: its newest lines were not reached.", c.label)
 		}
 		if got.failed {
@@ -428,6 +437,7 @@ type aiGot struct {
 	complete, full, failed bool
 	skipped                bool // the first line was left out
 	keyed                  int  // lines dropped as part of a key
+	broken                 bool // the connection to the server ended first
 }
 
 // limit says which limit of one read the container reached, "" for none. Docker's tail
@@ -473,6 +483,7 @@ func aiRead(r io.Reader, where string, stamped bool, budget *int) (got aiGot) {
 		}
 		if err != nil {
 			got.complete = errors.Is(err, io.EOF) && lim.N > 0 && len(buf) == 0
+			got.broken = errors.Is(err, io.ErrUnexpectedEOF)
 			break
 		}
 		line := strings.TrimRight(string(buf), "\r\n")

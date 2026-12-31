@@ -474,3 +474,29 @@ func TestSearchCutInsideOneSecond(t *testing.T) {
 		}
 	}
 }
+
+// A connection that ends during a read is not an app that wrote nothing.
+func TestTimedSearchAndAIReadSayThatTheConnectionEnded(t *testing.T) {
+	lost := func(body string) func(context.Context) (io.ReadCloser, error) {
+		return func(context.Context) (io.ReadCloser, error) {
+			return io.NopCloser(io.MultiReader(strings.NewReader(body), readerFunc(func([]byte) (int, error) { return 0, io.ErrUnexpectedEOF }))), nil
+		}
+	}
+	for name, body := range map[string]string{"nothing came": "", "some lines came": stampAt(0, "x") + stampAt(1, "one")} {
+		for _, until := range []string{"", "2026-12-23T14:05:00Z"} {
+			r, _ := timeRig(t, lost(body), gives(""))
+			out := r.timed(t, context.Background(), SearchIn{Services: []string{"p/web"}, Since: since, Until: until})
+			if len(out.Matches) != 0 || out.Services[0].Note != searchConnection {
+				t.Errorf("search, %s, until %q: %d lines, %q", name, until, len(out.Matches), out.Services[0].Note)
+			}
+		}
+		r, _ := timeRig(t, lost(body), gives(""))
+		ai, err := r.l.AISearch(context.Background(), AISearch{Project: "p", App: "web", Since: t0, Until: t0.Add(time.Hour)})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if said := all(ai); !strings.Contains(said, "the connection to this server ended") || strings.Contains(said, "one") && strings.Contains(said, "14:00:01") {
+			t.Errorf("AI read, %s: %s", name, said)
+		}
+	}
+}
