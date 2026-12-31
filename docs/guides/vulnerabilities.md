@@ -35,9 +35,9 @@ Only the system's own packages are checked. Packages from other sources (for exa
 
 "No known problems" means nothing is published for your versions. It does not mean the server is safe.
 
-## 4. Turn it off
-
 A downloaded list that is not in the expected form, or has fewer than half the entries of the one before, is refused. The last good list stays, no alert is closed, and the page says why. If a publisher really did shorten a list that much, turn the daily check off and on: ServerDock then forgets the old one and takes the new one.
+
+## 4. Turn it off
 
 At the bottom of the page, click **Turn off the daily check**. Nothing is downloaded any more, and the lists and results are deleted.
 
