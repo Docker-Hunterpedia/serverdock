@@ -9,6 +9,7 @@ import (
 	"io"
 	"regexp"
 	"slices"
+	"sort"
 	"strconv"
 	"strings"
 	"time"
@@ -56,11 +57,11 @@ const (
 )
 
 var leftWhy = [leftReasons][2]string{
-	leftFirst:      {"it can be the second half of a longer one. Live output shows it.", "they can be the second halves of longer ones. Live output shows them."},
-	leftLong:       {"it is longer than 64 KiB. Live output shows its start.", "they are longer than 64 KiB. Live output shows their starts."},
-	leftUnfinished: {"it had no end yet. Live output shows it.", "they had no end yet. Live output shows them."},
-	leftSplit:      {"a line of the other output stands inside it. Live output shows it.", "lines of the other output stand inside them. Live output shows them."},
-	leftNoStamp:    {"it came without Docker's time. Live output shows it.", "they came without Docker's time. Live output shows them."},
+	leftFirst:      {"it can be the second half of a longer one. Live output shows it if it is among the newest 1,000 lines.", "they can be the second halves of longer ones. Live output shows them if they are among the newest 1,000 lines."},
+	leftLong:       {"it is longer than 64 KiB. Live output shows its start if it is among the newest 1,000 lines.", "they are longer than 64 KiB. Live output shows their starts if they are among the newest 1,000 lines."},
+	leftUnfinished: {"it had no end yet. Live output shows it if it is among the newest 1,000 lines.", "they had no end yet. Live output shows them if they are among the newest 1,000 lines."},
+	leftSplit:      {"a line of the other output stands inside it. Live output shows it if it is among the newest 1,000 lines.", "lines of the other output stand inside them. Live output shows them if they are among the newest 1,000 lines."},
+	leftNoStamp:    {"it came without Docker's time. Live output shows it if it is among the newest 1,000 lines.", "they came without Docker's time. Live output shows them if they are among the newest 1,000 lines."},
 }
 
 // timed is what one container's read about a time found.
@@ -179,7 +180,12 @@ func (t timed) notes(span aiSpan, tail int, cutOff bool) (notes []string) {
 		notes = append(notes, searchReadInPart)
 	case limit != "" && !t.oldest.IsZero():
 		at := span.clock(t.oldest)
-		notes = append(notes, fmt.Sprintf("Cut: only the newest %s read, back to %s. Set To to that time to see older ones.", limit, at))
+		older := "Set To to that time to see older ones."
+		// To includes its second: with that many lines in one, the same ones would come again.
+		if !span.until.IsZero() && span.until.Sub(t.oldest) <= time.Second {
+			older = "That is more than one read gives of that second. Set To to one second earlier; the rest of that second cannot be read here."
+		}
+		notes = append(notes, fmt.Sprintf("Cut: only the newest %s read, back to %s. %s", limit, at, older))
 	}
 	left := 0
 	for why, n := range t.left {
@@ -275,7 +281,7 @@ func searchTimed(ctx context.Context, tg logTarget, ref string, span aiSpan, tai
 
 // newestMatches keeps the newest SearchMaxMatches of all services, oldest first.
 func newestMatches(all []SearchMatch) ([]SearchMatch, bool) {
-	slices.SortStableFunc(all, func(a, b SearchMatch) int { return a.at.Compare(b.at) })
+	sort.SliceStable(all, func(i, j int) bool { return all[i].at.Before(all[j].at) })
 	if len(all) <= SearchMaxMatches {
 		return all, false
 	}

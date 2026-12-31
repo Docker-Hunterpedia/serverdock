@@ -546,14 +546,8 @@ func (r *Runner) stopContainers(ctx context.Context, service int64) error {
 	return errors.New("a container could not be stopped: Docker says it still runs, or did not answer")
 }
 
-// ownContainers are the ids of this install's containers of the service, of every version.
-// A command's container is not one: a running command refuses a Stop.
-func (r *Runner) ownContainers(ctx context.Context, service int64) ([]string, error) {
-	list, err := r.ownList(ctx, service)
-	ids, _ := stopOrder(list, 0)
-	return ids, err
-}
-
+// ownList are this install's containers of the service, of every version. A command's
+// container is not one: a running command refuses a Stop.
 func (r *Runner) ownList(ctx context.Context, service int64) ([]agentops.ListedContainer, error) {
 	lctx, cancel := context.WithTimeout(ctx, RemoveBound)
 	defer cancel()

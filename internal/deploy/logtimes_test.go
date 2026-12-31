@@ -229,7 +229,7 @@ func TestTimedSearchSaysWhatItLeftOut(t *testing.T) {
 		"1 MiB with an end": {in: SearchIn{Since: since, Until: until}, body: stampAt(0, "cut off") + strings.Repeat(stampAt(1, strings.Repeat("m", 3000)), 325), matches: 325,
 			says: []string{"Cut: only the newest 1 MiB was read, back to 14:00:01 UTC."}},
 		"the first line, named": {in: SearchIn{Since: since}, body: stampAt(7, "half of a line"), never: []string{"No line"},
-			says: []string{"1 line at 14:00:07 UTC was left out: it can be the second half of a longer one. Live output shows it."}},
+			says: []string{"1 line at 14:00:07 UTC was left out: it can be the second half of a longer one. Live output shows it if it is among the newest 1,000 lines."}},
 		"a line over 64 KiB": {in: SearchIn{Since: since}, body: stampAt(0, "x") + stampAt(3, strings.Repeat("g", 70<<10)) + stampAt(4, strings.Repeat("g", 70<<10)), never: []string{"No line"},
 			says: []string{"2 lines from 14:00:03 UTC were left out: they are longer than 64 KiB."}},
 		"a line with no end": {in: SearchIn{Since: since}, body: stampAt(0, "x") + stampAt(1, "whole") + strings.TrimRight(stampAt(5, "half"), "\n"), matches: 1,
@@ -457,6 +457,20 @@ func TestSearchNoteTimeHasItsDateOnAnotherDay(t *testing.T) {
 	} {
 		if got := c.span.clock(at); got != c.want {
 			t.Errorf("%s: %q, want %q", name, got, c.want)
+		}
+	}
+}
+
+// With more than a read gives in one second, "To that time" would give the same lines again.
+func TestSearchCutInsideOneSecond(t *testing.T) {
+	oldest := time.Date(2026, 12, 23, 14, 0, 5, 400_000_000, time.UTC)
+	for until, want := range map[time.Time]string{
+		time.Date(2026, 12, 23, 14, 0, 6, 0, time.UTC):  "Set To to one second earlier;",
+		time.Date(2026, 12, 23, 14, 0, 30, 0, time.UTC): "Set To to that time to see older ones.",
+	} {
+		note := strings.Join(timed{lines: agent.LogWindowLines, oldest: oldest, read: 1}.notes(aiSpan{until: until}, 0, false), " ")
+		if !strings.Contains(note, want) {
+			t.Errorf("To %s: %q", until.Format("15:04:05"), note)
 		}
 	}
 }

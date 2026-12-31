@@ -1,10 +1,10 @@
 # Read an app's output
 
-A service's **Logs** tab shows what the app prints: as it comes, or from a time that has passed. The app's secret values are removed from every line. ServerDock collects nothing in the background: it reads when you ask.
+A service's **Logs** tab shows what the app prints: as it comes, or from a time that has passed. The app's secret values are removed from the lines it shows. ServerDock collects nothing in the background: it reads when you ask.
 
 ## Live output
 
-Press **Start live output**. The newest lines are shown as they arrive, and the page keeps the last 1,000. Nothing is read while nobody watches. Untick **Follow the newest line** to read without the output scrolling.
+Press **Start live output**. The newest lines are shown as they arrive, and the page keeps the last 1,000. Nothing is read while nobody watches. A line that has no end when the output stops is not shown, and of a very long line only the start. Untick **Follow the newest line** to read without the output scrolling.
 
 ## Read or search what was printed
 
@@ -28,7 +28,7 @@ ServerDock says what it left out under the form.
 | **Cut** | A limit of lines was reached. Set **To** to the time it names to see older lines. |
 | **Read in part** | The newest lines were not reached, because there was too much to read in time. Set a time in **To**, or read fewer lines. |
 | **Not read: too much output before that time** | Choose a later **From**. |
-| **A line was left out** | It was too long, had no end yet, or could have been half of a longer line. Live output shows it. |
+| **A line was left out** | It was too long, had no end yet, or could have been half of a longer line. Live output shows it if it is among the newest 1,000 lines. |
 | **The oldest line in this time is from …** | The app wrote nothing before that, or the lines are no longer kept. |
 | **Deploy … went live at …** | A newer version is running. The output of the one before is on its deploy's page. |
 | **Only one of 3 containers was read** | Choose another one in **Container to search**. |
@@ -40,6 +40,8 @@ Docker keeps about 30 MB for each container, and the oldest lines go first. A re
 ## Older agents
 
 A connected server whose ServerDock is too old cannot read by time. The page says so and does not show other lines instead. Update the server, or leave both times empty.
+
+In a line longer than 16 KiB a secret can stay visible in part when the line was cut: update connected servers. The first line of live output can be the second half of such a line.
 
 ## For AI clients
 

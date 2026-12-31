@@ -10,28 +10,40 @@ import (
 // Docker gives a line longer than 16 KiB in parts, and a line of the other stream can stand
 // between two of them. Demux would put it inside the long line, whose second half then reads
 // as a line of its own: a secret across the cut would be two halves that no redactor knows.
-// demuxLog keeps the parts of one line together. Every other frame passes as it comes.
+// demuxLog keeps the parts of one line together, up to maxWindowLine. What happens to a
+// longer line depends on the read. One that ends is never cut: the line is written as it
+// comes from there on, and the other stream's lines wait, as far as maxWindowLine holds
+// them. One that follows can have a line that never ends, so nothing waits for it: it is
+// cut, its rest is dropped, and the live reader shows only the start of a line that long.
 
 // logPart is the size of a part: a frame of at least this without a line end goes on.
 const logPart = 16 << 10
 
 // demuxLog is Demux for a container's log.
-func demuxLog(dst io.Writer, src io.Reader) error {
-	d := logDemux{dst: dst, first: -1}
+func demuxLog(dst io.Writer, src io.Reader, follow bool) error {
+	// A follow keeps no first line first: nothing may wait for a line that may not end.
+	d := logDemux{dst: dst, follow: follow, seen: follow, first: -1, open: -1}
 	err := d.read(src)
-	if ferr := d.end(); err == nil {
+	if ferr := d.end(err != nil); err == nil {
 		err = ferr
 	}
 	return err
 }
 
 type logDemux struct {
-	dst   io.Writer
-	part  [3][]byte // a long line so far, by stream
-	cut   [3]bool   // the rest of a line that was too long is dropped
-	seen  bool      // a frame has been read
-	first int       // the stream whose long line began the output, -1 for none
-	held  []byte    // lines that came behind that one and wait for it
+	dst    io.Writer
+	follow bool
+	part   [3][]byte // a long line so far, by stream
+	cut    [3]bool   // the rest of a line that was too long is dropped (follow)
+	seen   bool      // a frame has been read
+	first  int       // the stream whose long line began the output and waits, -1 for none
+	open   int       // the stream whose long line is being written as it comes, -1 for none
+	held   []byte    // lines that came behind first or open and wait for it
+	// last is a short frame without a line end, of stream lastOf: it is what a run printed
+	// last, or the text before a read broke, so it is written only when more follows or
+	// the output ends well.
+	last   []byte
+	lastOf int
 }
 
 func (d *logDemux) read(src io.Reader) error {
@@ -54,11 +66,7 @@ func (d *logDemux) read(src io.Reader) error {
 		if cap(buf) < int(n) {
 			buf = make([]byte, n)
 		}
-		if got, err := io.ReadFull(src, buf[:n]); err != nil {
-			// What came of the frame is given, as Demux gives it.
-			if werr := d.frame(int(hdr[0]), buf[:got]); werr != nil {
-				return werr
-			}
+		if _, err := io.ReadFull(src, buf[:n]); err != nil {
 			if errors.Is(err, io.EOF) {
 				return io.ErrUnexpectedEOF
 			}
@@ -71,6 +79,9 @@ func (d *logDemux) read(src io.Reader) error {
 }
 
 func (d *logDemux) frame(s int, p []byte) error {
+	if err := d.flushLast(); err != nil {
+		return err
+	}
 	ends := len(p) > 0 && p[len(p)-1] == '\n'
 	goesOn := !ends && len(p) >= logPart
 	begins := !d.seen
@@ -79,7 +90,17 @@ func (d *logDemux) frame(s int, p []byte) error {
 	case d.cut[s]:
 		d.cut[s] = goesOn
 		return nil
+	case d.open == s:
+		if _, err := d.dst.Write(p); err != nil || goesOn {
+			return err
+		}
+		d.open = -1
+		return d.release()
 	case d.part[s] == nil && !goesOn:
+		if !ends && len(p) > 0 {
+			d.last, d.lastOf = append(d.last[:0], p...), s
+			return nil
+		}
 		return d.give(s, p)
 	}
 	if begins {
@@ -91,42 +112,101 @@ func (d *logDemux) frame(s int, p []byte) error {
 		line := d.part[s]
 		d.part[s] = nil
 		return d.give(s, line)
-	case len(d.part[s]) >= maxWindowLine:
-		// Readers drop a line over 64 KiB as a whole: its start is enough to say so.
+	case len(d.part[s]) < maxWindowLine:
+		return nil
+	case d.follow:
 		line := append(d.part[s][:maxWindowLine], '\n')
 		d.part[s], d.cut[s] = nil, true
 		return d.give(s, line)
 	}
-	return nil
-}
-
-// give writes a whole line of stream s. The first line of the output stays first: readers
-// leave it out, as it can be the second half of a longer one.
-func (d *logDemux) give(s int, line []byte) error {
-	if d.first >= 0 && s != d.first {
-		if d.held = append(d.held, line...); len(d.held) <= maxWindowLine {
-			return nil
+	line := d.part[s]
+	d.part[s] = nil
+	if d.open >= 0 {
+		return d.give(s, line) // another line is being written: this one waits in pieces
+	}
+	if d.first == s {
+		d.first = -1
+	}
+	if d.first < 0 {
+		if _, err := d.dst.Write(line); err != nil {
+			return err
 		}
-		// Too much waits: the first line ends here.
-		s, line = d.first, append(d.part[d.first], '\n')
-		d.part[s], d.cut[s] = nil, true
-	}
-	if _, err := d.dst.Write(line); err != nil {
-		return err
-	}
-	if s != d.first {
+		d.open = s
 		return nil
 	}
-	d.first = -1
+	return d.give(s, line)
+}
+
+func (d *logDemux) flushLast() error {
+	if len(d.last) == 0 {
+		return nil
+	}
+	last := d.last
+	d.last = d.last[:0]
+	return d.give(d.lastOf, last)
+}
+
+// release writes the lines that waited.
+func (d *logDemux) release() error {
 	held := d.held
 	d.held = nil
+	if len(held) == 0 {
+		return nil
+	}
 	_, err := d.dst.Write(held)
 	return err
 }
 
-// end writes a long line that had no end. Only one can be last, without a line end, which is
-// how a reader knows it is unfinished; another stream's is left out.
-func (d *logDemux) end() error {
+// give writes a line of stream s, or holds it while another stream's long line waits to be
+// written first or is being written.
+func (d *logDemux) give(s int, line []byte) error {
+	owner := d.open
+	if d.first >= 0 {
+		owner = d.first
+	}
+	if owner >= 0 && s != owner {
+		if d.held = append(d.held, line...); len(d.held) <= maxWindowLine {
+			return nil
+		}
+		// Too much waits. The long line is written as far as it is, and goes on around
+		// what is let through.
+		if d.first >= 0 {
+			start := d.part[d.first]
+			d.open, d.part[d.first], d.first = d.first, nil, -1
+			if _, err := d.dst.Write(start); err != nil {
+				return err
+			}
+		}
+		return d.release()
+	}
+	if _, err := d.dst.Write(line); err != nil {
+		return err
+	}
+	// The first line stays first: readers leave it out, as it can be the second half of a
+	// longer one.
+	if s != d.first {
+		return nil
+	}
+	d.first = -1
+	return d.release()
+}
+
+// end writes what had no end. After a read that broke, nothing without a line end is
+// written: whoever reads could not tell it from a whole line. Else only one can be last,
+// without a line end, which is how a reader knows it is unfinished.
+func (d *logDemux) end(broken bool) error {
+	if broken {
+		if d.open >= 0 {
+			// Its start is out: end it, so that what the agent says next stands alone.
+			if _, err := d.dst.Write([]byte("\n")); err != nil {
+				return err
+			}
+		}
+		return d.release()
+	}
+	if err := d.flushLast(); err != nil {
+		return err
+	}
 	if d.first >= 0 && d.part[d.first] != nil {
 		s := d.first
 		line := d.part[s]
@@ -137,6 +217,15 @@ func (d *logDemux) end() error {
 		if err := d.give(s, line); err != nil {
 			return err
 		}
+	}
+	if d.open >= 0 {
+		if len(d.held) == 0 {
+			return nil
+		}
+		if _, err := d.dst.Write([]byte("\n")); err != nil {
+			return err
+		}
+		return d.release()
 	}
 	for _, part := range d.part {
 		if part != nil {
