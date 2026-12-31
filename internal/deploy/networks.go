@@ -844,6 +844,16 @@ func (n *Nets) applyContainer(ctx context.Context, ops NetOps, projects *Project
 	fail := func(err error) error {
 		return &refusedStart{msg: fmt.Sprintf("the networks of %s/%s could not be applied, so it was not started: %s", s.ProjectName, s.Name, err), err: err}
 	}
+	if !task {
+		_, outside, err := n.outsideUp(ctx, ops, service)
+		if err != nil {
+			return fail(err)
+		}
+		// It starts on the networks it has: the restored settings are older than it.
+		if outside[id] {
+			return n.markPending(ctx, service)
+		}
+	}
 	if err := n.ensure(ctx, h, server, s); err != nil {
 		return fail(err)
 	}
@@ -919,14 +929,24 @@ func (n *Nets) RepairOn(ctx context.Context, server string, h NetHost) {
 			pending++
 		}
 	}
-	failed := n.applyOn(ctx, server, h, ids)
+	held, _, err := n.outsideUp(ctx, h.Ops)
+	if err != nil {
+		warn(err)
+		return
+	}
+	var failed map[int64]error
+	if held {
+		failed = map[int64]error{}
+		for _, id := range ids {
+			failed[id] = errors.New(outsideNetworks)
+		}
+	} else {
+		failed = n.applyOn(ctx, server, h, ids)
+	}
 	for id, err := range failed {
 		n.cfg.Log.Warn("a service's networks are still pending", "service", id, "err", agent.CleanText(err.Error(), 200))
 		// What could not be repaired is pending, so that the page says so.
-		if werr := n.cfg.DB.WriteTx(context.WithoutCancel(ctx), func(tx *sql.Tx) error {
-			_, err := tx.ExecContext(ctx, `UPDATE services SET network_applied_rev = -1 WHERE id = ?`, id)
-			return err
-		}); werr != nil {
+		if werr := n.markPending(ctx, id); werr != nil {
 			warn(werr)
 		}
 	}
@@ -935,6 +955,8 @@ func (n *Nets) RepairOn(ctx context.Context, server string, h NetHost) {
 		switch {
 		case res.Filtering.FilterOff != "" && len(ids) > 0:
 			why = filterDoubt(res.Filtering)
+		case held && len(failed) > 0:
+			why = "Networks are not as saved: " + outsideNetworks + "."
 		case len(failed) > 0:
 			why = fmt.Sprintf("The networks of %d services could not be applied: they still reach what they reached before. Open the project's Networks page.", len(failed))
 		}
@@ -950,6 +972,15 @@ func (n *Nets) RepairOn(ctx context.Context, server string, h NetHost) {
 			warn(err)
 		}
 	}
+}
+
+// markPending says a service's networks are not as saved.
+func (n *Nets) markPending(ctx context.Context, service int64) error {
+	ctx = context.WithoutCancel(ctx)
+	return n.cfg.DB.WriteTx(ctx, func(tx *sql.Tx) error {
+		_, err := tx.ExecContext(ctx, `UPDATE services SET network_applied_rev = -1 WHERE id = ?`, service)
+		return err
+	})
 }
 
 // sayUnsupported raises the server's alert when something on it is to be separated and it

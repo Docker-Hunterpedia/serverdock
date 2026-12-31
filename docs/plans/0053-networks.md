@@ -289,3 +289,8 @@ None open. Shared names as `db.<project>.internal` were approved on 2026-12-29.
 - A deploy makes the service's networks, and the bridge without internet, before it stops or starts anything. The server says before a save what room it has. The bridge comes from `--project-pool` where that is set.
 - A service the server lists on a network the settings do not put it in is in doubt, with a warning, never "No". "Other projects" says "None by the settings".
 - The guards of an adoption and of a move see services of other projects in `networks.save`, and the members of a deleted shared network.
+
+## Restore and firewall (merged 2026-12-31)
+
+- **Restore (plan 0054).** The id of a network is AUTOINCREMENT, so a restore raises it with the others and no network made after the backup gets its name again. Ranges Docker has are avoided. While any container runs outside ServerDock after a restore, the automatic repair changes no network on that server and marks the services not applied; an outside container that is started again keeps the networks it has. "Apply now" and a deploy are a person's decision and apply the saved settings.
+- **Firewall (plan 0050).** Its table has only an `input` chain. Docker's forward rules, and so the separation between bridges, are not touched. Containers reach the server's own ports with and without the firewall, as the guide says.

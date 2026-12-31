@@ -37,6 +37,8 @@ type isoOps struct {
 	// full: no range is left; offErr: the bridge without internet cannot be made.
 	full   bool
 	offErr error
+	// deploy labels the containers with a deploy and says they run (the restore tests).
+	deploy map[int64]int64
 }
 
 func (o *isoOps) ContainerList(context.Context) (agentops.ListResult, error) {
@@ -44,12 +46,15 @@ func (o *isoOps) ContainerList(context.Context) (agentops.ListResult, error) {
 	for _, id := range o.services {
 		c := agentops.ListedContainer{ID: "c" + strconv.FormatInt(id, 10)}
 		c.Labels.Service = strconv.FormatInt(id, 10)
+		if d := o.deploy[id]; d > 0 {
+			c.Labels.Deploy = strconv.FormatInt(d, 10)
+		}
 		out.Containers = append(out.Containers, c)
 	}
 	return out, nil
 }
 func (o *isoOps) ContainerInspect(_ context.Context, id string) (agentops.ContainerState, error) {
-	return agentops.ContainerState{}, nil
+	return agentops.ContainerState{Owned: o.deploy != nil, Running: o.deploy != nil}, nil
 }
 func (o *isoOps) TaskList(context.Context) ([]agentops.ListedTask, error) { return nil, nil }
 func (o *isoOps) OwnNetworkEnsure(_ context.Context, a agentops.OwnNetworkArgs) (agentops.ProjectNetworkResult, error) {
