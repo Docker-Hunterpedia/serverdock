@@ -59,6 +59,7 @@ func TestAdminResetLeavesNoCiphertextOfAnyAppColumn(t *testing.T) {
 		`INSERT INTO internal_ca(name, zones_json, root_pem, issuer_pem, issuer_key, state, not_after, created_at) VALUES ('corp', '["corp.internal"]', 'r', 'i', ?, 'active', 'x', 'x')`,
 		`INSERT INTO databases(service_id, engine, db_name, db_user, created_at) VALUES (1, 'postgres', 'app', 'app', 'x')`,
 		`INSERT INTO database_readers(service_id, account, password_enc, created_at) VALUES (1, 'serverdock_reader', ?, 1)`,
+		`INSERT INTO movein(kind, report_json, sealed, created_by, created_at) VALUES ('dokploy', '{}', ?, '1', 'x')`,
 		`INSERT INTO push_keys(id, public_key, private_enc, created_at) VALUES (1, zeroblob(65), ?, 1)`,
 		`INSERT INTO push_subscriptions(public_id, user_id, session_ref, endpoint_hash, sub_enc, provider, origin, label, created_at)
 			VALUES ('abcdefghijklmnopqrstuvwx', (SELECT min(id) FROM users), 's', zeroblob(32), ?, 'google', 'o', 'phone', 1)`,

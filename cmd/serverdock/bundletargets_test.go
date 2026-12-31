@@ -154,9 +154,17 @@ func TestBundleLooksForEverySealedValue(t *testing.T) {
 		VALUES ('abcdefghijklmnopqrstuvwx', ?, 's', zeroblob(32), ?, 'google', 'o', 'phone', 1)`, user,
 		seal("push_subscriptions/abcdefghijklmnopqrstuvwx/sub_enc", `{"endpoint":"https://push.example/push-address-sentinel","keys":{"auth":"push-auth-sentinel"},"more":["push-listed-sentinel"]}`))
 
+	exec(`INSERT INTO movein(id, kind, report_json, sealed, created_by, created_at) VALUES (3, 'dokploy', '{}', ?, '1', 'x')`,
+		seal("movein/3/sealed", `{"logins":[{"app_name":"a","user":"u","hash":"move-hash-sentinel"}],"schedules":[{"name":"n","command":"move-command-sentinel"}]}`))
+
 	vals, err := appSecretValues(a.data)
 	if err != nil {
 		t.Fatal(err)
+	}
+	for _, want := range []string{"move-hash-sentinel", "move-command-sentinel"} {
+		if !slices.Contains(vals, want) {
+			t.Errorf("%s is not looked for", want)
+		}
 	}
 	if slices.Contains(vals, "preview-plain-value") {
 		t.Error("a preview variable that is not secret is looked for")

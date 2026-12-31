@@ -80,6 +80,7 @@ func bundleDecoders() map[string]bundleDecoder {
 			return append(out, encodings(pt)...), err
 		},
 		"push_subscriptions.sub_enc": jsonStrings,
+		"movein.sealed":              moveSecrets, // plan 0056
 		"meta.value": func(pt []byte) ([]string, error) { // the state archives' MAC key
 			return encodings(pt), nil
 		},
@@ -114,6 +115,29 @@ func jsonStrings(pt []byte) ([]string, error) {
 		}
 	}
 	walk(doc)
+	return out, nil
+}
+
+// moveSecrets are the password hashes and the schedules' commands of another panel.
+func moveSecrets(pt []byte) ([]string, error) {
+	var doc struct {
+		Logins    []struct{ Hash string }
+		Schedules []struct{ Command string }
+	}
+	if json.Unmarshal(pt, &doc) != nil {
+		return nil, errors.New("a sealed record of another panel was not understood")
+	}
+	var out []string
+	for _, l := range doc.Logins {
+		if l.Hash != "" {
+			out = append(out, l.Hash)
+		}
+	}
+	for _, c := range doc.Schedules {
+		if c.Command != "" {
+			out = append(out, c.Command)
+		}
+	}
 	return out, nil
 }
 

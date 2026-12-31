@@ -490,6 +490,11 @@ func (s *Store) AdminReset(ctx context.Context, forgetApp bool) (ResetResult, er
 				return err
 			}
 			res.LookupTokensCleared, _ = r.RowsAffected()
+			// Plan 0056: what was read of another panel is read again.
+			if _, err = tx.ExecContext(ctx, `UPDATE movein SET report_json = json_remove(report_json, '$.records'), sealed = NULL, records_at = NULL,
+				cleanup = 'unknown' WHERE sealed IS NOT NULL`); err != nil {
+				return err
+			}
 			// Plan 0047: the explorer is off until it is turned on again.
 			if err := del("database_readers", &res.DatabaseReadersDeleted); err != nil {
 				return err
