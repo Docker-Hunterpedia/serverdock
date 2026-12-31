@@ -1,11 +1,11 @@
 package security
 
 import (
+	"cmp"
 	"context"
 	"os"
 	"slices"
 	"sort"
-	"strconv"
 
 	"github.com/Docker-Hunterpedia/serverdock/internal/eol"
 	"github.com/Docker-Hunterpedia/serverdock/internal/vuln"
@@ -26,6 +26,7 @@ type Thing struct {
 	Extended string `json:"extended,omitempty"`
 	Reason   string `json:"reason,omitempty"` // why it is unknown
 	key      string // the alert's key
+	cycle    string // the line of releases the version belongs to
 }
 
 const maxImages = 200
@@ -54,7 +55,7 @@ func (d *Deps) judge(dates eol.Dates, t Thing) Thing {
 		t.Reason = "There are no dates for this version."
 		return t
 	}
-	t.State, t.Date, t.Regular, t.Extended = r.State(d.now()), r.End, r.Regular, r.Extended
+	t.State, t.Date, t.Regular, t.Extended, t.cycle = r.State(d.now()), r.End, r.Regular, r.Extended, r.Name
 	return t
 }
 
@@ -79,23 +80,24 @@ func (d *Deps) hostThings(ctx context.Context, dates eol.Dates) ([]Thing, error)
 		docker.Reason = "Your distribution maintains its own docker.io package: Docker's dates are not its dates."
 	}
 	out = append(out, docker)
-	rows, err := d.DB.R.QueryContext(ctx, `SELECT s.id, s.name, p.name, d.engine, ifnull(d.engine_version, '') FROM databases d
+	rows, err := d.DB.R.QueryContext(ctx, `SELECT s.name, p.name, d.engine, ifnull(d.engine_version, '') FROM databases d
 		JOIN services s ON s.id = d.service_id JOIN projects p ON p.id = s.project_id WHERE p.server_name IS NULL ORDER BY p.name, s.name`)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
 	for rows.Next() {
-		var id int64
 		var engine string
 		t := Thing{Kind: "database"}
-		if err := rows.Scan(&id, &t.Name, &t.Project, &engine, &t.Version); err != nil {
+		if err := rows.Scan(&t.Name, &t.Project, &engine, &t.Version); err != nil {
 			return nil, err
 		}
 		p := engineProducts[engine]
-		t.Product, t.key = p.product, "database:"+strconv.FormatInt(id, 10)
+		t.Product = p.product
 		t = d.judge(dates, t)
 		t.Product = p.label
+		// One alert for all databases of one product and line of releases.
+		t.key = "database:" + p.product + ":" + cmp.Or(t.cycle, t.Version)
 		out = append(out, t)
 	}
 	return out, rows.Err()

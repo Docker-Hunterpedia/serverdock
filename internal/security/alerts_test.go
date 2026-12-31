@@ -3,6 +3,7 @@ package security
 import (
 	"context"
 	"database/sql"
+	"fmt"
 	"strings"
 	"testing"
 	"time"
@@ -80,5 +81,63 @@ func TestAnUnknownNeverClosesTheAlert(t *testing.T) {
 	r.days(t, 4)
 	if !r.open("used") {
 		t.Fatal("closed without knowing")
+	}
+}
+
+// Many databases of one version are one alert: the alerts have 64 places for everything.
+func TestOneEndOfSupportAlertForAProductAndVersion(t *testing.T) {
+	r := newRig(t)
+	ctx := context.Background()
+	if err := r.d.DB.WriteTx(ctx, func(tx *sql.Tx) error {
+		if _, err := tx.Exec(`INSERT INTO projects(id, name, created_at) VALUES (1, 'shop', 'x')`); err != nil {
+			return err
+		}
+		for i := 1; i <= 70; i++ {
+			version := "14"
+			if i > 68 {
+				version = "14.5" // the same line of releases
+			}
+			if _, err := tx.Exec(`INSERT INTO services(id, project_id, name, image_ref, health_kind, health_timeout_s, health_passes, strategy, drain_s, stop_grace_s, created_at, updated_at)
+				VALUES (?, 1, ?, 'x', 'tcp', 60, 3, 'stop_first', 10, 10, 'x', 'x')`, i, fmt.Sprintf("db%d", i)); err != nil {
+				return err
+			}
+			if _, err := tx.Exec(`INSERT INTO databases(service_id, engine, db_name, db_user, engine_version, created_at) VALUES (?, 'postgres', 'a', 'a', ?, 'x')`, i, version); err != nil {
+				return err
+			}
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	r.clock = time.Date(2027, 1, 1, 0, 0, 0, 0, time.UTC) // PostgreSQL 14 ended in November 2026
+	if _, err := r.d.Task(ctx); err != nil {
+		t.Fatal(err)
+	}
+	var databases []string
+	for _, e := range r.d.Episodes.Open() {
+		if strings.HasPrefix(e.Key, "database:") {
+			databases = append(databases, e.Title)
+		}
+	}
+	if len(databases) != 1 || databases[0] != "PostgreSQL 14: support has ended (70 databases)" {
+		t.Fatalf("%q", databases)
+	}
+	// Gone with the last of them.
+	if err := r.d.DB.WriteTx(ctx, func(tx *sql.Tx) error { _, err := tx.Exec(`DELETE FROM databases`); return err }); err != nil {
+		t.Fatal(err)
+	}
+	for range 2 {
+		r.clock = r.clock.Add(24 * time.Hour)
+		if _, err := r.d.Task(ctx); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if n := r.episodes(SourceEOL); n > 2 { // the system and Docker may have ended too
+		t.Fatal(r.d.Episodes.Open())
+	}
+	for _, e := range r.d.Episodes.Open() {
+		if strings.HasPrefix(e.Key, "database:") {
+			t.Fatal(e.Key)
+		}
 	}
 }

@@ -1,6 +1,7 @@
 package security
 
 import (
+	"cmp"
 	"context"
 	"slices"
 	"strconv"
@@ -47,7 +48,9 @@ func (d *Deps) vulnAlerts(ctx context.Context) {
 }
 
 // closeGone says "good" for open episodes that nothing looks at any more: the check of
-// vulnerabilities is off, or a database is deleted. Two daily runs close one.
+// vulnerabilities is off, or the last database of a line of releases is gone. While the
+// version of one of that product is unknown, nothing of the product is called gone. Two
+// daily runs close one.
 func (d *Deps) closeGone(ctx context.Context) {
 	if d.Episodes == nil {
 		return
@@ -60,15 +63,18 @@ func (d *Deps) closeGone(ctx context.Context) {
 	on := d.On(ctx)
 	for _, e := range d.Episodes.Open() {
 		gone := e.Source == SourceVuln && !on ||
-			e.Source == SourceEOL && !slices.ContainsFunc(things, func(t Thing) bool { return t.key == e.Key })
+			e.Source == SourceEOL && !slices.ContainsFunc(things, func(t Thing) bool {
+				return t.key == e.Key || t.Kind == "database" && t.State == eol.Unknown && strings.HasPrefix(e.Key, t.key[:strings.LastIndexByte(t.key, ':')+1])
+			})
 		if gone {
 			d.Episodes.Observe(ctx, e.Source, e.Key, "", false)
 		}
 	}
 }
 
-// eolAlerts: one episode for each of the system, Docker and the databases; quiet for
-// "ends soon", loud for "ended". Unknown neither opens nor closes.
+// eolAlerts: one episode for the system, one for Docker and one for each product and line
+// of releases among the databases; quiet for "ends soon", loud for "ended". Unknown neither
+// opens nor closes.
 func (d *Deps) eolAlerts(ctx context.Context) {
 	if d.Episodes == nil {
 		return
@@ -78,16 +84,30 @@ func (d *Deps) eolAlerts(ctx context.Context) {
 		d.log().Warn("security: the end of support could not be read", "err", err.Error())
 		return
 	}
+	count := map[string]int{}
 	for _, t := range things {
-		name := t.Name
+		count[t.key]++
+	}
+	said := map[string]bool{}
+	for _, t := range things {
+		if said[t.key] {
+			continue
+		}
+		said[t.key] = true
+		name, many := t.Name, ""
 		if t.Kind == "database" {
-			name = t.Project + "/" + t.Name + " (" + t.Product + " " + t.Version + ")"
+			name = t.Product + " " + cmp.Or(t.cycle, t.Version)
+			if n := count[t.key]; n == 1 {
+				many = " (1 database)"
+			} else {
+				many = " (" + strconv.Itoa(n) + " databases)"
+			}
 		}
 		switch t.State {
 		case eol.Ended:
-			d.Episodes.Observe(ctx, SourceEOL, t.key, name+": support has ended", true)
+			d.Episodes.Observe(ctx, SourceEOL, t.key, name+": support has ended"+many, true)
 		case eol.Ending:
-			d.Episodes.ObserveQuiet(ctx, SourceEOL, t.key, name+": support ends on "+t.Date, true)
+			d.Episodes.ObserveQuiet(ctx, SourceEOL, t.key, name+": support ends on "+t.Date+many, true)
 		case eol.Supported:
 			d.Episodes.Observe(ctx, SourceEOL, t.key, "", false)
 		}
