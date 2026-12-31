@@ -109,8 +109,8 @@ StartLimitIntervalSec=0
 [Service]
 Type=oneshot                      # no RemainAfterExit: every start runs it again
 UMask=0077
-ExecStart=/usr/bin/flock -w 30 /run/serverdock-firewall.lock /usr/sbin/nft -j -f …/active.json
-ExecStartPost=-/usr/bin/flock -w 30 /run/serverdock-firewall.lock /bin/rm -rf …/pending
+ExecStart=/usr/bin/flock -w 300 /run/serverdock-firewall.lock /usr/sbin/nft -j -f …/active.json
+ExecStartPost=-/usr/bin/flock -w 300 /run/serverdock-firewall.lock /bin/rm -rf …/pending
 [Install]
 WantedBy=sysinit.target
 
@@ -302,6 +302,15 @@ Review S1 to S2 together, S3 to S4 together, S5 to S6 together. S3 is the risky 
 
 ## Notes from building
 
+After the reviews (2026-12-30):
+
+- **Keep writes nothing**, it only renames (`pending/settings.json` becomes `next-settings.json`, then the rules and the settings move into place), so a full disk does not send a change back.
+- **nftables is installed before the lock**, so `firewall off`, Keep and Go back never wait for apt; apt waits up to 300 s for dpkg's lock, within the job's 10 minutes.
+- `install` looks for a waiting change again after it has the install lock, so an upgrade whose download took minutes does not restart ServerDock under one.
+- A sync that cannot read what it needs has failed (tried again, then an alert; a trusted route gets its own text). A look at the page starts a sync when SSH listens on a port the rules do not have; without a look, a port change or a start of ServerDock nothing notices (no polling).
+- `firewall off` writes its marker as soon as the rules are gone and goes on past later failures. The go-back waits 300 s for the lock, so the server is opened only for rules that cannot be loaded. `reset-failed` forgets an old failed load once rules are settled.
+- `settings.json` remembers that this firewall turned ufw off (`ufw_off`): the turn-off dialog, `firewall off` and uninstall say that ufw is off too.
+
 **The FORWARD policy after `ufw disable` (D9), measured on 2026-12-29** in containers (Ubuntu 24.04 with Docker 29.1 and Debian 13 with Docker 26.1): where Docker had set `-P FORWARD DROP`, `ufw enable` then `ufw disable` leaves `ACCEPT` for IPv4 and IPv6, and a restart of Docker does not set `DROP` again. So `dropUFW` reads both policies before `ufw disable` and sets `DROP` again where it was. If they cannot be read, ufw is not turned off; if they cannot be set, the page says the commands.
 
 **Differences from the text above.**
@@ -320,3 +329,21 @@ Review S1 to S2 together, S3 to S4 together, S5 to S6 together. S3 is the risky 
 - D9: what ufw has beyond the rules it lists (lines in its own files, a hook that runs, a rule from a source port) is named and ufw stays on. Which FORWARD policy was DROP is written down before `ufw disable`, put back whatever it answers, and read back before success is said.
 - The shared pieces of a change that waits (lock, timer, state file) are in `internal/hostchange`, for SSH protection to use.
 - ShieldDock says "on" only from what root last read.
+
+## Known, not changed
+
+From the second systems review, "should":
+
+- After a start, the panel's timer can ask root for a sync before the public ports were sent once; with a lost timer this closes public ports until they are.
+- With damaged settings and rules that are on, a change whose timer was lost cannot be taken back until `firewall off` or a restart.
+- The order "ServerDock and SSH are scanned first" has no test; a scan over its limit fails as a whole, so the order shows nowhere.
+
+SSH moved to another port by hand is noticed by a look at the Firewall tab, a change of the public ports, Keep or a start of ServerDock. Nothing polls.
+
+Also from the third reviews: with damaged settings the page shows "unknown" and there is no alert; "ufw could not be asked" is told apart in the page by the words of the warning.
+
+Where it meets the restore (plan 0054): no restore and no going back starts while a change waits; public ports that a restore holds are closed by the next sync and opened when ServerDock listens again.
+
+From the last confirmations, minor: `enable` should refuse when it cannot get the firewall's lock; with the marker of `firewall off` there, `settle` and `Back` drop a waiting change but leave its table loaded when the guide's `nft delete` failed or was not run.
+
+Not tested: IPv6 on a real kernel, Keep through real HTTPS and Cloudflare, a screen reader.

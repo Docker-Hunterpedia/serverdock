@@ -4,8 +4,18 @@ All notable changes are listed here. Each release has an honest **Breaking chang
 
 ## Unreleased
 
+### New
+- **A firewall for the server** (This server › Firewall): turn it on, limit who may use SSH and choose which ports stay open. A change that you do not keep within 60 seconds goes back by itself, also when ServerDock is stopped. It can take over from ufw. New command: `serverdock firewall off|enable|status`. [Guide](docs/guides/firewall.md).
+
 ### Added
 - **Stop and start a service.** A stopped service keeps its settings, data and domains, answers 503 "This service is stopped", and nothing starts it by itself. An administrator's Stop needs an administrator to start it, and an API token has to say `start: true` to deploy a stopped service. [Guide](https://serverdock.oday-bakkour.com/docs/guides/stop-and-start/).
+
+### A limit below what the app used
+- A memory limit lower than what the app used in the last 7 days now gives a warning with both numbers: after saving, in the dialogs for Deploy, Build and deploy and Redeploy, and as a line in the deploy's Check step. Nothing is stopped. ServerDock needs an hour of measurements first, so it says nothing right after this update. [Guide](docs/guides/why-a-deploy-failed.md#a-limit-below-what-the-app-used).
+
+### Alerts for failed deploys
+- A second failed deploy of an app within an hour is now sent too. It was held back as a repeat. One app sends at most five such messages in an hour; the fifth says that the rest are only in the panel.
+- A deploy that hit an internal error, or that a stop or update of ServerDock ended, is now alerted (the latter at the next start).
 
 ### Breaking changes
 - ServerDock 0.2.1 and older do not open the database after this upgrade. Restoring the backup made before the upgrade also starts services that were stopped since.

@@ -27,6 +27,8 @@ type ServiceSchema = Schemas['ServicesListOutput']['services'][number];
 export type Service = Omit<ServiceSchema, 'state'> & { state: ServiceState };
 export type LastDeploy = NonNullable<ServiceSchema['last_deploy']>;
 export type Warning = ServiceSchema['warnings'][number];
+/** The warning that the saved memory limit is below what the app used (plan 0067), for the form and the deploy dialogs. */
+export const memoryWarnings = (s: Pick<ServiceSchema, 'warnings'> | undefined): string[] => (s?.warnings ?? []).filter((w) => w.code === 'memory_below_use').map((w) => w.message);
 export type Exposure = Schemas['SystemExposureOutput'];
 export type ExposedContainer = Exposure['containers'][number];
 export type CreateInput = Schemas['ServicesCreateInput'];

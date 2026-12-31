@@ -446,7 +446,7 @@ None.
 - A **new** app of a Compose file is created with `services.create`, which stores values as
   literal text, so the check refuses a reference in a new app's values instead of running its
   text. The user adds the reference on the app's variables afterwards.
-- Shared variables are ADR 0065 and the migration is 0036 (0035 is Stop and Start's).
+- Shared variables are ADR 0065 and the migration is 0037 (0035 is Stop and Start's, 0036 the memory warning's).
 - **Differences from the steps above.** Variable values are revealed one card at a time, because one
   two-factor code works once. "Deploy N services" leaves out stopped services and services built
   from an upload, and says so. The project description is marked secret in the audit arguments.

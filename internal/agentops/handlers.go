@@ -1023,6 +1023,9 @@ func (h *handlers) inspect(ctx context.Context, raw json.RawMessage, _ *agent.Ou
 	if !info.State.StartedAt.IsZero() {
 		r.StartedAt = info.State.StartedAt.UTC().Format(time.RFC3339Nano)
 	}
+	if !h.Remote {
+		r.Process = info.Process
+	}
 	// An enrolled server's agent says it only when asked: an older hub reads nothing new.
 	if (!h.Remote || a.Volumes) && r.Owned {
 		for _, m := range info.Mounts {

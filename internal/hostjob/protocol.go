@@ -17,6 +17,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/Docker-Hunterpedia/serverdock/internal/checks"
+	"github.com/Docker-Hunterpedia/serverdock/internal/hostfw"
 )
 
 // The limits of one request and one answer (D2).
@@ -37,9 +38,13 @@ const (
 	StepChecking   = "checking"
 	StepRestarting = "restarting"
 	StepWorking    = "working"
+	// The firewall's.
+	StepSaving    = "saving"
+	StepApplying  = "applying"
+	StepVerifying = "verifying"
 )
 
-var steps = []string{StepChecking, StepRestarting, StepWorking}
+var steps = []string{StepChecking, StepRestarting, StepWorking, StepSaving, StepApplying, StepVerifying}
 
 // The states. A record holds running, succeeded, failed or interrupted; an answer ends with
 // succeeded, failed or refused (nothing was changed); unknown is only the service's.
@@ -142,7 +147,9 @@ var reasons = []string{"", ReasonBadRequest, ReasonTooLarge, ReasonTimeout, Reas
 	ReasonNoKey, ReasonKeyTwice, ReasonKeyFixed, ReasonLastKey, ReasonUnsureKey, ReasonShellConsole, ReasonNeedsRoot,
 	ReasonShellLeft, ReasonFolderPath, ReasonFolderTaken, ReasonFolderOwner, ReasonFolderFull, ReasonNoFolder,
 	ReasonDockerRoot, ReasonRestart, ReasonRestartLeft,
-	ReasonDownload, ReasonUnfinished, ReasonStillDiffers, ReasonPackagesBroken, ReasonNoCompare}
+	ReasonDownload, ReasonUnfinished, ReasonStillDiffers, ReasonPackagesBroken, ReasonNoCompare,
+	hostfw.ReasonConsoleOff, hostfw.ReasonOther, hostfw.ReasonPending, hostfw.ReasonIface, hostfw.ReasonGone, hostfw.ReasonNft,
+	hostfw.ReasonUFWChanged, hostfw.ReasonUFWDocker, hostfw.ReasonUFWUnread, hostfw.ReasonUFWStillOn, hostfw.ReasonUFWForward, hostfw.ReasonScan, hostfw.ReasonSession}
 
 // Request is the one JSON object a caller sends.
 type Request struct {

@@ -8,7 +8,7 @@ Delete this note after the merge.
 - S1 to S12: built. S13: guides, Guide links, website data and API files are done; the guide
   pictures are missing (`docs/guides/images/project-page-canvas.webp`, `project-page-grid.webp`,
   `project-settings.webp`, `shared-variables.webp`; `site/scripts/guide-screens.mjs` has the lines).
-- Migration `0036_project_page.sql`. Shared variables is ADR 0065.
+- Migration `0037_project_page.sql`. Shared variables is ADR 0065.
 - Networks (0053): add the tab in `web/src/routes/(shell)/projects/[project]/+layout.svelte`.
 
 ## Reviews
@@ -22,7 +22,7 @@ Start have had no review. Needed: security, systems, accessibility, footprint, r
 Accessibility: its seven required changes and the cheaper points (`web/e2e/project-a11y.spec.ts`);
 the approved screens are followed where nothing is lost. Security: its two required changes and the
 minors. Systems: its four required changes, the missing tests, and the two smaller points;
-`projects.delete` now queues the whole delete itself, and migration 0036 also adds two columns to
+`projects.delete` now queues the whole delete itself, and migration 0037 also adds two columns to
 `builds`. None of these changes has been reviewed again. Footprint has not answered.
 
 ## Not tested

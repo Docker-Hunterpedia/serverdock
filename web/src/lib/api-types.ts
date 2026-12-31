@@ -2571,6 +2571,74 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/actions/host.firewall": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** The server's firewall: whether it is on, what listens and who reaches it. Session only. */
+        post: operations["host.firewall"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/actions/host.firewall_back": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Go back to the old firewall rules now. Needs a signed-in session. */
+        post: operations["host.firewall_back"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/actions/host.firewall_keep": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Keep the firewall change that waits. Only the session that made it can, over a connection opened after the change. Needs a signed-in session. */
+        post: operations["host.firewall_keep"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/actions/host.firewall_set": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Turn the server's firewall on or off, limit who may use SSH and choose which other ports stay open. A change that is not kept within 60 seconds goes back by itself; turning off does not wait. Needs a signed-in session and a recent two-factor code. */
+        post: operations["host.firewall_set"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/actions/host.folder_allow": {
         parameters: {
             query?: never;
@@ -12708,6 +12776,114 @@ export interface components {
             /** @description queued: the server has not done it yet; follow host.jobs_status */
             status: string;
         };
+        HostFirewallBackInput: {
+            /** @description change_id of host.firewall */
+            id: string;
+        };
+        HostFirewallBackOutput: {
+            done: boolean;
+            /** @description what is still to do */
+            message?: string;
+        };
+        HostFirewallInput: Record<string, never>;
+        HostFirewallKeepInput: {
+            /** @description change_id of host.firewall */
+            id: string;
+        };
+        HostFirewallKeepOutput: {
+            done: boolean;
+            /** @description what is still to do */
+            message?: string;
+        };
+        HostFirewallOutput: {
+            address?: string;
+            addresses: string[];
+            /** @description why turning on would be refused now */
+            blocker?: string;
+            /** @description this session made the change */
+            can_keep?: boolean;
+            change_id?: string;
+            /** @description published by containers through Docker: they do not pass this firewall */
+            docker: {
+                container: string;
+                port: number;
+                proto: string;
+            }[];
+            iface?: string;
+            /** @description ports kept open by hand, tcp/N or udp/N */
+            keep: string[];
+            /** @description turning on installs the package nftables first */
+            needs_nft?: boolean;
+            /** @description the confirmed rules are loaded */
+            on: boolean;
+            /** @description what listens on the server, not only for itself */
+            ports: {
+                app?: {
+                    database?: boolean;
+                    /** @description <project>/<service> */
+                    service: string;
+                    web?: boolean;
+                } | null;
+                /** @description the administrator keeps it open */
+                kept?: boolean;
+                /** @description the program's own word for itself: it proves nothing */
+                name: string;
+                /** @description bound to one address only, and let in on every address */
+                one_address?: boolean;
+                /** @description ssh, serverdock, docker, wireguard or other */
+                owner: string;
+                port: number;
+                /** @description tcp or udp */
+                proto: string;
+                /** @description open, limited (SSH: these addresses only) or closed */
+                reach: string;
+            }[];
+            seconds_left?: number;
+            /** @description everybody or these */
+            ssh: string;
+            ssh_ports: number[];
+            /** @description on, off, waiting, removed, not_loaded, restore_failed, console_off or unknown */
+            state: string;
+            ufw?: {
+                addresses: string[];
+                blocked: string[];
+                closing: string[];
+                docker: boolean;
+                keep: string[];
+                lost: string[];
+                ports: {
+                    everybody: boolean;
+                    from: string[];
+                    port: string;
+                }[];
+                seen: string;
+            } | null;
+            /** @description this firewall turned ufw off: it stays off when the firewall is turned off */
+            ufw_off?: boolean;
+            warnings: string[];
+        };
+        HostFirewallSetInput: {
+            /** @description at most 16 addresses or networks that may use SSH */
+            addresses?: string[];
+            /** @description at most 32 ports of other programs to keep open, tcp/N or udp/N */
+            keep?: string[];
+            on: boolean;
+            /** @description turn ufw off once the change is kept */
+            replace_ufw?: boolean;
+            /** @description everybody, or these for the listed addresses only */
+            ssh: string;
+            /** @description how many rules were accepted to be lost */
+            ufw_lost?: number;
+            /** @description the digest of the ufw rules that were shown */
+            ufw_seen?: string;
+            /** @description the ports of SSH and ServerDock that were accepted to get wider */
+            ufw_wider?: string[];
+        };
+        HostFirewallSetOutput: {
+            job: number;
+            /** @description queued: the server has not done it yet; follow host.jobs_status */
+            status: string;
+        };
         HostFolderAllowInput: {
             /** @description below /mnt, /media, /srv, /backup or /data; letters, digits, dots, dashes and underscores */
             path: string;
@@ -16417,6 +16593,8 @@ export interface components {
                 protected?: boolean;
                 /** @description the host port the proxy serves; null when not exposed */
                 public_port?: number | null;
+                /** @description the most memory one container of the app held in the last 7 days, in MB, without the file cache; left out of services.list and when too little was measured */
+                recent_memory_mb?: number;
                 /** @description a push that started nothing because a restore held the app or a move refused it, until a deploy other than a redeploy or a rollback goes live */
                 refused_push?: {
                     /** @description when the newest such push arrived */
@@ -17021,6 +17199,8 @@ export interface components {
             protected?: boolean;
             /** @description the host port the proxy serves; null when not exposed */
             public_port?: number | null;
+            /** @description the most memory one container of the app held in the last 7 days, in MB, without the file cache; left out of services.list and when too little was measured */
+            recent_memory_mb?: number;
             /** @description a push that started nothing because a restore held the app or a move refused it, until a deploy other than a redeploy or a rollback goes live */
             refused_push?: {
                 /** @description when the newest such push arrived */
@@ -17446,6 +17626,8 @@ export interface components {
                 protected?: boolean;
                 /** @description the host port the proxy serves; null when not exposed */
                 public_port?: number | null;
+                /** @description the most memory one container of the app held in the last 7 days, in MB, without the file cache; left out of services.list and when too little was measured */
+                recent_memory_mb?: number;
                 /** @description a push that started nothing because a restore held the app or a move refused it, until a deploy other than a redeploy or a rollback goes live */
                 refused_push?: {
                     /** @description when the newest such push arrived */
@@ -18013,6 +18195,8 @@ export interface components {
                 protected?: boolean;
                 /** @description the host port the proxy serves; null when not exposed */
                 public_port?: number | null;
+                /** @description the most memory one container of the app held in the last 7 days, in MB, without the file cache; left out of services.list and when too little was measured */
+                recent_memory_mb?: number;
                 /** @description a push that started nothing because a restore held the app or a move refused it, until a deploy other than a redeploy or a rollback goes live */
                 refused_push?: {
                     /** @description when the newest such push arrived */
@@ -18564,6 +18748,8 @@ export interface components {
                 protected?: boolean;
                 /** @description the host port the proxy serves; null when not exposed */
                 public_port?: number | null;
+                /** @description the most memory one container of the app held in the last 7 days, in MB, without the file cache; left out of services.list and when too little was measured */
+                recent_memory_mb?: number;
                 /** @description a push that started nothing because a restore held the app or a move refused it, until a deploy other than a redeploy or a rollback goes live */
                 refused_push?: {
                     /** @description when the newest such push arrived */
@@ -19078,6 +19264,8 @@ export interface components {
                 protected?: boolean;
                 /** @description the host port the proxy serves; null when not exposed */
                 public_port?: number | null;
+                /** @description the most memory one container of the app held in the last 7 days, in MB, without the file cache; left out of services.list and when too little was measured */
+                recent_memory_mb?: number;
                 /** @description a push that started nothing because a restore held the app or a move refused it, until a deploy other than a redeploy or a rollback goes live */
                 refused_push?: {
                     /** @description when the newest such push arrived */
@@ -19555,6 +19743,8 @@ export interface components {
                 protected?: boolean;
                 /** @description the host port the proxy serves; null when not exposed */
                 public_port?: number | null;
+                /** @description the most memory one container of the app held in the last 7 days, in MB, without the file cache; left out of services.list and when too little was measured */
+                recent_memory_mb?: number;
                 /** @description a push that started nothing because a restore held the app or a move refused it, until a deploy other than a redeploy or a rollback goes live */
                 refused_push?: {
                     /** @description when the newest such push arrived */
@@ -20099,6 +20289,8 @@ export interface components {
                 protected?: boolean;
                 /** @description the host port the proxy serves; null when not exposed */
                 public_port?: number | null;
+                /** @description the most memory one container of the app held in the last 7 days, in MB, without the file cache; left out of services.list and when too little was measured */
+                recent_memory_mb?: number;
                 /** @description a push that started nothing because a restore held the app or a move refused it, until a deploy other than a redeploy or a rollback goes live */
                 refused_push?: {
                     /** @description when the newest such push arrived */
@@ -20558,6 +20750,8 @@ export interface components {
                 protected?: boolean;
                 /** @description the host port the proxy serves; null when not exposed */
                 public_port?: number | null;
+                /** @description the most memory one container of the app held in the last 7 days, in MB, without the file cache; left out of services.list and when too little was measured */
+                recent_memory_mb?: number;
                 /** @description a push that started nothing because a restore held the app or a move refused it, until a deploy other than a redeploy or a rollback goes live */
                 refused_push?: {
                     /** @description when the newest such push arrived */
@@ -21060,6 +21254,8 @@ export interface components {
                 protected?: boolean;
                 /** @description the host port the proxy serves; null when not exposed */
                 public_port?: number | null;
+                /** @description the most memory one container of the app held in the last 7 days, in MB, without the file cache; left out of services.list and when too little was measured */
+                recent_memory_mb?: number;
                 /** @description a push that started nothing because a restore held the app or a move refused it, until a deploy other than a redeploy or a rollback goes live */
                 refused_push?: {
                     /** @description when the newest such push arrived */
@@ -21543,6 +21739,8 @@ export interface components {
                 protected?: boolean;
                 /** @description the host port the proxy serves; null when not exposed */
                 public_port?: number | null;
+                /** @description the most memory one container of the app held in the last 7 days, in MB, without the file cache; left out of services.list and when too little was measured */
+                recent_memory_mb?: number;
                 /** @description a push that started nothing because a restore held the app or a move refused it, until a deploy other than a redeploy or a rollback goes live */
                 refused_push?: {
                     /** @description when the newest such push arrived */
@@ -22000,6 +22198,8 @@ export interface components {
                 protected?: boolean;
                 /** @description the host port the proxy serves; null when not exposed */
                 public_port?: number | null;
+                /** @description the most memory one container of the app held in the last 7 days, in MB, without the file cache; left out of services.list and when too little was measured */
+                recent_memory_mb?: number;
                 /** @description a push that started nothing because a restore held the app or a move refused it, until a deploy other than a redeploy or a rollback goes live */
                 refused_push?: {
                     /** @description when the newest such push arrived */
@@ -22459,6 +22659,8 @@ export interface components {
                 protected?: boolean;
                 /** @description the host port the proxy serves; null when not exposed */
                 public_port?: number | null;
+                /** @description the most memory one container of the app held in the last 7 days, in MB, without the file cache; left out of services.list and when too little was measured */
+                recent_memory_mb?: number;
                 /** @description a push that started nothing because a restore held the app or a move refused it, until a deploy other than a redeploy or a rollback goes live */
                 refused_push?: {
                     /** @description when the newest such push arrived */
@@ -22926,6 +23128,8 @@ export interface components {
                 protected?: boolean;
                 /** @description the host port the proxy serves; null when not exposed */
                 public_port?: number | null;
+                /** @description the most memory one container of the app held in the last 7 days, in MB, without the file cache; left out of services.list and when too little was measured */
+                recent_memory_mb?: number;
                 /** @description a push that started nothing because a restore held the app or a move refused it, until a deploy other than a redeploy or a rollback goes live */
                 refused_push?: {
                     /** @description when the newest such push arrived */
@@ -23452,6 +23656,8 @@ export interface components {
                 protected?: boolean;
                 /** @description the host port the proxy serves; null when not exposed */
                 public_port?: number | null;
+                /** @description the most memory one container of the app held in the last 7 days, in MB, without the file cache; left out of services.list and when too little was measured */
+                recent_memory_mb?: number;
                 /** @description a push that started nothing because a restore held the app or a move refused it, until a deploy other than a redeploy or a rollback goes live */
                 refused_push?: {
                     /** @description when the newest such push arrived */
@@ -42881,6 +43087,474 @@ export interface operations {
                         /** @enum {string} */
                         audit: "recorded" | "unrecorded" | "not_audited";
                         data?: components["schemas"]["HostDiskCleanPackagesOutput"];
+                        plan?: {
+                            steps?: string[];
+                            summary?: string;
+                        };
+                        request_id: string;
+                    };
+                };
+            };
+            /** @description Error (invalid_input). */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (unauthenticated, token_expired, idle_expired, absolute_expired or revoked). */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (denied, mfa_required, confirm, csrf or origin). */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (unknown_action or not_found). */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (conflict or needs_ack). */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (misdirected). */
+            421: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (rate_limited). */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (action_failed). */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (audit_unavailable, busy or unavailable). */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    "host.firewall": {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description 1: report what the action would do, run nothing (only for actions with a dry run) */
+                "SD-Dry-Run"?: "1";
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["HostFirewallInput"];
+            };
+        };
+        responses: {
+            /** @description The action ran (or, with SD-Dry-Run, its plan). */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @enum {string} */
+                        audit: "recorded" | "unrecorded" | "not_audited";
+                        data?: components["schemas"]["HostFirewallOutput"];
+                        plan?: {
+                            steps?: string[];
+                            summary?: string;
+                        };
+                        request_id: string;
+                    };
+                };
+            };
+            /** @description Error (invalid_input). */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (unauthenticated, token_expired, idle_expired, absolute_expired or revoked). */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (denied, mfa_required, confirm, csrf or origin). */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (unknown_action or not_found). */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (conflict or needs_ack). */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (misdirected). */
+            421: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (rate_limited). */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (action_failed). */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (audit_unavailable, busy or unavailable). */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    "host.firewall_back": {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description 1: report what the action would do, run nothing (only for actions with a dry run) */
+                "SD-Dry-Run"?: "1";
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["HostFirewallBackInput"];
+            };
+        };
+        responses: {
+            /** @description The action ran (or, with SD-Dry-Run, its plan). */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @enum {string} */
+                        audit: "recorded" | "unrecorded" | "not_audited";
+                        data?: components["schemas"]["HostFirewallBackOutput"];
+                        plan?: {
+                            steps?: string[];
+                            summary?: string;
+                        };
+                        request_id: string;
+                    };
+                };
+            };
+            /** @description Error (invalid_input). */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (unauthenticated, token_expired, idle_expired, absolute_expired or revoked). */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (denied, mfa_required, confirm, csrf or origin). */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (unknown_action or not_found). */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (conflict or needs_ack). */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (misdirected). */
+            421: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (rate_limited). */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (action_failed). */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (audit_unavailable, busy or unavailable). */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    "host.firewall_keep": {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description 1: report what the action would do, run nothing (only for actions with a dry run) */
+                "SD-Dry-Run"?: "1";
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["HostFirewallKeepInput"];
+            };
+        };
+        responses: {
+            /** @description The action ran (or, with SD-Dry-Run, its plan). */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @enum {string} */
+                        audit: "recorded" | "unrecorded" | "not_audited";
+                        data?: components["schemas"]["HostFirewallKeepOutput"];
+                        plan?: {
+                            steps?: string[];
+                            summary?: string;
+                        };
+                        request_id: string;
+                    };
+                };
+            };
+            /** @description Error (invalid_input). */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (unauthenticated, token_expired, idle_expired, absolute_expired or revoked). */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (denied, mfa_required, confirm, csrf or origin). */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (unknown_action or not_found). */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (conflict or needs_ack). */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (misdirected). */
+            421: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (rate_limited). */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (action_failed). */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (audit_unavailable, busy or unavailable). */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    "host.firewall_set": {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description 1: report what the action would do, run nothing (only for actions with a dry run) */
+                "SD-Dry-Run"?: "1";
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["HostFirewallSetInput"];
+            };
+        };
+        responses: {
+            /** @description The action ran (or, with SD-Dry-Run, its plan). */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @enum {string} */
+                        audit: "recorded" | "unrecorded" | "not_audited";
+                        data?: components["schemas"]["HostFirewallSetOutput"];
                         plan?: {
                             steps?: string[];
                             summary?: string;

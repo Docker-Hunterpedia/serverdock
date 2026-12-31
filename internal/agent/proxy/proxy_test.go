@@ -257,7 +257,11 @@ func TestPanelConfig(t *testing.T) {
 	if panel["automatic_https"].(map[string]any)["disable"] != true {
 		t.Error("automatic https is on")
 	}
-	h := panel["routes"].([]any)[0].(map[string]any)["handle"].([]any)[0].(map[string]any)
+	handle := panel["routes"].([]any)[0].(map[string]any)["handle"].([]any)
+	if handle[0].(map[string]any)["handler"] != connHandlerName {
+		t.Errorf("the panel does not record when a connection was accepted: %v", handle[0])
+	}
+	h := handle[1].(map[string]any)
 	if h["handler"] != "reverse_proxy" || h["upstreams"].([]any)[0].(map[string]any)["dial"] != "unix//data/run/cp.sock" {
 		t.Errorf("panel handler %v", h)
 	}

@@ -1072,6 +1072,7 @@ func (r *Routes) sendDomains(ctx context.Context, retry bool) error {
 		r.lastHash = "" // see sendPorts
 	}
 	d.lastPorts, d.lastTLS = ports, part.tlsKey()
+	r.notePorts(routes, res.FailedPorts)
 	failed := make(map[int]bool, len(res.FailedPorts))
 	for _, p := range res.FailedPorts {
 		failed[p] = true

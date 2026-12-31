@@ -290,6 +290,8 @@ type ServiceOut struct {
 	Command []string `json:"command,omitempty" doc:"the argv the next deploy runs instead of the image's own command; $(NAME) names one of the service's variables and is filled in at container create (the value is never shown)"`
 	// Run is the run options the next deploy uses (plan 0044); absent: the image's own.
 	Run *RunOptions `json:"run,omitempty"`
+	// RecentMemoryMB is for the warning and the card of an out-of-memory deploy (plan 0067).
+	RecentMemoryMB int `json:"recent_memory_mb,omitempty" doc:"the most memory one container of the app held in the last 7 days, in MB, without the file cache; left out of services.list and when too little was measured"`
 	// LastOOMAt is when a process of the service last ran out of memory (the events
 	// stream saw it; at most one write a minute). An out-of-memory event during a gap in
 	// the stream is missed.
@@ -1094,6 +1096,9 @@ func (d *svcDeps) out(ctx context.Context, r svcRow) (ServiceOut, error) {
 			o.Git = g.out()
 		}
 	}
+	// Every answer with the whole service says it, so that no dialog loses the warning after
+	// another setting was saved; services.list does not (plan 0067 D10).
+	d.fillMemoryUse(ctx, &o, r.id)
 	return o, nil
 }
 

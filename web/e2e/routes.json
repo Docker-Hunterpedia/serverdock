@@ -29,6 +29,7 @@
 	"(shell)/servers/[name]": {"group": "server", "at": "/servers/local"},
 	"(shell)/servers/[name]/check": {"group": "server", "at": "/servers/local/check"},
 	"(shell)/servers/[name]/disk": {"group": "server", "at": "/servers/local/disk"},
+	"(shell)/servers/[name]/firewall": {"group": "server", "at": "/servers/local/firewall"},
 	"(shell)/servers/[name]/logs": {"group": "server", "at": "/servers/local/logs"},
 	"(shell)/servers/[name]/services": {"group": "server", "at": "/servers/local/services"},
 	"(shell)/servers/[name]/settings": {"group": "server", "at": "/servers/local/settings"},
