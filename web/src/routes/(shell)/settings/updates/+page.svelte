@@ -2,7 +2,7 @@
 	// Settings > Updates (plan 0010, 0027): the running and newest versions, the daily check and Update now,
 	// with what happens said first: apps keep running, the proxy and the panel are away for seconds, a failed trial rolls
 	// back by itself.
-	import { onDestroy, onMount } from 'svelte';
+	import { onDestroy, onMount, untrack } from 'svelte';
 	import Alerts from '../../../../lib/Alerts.svelte';
 	import Card from '../../../../lib/Card.svelte';
 	import GuideLink from '../../../../lib/GuideLink.svelte';
@@ -14,7 +14,7 @@
 	import { sentence } from '../../../../lib/services';
 	import { docUrl } from '../../../../lib/site';
 	import { absolute } from '../../../../lib/time';
-	import { updateState } from '../../../../lib/update.svelte';
+	import { keepFocus, updateState } from '../../../../lib/update.svelte';
 
 	const view = new MaintView();
 	let alerts: Alerts | undefined = $state();
@@ -24,6 +24,15 @@
 	});
 	onDestroy(() => {
 		view.abort();
+	});
+	// The shell or the update dialog can learn of another version, or of the update's end, before this page does.
+	$effect(() => {
+		const last = updateState.last;
+		untrack(() => {
+			if (!view.m || !last || view.m === last) return;
+			keepFocus();
+			view.m = last;
+		});
 	});
 
 	const m = $derived(view.m);
