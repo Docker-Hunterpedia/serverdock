@@ -15,6 +15,8 @@ The maintainer paused Phase 3 on 2026-12-29 and had it go on on 2026-12-30. Bran
 | Restore tests for databases and volumes (A22) | 0048 | Built, reviewed, run with real Docker (not MySQL 9). They found a real fault, also in v0.2.1, which is corrected: a damaged copy left a live database partly restored |
 | Program size limit 40 MB | ADR 0064 | Done |
 
+**Faults of v0.2.1 that v0.3.0 corrects** (the maintainer decided on 2026-12-31: no v0.2.2, they wait for v0.3.0; name them in the release notes): a damaged database backup could leave a live database partly restored; Redis stayed stopped after a restore that broke off; "You signed out" could be said while the session lived (in `wip/a11y`); a rolled-back update could leave ServerDock stopped.
+
 ## Not in this branch
 
 Each part has its own branch on GitHub (`wip/...`, unfinished code, never merged to `main` as it is) and a handover note with the open points. Merge in this order; each needs its migration renumbered (1 to n without a gap; this branch ends at 0034), `make openapi`, `npm run types`, its guide pictures and its tests.
