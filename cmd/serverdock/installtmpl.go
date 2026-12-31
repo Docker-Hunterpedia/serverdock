@@ -115,7 +115,9 @@ umask 077
 vlt() { awk -v a="$1" -v b="$2" 'function c(s, r) { sub(/-.*/, "", s); split(s, r, "."); return 0 } BEGIN { c(a, x); c(b, y); for (i = 1; i <= 3; i++) { if (x[i] + 0 < y[i] + 0) exit 0; if (x[i] + 0 > y[i] + 0) exit 1 } if (a ~ /-/ && b !~ /-/) exit 0; exit 1 }'; }
 bad() { die "the installed binary does not match a signed manifest; repair with install.sh --reinstall (verify it first: docs/install.md)"; }
 [ -d "$CLI" ] && [ ! -L "$CLI" ] && [ "$(stat -c %u:%a "$CLI")" = 0:700 ] || die "$CLI is not a root-only directory"
-find "$CLI" /run -maxdepth 1 \( -name 'tmp.*' -o -name 'serverdock-cli.*' \) -mmin +60 -exec rm -rf {} + 2>/dev/null || true
+# Only old temp folders of this wrapper: the second folder is shared, so there only its own name.
+find "$CLI" -maxdepth 1 -name 'tmp.*' -mmin +60 -exec rm -rf {} + 2>/dev/null || true
+find /run -maxdepth 1 -name 'serverdock-cli.*' -mmin +60 -exec rm -rf {} + 2>/dev/null || true
 B=; T=$(mktemp -d "$CLI/tmp.XXXXXX") || T=; trap 'rm -rf $T $B' EXIT; trap 'exit 130' INT TERM
 # Only with no room left, the two small manifest files go to /run: "serverdock firewall off" must start on a full disk.
 [ -n "$T" ] && head -c 65536 /dev/zero >"$T/room" 2>/dev/null && rm "$T/room" || { rm -rf $T; T=$(mktemp -d /run/serverdock-cli.XXXXXX); }
@@ -133,6 +135,8 @@ for m in "$DATA"/bin/serverdock-release-*.txt; do
     printf %s "$id" | grep -qx '[0-9a-f]\{16\}' || continue
     ! tr -d ' \t\r' 2>/dev/null <"$KEYS/retired" | grep -qxF "$id" || continue
     out=$(openssl dgst -sha256 -verify "$k" -signature "$T/$n.sig" "$T/$n.txt" 2>&1) && [ "$out" = "Verified OK" ] || continue
+    # The keys sign other files too (the news file): only a manifest is read.
+    [ "$(head -n 1 "$T/$n.txt")" = "serverdock-release-manifest 1" ] || break
     v=$(sed -n 's/^version \(.*\)$/\1/p' "$T/$n.txt" | head -n 1)
     ! vlt "$v" "$floor" || break
     line=$(sed -n "s/^file serverdock-linux-$A linux $A \([0-9]*\) \([0-9a-f]\{64\}\)\$/\1 \2/p" "$T/$n.txt")
