@@ -145,9 +145,9 @@
 		await tick();
 		const card = document.querySelector<HTMLElement>(`#main [data-service="${CSS.escape(name)}"] [data-open]`);
 		if (card) card.focus();
-		else if (ownPage) previewSaid?.focus();
-		else alerts?.focusStatus();
+		else focusSaid();
 	}
+	const focusSaid = () => (ownPage ? previewSaid?.focus() : alerts?.focusStatus());
 
 	/** One request at a time, shared with deploy and restart. */
 	function begin(label: string) {
@@ -161,14 +161,14 @@
 		await ctx.load();
 		ctx.status = message;
 		await tick();
-		alerts?.focusStatus();
+		focusSaid();
 	}
 
 	async function heldDone(message: string) {
 		await ctx.load();
 		ctx.status = message;
 		await tick();
-		alerts?.focusStatus();
+		focusSaid();
 	}
 	async function heldFailed(e: unknown) {
 		const msg = await loadErrorMessage(e);
@@ -197,7 +197,7 @@
 		<div class="actions">
 			<!-- The Networks tab has the guide of its own. -->
 			{#if !page.url.pathname.replace(/\/$/, '').endsWith('/networks')}<GuideLink href={docUrl('guides/project-page/')} about="the project page" />{/if}
-			{#if !ownPage}<button type="button" onclick={() => !ctx.loading && ctx.load(true)} aria-disabled={ctx.loading ? 'true' : undefined}>Refresh</button>{/if}
+			{#if !ownPage || !ctx.services}<button type="button" onclick={() => !ctx.loading && ctx.load(true)} aria-disabled={ctx.loading ? 'true' : undefined}>Refresh</button>{/if}
 			{#if isAdmin()}<div class="create"><MenuButton label="Create" icon="plus" items={create} /></div>{/if}
 		</div>
 	{/if}
@@ -214,7 +214,10 @@
 
 <!-- Previews and Networks have their own messages and Refresh: one of each on a page. -->
 {#if !ownPage}<Alerts error={ctx.error} status={ctx.status} bind:this={alerts} />
-{:else}<p class="note" role="status" tabindex="-1" bind:this={previewSaid}>{ctx.status}</p>{/if}
+{:else}
+	{#if ctx.error}<p class="note" role="alert">{ctx.error}</p>{/if}
+	<p class="note" role="status" tabindex="-1" bind:this={previewSaid}>{ctx.status}</p>
+{/if}
 <ConfirmDialog bind:this={confirmDialog} />
 <PopMenu />
 <PowerDialog bind:this={power} queued={powerQueued} failed={heldFailed} {begin} say={(message) => (ctx.status = message)} />

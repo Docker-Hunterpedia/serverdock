@@ -343,8 +343,8 @@
 	{#if pending.length}
 		<p class="warnline">
 			<StatusIcon name="warn" /> Not applied yet for {list(pending)}. They still reach what they reached before.
-			{#if data.held}<span>By itself nothing is applied here: {data.held}.</span>{/if}
-			{#if controls}<button type="button" onclick={applyShown}>Apply now</button>{#if !data.held}<span class="small">Or deploy the service again.</span>{/if}{:else}<span class="small">Ask an administrator to apply it.</span>{/if}
+			{#if data.held}<span id="networks-held">By itself nothing is applied here: {data.held}.</span>{/if}
+			{#if controls}<button type="button" onclick={applyShown} aria-describedby={data.held ? 'networks-held' : undefined}>Apply now</button>{#if !data.held}<span class="small">Or deploy the service again.</span>{/if}{:else}<span class="small">Ask an administrator to apply it.</span>{/if}
 		</p>
 	{/if}
 

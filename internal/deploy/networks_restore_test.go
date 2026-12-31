@@ -157,3 +157,27 @@ func TestTheHoldDoesNotComeBackAfterApplyNow(t *testing.T) {
 		t.Errorf("pending again although applied: %q", said())
 	}
 }
+
+// A shared network is a change of the server's: it applies every project's pending networks
+// too, and names them all first.
+func TestASharedNetworkChangeNamesWhatItAlsoApplies(t *testing.T) {
+	st, web, _ := isoStore(t)
+	mustExec(t, st, `UPDATE services SET network_rev = 1 WHERE id = ?`, web)
+	ops := &isoOps{services: []int64{web}}
+	log := slog.New(slog.DiscardHandler)
+	al, err := audit.New(st, log)
+	if err != nil {
+		t.Fatal(err)
+	}
+	reg := actions.New(al, log)
+	RegisterNetworkActions(reg, NetworkDeps{Nets: isoNets(st, ops), Log: log})
+	admin := actions.UserActor("u", actions.RoleAdmin, actions.ScopeAdmin, time.Now())
+	_, err = reg.Invoke(context.Background(), admin, "networks.shared_create", []byte(`{"name":"reports"}`), actions.Options{})
+	var ue *actions.UserError
+	if !errors.As(err, &ue) || ue.Code != codeConfirmReach || len(ue.Names) != 1 || !strings.HasPrefix(ue.Names[0], "p/web:") {
+		t.Fatalf("not asked: %v", err)
+	}
+	if len(ops.calls) != 0 {
+		t.Fatalf("applied before the yes: %v", ops.calls)
+	}
+}

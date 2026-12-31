@@ -15,7 +15,7 @@ import (
 	"github.com/Docker-Hunterpedia/serverdock/internal/statebackup"
 )
 
-const outsideNetworks = "an app runs outside ServerDock since the restore, so no network here is changed by itself: deploy it again or remove it, then press Apply now"
+const outsideNetworks = "an app runs outside ServerDock since the restore, so no network here is changed by itself: once the last such app is deployed again or removed, also by a member, the networks of the backup apply to every project"
 
 // repairIfRestored starts the repair again after something that can end the hold: an "Apply
 // now", or an outside app that was removed or deployed again. The alert goes with it.

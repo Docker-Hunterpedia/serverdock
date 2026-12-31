@@ -1,5 +1,6 @@
 import type { Page } from '@playwright/test';
 import { expect, expectNoAxeViolations, signIn, test } from './fixtures';
+import { mockServiceDetail, serviceFixture } from './seed';
 
 // Plan 0053: the Networks page of a project. A test server has no Docker, so the actions are answered here, and each
 // test says what the server answers next.
@@ -217,6 +218,46 @@ test.describe('Networks', () => {
 		await page.getByRole('dialog').getByRole('button', { name: 'Remove network' }).click();
 		await expect(page.getByText('serverdock-1234abcd-n3')).toHaveCount(0);
 		await expect(page.getByText('Members are from the saved settings.')).toBeFocused();
+	});
+
+	test('a project that could not be read says why on the tab, and Refresh reads it again', async ({ page, server, admin, allow5xx }) => {
+		allow5xx();
+		await fake(page);
+		let fail = true;
+		await page.route(/\/api\/v1\/actions\/services\.list/, (route) =>
+			fail
+				? route.fulfill({ status: 503, contentType: 'application/json', body: JSON.stringify({ error: { code: 'unavailable', message: 'the database is busy' } }) })
+				: route.fulfill({ contentType: 'application/json', body: JSON.stringify({ audit: 'recorded', data: { services: [] } }) })
+		);
+		await signIn(page, server, admin);
+		await page.goto(`${server.baseURL}/projects/shop/networks`);
+		await expect(page.locator('#main').getByRole('alert')).toContainText('the database is busy');
+		fail = false;
+		await page.locator('#main .head').getByRole('button', { name: 'Refresh' }).click();
+		await expect(page.getByRole('heading', { name: 'Your networks' })).toBeVisible();
+		await expect(page.locator('#main').getByRole('button', { name: 'Refresh' })).toHaveCount(1);
+		await noScroll(page);
+	});
+
+	test('reading the networks again keeps the focus, and says when it failed again', async ({ page, server, admin, allow5xx }) => {
+		allow5xx();
+		await mockServiceDetail(page, serviceFixture({ project: 'shop', name: 'api', active_deploy: 1, container_port: 80, public_port: null }), []);
+		let fail = true;
+		await page.route(/\/api\/v1\/actions\/projects\.networks/, (route) =>
+			fail
+				? route.fulfill({ status: 503, contentType: 'application/json', body: JSON.stringify({ error: { code: 'unavailable', message: 'the database is busy' } }) })
+				: route.fulfill({ contentType: 'application/json', body: JSON.stringify({ audit: 'recorded', data: SEPARATED }) })
+		);
+		await signIn(page, server, admin);
+		await page.goto(`${server.baseURL}/services/shop/api`);
+		const card = page.getByTestId('card-reach');
+		const again = card.getByRole('button', { name: 'Read the networks again' });
+		await again.press('Enter');
+		await expect(card.getByRole('status')).toHaveText('Still could not read the networks.');
+		await expect(again).toBeFocused();
+		fail = false;
+		await again.press('Enter');
+		await expect(card.getByRole('heading', { name: 'Who can reach this app' })).toBeFocused();
 	});
 
 	test('Docker › Networks names what ServerDock made', async ({ page, server, admin, allow5xx }) => {

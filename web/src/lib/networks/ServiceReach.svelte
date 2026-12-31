@@ -1,7 +1,7 @@
 <script lang="ts">
 	// Who can reach one service, and whether it has internet (plan 0053), on its General tab. The same read and the same
 	// rule as the project's Networks page: a "no" is said only when it is true now.
-	import { onDestroy, onMount } from 'svelte';
+	import { onDestroy, onMount, tick } from 'svelte';
 	import Card from '../Card.svelte';
 	import { loadErrorMessage } from '../services';
 	import { internet, list, readNetworks, type ProjectNetworks } from './networks';
@@ -11,13 +11,28 @@
 	let data: ProjectNetworks | undefined = $state();
 	let error: string | null = $state(null);
 	const ctrl = new AbortController();
-	async function load() {
-		error = null;
+	let reading = $state(false);
+	let said = $state('');
+	/** again: asked by the button, which stays until the read works. */
+	async function load(again = false) {
+		if (reading) return;
+		reading = true;
+		said = '';
 		try {
 			data = await readNetworks(project, ctrl.signal);
+			error = null;
+			if (!again) return;
+			await tick();
+			const heading = document.getElementById('c-reach-title');
+			if (heading) heading.tabIndex = -1;
+			heading?.focus();
 		} catch (e) {
 			const msg = await loadErrorMessage(e);
-			if (msg !== undefined) error = msg;
+			if (msg === undefined) return;
+			error = msg;
+			if (again) said = 'Still could not read the networks.';
+		} finally {
+			reading = false;
 		}
 	}
 	onMount(() => void load());
@@ -48,7 +63,10 @@
 		{#if !data || !me}
 			<div class="cardtext">
 				<p class="note">{error ? 'Status unknown: could not read the networks.' : data ? 'Status unknown.' : 'Reading the networks…'}</p>
-				{#if error}<p><button type="button" onclick={load}>Read the networks again</button></p>{/if}
+				{#if error}
+					<p><button type="button" onclick={() => load(true)} aria-disabled={reading ? 'true' : undefined}>Read the networks again</button></p>
+					<p class="note" role="status">{said}</p>
+				{/if}
 			</div>
 		{:else}
 			<dl class="kv">

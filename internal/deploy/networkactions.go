@@ -1013,9 +1013,10 @@ func (a *netActions) commit(ctx context.Context, h NetHost, server string, d *dr
 	if parting && seen.Filtering.FilterOff != "" {
 		return out, actions.Conflict("networks do not separate anything on this server: %s. Nothing was changed", agent.CleanText(seen.Filtering.FilterOff, 200))
 	}
-	// Every change applies what is pending on the server, which is said when it is another project's.
+	// Every change applies what is pending on the server, which is said when it is another
+	// project's, or any project's for a change of the server's.
 	for _, id := range d.m.ids() {
-		if s := d.m.services[id]; s.pending() && !s.Static && d.fromProject != 0 && s.Project != d.fromProject {
+		if s := d.m.services[id]; s.pending() && !s.Static && s.Project != d.fromProject {
 			lines = append(lines, s.ProjectName+"/"+s.Name+": its saved networks are not applied yet, and this applies them too")
 		}
 	}
