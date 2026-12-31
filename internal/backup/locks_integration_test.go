@@ -351,6 +351,7 @@ func TestIntegrationDumpTargetGoneDuringALockWait(t *testing.T) {
 			}
 			t.Cleanup(sftp.Close)
 			args := l.args
+			args.Key = "serverdock/lock/x.sdbk"
 			args.Target = agentops.TargetArgs{Kind: agentops.TargetSFTP, SFTP: &agentops.SFTPTarget{Host: "sftp.test", Port: sftp.Port, User: "backup",
 				HostKey: sftp.HostKey, Password: agentops.Hide(lockPassword), AllowPrivate: true, Marker: marker}}
 			l.session("BEGIN; LOCK TABLE orders IN ACCESS EXCLUSIVE MODE; SELECT pg_sleep(300);")
@@ -361,7 +362,16 @@ func TestIntegrationDumpTargetGoneDuringALockWait(t *testing.T) {
 				_, err := l.agent.BackupRun(context.Background(), args)
 				done <- err
 			}()
-			l.waiting()
+			for i := 0; l.must("SELECT count(*) FROM pg_stat_activity WHERE wait_event_type = 'Lock';") == "0"; i++ {
+				select {
+				case err := <-done:
+					t.Fatalf("the backup ended before its dump waited: %v", err)
+				case <-time.After(100 * time.Millisecond):
+				}
+				if i > 100 {
+					t.Fatal("the dump does not wait")
+				}
+			}
 			if sftp.Sessions == 0 {
 				t.Fatal("the dump waits before the target was reached: this proves nothing")
 			}
@@ -384,7 +394,7 @@ func TestIntegrationDumpTargetGoneDuringALockWait(t *testing.T) {
 			if released == agentops.IsCode(err, agent.CodeLocked) {
 				t.Errorf("locked: %v, lock let go: %v", agentops.IsCode(err, agent.CodeLocked), released)
 			}
-			left, _ := filepath.Glob(filepath.Join(dir, "*", "*"))
+			left, _ := filepath.Glob(filepath.Join(dir, "serverdock", "lock", "*"))
 			for _, f := range left {
 				if filepath.Base(f) == "x.sdbk" {
 					t.Errorf("a copy was left under its name: %s", f)

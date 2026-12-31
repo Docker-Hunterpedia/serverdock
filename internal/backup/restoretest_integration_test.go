@@ -23,6 +23,7 @@ import (
 	"github.com/Docker-Hunterpedia/serverdock/internal/agent/dockerapi"
 	"github.com/Docker-Hunterpedia/serverdock/internal/agentops"
 	"github.com/Docker-Hunterpedia/serverdock/internal/backup/stream"
+	"github.com/Docker-Hunterpedia/serverdock/internal/backup/targets"
 	"github.com/Docker-Hunterpedia/serverdock/internal/databases"
 	"github.com/Docker-Hunterpedia/serverdock/internal/deploy"
 	"github.com/Docker-Hunterpedia/serverdock/internal/hub"
@@ -145,7 +146,9 @@ func itAgent(t *testing.T, inst string, dial func(bool) stream.DialFunc) *agento
 	t.Cleanup(docker.Close)
 	log := slog.New(slog.NewTextHandler(io.Discard, nil))
 	ops, err := agentops.Handlers(agentops.Deps{Docker: docker, Instance: inst, CheckCreate: policy.CheckCreateAgent, PanelOps: agentops.PanelOps, Log: log,
-		S3Dial: dial})
+		S3Dial: dial,
+		// As the server wires it: every kind of target but a local folder, which no test here has.
+		OpenTarget: func(t agentops.TargetArgs) (stream.Target, error) { return targets.Open(t, targets.Env{Dial: dial}) }})
 	if err != nil {
 		t.Fatal(err)
 	}
