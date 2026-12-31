@@ -32,7 +32,7 @@ Each part has its own branch on GitHub (`wip/...`, unfinished code, never merged
 | Order | Branch | Part | Plan | What is missing | Note |
 |---|---|---|---|---|---|
 | 4 | `wip/sshprotect` | SSH protection | 0060 | The firewall is merged; it can use the shared pieces now | [sshprotect](handover/sshprotect.md) |
-| 5 | `wip/networks` | Networks | 0053 | 9 required points of the [systems review](handover/reviews/networks-systems.md), tests with real Docker | [networks](handover/networks.md) |
+| 5 | `wip/networks` | Networks | 0053 | 9 required points of the [systems review](handover/reviews/networks-systems.md), tests with real Docker | done |
 | 8 | `wip/vulns` | Known problems, end of support | 0059, 0061 | 4 required points | [vulns](handover/vulns.md) |
 | 9 | `wip/dbhealth` | Database health | 0064 part A | Two short second reviews, two test runs | [dbhealth](handover/dbhealth.md) |
 | 10 | `wip/loaddata` | Load data | 0057 | The security points (two can lose or leave data) and 12 of the [systems review](handover/reviews/loaddata-systems.md) | [loaddata](handover/loaddata.md) |
