@@ -812,6 +812,11 @@ func (s *settling) address(name string, id int64) error {
 	if err := s.tx.QueryRowContext(s.ctx, `SELECT EXISTS (SELECT 1 FROM domains WHERE service_id = ?)`, id).Scan(&has); err != nil || has {
 		return err
 	}
+	// A service without internet gets no address: it keeps that setting (plan 0053 D7).
+	var offline bool
+	if err := s.tx.QueryRowContext(s.ctx, `SELECT no_internet FROM services WHERE id = ?`, id).Scan(&offline); err != nil || offline {
+		return err
+	}
 	// Asked again in the transaction that adds a fork's name.
 	if s.fork {
 		if shared, err := SharedSite(s.ctx, s.tx, s.domain); err != nil {
@@ -1069,6 +1074,14 @@ func (s *settling) deploy(want string) error {
 	}
 	if note != "" {
 		notes = append(notes, note)
+	}
+	var offline string
+	if err := s.tx.QueryRowContext(s.ctx, `SELECT ifnull(group_concat(name, ', '), '') FROM services v WHERE v.project_id = ? AND v.no_internet = 1
+			AND NOT EXISTS (SELECT 1 FROM databases d WHERE d.service_id = v.id)`, s.project).Scan(&offline); err != nil {
+		return err
+	}
+	if offline != "" {
+		notes = append(notes, offline+": without internet, as in the project, so no address")
 	}
 	return s.show("active", strings.Join(notes, "; "))
 }

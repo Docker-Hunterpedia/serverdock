@@ -1,0 +1,22 @@
+{
+	"networks": [
+		{ "name": "front", "shared": false, "members": ["shop/web", "shop/api"] },
+		{ "name": "back", "shared": false, "members": ["shop/api", "shop/db"] },
+		{ "name": "reports", "shared": true, "members": ["shop/db", "shop/mail", "blog/wp"] }
+	],
+	"cases": [
+		["shop/web", "shop/api", true],
+		["shop/api", "shop/db", true],
+		["shop/web", "shop/db", false],
+		["shop/mail", "shop/cache", true],
+		["shop/mail", "shop/web", false],
+		["shop/db", "blog/wp", true],
+		["shop/mail", "blog/wp", true],
+		["shop/mail", "shop/db", true],
+		["shop/cache", "shop/db", false],
+		["shop/web", "blog/wp", false],
+		["shop/cache", "blog/wp", false],
+		["blog/wp", "blog/mysql", true],
+		["shop/cache", "blog/mysql", false]
+	]
+}

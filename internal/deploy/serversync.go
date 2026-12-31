@@ -50,6 +50,8 @@ type SyncRegistry interface {
 
 // SyncConfig builds a ServerSync.
 type SyncConfig struct {
+	// Nets repairs a server's own networks after its sync (plan 0053); nil: none.
+	Nets *Nets
 	// OnStopped is ReconcilerConfig.OnStopped for the enrolled servers.
 	OnStopped func(service int64)
 	DNS       *DNS // the tunnel of a server is checked after its sync (plan 0041); nil: none
@@ -473,6 +475,9 @@ func (ss *ServerSync) Run(ctx context.Context, s *hub.Session) error {
 	// do not know. Neither may block: they hold this sync's slot and its lease, which is
 	// released on return, so work that outlasts the call takes its own.
 	if err == nil && !st.TooOld && !st.Changed {
+		if ss.cfg.Nets != nil {
+			ss.cfg.Nets.RepairSoon(s.ID) // with its own lease and bound
+		}
 		ss.syncDNS01(s.ID, lease)
 		ss.ensureTunnel(ctx, s.ID, lease)
 		if ss.cfg.QueueNetdata != nil && lease.HasCap(agent.CapGuard) { // plan 0040, 40-E
@@ -517,7 +522,7 @@ func (ss *ServerSync) sync(ctx context.Context, s *hub.Session, lease *Lease, st
 	s.SetFacts(hub.Facts{HasInfo: true, Instance: info.Instance, Caps: info.Caps, InstanceChanged: changed})
 	st.Changed = changed
 	bundle := ss.Bundle(name)
-	rc := ss.reconciler(name, info.Instance, ops, bundle, info.HasCap(agent.CapProxy))
+	rc := ss.reconciler(name, info.Instance, ops, bundle, info.HasCap(agent.CapProxy), lease.HasCap(agent.CapNetworks))
 	if changed {
 		// A new machine under an old name: read, change nothing, send nothing (not the routes,
 		// the upstream addresses or the domains of the recorded one) until re-enrollment.
@@ -603,9 +608,21 @@ func (ss *ServerSync) sync(ctx context.Context, s *hub.Session, lease *Lease, st
 	return nil
 }
 
-func (ss *ServerSync) reconciler(name, instance string, ops *agentops.Client, b *serverBundle, proxy bool) *Reconciler {
+// startOps is a server's client for the reconciler: every start applies the service's
+// networks first, and an agent that cannot do that starts nothing that is to be separated.
+func (ss *ServerSync) startOps(name, instance string, ops *agentops.Client, networks bool) ReconcileOps {
+	if ss.cfg.Nets == nil || len(instance) < 8 {
+		return ops
+	}
+	projects := NewProjectNets(ProjectNetsConfig{DB: ss.cfg.DB, Instance: instance, Ops: ops, Remote: true, Avoid: networks, Log: ss.cfg.Log})
+	o := ss.cfg.Nets.Ops(ops, projects, instance, name)
+	o.Capable = networks
+	return o
+}
+
+func (ss *ServerSync) reconciler(name, instance string, ops *agentops.Client, b *serverBundle, proxy, networks bool) *Reconciler {
 	acts := &serverActs{server: name, audit: ss.cfg.Audit, log: ss.cfg.Log}
-	rcc := ReconcilerConfig{Server: name, DB: ss.cfg.DB, Ops: ops, Routes: b.routes, Locks: ss.cfg.Locks, Act: acts,
+	rcc := ReconcilerConfig{Server: name, DB: ss.cfg.DB, Ops: ss.startOps(name, instance, ops, networks), Routes: b.routes, Locks: ss.cfg.Locks, Act: acts,
 		Proxy: proxy, ServiceSecrets: ss.cfg.ServiceSecrets, Log: ss.cfg.Log, MaxQueued: 1,
 		// The server's own install id: its volumes are named with it.
 		Instance: instance, Hooks: ss.cfg.Hooks, OnStopped: ss.cfg.OnStopped}

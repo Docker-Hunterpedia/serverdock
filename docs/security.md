@@ -436,6 +436,23 @@ On a page of its own: [Unattended destructive actions](security-unattended.md#un
 
 Moved to the evidence page: [M1 close-out status](security-evidence.md#m1-close-out-status). The status as it stood when that milestone closed is kept there.
 
+## Own and shared networks (plan 0053)
+
+What is promised: two containers of this install reach each other only through the project network, an own or a shared network they are both in (tested from inside real containers, by name and at every address: `TestSeparatedAppsCannotReachEachOther`, `TestNoInternetCutsTheWayOut`, build tag `integration`). Changes are an administrator's signed-in session only, and a change that lets anything reach more is named and sent back before it is stored.
+
+The page says "No" only for a saved separation that is applied and has nothing known against it; otherwise "Not yet" or "Not certain" with the reason. Each time it is asked, the agent reads whether Docker filters: `iptables` off in the unit or `daemon.json`, `net.bridge.bridge-nf-call-iptables` not 1, or Docker 26.0.0/26.0.1 (IPv6 left on in containers) mean "does not separate", and a new separation is refused. No systemd unit, unreadable settings, or settings changed since Docker started mean "not checked".
+
+Accepted risks, also in the guide (`docs/guides/networks.md`, "What this does not stop"):
+
+- Firewall rules flushed by hand while Docker runs are not seen: reading the live rules needs root.
+- Published public ports, domains and an open database are reachable through the server's address, whatever the networks say.
+- "No internet" leaves the server itself reachable, with the panel and every public app; a neighbour with internet can pass data on; builds have internet.
+- Apps with internet can still reach the cloud provider's metadata address.
+- A name of a gone service, such as `db.shop.internal`, may be asked at the server's DNS resolver.
+- A change that is not applied yet leaves the old reach.
+- A shared network is all ports in both directions.
+- IPv6 link-local traffic between containers on one bridge was not measured here (the kernel had no IPv6).
+
 ## M2 close-out status
 
 Moved to the evidence page: [M2 close-out status](security-evidence.md#m2-close-out-status). The status as it stood when that milestone closed is kept there.

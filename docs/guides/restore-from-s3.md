@@ -86,6 +86,7 @@ Use this when the dashboard cannot restore: ServerDock is not started by systemd
 
 ## Things to know
 
+- **Networks go back to the backup.** A separation between services, or "No internet", that was set after the backup is gone once the saved networks are applied. While an app runs outside ServerDock after the restore, ServerDock changes no network on that server by itself: the services say **Not applied yet**. Look at each project's Networks page before you deploy or remove the last such app: that ends the wait, a member can do it too, and the networks of the backup then apply to every project on the server. **Apply now** applies them at once.
 - A copy holds the master key and every secret, encrypted with the passphrase. Treat the storage and the passphrase as the keys to the server.
 - A new passphrase does not change old copies. They need the passphrase they were made with.
 - On a new server nothing is recorded, so the storage list is empty: download the file and upload it.

@@ -99,6 +99,8 @@ const SHOTS = [
 	['moving-apps-moves', '/moves', null, panel('Newest first')],
 	['lost-login-signin', '/login', (p) => p.getByText('Can\'t sign in?').click(), authCard],
 	['lost-login-code', '/reset', null, authCard],
+	['networks-project', '/projects/shop/networks', null, main, 1048],
+	['networks-matrix', '/projects/shop/networks', null, panel('Who can reach whom')],
 	['people-list', '/settings/people', null, panel('People', 'Open invitations')],
 	['people-invite', '/settings/people', press(/Invite someone/), dialog],
 	['phone-app-devices', '/settings/devices', null, panel('Your devices')],

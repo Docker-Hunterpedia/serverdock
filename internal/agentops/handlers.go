@@ -39,6 +39,8 @@ type BuildKit interface {
 // are required: there is no default policy, and a nil CheckCreate is refused at
 // construction rather than treated as "allow".
 type Deps struct {
+	// ProbeBinary is the program the connection test mounts (plan 0053 D6); "" means this one.
+	ProbeBinary string
 	// DiskFree reads the free space and size of the disks image_in fills (nil: the real one).
 	// Tests set it, so that they do not depend on how full the machine's disk is.
 	DiskFree  build.DiskFree
@@ -216,6 +218,8 @@ type handlers struct {
 	applyMu sync.Mutex
 	// netMu makes choosing a network's range and creating the network one step on an enrolled server.
 	netMu sync.Mutex
+	// probeMu lets one connection test run at a time.
+	probeMu sync.Mutex
 	// recovered: the helpers a cut-off volume copy left were dealt with (recoverCopies).
 	recoverMu sync.Mutex
 	recovered bool
@@ -339,6 +343,11 @@ func Handlers(d Deps) (map[string]agent.Handler, error) {
 		agent.OpVolumeRemove:         h.volumeRemove,
 		agent.OpProjectNetworkEnsure: h.projectNetworkEnsure,
 		agent.OpNetworkRemove:        h.networkRemove,
+
+		agent.OpOwnNetworkEnsure: h.ownNetworkEnsure,
+		agent.OpNetworkApply:     h.networkApply,
+		agent.OpNetworkSweep:     h.networkSweep,
+		agent.OpNetProbe:         h.netProbe,
 
 		agent.OpCertStatus: h.certStatus,
 
@@ -866,6 +875,7 @@ func (h *handlers) create(ctx context.Context, raw json.RawMessage, _ *agent.Out
 	if info.ImageID != a.ImageID {
 		return nil, opErr(agent.CodeConflict, "the container with this name belongs to this deploy attempt but runs another image")
 	}
+	h.appView(ctx, info.Networks)
 	if info.Networks[h.network].ConfiguredIPv4 != a.IP {
 		return nil, opErr(agent.CodeConflict, "the container with this name has another address")
 	}
@@ -1012,6 +1022,7 @@ func (h *handlers) inspect(ctx context.Context, raw json.RawMessage, _ *agent.Ou
 		ImageID: info.ImageID, Labels: info.Labels,
 		Owned: ownedLabels(info.Labels, info.LabelsDropped, h.Instance),
 	}
+	h.appView(ctx, info.Networks)
 	if n, ok := info.Networks[h.network]; ok {
 		r.IP, r.ConfiguredIP = n.IPAddress, n.ConfiguredIPv4
 	}
@@ -1047,6 +1058,7 @@ func (h *handlers) list(ctx context.Context, raw json.RawMessage, _ *agent.Out) 
 		return nil, h.fail(ctx, agent.OpContainerList, err)
 	}
 	res := ListResult{Containers: []ListedContainer{}}
+	view := h.offView(ctx)
 	for _, s := range all {
 		if s.Labels[LabelInstance] != h.Instance { // the filter is Docker's; check anyway
 			continue
@@ -1060,6 +1072,7 @@ func (h *handlers) list(ctx context.Context, raw json.RawMessage, _ *agent.Out) 
 		if len(s.Names) > 0 {
 			e.Name = agent.CleanText(s.Names[0], 128)
 		}
+		view(s.Networks)
 		if n, ok := s.Networks[h.network]; ok {
 			e.IP, e.ConfiguredIP = n.IPAddress, n.ConfiguredIPv4
 		}
@@ -1320,6 +1333,11 @@ func (h *handlers) health(ctx context.Context, raw json.RawMessage, _ *agent.Out
 	timeout := time.Duration(a.TimeoutMS) * time.Millisecond
 	cctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
+	// A service without internet holds its app address only on paper: dial the real one.
+	if real := h.realAddr(ctx, ap.Addr()); real != ap.Addr() {
+		ap = netip.AddrPortFrom(real, ap.Port())
+		a.Target = ap.String()
+	}
 	start := time.Now()
 	res := HealthResult{}
 	if a.Kind == KindTCP {

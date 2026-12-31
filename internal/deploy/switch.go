@@ -493,6 +493,17 @@ func (rn *run) commitTx(ctx context.Context) error {
 		rn.committed = true
 		rn.trace("commit")
 	}
+	// Plan 0053: the new version's networks are settled. A move may have swapped names of
+	// projects, and with them a name in a shared network (D2): connected again.
+	if err == nil && rn.r.cfg.Nets != nil {
+		rn.r.cfg.Nets.Settle(context.WithoutCancel(ctx), rn.r.server.Name, rn.svc.id)
+		if rn.snap.Move != 0 {
+			rn.r.cfg.Nets.RepairSoon(rn.r.server.Name)
+		} else {
+			// The app may have been the one that ran outside ServerDock since a restore.
+			rn.r.cfg.Nets.repairIfRestored(ctx, rn.r.server.Name)
+		}
+	}
 	if err == nil && rn.snap.Switch != nil {
 		pausePoint("data_commit:after")
 		reportSwitch(ctx, rn.r.cfg.DB, rn.r.cfg.Hooks, rn.dataDeploy(), rn.r.cfg.Log)

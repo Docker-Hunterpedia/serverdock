@@ -113,7 +113,7 @@ test('6: forced colours show which tab of a project is open', async ({ page, ser
 	await page.goto(`${server.baseURL}/projects/shop/grid`);
 	const tabs = page.getByRole('navigation', { name: 'Project pages' });
 	const line = (name: string) => tabs.getByRole('link', { name }).evaluate((e) => getComputedStyle(e).borderBottomColor);
-	await expect(tabs.getByRole('link')).toHaveText(['Canvas', 'Grid', 'Variables', 'Previews', 'Settings']);
+	await expect(tabs.getByRole('link')).toHaveText(['Canvas', 'Grid', 'Variables', 'Networks', 'Previews', 'Settings']);
 	expect(await line('Grid')).not.toBe(await line('Canvas'));
 });
 
@@ -364,6 +364,7 @@ test('the smaller points: moves say the way, zoom and card buttons say their sta
 	const items = page.getByRole('menu', { name: 'Actions for api' }).getByRole('menuitem');
 	const words = (await items.allInnerTexts()).map((t) => t.trim());
 	expect(words.indexOf('Stop')).toBe(words.indexOf('Delete') - 1);
+	await expect(items.filter({ hasText: 'Networks' })).toHaveAttribute('href', '/projects/shop/networks');
 	await page.keyboard.press('Escape');
 
 	await page.locator('[data-testid="project-map"]').click({ button: 'right', position: { x: 5, y: 200 } });

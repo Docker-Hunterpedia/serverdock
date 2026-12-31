@@ -40,7 +40,7 @@ test.describe('Service detail: seeded history', () => {
 		await expect(nav.locator('[aria-current]')).toHaveCount(1);
 		await expect(page.getByRole('heading', { level: 1 })).toHaveCount(1);
 		// What runs, then what is set up (plan 0051 D4).
-		await expect(page.getByRole('heading', { level: 2 })).toContainText(['Live version', 'Traffic', 'Container', 'Image updates', 'Usage', 'Image repository', 'Domains', 'Public port', 'Service settings', 'Schedules', 'Danger zone']);
+		await expect(page.getByRole('heading', { level: 2 })).toContainText(['Live version', 'Who can reach this app', 'Traffic', 'Container', 'Image updates', 'Usage', 'Image repository', 'Domains', 'Public port', 'Service settings', 'Schedules', 'Danger zone']);
 		await expect(page.getByRole('navigation', { name: 'General pages' }).getByRole('link')).toHaveText(['General', 'Domains', 'Protection', 'Jobs']);
 		// The other sections are pages of their tab, or behind the "⋯" button: none is lost.
 		for (const [tab, pages] of Object.entries(GROUPS)) {
@@ -145,6 +145,14 @@ test.describe('Service detail: seeded history', () => {
 		await expect(page.getByRole('status').filter({ hasText: 'Updated.' })).toBeVisible();
 		expect(reqs.seen.filter((p) => p.endsWith('/actions/services.get')).length).toBe(1);
 		expect(reqs.seen.filter((p) => p.endsWith('/actions/deploys.list')).length).toBe(1);
+	});
+
+	test('who of another project reaches the app is said as what the settings say', async ({ page, server, admin }) => {
+		seedHistory(server);
+		await mockAction(page, 'projects.networks', { project: 'shop', server: '', preview: false, preset: 'open', services: [{ name: 'api', kind: 'app', port: 8080, no_internet: false, internet: 'yes', pending: false, public: [], warnings: [] }], networks: [], elsewhere: [{ project: 'blog', service: 'site' }] });
+		await signIn(page, server, admin);
+		await page.goto(`${server.baseURL}/services/shop/api`);
+		await expect(page.getByTestId('card-reach')).toContainText('None by the settings.');
 	});
 
 	test('the page reflows: no horizontal scrolling on Deploys or Settings, and the 44 px targets hold', async ({ page, server, admin }) => {

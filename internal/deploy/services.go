@@ -56,6 +56,8 @@ type PortLister interface {
 type ServiceDeps struct {
 	// Audit takes the rows about a move itself (RecordMove). Nil: none.
 	Audit audit.Appender
+	// NetLook asks a server what its Docker can keep apart (plan 0053). Nil: not asked.
+	NetLook func(ctx context.Context, server string) (agentops.NetworkSweepResult, error)
 	// PreviewKit, when set, is filled for previews (plan 0045).
 	PreviewKit *PreviewKit
 	// TemplateResets says which variables a copy of a template's project starts over with,
