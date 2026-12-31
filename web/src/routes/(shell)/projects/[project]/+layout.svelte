@@ -32,6 +32,14 @@
 	let confirmDialog: ConfirmDialog | undefined = $state();
 	let busy = false;
 	let power: PowerDialog | undefined = $state();
+	let previewSaid: HTMLElement | undefined = $state();
+	let tabs: HTMLElement | undefined = $state();
+	// On a narrow window the tabs scroll sideways: the current one is brought into view.
+	$effect(() => {
+		void page.url.pathname;
+		const a = tabs?.querySelector<HTMLElement>('[aria-current]');
+		if (a && tabs) tabs.scrollLeft = a.offsetLeft - 48;
+	});
 	let over: ProjectDialog | undefined = $state();
 	const show = (what: Shown) => void over?.open(what);
 
@@ -125,6 +133,7 @@
 		await tick();
 		const card = document.querySelector<HTMLElement>(`#main [data-service="${CSS.escape(name)}"] [data-open]`);
 		if (card) card.focus();
+		else if (onPreviews) previewSaid?.focus();
 		else alerts?.focusStatus();
 	}
 
@@ -181,7 +190,7 @@
 </div>
 
 {#if ctx.known}
-	<nav aria-label="Project pages" class="tabs">
+	<nav aria-label="Project pages" class="tabs" bind:this={tabs}>
 		{#each TABS as [seg, label] (seg)}
 			{const href = $derived(seg ? `${root}/${seg}` : root)}
 			<a {href} aria-current={page.url.pathname.replace(/\/$/, '') === href ? 'page' : undefined}>{label}</a>
@@ -190,7 +199,8 @@
 {/if}
 
 <!-- The previews tab has its own messages and Refresh: one of each on a page. -->
-{#if !onPreviews}<Alerts error={ctx.error} status={ctx.status} bind:this={alerts} />{/if}
+{#if !onPreviews}<Alerts error={ctx.error} status={ctx.status} bind:this={alerts} />
+{:else}<p class="note" role="status" tabindex="-1" bind:this={previewSaid}>{ctx.status}</p>{/if}
 <ConfirmDialog bind:this={confirmDialog} />
 <PopMenu />
 <PowerDialog bind:this={power} queued={powerQueued} failed={heldFailed} {begin} say={(message) => (ctx.status = message)} />
@@ -211,6 +221,7 @@
 
 <style>
 	.tabs {
+		position: relative;
 		display: flex;
 		gap: 1.5rem;
 		margin-bottom: 1.25rem;

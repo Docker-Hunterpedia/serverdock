@@ -295,7 +295,7 @@ test.describe('New service screen states', () => {
 		await expect(field).toHaveAttribute('aria-describedby', /\bpublic-sec6\b/);
 		await expect(page.locator('#f-public-port-hint')).toContainText("Exposes the app on the internet at http://");
 		await expect(page.locator('#f-public-port-hint')).toContainText(':8080');
-		await expect(page.locator('#f-public-port-hint')).toContainText("unless your host's firewall blocks the port");
+		await expect(page.locator('#f-public-port-hint')).toContainText("another firewall may still block it");
 		const sec6 = page.locator('#public-sec6');
 		await expect(sec6).toBeVisible();
 		const docs = sec6.getByRole('link', { name: /Read about this/ });
