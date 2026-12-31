@@ -1,7 +1,7 @@
 <script lang="ts">
 	// Every service of a project as cards to search, filter and sort: all the canvas shows, without the canvas (plan 0051 D2).
 	import CardFace from '../../../../../lib/CardFace.svelte';
-	import { menuAsked, openMenu } from '../../../../../lib/popmenu.svelte';
+	import { menuAsked, openMenu } from '../../../../../lib/menupop.svelte';
 	import { getProject } from '../../../../../lib/project.svelte';
 	import { tick } from 'svelte';
 	import { filterServices, hasFailed, type Sort, type Type } from '../../../../../lib/gridfilter';

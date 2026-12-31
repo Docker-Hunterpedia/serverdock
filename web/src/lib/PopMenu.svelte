@@ -1,9 +1,9 @@
 <script lang="ts">
-	// The menu of popmenu.svelte.ts: arrows, Home and End move; Escape and Tab close it and give focus back.
+	// The menu of menupop.svelte.ts: arrows, Home and End move; Escape and Tab close it and give focus back.
 	import { tick } from 'svelte';
 	import { beforeNavigate } from '$app/navigation';
 	import Icon from './Icon.svelte';
-	import { closeMenu, popmenu } from './popmenu.svelte';
+	import { closeMenu, popmenu } from './menupop.svelte';
 
 	let el: HTMLElement | undefined = $state();
 	beforeNavigate(() => closeMenu(false));

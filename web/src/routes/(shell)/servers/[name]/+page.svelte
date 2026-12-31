@@ -15,7 +15,7 @@
 	import Card from '../../../../lib/Card.svelte';
 	import ConfirmDialog from '../../../../lib/ConfirmDialog.svelte';
 	import FreeSpace from '../../../../lib/host/FreeSpace.svelte';
-	import { canFree, free, readFree } from '../../../../lib/host/freespace.svelte';
+	import { canFree, free, readFree } from '../../../../lib/host/freeing.svelte';
 	import { readServices, sizeOf } from '../../../../lib/host/jobs';
 	import { readOwn, srv } from '../../../../lib/host/current.svelte';
 	import FormDialog from '../../../../lib/FormDialog.svelte';

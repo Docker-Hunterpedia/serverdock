@@ -5,7 +5,7 @@
 	import { runAction } from '../api';
 	import FreeSpace from './FreeSpace.svelte';
 	import HostRun from './HostRun.svelte';
-	import { canFree, free, freeable, freeSize, freeTotal, readFree } from './freespace.svelte';
+	import { canFree, free, freeable, freeSize, freeTotal, readFree } from './freeing.svelte';
 	import { sizeOf } from './jobs';
 	import { repairServerDock } from './repair';
 	import { srv } from './current.svelte';

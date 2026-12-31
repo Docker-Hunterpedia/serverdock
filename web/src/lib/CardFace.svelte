@@ -5,7 +5,7 @@
 	import StateBadge from './StateBadge.svelte';
 	import StatusIcon from './StatusIcon.svelte';
 	import { engineOf } from './gridfilter';
-	import { menuAsked, openMenu, popmenu } from './popmenu.svelte';
+	import { menuAsked, openMenu, popmenu } from './menupop.svelte';
 	import { previewNumber } from './previews';
 	import { getProject } from './project.svelte';
 	import type { Link } from './projectgraph';

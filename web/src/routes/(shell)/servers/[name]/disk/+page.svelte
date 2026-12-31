@@ -6,7 +6,7 @@
 	import { rowOf, subtotal, usedPercent } from '../../../../../lib/diskuse';
 	import { readInventory, readVolumeSizes } from '../../../../../lib/docker';
 	import FreeSpace from '../../../../../lib/host/FreeSpace.svelte';
-	import { canFree, free, freeable, freeSize, freeTotal, readFree } from '../../../../../lib/host/freespace.svelte';
+	import { canFree, free, freeable, freeSize, freeTotal, readFree } from '../../../../../lib/host/freeing.svelte';
 	import { sizeOf } from '../../../../../lib/host/jobs';
 	import { srv } from '../../../../../lib/host/current.svelte';
 	import { loadErrorMessage } from '../../../../../lib/services';

@@ -3,7 +3,7 @@
 	import { onDestroy } from 'svelte';
 	import { afterRunning } from './run.svelte';
 	import HostRun from './HostRun.svelte';
-	import { free, freeable, freeSize, freeTotal, readFree, release, type FreeId } from './freespace.svelte';
+	import { free, freeable, freeSize, freeTotal, readFree, release, type FreeId } from './freeing.svelte';
 	import { sizeOf } from './jobs';
 	import { onServerPages } from './current.svelte';
 

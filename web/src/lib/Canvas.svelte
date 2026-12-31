@@ -10,7 +10,7 @@
 	import { ApiError, runAction } from './api';
 	import { CARD_H, CARD_W, place, type Point } from './canvaslayout';
 	import { hasFailed } from './gridfilter';
-	import { openMenu } from './popmenu.svelte';
+	import { openMenu } from './menupop.svelte';
 	import type { ProjectCtx } from './project.svelte';
 	import { loadErrorMessage, mutationMessage, type Service } from './services';
 
