@@ -28,7 +28,7 @@
 	import { ApiError, changedSince, runAction } from '../../../../../../lib/api';
 	import { projectPath } from '../../../../../../lib/nav';
 	import { ServiceCtx, provideService, queuedMessage } from '../../../../../../lib/servicectx.svelte';
-	import { memoryWarnings, 
+	import { memoryWarnings,
 		DATABASE_OPEN,
 		DATABASE_UNCHECKED,
 		SEC6_DOCS_URL,

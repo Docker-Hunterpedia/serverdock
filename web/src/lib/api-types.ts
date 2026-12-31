@@ -16055,7 +16055,7 @@ export interface components {
                 protected?: boolean;
                 /** @description the host port the proxy serves; null when not exposed */
                 public_port?: number | null;
-                /** @description the most memory one container of the app held in the last 7 days, in MB, without the file cache; services.get and services.set_resources only, and left out when too little was measured */
+                /** @description the most memory one container of the app held in the last 7 days, in MB, without the file cache; left out of services.list and when too little was measured */
                 recent_memory_mb?: number;
                 /** @description a push that started nothing because a restore held the app or a move refused it, until a deploy other than a redeploy or a rollback goes live */
                 refused_push?: {
@@ -16659,7 +16659,7 @@ export interface components {
             protected?: boolean;
             /** @description the host port the proxy serves; null when not exposed */
             public_port?: number | null;
-            /** @description the most memory one container of the app held in the last 7 days, in MB, without the file cache; services.get and services.set_resources only, and left out when too little was measured */
+            /** @description the most memory one container of the app held in the last 7 days, in MB, without the file cache; left out of services.list and when too little was measured */
             recent_memory_mb?: number;
             /** @description a push that started nothing because a restore held the app or a move refused it, until a deploy other than a redeploy or a rollback goes live */
             refused_push?: {
@@ -17086,7 +17086,7 @@ export interface components {
                 protected?: boolean;
                 /** @description the host port the proxy serves; null when not exposed */
                 public_port?: number | null;
-                /** @description the most memory one container of the app held in the last 7 days, in MB, without the file cache; services.get and services.set_resources only, and left out when too little was measured */
+                /** @description the most memory one container of the app held in the last 7 days, in MB, without the file cache; left out of services.list and when too little was measured */
                 recent_memory_mb?: number;
                 /** @description a push that started nothing because a restore held the app or a move refused it, until a deploy other than a redeploy or a rollback goes live */
                 refused_push?: {
@@ -17655,7 +17655,7 @@ export interface components {
                 protected?: boolean;
                 /** @description the host port the proxy serves; null when not exposed */
                 public_port?: number | null;
-                /** @description the most memory one container of the app held in the last 7 days, in MB, without the file cache; services.get and services.set_resources only, and left out when too little was measured */
+                /** @description the most memory one container of the app held in the last 7 days, in MB, without the file cache; left out of services.list and when too little was measured */
                 recent_memory_mb?: number;
                 /** @description a push that started nothing because a restore held the app or a move refused it, until a deploy other than a redeploy or a rollback goes live */
                 refused_push?: {
@@ -18208,7 +18208,7 @@ export interface components {
                 protected?: boolean;
                 /** @description the host port the proxy serves; null when not exposed */
                 public_port?: number | null;
-                /** @description the most memory one container of the app held in the last 7 days, in MB, without the file cache; services.get and services.set_resources only, and left out when too little was measured */
+                /** @description the most memory one container of the app held in the last 7 days, in MB, without the file cache; left out of services.list and when too little was measured */
                 recent_memory_mb?: number;
                 /** @description a push that started nothing because a restore held the app or a move refused it, until a deploy other than a redeploy or a rollback goes live */
                 refused_push?: {
@@ -18724,7 +18724,7 @@ export interface components {
                 protected?: boolean;
                 /** @description the host port the proxy serves; null when not exposed */
                 public_port?: number | null;
-                /** @description the most memory one container of the app held in the last 7 days, in MB, without the file cache; services.get and services.set_resources only, and left out when too little was measured */
+                /** @description the most memory one container of the app held in the last 7 days, in MB, without the file cache; left out of services.list and when too little was measured */
                 recent_memory_mb?: number;
                 /** @description a push that started nothing because a restore held the app or a move refused it, until a deploy other than a redeploy or a rollback goes live */
                 refused_push?: {
@@ -19203,7 +19203,7 @@ export interface components {
                 protected?: boolean;
                 /** @description the host port the proxy serves; null when not exposed */
                 public_port?: number | null;
-                /** @description the most memory one container of the app held in the last 7 days, in MB, without the file cache; services.get and services.set_resources only, and left out when too little was measured */
+                /** @description the most memory one container of the app held in the last 7 days, in MB, without the file cache; left out of services.list and when too little was measured */
                 recent_memory_mb?: number;
                 /** @description a push that started nothing because a restore held the app or a move refused it, until a deploy other than a redeploy or a rollback goes live */
                 refused_push?: {
@@ -19749,7 +19749,7 @@ export interface components {
                 protected?: boolean;
                 /** @description the host port the proxy serves; null when not exposed */
                 public_port?: number | null;
-                /** @description the most memory one container of the app held in the last 7 days, in MB, without the file cache; services.get and services.set_resources only, and left out when too little was measured */
+                /** @description the most memory one container of the app held in the last 7 days, in MB, without the file cache; left out of services.list and when too little was measured */
                 recent_memory_mb?: number;
                 /** @description a push that started nothing because a restore held the app or a move refused it, until a deploy other than a redeploy or a rollback goes live */
                 refused_push?: {
@@ -20210,7 +20210,7 @@ export interface components {
                 protected?: boolean;
                 /** @description the host port the proxy serves; null when not exposed */
                 public_port?: number | null;
-                /** @description the most memory one container of the app held in the last 7 days, in MB, without the file cache; services.get and services.set_resources only, and left out when too little was measured */
+                /** @description the most memory one container of the app held in the last 7 days, in MB, without the file cache; left out of services.list and when too little was measured */
                 recent_memory_mb?: number;
                 /** @description a push that started nothing because a restore held the app or a move refused it, until a deploy other than a redeploy or a rollback goes live */
                 refused_push?: {
@@ -20714,7 +20714,7 @@ export interface components {
                 protected?: boolean;
                 /** @description the host port the proxy serves; null when not exposed */
                 public_port?: number | null;
-                /** @description the most memory one container of the app held in the last 7 days, in MB, without the file cache; services.get and services.set_resources only, and left out when too little was measured */
+                /** @description the most memory one container of the app held in the last 7 days, in MB, without the file cache; left out of services.list and when too little was measured */
                 recent_memory_mb?: number;
                 /** @description a push that started nothing because a restore held the app or a move refused it, until a deploy other than a redeploy or a rollback goes live */
                 refused_push?: {
@@ -21199,7 +21199,7 @@ export interface components {
                 protected?: boolean;
                 /** @description the host port the proxy serves; null when not exposed */
                 public_port?: number | null;
-                /** @description the most memory one container of the app held in the last 7 days, in MB, without the file cache; services.get and services.set_resources only, and left out when too little was measured */
+                /** @description the most memory one container of the app held in the last 7 days, in MB, without the file cache; left out of services.list and when too little was measured */
                 recent_memory_mb?: number;
                 /** @description a push that started nothing because a restore held the app or a move refused it, until a deploy other than a redeploy or a rollback goes live */
                 refused_push?: {
@@ -21658,7 +21658,7 @@ export interface components {
                 protected?: boolean;
                 /** @description the host port the proxy serves; null when not exposed */
                 public_port?: number | null;
-                /** @description the most memory one container of the app held in the last 7 days, in MB, without the file cache; services.get and services.set_resources only, and left out when too little was measured */
+                /** @description the most memory one container of the app held in the last 7 days, in MB, without the file cache; left out of services.list and when too little was measured */
                 recent_memory_mb?: number;
                 /** @description a push that started nothing because a restore held the app or a move refused it, until a deploy other than a redeploy or a rollback goes live */
                 refused_push?: {
@@ -22119,7 +22119,7 @@ export interface components {
                 protected?: boolean;
                 /** @description the host port the proxy serves; null when not exposed */
                 public_port?: number | null;
-                /** @description the most memory one container of the app held in the last 7 days, in MB, without the file cache; services.get and services.set_resources only, and left out when too little was measured */
+                /** @description the most memory one container of the app held in the last 7 days, in MB, without the file cache; left out of services.list and when too little was measured */
                 recent_memory_mb?: number;
                 /** @description a push that started nothing because a restore held the app or a move refused it, until a deploy other than a redeploy or a rollback goes live */
                 refused_push?: {
@@ -22588,7 +22588,7 @@ export interface components {
                 protected?: boolean;
                 /** @description the host port the proxy serves; null when not exposed */
                 public_port?: number | null;
-                /** @description the most memory one container of the app held in the last 7 days, in MB, without the file cache; services.get and services.set_resources only, and left out when too little was measured */
+                /** @description the most memory one container of the app held in the last 7 days, in MB, without the file cache; left out of services.list and when too little was measured */
                 recent_memory_mb?: number;
                 /** @description a push that started nothing because a restore held the app or a move refused it, until a deploy other than a redeploy or a rollback goes live */
                 refused_push?: {
@@ -23116,7 +23116,7 @@ export interface components {
                 protected?: boolean;
                 /** @description the host port the proxy serves; null when not exposed */
                 public_port?: number | null;
-                /** @description the most memory one container of the app held in the last 7 days, in MB, without the file cache; services.get and services.set_resources only, and left out when too little was measured */
+                /** @description the most memory one container of the app held in the last 7 days, in MB, without the file cache; left out of services.list and when too little was measured */
                 recent_memory_mb?: number;
                 /** @description a push that started nothing because a restore held the app or a move refused it, until a deploy other than a redeploy or a rollback goes live */
                 refused_push?: {

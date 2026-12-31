@@ -30353,7 +30353,7 @@
                 ]
               },
               "recent_memory_mb": {
-                "description": "the most memory one container of the app held in the last 7 days, in MB, without the file cache; services.get and services.set_resources only, and left out when too little was measured",
+                "description": "the most memory one container of the app held in the last 7 days, in MB, without the file cache; left out of services.list and when too little was measured",
                 "type": "integer"
               },
               "refused_push": {
@@ -32141,7 +32141,7 @@
             ]
           },
           "recent_memory_mb": {
-            "description": "the most memory one container of the app held in the last 7 days, in MB, without the file cache; services.get and services.set_resources only, and left out when too little was measured",
+            "description": "the most memory one container of the app held in the last 7 days, in MB, without the file cache; left out of services.list and when too little was measured",
             "type": "integer"
           },
           "refused_push": {
@@ -33374,7 +33374,7 @@
                   ]
                 },
                 "recent_memory_mb": {
-                  "description": "the most memory one container of the app held in the last 7 days, in MB, without the file cache; services.get and services.set_resources only, and left out when too little was measured",
+                  "description": "the most memory one container of the app held in the last 7 days, in MB, without the file cache; left out of services.list and when too little was measured",
                   "type": "integer"
                 },
                 "refused_push": {
@@ -35050,7 +35050,7 @@
                 ]
               },
               "recent_memory_mb": {
-                "description": "the most memory one container of the app held in the last 7 days, in MB, without the file cache; services.get and services.set_resources only, and left out when too little was measured",
+                "description": "the most memory one container of the app held in the last 7 days, in MB, without the file cache; left out of services.list and when too little was measured",
                 "type": "integer"
               },
               "refused_push": {
@@ -36653,7 +36653,7 @@
                 ]
               },
               "recent_memory_mb": {
-                "description": "the most memory one container of the app held in the last 7 days, in MB, without the file cache; services.get and services.set_resources only, and left out when too little was measured",
+                "description": "the most memory one container of the app held in the last 7 days, in MB, without the file cache; left out of services.list and when too little was measured",
                 "type": "integer"
               },
               "refused_push": {
@@ -38166,7 +38166,7 @@
                 ]
               },
               "recent_memory_mb": {
-                "description": "the most memory one container of the app held in the last 7 days, in MB, without the file cache; services.get and services.set_resources only, and left out when too little was measured",
+                "description": "the most memory one container of the app held in the last 7 days, in MB, without the file cache; left out of services.list and when too little was measured",
                 "type": "integer"
               },
               "refused_push": {
@@ -39549,7 +39549,7 @@
                 ]
               },
               "recent_memory_mb": {
-                "description": "the most memory one container of the app held in the last 7 days, in MB, without the file cache; services.get and services.set_resources only, and left out when too little was measured",
+                "description": "the most memory one container of the app held in the last 7 days, in MB, without the file cache; left out of services.list and when too little was measured",
                 "type": "integer"
               },
               "refused_push": {
@@ -41168,7 +41168,7 @@
                 ]
               },
               "recent_memory_mb": {
-                "description": "the most memory one container of the app held in the last 7 days, in MB, without the file cache; services.get and services.set_resources only, and left out when too little was measured",
+                "description": "the most memory one container of the app held in the last 7 days, in MB, without the file cache; left out of services.list and when too little was measured",
                 "type": "integer"
               },
               "refused_push": {
@@ -42505,7 +42505,7 @@
                 ]
               },
               "recent_memory_mb": {
-                "description": "the most memory one container of the app held in the last 7 days, in MB, without the file cache; services.get and services.set_resources only, and left out when too little was measured",
+                "description": "the most memory one container of the app held in the last 7 days, in MB, without the file cache; left out of services.list and when too little was measured",
                 "type": "integer"
               },
               "refused_push": {
@@ -43982,7 +43982,7 @@
                 ]
               },
               "recent_memory_mb": {
-                "description": "the most memory one container of the app held in the last 7 days, in MB, without the file cache; services.get and services.set_resources only, and left out when too little was measured",
+                "description": "the most memory one container of the app held in the last 7 days, in MB, without the file cache; left out of services.list and when too little was measured",
                 "type": "integer"
               },
               "refused_push": {
@@ -45376,7 +45376,7 @@
                 ]
               },
               "recent_memory_mb": {
-                "description": "the most memory one container of the app held in the last 7 days, in MB, without the file cache; services.get and services.set_resources only, and left out when too little was measured",
+                "description": "the most memory one container of the app held in the last 7 days, in MB, without the file cache; left out of services.list and when too little was measured",
                 "type": "integer"
               },
               "refused_push": {
@@ -46707,7 +46707,7 @@
                 ]
               },
               "recent_memory_mb": {
-                "description": "the most memory one container of the app held in the last 7 days, in MB, without the file cache; services.get and services.set_resources only, and left out when too little was measured",
+                "description": "the most memory one container of the app held in the last 7 days, in MB, without the file cache; left out of services.list and when too little was measured",
                 "type": "integer"
               },
               "refused_push": {
@@ -48047,7 +48047,7 @@
                 ]
               },
               "recent_memory_mb": {
-                "description": "the most memory one container of the app held in the last 7 days, in MB, without the file cache; services.get and services.set_resources only, and left out when too little was measured",
+                "description": "the most memory one container of the app held in the last 7 days, in MB, without the file cache; left out of services.list and when too little was measured",
                 "type": "integer"
               },
               "refused_push": {
@@ -49407,7 +49407,7 @@
                 ]
               },
               "recent_memory_mb": {
-                "description": "the most memory one container of the app held in the last 7 days, in MB, without the file cache; services.get and services.set_resources only, and left out when too little was measured",
+                "description": "the most memory one container of the app held in the last 7 days, in MB, without the file cache; left out of services.list and when too little was measured",
                 "type": "integer"
               },
               "refused_push": {
@@ -50969,7 +50969,7 @@
                 ]
               },
               "recent_memory_mb": {
-                "description": "the most memory one container of the app held in the last 7 days, in MB, without the file cache; services.get and services.set_resources only, and left out when too little was measured",
+                "description": "the most memory one container of the app held in the last 7 days, in MB, without the file cache; left out of services.list and when too little was measured",
                 "type": "integer"
               },
               "refused_push": {

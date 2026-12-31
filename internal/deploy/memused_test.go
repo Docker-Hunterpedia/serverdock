@@ -58,6 +58,14 @@ func TestWarningWhenTheLimitIsBelowRecentUse(t *testing.T) {
 			t.Errorf("%s: %q, recent %d, limit %d", name, got, o.RecentMemoryMB, o.MemoryMB)
 		}
 	}
+	// Saving another setting answers with the service too: the page keeps that answer.
+	changed, err := c.invoke(adminTok, "services.update", m{"service": "p/web", "drain_s": 11})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if o := changed.(ServiceChangeOut).Service; !slices.Equal(memWarnings(o), []string{want}) || o.RecentMemoryMB != 412 {
+		t.Errorf("services.update: %q, recent %d", memWarnings(o), o.RecentMemoryMB)
+	}
 	// The list says nothing of it.
 	list := must[ServicesOut](c.svcRig(), "services.list", m{})
 	for _, o := range list.Services {

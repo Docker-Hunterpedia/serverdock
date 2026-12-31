@@ -11,7 +11,7 @@ import (
 // This file is plan 0067, part 2: a memory limit below what the app recently used gives a
 // warning. It never stops anything.
 
-// WarnMemoryBelowUse is the warning code of services.get and services.set_resources.
+// WarnMemoryBelowUse is the warning code of an answer with a whole service.
 const WarnMemoryBelowUse = "memory_below_use"
 
 const (
@@ -69,7 +69,7 @@ func (u memoryUse) short(limitMB int) string {
 	return fmt.Sprintf("limit %s, used up to %s on %s", megabytes(limitMB), megabytes(u.mb), u.dayText())
 }
 
-// fillMemoryUse adds what services.get and services.set_resources say about memory: the
+// fillMemoryUse adds what an answer with a whole service says about memory: the
 // recent use, and the warning when the saved limit is below it (D9, D10). The saved limit is
 // the panel's: a lower one in serverdock.toml is judged by the deploy.
 func (d *svcDeps) fillMemoryUse(ctx context.Context, o *ServiceOut, service int64) {

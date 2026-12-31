@@ -1453,9 +1453,11 @@ func (rn *run) checkHostLimits(ctx context.Context) *failure {
 	}
 	// The limit this deploy froze against what the app used lately (plan 0067 D11): a line,
 	// never a stop.
-	if u, ok := recentMemory(ctx, rn.r.cfg.DB.R, rn.svc.id, rn.r.cfg.Now()); ok && u.below(rn.snap.MemoryMB) {
-		rn.warn(u.warning(rn.snap.MemoryMB))
-		rn.usedNote = u.short(rn.snap.MemoryMB)
+	if limit := rn.snap.MemoryMB; limit > 0 {
+		if u, ok := recentMemory(ctx, rn.r.cfg.DB.R, rn.svc.id, rn.r.cfg.Now()); ok && u.below(limit) {
+			rn.warn(u.warning(limit))
+			rn.usedNote = u.short(limit)
+		}
 	}
 	return nil
 }
