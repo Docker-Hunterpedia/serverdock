@@ -273,6 +273,80 @@ test('second look: "Who can reach" does not say the internet cannot, where ports
 	await expect(page.locator('main')).toContainText('No domain and no public port. Published ports and access from outside are not listed here.');
 });
 
+test('the rest: a create from the Previews tab is said there', async ({ page, server, admin }) => {
+	await fake(page);
+	await page.route(/actions\/services\.create$/, (r) => r.fulfill(json({ service: svc('worker') })));
+	await signIn(page, server, admin);
+	await page.goto(`${server.baseURL}/projects/shop/previews`);
+	await create(page, 'Application');
+	const d = page.getByRole('dialog', { name: 'New application' });
+	await d.getByLabel('Name', { exact: true }).fill('worker');
+	await d.getByLabel('Image', { exact: true }).fill('nginx:1');
+	await d.getByRole('button', { name: /^Create/ }).click();
+	const said = page.locator('#main [role="status"]').filter({ hasText: 'worker' });
+	await expect(said).toBeVisible();
+	await expect(said).toBeFocused();
+});
+
+test('the rest: the settings list comes before the page when it cannot stand beside it', async ({ page, server, admin }) => {
+	await mockServiceDetail(page, serviceFixture({ project: 'shop', name: 'api', active_deploy: 1 }), []);
+	await signIn(page, server, admin);
+	await page.setViewportSize({ width: 1280, height: 900 });
+	await page.goto(`${server.baseURL}/services/shop/api/settings`);
+	const list = page.getByRole('navigation', { name: 'Settings of api' });
+	const first = () => list.evaluate((n) => !!(n.compareDocumentPosition(document.querySelector('.pagebody')!) & Node.DOCUMENT_POSITION_FOLLOWING));
+	await expect(list).toBeVisible();
+	await expect.poll(first).toBe(false);
+	await page.evaluate(() => (document.documentElement.style.fontSize = '200%'));
+	await expect.poll(first).toBe(true);
+});
+
+test('the rest: the .env buttons and the code dialog; a save after a change by someone else; Escape keeps typed text', async ({ page, server, admin }) => {
+	await fake(page);
+	let version = 1;
+	await page.route('**/api/v1/actions/projects.variables', (r) =>
+		r.fulfill(json({ project: 'shop', stale: [], scopes: [{ scope: 'project', version, variables: [{ name: 'TOKEN', used_by: [] }] }, { scope: 'environment', version: 0, variables: [] }] }))
+	);
+	const bases: number[] = [];
+	await page.route('**/api/v1/actions/projects.variables_set', (r) => {
+		bases.push(r.request().postDataJSON().base_version);
+		if (bases.length > 1) return r.fulfill(json({}));
+		version = 2;
+		return r.fulfill({ status: 409, contentType: 'application/json', body: JSON.stringify({ error: { code: 'conflict', message: 'The variables changed meanwhile.' } }) });
+	});
+	await signIn(page, server, admin);
+	await page.goto(`${server.baseURL}/projects/shop/variables`);
+	await expect(page.getByRole('button', { name: /^Edit as \.env ?, project variables$/ })).toBeVisible();
+	await expect(page.getByRole('button', { name: /^Edit as \.env ?, environment variables$/ })).toBeVisible();
+	await page.getByRole('button', { name: 'Reveal values of project variables' }).click();
+	await expect(page.locator('#var-code')).toBeFocused();
+	await page.getByRole('dialog').getByRole('button', { name: 'Cancel' }).click();
+
+	await page.getByRole('button', { name: 'Add variable' }).first().click();
+	await page.getByRole('dialog').getByLabel('Where').selectOption('project');
+	await page.locator('#v-name').fill('OTHER');
+	await page.locator('#v-value').fill('long-enough-value');
+	await page.getByRole('button', { name: 'Save variable' }).click();
+	await expect(page.getByRole('dialog')).toContainText('The variables changed meanwhile.');
+	await page.getByRole('button', { name: 'Save variable' }).click();
+	await expect.poll(() => bases).toEqual([1, 2]);
+
+	await page.getByRole('button', { name: /^Edit as \.env ?, environment variables$/ }).click();
+	const text = page.getByRole('dialog', { name: 'Edit environment variables' });
+	await text.getByLabel('One NAME=value per line').fill('A=1');
+	await page.keyboard.press('Escape');
+	await expect(page.getByRole('dialog', { name: 'Close and lose what you typed?' })).toBeVisible();
+});
+
+test('the rest: the public port card says only that there is no public port', async ({ page, server, admin }) => {
+	await mockServiceDetail(page, serviceFixture({ project: 'shop', name: 'api', active_deploy: 1, public_port: null, domains: [{ name: 'api.example.com', unicode: 'api.example.com', primary: true }] }), []);
+	await signIn(page, server, admin);
+	await page.goto(`${server.baseURL}/services/shop/api/settings`);
+	await expect(page.locator('#port')).toContainText('It has no public port.');
+	await expect(page.locator('#port')).not.toContainText('private');
+	await expect(page.locator('#f-s-publicPort-hint, #s-publicPort-hint').first()).toContainText("ServerDock's firewall, when it is on, opens the port by itself");
+});
+
 test('the smaller points: moves say the way, zoom and card buttons say their state, Clear keeps focus, Stop is last', async ({ page, server, admin }) => {
 	await fake(page);
 	await signIn(page, server, admin);
