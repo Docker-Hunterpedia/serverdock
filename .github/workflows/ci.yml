@@ -609,7 +609,7 @@ jobs:
     needs: [changes]
     if: needs.changes.outputs.full == 'true'
     runs-on: ubuntu-latest
-    timeout-minutes: 55 # about 30 min with the Railpack step (2026-12-25); each go test has its own limit
+    timeout-minutes: 70 # the real-container cases of plan 0053 add about 10 min to internal/deploy; each go test has its own limit
     permissions:
       contents: read
     env:
@@ -1056,7 +1056,7 @@ jobs:
     needs: [changes]
     if: needs.changes.outputs.full == 'true'
     runs-on: ubuntu-latest
-    timeout-minutes: 55
+    timeout-minutes: 70 # the real-container cases of plan 0053 add about 10 min to internal/deploy; each go test has its own limit
     continue-on-error: true # never a required check, and a red RC does not fail the run
     permissions:
       contents: read
