@@ -311,6 +311,9 @@ func (r *Runner) Analyze(ctx context.Context, l loads.Load, path string) (string
 	if held.Blocked != "" {
 		return "", f, loads.Refuse("%s", held.Blocked)
 	}
+	if held.OwnRights {
+		f.Warnings = append(f.Warnings, "Access rights of the database (GRANT or REVOKE on the database) are not carried over: every role of this server can connect again. Set them again after the load.")
+	}
 	if len(held.Settings) > 0 {
 		f.Warnings = append(f.Warnings, fmt.Sprintf("Settings made with ALTER DATABASE are not carried over: %s.", strings.Join(held.Settings, ", ")))
 	}

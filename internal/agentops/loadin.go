@@ -89,6 +89,9 @@ type LoadInfo struct {
 	Charset string `json:"charset,omitempty"`
 	// Settings are the names set with ALTER DATABASE … SET, which a load does not carry over.
 	Settings []string `json:"settings,omitempty"`
+	// OwnRights: the database has access rights of its own (GRANT or REVOKE ON DATABASE),
+	// which a load does not carry over.
+	OwnRights bool `json:"own_rights,omitempty"`
 	// Unconfined: the container has a folder of the server, or may gain privileges.
 	Unconfined bool `json:"unconfined,omitempty"`
 	// AppendOnly: Redis writes an append-only file now.
@@ -289,6 +292,7 @@ SELECT json_build_object('db', datname) FROM pg_database ORDER BY datname LIMIT 
  WHEN EXISTS (SELECT 1 FROM pg_prepared_xacts WHERE database = :'db') THEN 'a prepared transaction'
  ELSE '' END;
 SELECT json_build_object('set', split_part(c, '=', 1)) FROM pg_db_role_setting s JOIN pg_database d ON d.oid = s.setdatabase, unnest(s.setconfig) c WHERE d.datname = :'db' AND s.setrole = 0 LIMIT 50;
+SELECT json_build_object('rights', true) FROM pg_database WHERE datname = :'db' AND datacl IS NOT NULL;
 `
 	// pgTaken lists the databases under the load's two names that no load of this database
 	// made.
@@ -307,6 +311,8 @@ SELECT format('CREATE DATABASE %I TEMPLATE template0 OWNER %I ENCODING %L LC_COL
     ELSE '' END
 FROM pg_database d WHERE d.datname = :'db' \gexec
 COMMENT ON DATABASE :"tmp" IS :'mark';
+-- The apps run on while it is filled: only a superuser connects to it.
+ALTER DATABASE :"tmp" CONNECTION LIMIT 0;
 ALTER DATABASE :"tmp" RENAME TO :"new";
 `
 	// pgExchange renames both in one transaction: there is no moment with neither, and the
@@ -315,6 +321,7 @@ ALTER DATABASE :"tmp" RENAME TO :"new";
 SELECT count(pg_terminate_backend(pid)) FROM pg_stat_activity WHERE datname IN (:'db', :'new') AND pid <> pg_backend_pid();
 BEGIN;
 SET LOCAL lock_timeout = '10s';
+SELECT format('ALTER DATABASE %I CONNECTION LIMIT %s', :'new', datconnlimit) FROM pg_database WHERE datname = :'db' \gexec
 ALTER DATABASE :"db" RENAME TO :"old";
 COMMENT ON DATABASE :"old" IS :'mark';
 ALTER DATABASE :"new" RENAME TO :"db";
@@ -448,8 +455,9 @@ func parseLists(out *loadOut, info *LoadInfo) error {
 		}
 		var v struct {
 			Account
-			DB  *string `json:"db"`
-			Set *string `json:"set"`
+			DB     *string `json:"db"`
+			Set    *string `json:"set"`
+			Rights bool    `json:"rights"`
 		}
 		if err := json.Unmarshal([]byte(l), &v); err != nil {
 			return opErr(agent.CodeDocker, "the database's list of accounts could not be read")
@@ -457,6 +465,8 @@ func parseLists(out *loadOut, info *LoadInfo) error {
 		switch {
 		case v.DB != nil:
 			info.Databases = append(info.Databases, agent.CleanText(*v.DB, 120))
+		case v.Rights:
+			info.OwnRights = true
 		case v.Set != nil:
 			info.Settings = append(info.Settings, agent.CleanText(*v.Set, 120))
 		case v.Name != "":
