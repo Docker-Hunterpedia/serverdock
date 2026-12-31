@@ -39,6 +39,9 @@ type TaskStartArgs struct {
 	// Files are the config files to write before the task starts. They are not part of the
 	// request: Client.TaskStart sends each one with files_put.
 	Files []FileMount `json:"-"`
+	// Before, when set, runs between the create and the start: a task of a service with
+	// networks of its own joins them there (plan 0053). Not part of the request.
+	Before func(ctx context.Context, id string) error `json:"-"`
 }
 
 // TaskStartResult is the task_start result.
@@ -353,12 +356,17 @@ func (t *tailBuffer) text() (string, bool) {
 
 // ---- the client side ----
 
+// beforeCleanup bounds the removal of a task whose Before failed.
+const beforeCleanup = 30 * time.Second
+
 // TaskStart creates and starts a task container, with its config files in place before it
 // starts. After an error of a task that has files its container may exist: the caller looks for
 // it by its task id and ends it.
 func (c *Client) TaskStart(ctx context.Context, a TaskStartArgs) (string, error) {
 	op := agent.OpTaskStart
-	if len(a.Files) > 0 {
+	// Files go in, and Before runs, between the create and the start.
+	apart := len(a.Files) > 0 || a.Before != nil
+	if apart {
 		op = agent.OpTaskCreate
 	}
 	var r TaskStartResult
@@ -368,11 +376,22 @@ func (c *Client) TaskStart(ctx context.Context, a TaskStartArgs) (string, error)
 	if !okID(r.ID) {
 		return "", bad(op, "container id")
 	}
-	if len(a.Files) == 0 {
+	if !apart {
 		return r.ID, nil
 	}
-	if err := c.FilesPut(ctx, r.ID, a.Files); err != nil {
-		return "", err
+	if len(a.Files) > 0 {
+		if err := c.FilesPut(ctx, r.ID, a.Files); err != nil {
+			return "", err
+		}
+	}
+	if a.Before != nil {
+		if err := a.Before(ctx, r.ID); err != nil {
+			// Never started, and not left behind: it would be found and changed again and again.
+			ectx, cancel := context.WithTimeout(context.WithoutCancel(ctx), beforeCleanup)
+			defer cancel()
+			_, _ = c.TaskEnd(ectx, r.ID, 0)
+			return "", err
+		}
 	}
 	id := r.ID
 	if err := c.call(ctx, agent.OpTaskBegin, IDArgs{ID: id}, &r, nil); err != nil {

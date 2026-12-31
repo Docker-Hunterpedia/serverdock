@@ -10,10 +10,12 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/coder/websocket"
 
 	"github.com/Docker-Hunterpedia/serverdock/internal/actions"
+	"github.com/Docker-Hunterpedia/serverdock/internal/agent"
 	"github.com/Docker-Hunterpedia/serverdock/internal/audit"
 	"github.com/Docker-Hunterpedia/serverdock/internal/auth"
 	"github.com/Docker-Hunterpedia/serverdock/internal/deploy"
@@ -41,6 +43,17 @@ const (
 	liveFlushBytes = 32 << 10
 	liveWriteLimit = 10 * time.Second
 	liveLineMax    = 4 << 10
+	liveReadMax    = 64 << 10
+	// Shown for a line longer than liveReadMax that is short once cleaned: its end was
+	// read without the rest, so nothing of it can be trusted to be whole.
+	liveLongLine = "[a very long line is not shown]"
+	// Shown for text that had no line end when the stream ended: a broken connection can
+	// end it anywhere, and that cannot always be told from a clean end.
+	liveNoEnd = "[the last line had no end and is not shown here: set To under Read or search output to read it]"
+	// How much of a longer line must fill what is shown, for its first part to be whole.
+	liveWholeMax = 48 << 10
+	// agentStreamFailed follows what came, also the unfinished start of a line.
+	agentStreamFailed = agent.LogFailedLine
 )
 
 // liveSessionCheck is how often an open stream checks that its session is still
@@ -118,21 +131,7 @@ func (s *Server) liveLogs(w http.ResponseWriter, r *http.Request) {
 	lines := make(chan string, 256)
 	go func() {
 		defer close(lines)
-		br := bufio.NewReaderSize(rc, 64<<10)
-		for {
-			b, err := br.ReadSlice('\n')
-			if len(b) > 0 {
-				line := strings.TrimRight(string(b), "\r\n")
-				select {
-				case lines <- line:
-				case <-ctx.Done():
-					return
-				}
-			}
-			if err != nil && !errors.Is(err, bufio.ErrBufferFull) {
-				return
-			}
-		}
+		readLiveLines(ctx, rc, clean, lines)
 	}()
 	var buf strings.Builder
 	var timer *time.Timer
@@ -180,10 +179,7 @@ func (s *Server) liveLogs(w http.ResponseWriter, r *http.Request) {
 				c.Close(websocket.StatusNormalClosure, "the log stream ended (the container stopped or was replaced)")
 				return
 			}
-			if len(line) > liveLineMax {
-				line = line[:liveLineMax]
-			}
-			buf.WriteString(clean(line))
+			buf.WriteString(line)
 			buf.WriteByte('\n')
 			if buf.Len() >= liveFlushBytes {
 				if !flush() {
@@ -202,6 +198,55 @@ func (s *Server) liveLogs(w http.ResponseWriter, r *http.Request) {
 				flush()
 				c.Close(websocket.StatusNormalClosure, "the stream reached its one-hour limit; reconnect to go on")
 			}
+			return
+		}
+	}
+}
+
+// readLiveLines sends src's lines, cleaned. A line is cleaned as it was read and only then
+// cut (clean does both). Only a line that ended is shown, and of a line longer than the
+// buffer only the first part.
+func readLiveLines(ctx context.Context, src io.Reader, clean func(string) string, lines chan<- string) {
+	send := func(line string) bool {
+		select {
+		case lines <- line:
+			return true
+		case <-ctx.Done():
+			return false
+		}
+	}
+	br := bufio.NewReaderSize(src, liveReadMax)
+	long := false
+	for {
+		b, err := br.ReadSlice('\n')
+		more := errors.Is(err, bufio.ErrBufferFull)
+		if len(b) > 0 && !long {
+			text := strings.TrimRight(string(b), "\r\n")
+			before, failed := agent.CutLogFailure(text)
+			var line string
+			switch {
+			case more:
+				// A first part that is not cut ends where the read ended.
+				line = liveLongLine
+				if len(clean(text[:liveWholeMax])) > liveLineMax-utf8.UTFMax {
+					line = clean(text)
+				}
+			case err != nil:
+				line = liveNoEnd
+			case failed && before != "":
+				if !send(liveNoEnd) {
+					return
+				}
+				line = agentStreamFailed
+			default:
+				line = clean(text)
+			}
+			if !send(line) {
+				return
+			}
+		}
+		long = more
+		if err != nil && !more {
 			return
 		}
 	}

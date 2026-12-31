@@ -177,7 +177,7 @@ func TestAINotesSayWhyThereAreNoLines(t *testing.T) {
 	// The only line of a container is left out, and said to be.
 	r.src.out[r.web] = ""
 	r.src.out[aiWorker] = ""
-	if got := all(r.search(t, "web", "")); !strings.Contains(got, "web web.1: the only line read was left out, so nothing of it is shown here. The panel shows it.") {
+	if got := all(r.search(t, "web", "")); !strings.Contains(got, "web web.1: the only line read was left out, so nothing of it is shown here. The live output in the panel shows it.") {
 		t.Errorf("%q", got)
 	}
 	r.src.out[r.web] = stamped("two")

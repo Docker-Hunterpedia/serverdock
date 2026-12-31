@@ -282,6 +282,9 @@ func registerM8Actions(reg *actions.Registry, st *store.Store) {
 	dockerview.RegisterReads(reg, dv)
 	dockerview.RegisterPrune(reg, dv)
 	servers.Register(reg, servers.Deps{Registry: &servers.Registry{DB: st}})
+	deploy.RegisterNetworkActions(reg, deploy.NetworkDeps{Nets: deploy.NewNets(deploy.NetsConfig{DB: st, Host: func(context.Context, string) (deploy.NetHost, error) {
+		return deploy.NetHost{}, errors.New("no server")
+	}})})
 	deploy.RegisterNetdataActions(reg, &deploy.GuardDeps{DB: st})
 	deploy.RegisterGuardActions(reg, &deploy.GuardDeps{DB: st})
 	deploy.RegisterRequestActions(reg, &deploy.GuardDeps{DB: st})
@@ -379,6 +382,22 @@ func validInput(name string) string {
 		return in
 	}
 	switch name {
+	case "projects.networks":
+		return `{"project":"p"}`
+	case "networks.save":
+		return `{"project":"p"}`
+	case "networks.delete":
+		return `{"project":"p","network":1}`
+	case "networks.preset":
+		return `{"project":"p","preset":"open"}`
+	case "services.networks_set":
+		return `{"service":"p/x","networks":[],"internet":true}`
+	case "networks.shared_create":
+		return `{"name":"n"}`
+	case "networks.shared_delete":
+		return `{"network":1}`
+	case "networks.test":
+		return `{"from":{"project":"p","service":"x"},"to":{"project":"p","service":"y"}}`
 	case "builds.upload_info":
 		return `{"service":"p/x"}`
 	case "builds.upload_begin":

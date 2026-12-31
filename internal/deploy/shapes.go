@@ -349,7 +349,8 @@ func portRefusal(err error) error {
 	if err == nil {
 		return nil
 	}
-	for _, m := range []string{"the port is used by a port forward", "the web port of the service has a port forward", "close the public ports of the service first"} {
+	for _, m := range []string{"the port is used by a port forward", "the web port of the service has a port forward", "close the public ports of the service first",
+		"a service with a domain, a public port or database access from outside cannot be without internet", "the service has no internet, so it cannot be opened to outside: allow internet first"} {
 		if strings.Contains(err.Error(), m) {
 			return actions.Conflict("%s", m)
 		}

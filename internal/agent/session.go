@@ -324,7 +324,7 @@ func handleStream(ctx context.Context, st *yamux.Stream, cfg Config, table opTab
 	}
 	if lerr != nil && cctx.Err() == nil {
 		log.Warn("log stream failed", "container", op.Container, "err", lerr)
-		writeLine(st, "serverdock-agent: log stream failed")
+		writeLine(st, LogFailedLine)
 	}
 }
 

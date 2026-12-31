@@ -179,6 +179,7 @@ func afterRestore(ctx context.Context, data, archive string, res statebackup.Res
 	fmt.Fprintln(stdout, "Everyone was signed out, queued jobs were cancelled and open invitations deleted. Every API token was revoked: make new ones. Unused server enrolment tokens were cleared.")
 	fmt.Fprintf(stdout, "Everyone has the password, authenticator, passkeys and recovery codes of %s. Changes and removals since then are undone: make them again. Do the same for webhook secrets, site logins, and git and registry credentials.\n",
 		res.Facts.Created.UTC().Format("2006-01-02 15:04 UTC"))
+	fmt.Fprintln(stdout, "Networks are as in the backup: a separation between services, or \"no internet\", set after it is undone. Check each project's Networks page.")
 	printCertCheck(res, stdout)
 	if res.Ended.CloudflareHold {
 		fmt.Fprintln(stdout, "Cloudflare changes are on hold: if the old machine still runs, both would change the same DNS records. ServerDock changes nothing at Cloudflare until an administrator confirms in Settings > DNS that this machine replaces the old one.")

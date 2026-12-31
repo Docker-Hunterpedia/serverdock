@@ -22,7 +22,7 @@
 	<span class="addr"><code>{text}</code><button type="button" onclick={() => copy(text)}>Copy<span class="sr"> {text}</span></button></span>
 {/snippet}
 
-<h3>Who can reach this app</h3>
+<h3>Its addresses</h3>
 <dl>
 	<dt>Internet</dt>
 	<dd>{#each internet as a (a)}{@render address(a)}{:else}No domain and no public port. Published ports and access from outside are not listed here.{/each}</dd>

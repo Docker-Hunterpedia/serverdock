@@ -9,7 +9,6 @@ import (
 	"context"
 	"errors"
 	"io"
-	"strings"
 
 	"github.com/Docker-Hunterpedia/serverdock/internal/agent"
 )
@@ -106,10 +105,8 @@ func (b *Builder) export(ctx context.Context, id string, req Request, log *LogBu
 	log.Flush()
 	notUnpacked := func() error {
 		b.cut.Store(true)
-		for _, l := range strings.Split(strings.TrimSpace(agent.CleanLogText(said.b.String(), 4<<10)), "\n") {
-			if l != "" {
-				log.Line("tar: " + agent.CleanText(l, 400))
-			}
+		for _, l := range said.redacted(log.Redact) {
+			log.Line("tar: " + agent.CleanText(l, 400))
 		}
 		return fail("the repository could not be unpacked in the builder (the log may say why; a full disk looks like this)")
 	}

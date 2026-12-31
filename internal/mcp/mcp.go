@@ -123,9 +123,12 @@ func New(cfg Config) *Server {
 		allLogsLimit: limits.NewKeyed(allLogCallsPerMinute, allLogCallsPerMinute, 1, cfg.Now), day: dayCount{limit: dayLogCalls}}
 }
 
+// notTools are reads that are not offered: no assistant tool for networks yet (plan 0053).
+var notTools = map[string]bool{"projects.networks": true}
+
 // Exposed reports whether an action is an MCP tool (plan 0012 scope).
 func Exposed(a actions.Info) bool {
-	return a.Risk == actions.RiskRead && a.Scope == actions.ScopeRead && !a.Sensitive && !a.SessionOnly && !a.AuditRead && !a.ConsoleOnly && !a.JobOnly && !a.WebhookOnly
+	return !notTools[a.Name] && a.Risk == actions.RiskRead && a.Scope == actions.ScopeRead && !a.Sensitive && !a.SessionOnly && !a.AuditRead && !a.ConsoleOnly && !a.JobOnly && !a.WebhookOnly
 }
 
 // offered reports whether a token of this role is shown an exposed action: a member's only what

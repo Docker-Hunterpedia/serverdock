@@ -21,6 +21,8 @@ The maintainer paused Phase 3 on 2026-12-29 and had it go on on 2026-12-30. Bran
 | Missed pushes, the smaller version (A16) | 0066 part 1 | Built, all three reviews approved. Merged at `06c8c4d2`. Not tested: a real GitHub App and real Git hosts, a real restart from start to end |
 | Security review of the `make release` changes | (none) | Two required points fixed, approved, merged at `1b471e83`; wrapper tests on all five images passed. Not tested: a real release, `sesign` on macOS |
 | Locked database backups (A17), MySQL 9.7, fixed search path for Postgres | 0067 part 1 | Built, both reviews approved, run with real MySQL 8.4 and 9.7 and Postgres. Merged on 2026-12-31 |
+| Logs by time, seconds while stopping (A20, A21), live output without half lines | 0069 | Built, security, systems and accessibility approved, run with real Docker. Merged at `a8872068`. Not tested: a real older agent, Docker restarting in the middle of a read |
+| Networks inside a project, shared networks, connection test | 0053 | Built, security, systems and accessibility approved, all 27 real-container tests, one full restore on Ubuntu 24.04. Merged at `3726d767`. Not tested: a real server, a reboot |
 | Program size limit 40 MB | ADR 0064 | Done |
 
 **Faults of v0.2.1 that v0.3.0 corrects** (the maintainer decided on 2026-12-31: no v0.2.2, they wait for v0.3.0; name them in the release notes): a damaged database backup could leave a live database partly restored; Redis stayed stopped after a restore that broke off; "You signed out" could be said while the session lived (in `wip/a11y`); a rolled-back update could leave ServerDock stopped; Live output, and log reads by an AI client, could in rare cases show part of a secret in a very long line; a backup of MySQL 9.7 could not be restored into the same database, and its restore test wrongly said that it passed; what ServerDock asks a Postgres database now has a fixed search path; the alert of a failed deploy could be lost when ServerDock stopped at that moment.
@@ -32,7 +34,6 @@ Each part has its own branch on GitHub (`wip/...`, unfinished code, never merged
 | Order | Branch | Part | Plan | What is missing | Note |
 |---|---|---|---|---|---|
 | 4 | `wip/sshprotect` | SSH protection | 0060 | The firewall is merged; it can use the shared pieces now | [sshprotect](handover/sshprotect.md) |
-| 5 | `wip/networks` | Networks | 0053 | 9 required points of the [systems review](handover/reviews/networks-systems.md), tests with real Docker | [networks](handover/networks.md) |
 | 8 | `wip/vulns` | Known problems, end of support | 0059, 0061 | 4 required points | [vulns](handover/vulns.md) |
 | 9 | `wip/dbhealth` | Database health | 0064 part A | Two short second reviews, two test runs | [dbhealth](handover/dbhealth.md) |
 | 10 | `wip/loaddata` | Load data | 0057 | The security points (two can lose or leave data) and 12 of the [systems review](handover/reviews/loaddata-systems.md) | [loaddata](handover/loaddata.md) |

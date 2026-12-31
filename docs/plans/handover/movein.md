@@ -10,7 +10,7 @@ ServerDock can be installed beside another panel. A signed-in administrator can,
 |---|---|
 | S1 guest install | Done, with a guide (its two pictures are missing) |
 | S2 installer | Done |
-| S3 look at the old panel | Done: `old_look`, the `movein` tables (migration 0040), `movein.look`, `movein.get` |
+| S3 look at the old panel | Done: `old_look`, the `movein` tables (migration 0041), `movein.look`, `movein.get` |
 | S4 records | Done: `old_records`, `movein.read_records`, `movein.forget_records` |
 | S5 verdicts, groups, room, asking the old route | Done; used by look and get (room is not used yet) |
 | S6a values of the old apps | Done (`old_values`). Nothing calls it |
@@ -38,7 +38,7 @@ Stopped here for v0.3.0 (scope closed). Moving in is v0.4.0.
 - The activity entry of `movein.read_records` names the action and the server, not the panel's version and tables as the plan says.
 - D9: after a restore of state, open moves should show as ended by the restore. Not done.
 - `movein.cancel` is not made (S8); records of an ended move are swept.
-- The migration number is 0040, the one networks takes too: renumber on merge.
+- The migration is 0041, after networks.
 - S6b needs plan 0053 (networks). S7 needs 0057 (branch `wip/loaddata`). Sealing of choices in S6b and the route file of plan 0058 go back to security.
 - The agent's list of reserved ports is read once at start: an app that already has 8443 keeps being served, but its port settings cannot be saved again.
 - For plan 0058: reset the start time of the certificate wait of waiting domains at the finish.

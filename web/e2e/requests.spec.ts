@@ -102,6 +102,20 @@ test('search, a request, its trace, Block from the row and Look up at Cloudflare
 	expect(saved[0]).toMatchObject({ service: 'shop/api', rules: [{ action: 'block', match: { cidrs: ['203.0.113.9'] } }] });
 });
 
+// The browser is on Asia/Tokyo: a field read as local time would send nine hours less.
+test('From and To are UTC, the clock of the list', async ({ page, server, admin }) => {
+	await mockAction(page, 'requests.search', FOUND);
+	await open(page, server, admin);
+	await page.getByText('More filters').click();
+	await page.getByLabel('From (UTC)').fill('2026-12-23T13:00');
+	await page.getByLabel('To (UTC)').fill('2026-12-23T14:05');
+	const sent = bodies(page, 'requests.search');
+	await page.getByRole('button', { name: 'Search requests' }).click();
+	await expect.poll(() => sent.length).toBeGreaterThan(0);
+	expect(sent.at(-1)).toMatchObject({ from: '2026-12-23T13:00:00Z', to: '2026-12-23T14:05:00Z' });
+	await expect(page.locator('main')).toContainText('2026-12-23 14:00 UTC');
+});
+
 test('the request log that cannot be searched, and log settings that save', async ({ page, server, admin, allow5xx }) => {
 	allow5xx();
 	await mockActionError(page, 'requests.search', 503, 'unavailable', 'web1 did not answer');

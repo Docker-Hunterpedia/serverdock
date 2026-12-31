@@ -1,4 +1,4 @@
--- 0040: moving in (docs/plans/0056 D9). Never edited once merged.
+-- 0041: moving in (docs/plans/0056 D9). Never edited once merged.
 
 -- One open move for each old panel. report_json holds plain fields only: no variable's
 -- value, password or hash; login and database user names are among them. sealed holds

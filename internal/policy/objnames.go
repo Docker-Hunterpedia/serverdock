@@ -36,6 +36,44 @@ func ParseProjectNetworkName(instance, name string) (int64, bool) {
 	return n, true
 }
 
+// OwnNetworkName is the name of an own or shared network (plan 0053): serverdock-<install
+// id[:8]>-n<network id>.
+func OwnNetworkName(instance string, id int64) string {
+	return AppNetworkName(instance) + "-n" + strconv.FormatInt(id, 10)
+}
+
+// ParseOwnNetworkName returns N for a name that is exactly OwnNetworkName(instance, N).
+func ParseOwnNetworkName(instance, name string) (int64, bool) {
+	rest, ok := strings.CutPrefix(name, AppNetworkName(instance)+"-n")
+	if !ok {
+		return 0, false
+	}
+	n, err := strconv.ParseInt(rest, 10, 64)
+	if err != nil || !ValidObjectID(n) || strconv.FormatInt(n, 10) != rest {
+		return 0, false
+	}
+	return n, true
+}
+
+// OffNetworkName is the name of the bridge a service without internet is on instead of the
+// app network: serverdock-<install id[:8]>-off.
+func OffNetworkName(instance string) string { return AppNetworkName(instance) + "-off" }
+
+// SharedAlias is the only name a service has in a shared network. It is never the bare
+// service name, and never one that could be somebody's on the internet (ADR 0056 point 3).
+func SharedAlias(service, project string) string { return service + "." + project + ".internal" }
+
+// ValidSharedAlias reports whether a is a SharedAlias of two valid names that is not a cloud
+// metadata host name.
+func ValidSharedAlias(a string) bool {
+	rest, ok := strings.CutSuffix(a, ".internal")
+	if !ok || metadataNames[a] {
+		return false
+	}
+	service, project, ok := strings.Cut(rest, ".")
+	return ok && ValidateName(service) == nil && ValidateName(project) == nil
+}
+
 // VolumePrefix is what every Docker volume name of a service starts with:
 // sd-<install id[:8]>-s<service id>-.
 func VolumePrefix(instance string, service int64) string {
