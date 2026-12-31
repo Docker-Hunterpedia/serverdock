@@ -344,4 +344,6 @@ Also from the third reviews: with damaged settings the page shows "unknown" and 
 
 Where it meets the restore (plan 0054): no restore and no going back starts while a change waits; public ports that a restore holds are closed by the next sync and opened when ServerDock listens again.
 
+From the last confirmations, minor: `enable` should refuse when it cannot get the firewall's lock; with the marker of `firewall off` there, `settle` and `Back` drop a waiting change but leave its table loaded when the guide's `nft delete` failed or was not run.
+
 Not tested: IPv6 on a real kernel, Keep through real HTTPS and Cloudflare, a screen reader.

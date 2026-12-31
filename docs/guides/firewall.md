@@ -63,7 +63,7 @@ sudo nft delete table inet serverdock
 sudo systemctl disable serverdock-firewall
 ```
 
-The first line keeps the dashboard from turning the firewall on, also if a later line fails. The second stops a waiting change from loading the old rules again.
+The first line keeps the dashboard from turning the firewall on, also if a later line fails. The second stops a waiting change from loading the old rules again. As soon as the command works again, run `sudo serverdock firewall off` once, so that ServerDock also remembers the firewall as off.
 
 **Before you install an older version**, run `sudo serverdock firewall off`. An older ServerDock does not know these rules.
 
