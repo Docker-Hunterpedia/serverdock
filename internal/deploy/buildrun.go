@@ -859,7 +859,8 @@ func (e *BuildEngine) useConfig(ctx context.Context, b *buildRow, data []byte, r
 			return err
 		}
 		b.configID = id
-		_, err = tx.ExecContext(ctx, `UPDATE builds SET config_file_id = ?, source_dir = COALESCE(NULLIF(?, ''), source_dir) WHERE id = ?`, id, folder, b.id)
+		_, err = tx.ExecContext(ctx, `UPDATE builds SET config_file_id = ?, source_dir = COALESCE(NULLIF(?, ''), source_dir), shared_project_id = ?, shared_environment_id = ? WHERE id = ?`,
+			id, folder, f.shared.project, f.shared.environment, b.id)
 		return err
 	})
 	if err != nil {

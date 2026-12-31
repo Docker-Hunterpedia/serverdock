@@ -215,38 +215,57 @@ func sharedRefsDiffer(ctx context.Context, q rowQuerier, box *secretbox.Box, var
 }
 
 // sharedPending says the live version runs a value filled in from a shared variable that has
-// changed since, and whether one of those went into the build as a secret: then a deploy of
-// the same image keeps the old one, and it has to be built again. A version that cannot be
-// read says nothing here.
+// changed since, and whether one of those went into its image as a build secret: then a deploy
+// of the same image keeps the old one, and it has to be built again. A version that cannot be
+// read says nothing here, and nor does an image whose build recorded no versions.
 func sharedPending(ctx context.Context, q rowQuerier, box *secretbox.Box, service int64, active sql.NullString) (pending, buildAgain bool) {
 	if !active.Valid || box == nil {
 		return false, false
 	}
 	snap, err := ParseSnapshot(active.String)
-	if err != nil || snap.EnvVersionID == 0 {
+	// A deploy that filled nothing in holds no shared value; its variables are not opened.
+	if err != nil || snap.EnvVersionID == 0 || snap.sharedIDs() == (sharedIDs{}) {
 		return false, false
 	}
 	ids, preview, err := currentSharedIDs(ctx, q, service)
-	if err != nil || preview || ids == snap.sharedIDs() {
+	if err != nil || preview {
+		return false, false
+	}
+	// The build's own versions: a plain redeploy takes new ones and runs the same image.
+	var built sharedIDs
+	old := false
+	if snap.ConfigFileID != 0 && builtHere(snap.ImageRef) {
+		err := q.QueryRowContext(ctx, `SELECT shared_project_id, shared_environment_id FROM builds WHERE service_id = ? AND image_tag = ?
+			AND shared_project_id IS NOT NULL AND shared_environment_id IS NOT NULL`, service, snap.ImageRef).Scan(&built.project, &built.environment)
+		old = err == nil && built != ids
+	}
+	deployed := ids != snap.sharedIDs()
+	if !deployed && !old {
 		return false, false
 	}
 	_, doc, err := openEnvVersion(ctx, q, box, service, snap.EnvVersionID)
-	if err != nil || !sharedRefsDiffer(ctx, q, box, doc.Vars, snap.sharedIDs(), ids) {
+	if err != nil {
 		return false, false
 	}
-	if snap.ConfigFileID == 0 || !builtHere(snap.ImageRef) {
-		return true, false
+	pending = deployed && sharedRefsDiffer(ctx, q, box, doc.Vars, snap.sharedIDs(), ids)
+	if old {
+		buildAgain = sharedRefsDiffer(ctx, q, box, buildSecrets(ctx, q, box, service, snap.ConfigFileID, doc.Vars), built, ids)
 	}
-	data, err := openConfig(ctx, q, box, service, snap.ConfigFileID)
+	return pending || buildAgain, buildAgain
+}
+
+// buildSecrets are the variables the build of a config file was given. A file that cannot be
+// read counts as giving all of them.
+func buildSecrets(ctx context.Context, q rowQuerier, box *secretbox.Box, service, config int64, vars []envDocVar) []envDocVar {
+	data, err := openConfig(ctx, q, box, service, config)
 	if err != nil {
-		return true, false
+		return vars
 	}
 	file, err := appconfig.Read(data, appconfig.Options{})
 	if err != nil {
-		return true, false
+		return vars
 	}
-	secrets := slices.DeleteFunc(slices.Clone(doc.Vars), func(v envDocVar) bool { return !slices.Contains(file.Build.Secrets, v.Name) })
-	return true, sharedRefsDiffer(ctx, q, box, secrets, snap.sharedIDs(), ids)
+	return slices.DeleteFunc(slices.Clone(vars), func(v envDocVar) bool { return !slices.Contains(file.Build.Secrets, v.Name) })
 }
 
 // rollbackSharedGate is what env_set asks of whoever is not a signed-in administrator, at a

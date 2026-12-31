@@ -135,17 +135,12 @@ type ServiceDeleteIn struct {
 	// KeepDNS keeps the DNS records of the service's domains at Cloudflare. Asked for each
 	// delete, like DeleteVolumes.
 	KeepDNS bool `json:"keep_dns,omitempty" doc:"keep ServerDock's DNS records of the service's domains at Cloudflare; they stop being ServerDock's (default false: they are deleted)"`
-	// OfProject says this delete is part of deleting the whole project (plan 0051 D13).
-	OfProject bool `json:"of_project,omitempty" doc:"set when the whole project is being deleted: nothing is deleted while it has environments, or previews are on or open"`
 }
 
 // Validate implements actions.Validator.
 func (in ServiceDeleteIn) Validate() error {
 	if len(in.Volumes) > maxSeenNames {
 		return fmt.Errorf("volumes: at most %d names", maxSeenNames)
-	}
-	if in.OfProject && in.Forget {
-		return errors.New("of_project and forget do not go together: forget each service on its own")
 	}
 	_, _, err := splitRef(in.Service)
 	return err
@@ -231,15 +226,6 @@ func (d *svcDeps) queueDelete(ctx context.Context, c actions.Call, in ServiceDel
 	n.InTx = func(ctx context.Context, tx *sql.Tx) error {
 		if inTx != nil {
 			if err := inTx(ctx, tx, r.id); err != nil {
-				return err
-			}
-		}
-		if in.OfProject {
-			var project string
-			if err := tx.QueryRowContext(ctx, `SELECT p.name FROM services s JOIN projects p ON p.id = s.project_id WHERE s.id = ?`, r.id).Scan(&project); err != nil {
-				return err
-			}
-			if err := projectDeletable(ctx, tx, project); err != nil {
 				return err
 			}
 		}

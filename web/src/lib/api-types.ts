@@ -4110,7 +4110,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Delete a project that has no services left, with its shared variables. Refused while it has environments, or previews are on or open. Needs a signed-in session and the project's name as Confirm. */
+        /** Delete a project: every one of its services as services.delete does it, the databases last, and then the project with its shared variables. Refused while it has environments, previews are on or open, or an app of another project still runs with its variables. Needs a signed-in session and the project's name as Confirm. */
         post: operations["projects.delete"];
         delete?: never;
         options?: never;
@@ -14873,12 +14873,30 @@ export interface components {
             services: string[];
         };
         ProjectsDeleteInput: {
+            /** @description also delete the services' named volumes and their data (default false: they are kept) */
+            delete_volumes?: boolean;
+            /** @description keep ServerDock's DNS records of the services' domains at Cloudflare (default false: they are deleted) */
+            keep_dns?: boolean;
             /** @description the project's name */
             project: string;
+            /** @description the names of its services that you saw, needed while it has any; with one more in the project nothing is deleted */
+            services?: string[];
+            /** @description needed with delete_volumes: every named volume you saw as <service name>/<volume name> */
+            volumes?: string[];
         };
         ProjectsDeleteOutput: {
             notice?: string;
             project: string;
+            /** @description the service deletes this call queued; the project goes with the last one. Empty: the project is deleted */
+            queued?: {
+                cancelled?: number;
+                flagged?: number;
+                job: number;
+                /** @description <project>/<service> */
+                service: string;
+                /** @description queued: the delete runs when the service's running work has ended; queued deploys and restarts of it were cancelled */
+                status: string;
+            }[];
         };
         ProjectsLayoutSetInput: {
             /** @description forget every position of the project, so the cards are arranged again */
@@ -16390,8 +16408,6 @@ export interface components {
             forget?: boolean;
             /** @description keep ServerDock's DNS records of the service's domains at Cloudflare; they stop being ServerDock's (default false: they are deleted) */
             keep_dns?: boolean;
-            /** @description set when the whole project is being deleted: nothing is deleted while it has environments, or previews are on or open */
-            of_project?: boolean;
             /** @description <project>/<service> */
             service: string;
             /** @description with delete_volumes: the names of the volumes you saw (services.get: volumes and detached_volumes); when the service has others now, nothing is deleted (409 volumes_changed). A signed-in person has to send it; API tokens may not call this action at all */

@@ -26446,9 +26446,31 @@
       "ProjectsDeleteInput": {
         "additionalProperties": false,
         "properties": {
+          "delete_volumes": {
+            "description": "also delete the services' named volumes and their data (default false: they are kept)",
+            "type": "boolean"
+          },
+          "keep_dns": {
+            "description": "keep ServerDock's DNS records of the services' domains at Cloudflare (default false: they are deleted)",
+            "type": "boolean"
+          },
           "project": {
             "description": "the project's name",
             "type": "string"
+          },
+          "services": {
+            "description": "the names of its services that you saw, needed while it has any; with one more in the project nothing is deleted",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "volumes": {
+            "description": "needed with delete_volumes: every named volume you saw as \u003cservice name\u003e/\u003cvolume name\u003e",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
           }
         },
         "required": [
@@ -26464,6 +26486,38 @@
           },
           "project": {
             "type": "string"
+          },
+          "queued": {
+            "description": "the service deletes this call queued; the project goes with the last one. Empty: the project is deleted",
+            "items": {
+              "additionalProperties": false,
+              "properties": {
+                "cancelled": {
+                  "type": "integer"
+                },
+                "flagged": {
+                  "type": "integer"
+                },
+                "job": {
+                  "type": "integer"
+                },
+                "service": {
+                  "description": "\u003cproject\u003e/\u003cservice\u003e",
+                  "type": "string"
+                },
+                "status": {
+                  "description": "queued: the delete runs when the service's running work has ended; queued deploys and restarts of it were cancelled",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "service",
+                "job",
+                "status"
+              ],
+              "type": "object"
+            },
+            "type": "array"
           }
         },
         "required": [
@@ -31076,10 +31130,6 @@
           },
           "keep_dns": {
             "description": "keep ServerDock's DNS records of the service's domains at Cloudflare; they stop being ServerDock's (default false: they are deleted)",
-            "type": "boolean"
-          },
-          "of_project": {
-            "description": "set when the whole project is being deleted: nothing is deleted while it has environments, or previews are on or open",
             "type": "boolean"
           },
           "service": {
@@ -100176,7 +100226,7 @@
             "cookieAuth": []
           }
         ],
-        "summary": "Delete a project that has no services left, with its shared variables. Refused while it has environments, or previews are on or open. Needs a signed-in session and the project's name as Confirm.",
+        "summary": "Delete a project: every one of its services as services.delete does it, the databases last, and then the project with its shared variables. Refused while it has environments, previews are on or open, or an app of another project still runs with its variables. Needs a signed-in session and the project's name as Confirm.",
         "tags": [
           "projects"
         ],

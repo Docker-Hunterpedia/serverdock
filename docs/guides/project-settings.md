@@ -19,6 +19,6 @@ The **Environments** card lists production and the other environments, such as s
 
 ## Delete a project
 
-**Delete project** removes its services, one at a time, apps before databases, and its shared variables. A list shows what goes, and you type the project name. Volumes are kept unless you tick **Also delete volumes**. Server folders and backups stored elsewhere are kept.
+**Delete project** removes its services, apps before databases, and its shared variables. A list shows what goes, and you type the project name. Volumes are kept unless you tick **Also delete volumes**. Server folders and backups stored elsewhere are kept.
 
-Delete the other environments first, and turn previews off. If one service cannot be deleted, the delete stops there and the page says what is left. Stay on the page until it is done.
+Delete the other environments first, and turn previews off. The server queues every delete at once, so you can leave the page; the project goes with its last service. If a service is still there later, open it to see why, then choose **Delete project** again. A project cannot be deleted while an app of another project still runs with its shared variables.

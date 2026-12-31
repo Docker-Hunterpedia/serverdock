@@ -26,7 +26,7 @@ func SharedDecided(action string) (decided, person bool) {
 
 var sharedRules = map[string]sharedRule{
 	"compose.deploy":              sharedGated,
-	"services.create":             sharedNone,
+	"services.create":             sharedGated,
 	"databases.create":            sharedNone,
 	"databases.register":          sharedNone,
 	"databases.pooler_set":        sharedNone,

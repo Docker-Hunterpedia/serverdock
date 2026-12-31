@@ -344,24 +344,33 @@ func (d *svcDeps) environmentDelete(ctx context.Context, c actions.Call, in Envi
 		}
 		return err
 	}
+	out.Queued, err = d.queueDeletes(ctx, c, in, names, stillEnvironment, func() bool { return !isProduction })
+	return out, err
+}
+
+// queueDeletes queues the delete of each service of in.Project, in the order of names; one that
+// is gone or being deleted counts as done. A refusal says what was queued before it, and
+// whether asking again would go on.
+func (d *svcDeps) queueDeletes(ctx context.Context, c actions.Call, in EnvironmentDeleteIn, names []string, inTx func(context.Context, *sql.Tx, int64) error, again func() bool) ([]DeleteOut, error) {
+	queued := []DeleteOut{}
 	for _, name := range names {
 		ref := in.Project + "/" + name
 		one := ServiceDeleteIn{Service: ref, DeleteVolumes: in.DeleteVolumes, KeepDNS: in.KeepDNS}
 		if in.DeleteVolumes {
 			one.Volumes = in.volumesOf(name)
 		}
-		q, err := d.queueDelete(ctx, c, one, stillEnvironment)
+		q, err := d.queueDelete(ctx, c, one, inTx)
 		switch {
 		case err == nil:
-			out.Queued = append(out.Queued, q)
+			queued = append(queued, q)
 		case errors.Is(err, jobs.ErrServiceDeleting), errors.Is(err, actions.ErrNotFound):
 		case errors.Is(err, ErrServerRevoked) || isRevokedConflict(err):
-			return out, stoppedAfter(actions.Conflict("%s is on a revoked server: remove each of its services with forget (services.delete with forget)", in.Project), out.Queued, false)
+			return queued, stoppedAfter(actions.Conflict("%s is on a revoked server: remove each of its services with forget (services.delete with forget)", in.Project), queued, false)
 		default:
-			return out, stoppedAfter(err, out.Queued, !isProduction)
+			return queued, stoppedAfter(err, queued, again())
 		}
 	}
-	return out, nil
+	return queued, nil
 }
 
 // volumesOf are the volumes the caller saw of one service: never nil, so that "none" is compared.

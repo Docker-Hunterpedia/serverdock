@@ -294,11 +294,14 @@ by `projects.links` (write scope): it is in no MCP tool and no alert or notice.
   services, as on the screen; deleting one with its services stays on the environments page.
 - **Delete project**: one button, a dialog listing services, databases, domains, volumes and shared
   variables, with "also delete volumes" and "keep DNS records" as today, and the typed project name.
-  It says what is kept: volumes unless ticked, server folders, backups stored elsewhere. It runs
-  `services.delete` with `of_project` one at a time, apps before databases, waits for each, stops at
-  the first failure and says what is left. If the row remains, `projects.delete` removes it and says
-  if a detached environment's rollbacks will stop working. Refused, **by the server**, while it has
-  environments or previews are on or open.
+  It says what is kept: volumes unless ticked, server folders, backups stored elsewhere.
+  `projects.delete` queues the delete of every service at once, apps before databases, as
+  `environments.delete` does (changed after the systems review: no loop in the browser); the
+  project goes with its last service, and asking again queues what a restart cut off. It is
+  refused, **by the server**, while the project has environments, previews are on or open, or an
+  app of another project runs (or is about to run) with its shared variables. A project that
+  another one was deployed with stays, empty, and the next delete says that those versions cannot
+  be rolled back to.
 
 ### D14. Dialogs on the project page
 

@@ -33,3 +33,8 @@ BEFORE UPDATE OF id, scope, ciphertext, names_json, actor_kind, actor_id, create
 BEGIN
 	SELECT RAISE(ABORT, 'shared variable versions are immutable');
 END;
+
+-- The versions of the shared variables a build was given, so that "not deployed yet" stays until
+-- a build with the new value runs. NULL: not recorded.
+ALTER TABLE builds ADD COLUMN shared_project_id INTEGER;
+ALTER TABLE builds ADD COLUMN shared_environment_id INTEGER;

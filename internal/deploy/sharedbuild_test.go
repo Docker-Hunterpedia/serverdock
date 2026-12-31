@@ -28,6 +28,14 @@ func TestSharedValuesThroughBuilds(t *testing.T) {
 		t.Fatal("the password alone is not hidden")
 	}
 
+	var recorded, current int64
+	if err := g.st.R.QueryRow(`SELECT COALESCE(MAX(shared_project_id), 0) FROM builds`).Scan(&recorded); err != nil {
+		t.Fatal(err)
+	}
+	if err := g.st.R.QueryRow(`SELECT MAX(id) FROM shared_env_versions`).Scan(&current); err != nil || recorded != current {
+		t.Fatalf("the build recorded version %d of %d: %v", recorded, current, err)
+	}
+
 	sharedAt(c, "p", "ab")
 	if err := g.build(file); err != nil {
 		t.Fatal(err)

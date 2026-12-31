@@ -1692,6 +1692,11 @@ func (d *svcDeps) create(ctx context.Context, c actions.Call, in ServiceCreateIn
 			for i, v := range in.Env {
 				vars[i] = envDocVar{Name: v.Name, Value: v.Value, Secret: v.Secret}
 			}
+			// As services.env_set: a value with the syntax is a reference, which only a signed-in
+			// administrator adds. Unmarked, the app would run the text itself.
+			if markRefs(nil, vars) && !signedInAdmin(c.Actor) {
+				return actions.Conflict("a value that refers to a shared variable is set by a signed-in administrator; a token cannot add or change one")
+			}
 			vid, err := insertEnvVersion(ctx, tx, d.Box, id, 1, vars, c.Actor, now)
 			if err != nil {
 				return err

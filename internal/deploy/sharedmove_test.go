@@ -53,11 +53,16 @@ func TestMoveTakesSharedVariables(t *testing.T) {
 		t.Fatal(err)
 	}
 	m.deployed(t)
+	mustExec(t, m.st, `INSERT INTO service_positions(service_id, x, y) VALUES (?, 120, -40)`, m.old)
 	res, err := m.reg.Invoke(ctx, adminActor(), "moves.move", []byte(m.planned("moves.plan", `{"service":"p/web","server":"web2","keep_name":true}`)), confirmed("p/web"))
 	if err != nil {
 		t.Fatal(err)
 	}
 	out := res.Out.(MoveOut)
+	var x, y int
+	if err := m.st.R.QueryRow(`SELECT c.x, c.y FROM service_positions c JOIN app_moves m ON m.to_service_id = c.service_id WHERE m.id = ?`, out.Move).Scan(&x, &y); err != nil || x != 120 || y != -40 {
+		t.Fatal("the card does not stand where it stood", x, y, err)
+	}
 	// The new project has the variables before its first deploy.
 	if got := m.sharedNow(t, "p-2"); got != "first-password-1" {
 		t.Fatal(got)

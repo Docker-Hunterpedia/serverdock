@@ -19,7 +19,7 @@ Only a signed-in administrator adds or changes a reference. API tokens cannot. M
 
 ## After a change
 
-A running service keeps its old values until it is deployed. The tab says which ones, and **Deploy services** deploys them. A stopped service is not deployed. A service that uses the value in its build is built again.
+A running service keeps its old values until it is deployed. The tab says which ones, and **Deploy services** deploys them. A stopped service is not deployed. A service that uses the value in its build is built again, and stays listed until it is. **Deploy services** deploys only the services of the environment you are on; others are listed with a link.
 
 ## See and edit values
 
