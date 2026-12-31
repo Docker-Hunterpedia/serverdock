@@ -485,6 +485,26 @@ func TestFailedRestoreFlagsTheService(t *testing.T) {
 	}
 }
 
+// A copy that does not pass its check is never loaded: the database is not touched and the
+// service is not flagged.
+func TestACopyThatDoesNotCheckOutIsNotLoaded(t *testing.T) {
+	g := newRig(t)
+	g.database("mysql")
+	g.target()
+	out, _ := g.call(admin(), "backups.run", map[string]any{"service": "shop/db"})
+	g.runJob(out.(QueuedOut).Job)
+	g.ops.verifyErr = &agent.OpError{Code: agent.CodeInvalid, Msg: "backup: the backup is damaged or was changed"}
+	q, _ := g.call(admin(), "backups.restore", map[string]any{"service": "shop/db", "backup": 1}, "shop/db")
+	if err := g.runJob(q.(QueuedOut).Job); err == nil || !strings.HasPrefix(err.Error(), "nothing was restored") {
+		t.Fatalf("%v", err)
+	}
+	lo, _ := g.call(admin(), "backups.list", map[string]any{"service": "shop/db"})
+	l := lo.(ListOut)
+	if len(g.ops.restores) != 0 || l.Attention != "" || l.Restores[0].State != "failed" || !strings.Contains(l.Restores[0].Error, "damaged") {
+		t.Fatalf("%d restores, %+v", len(g.ops.restores), l)
+	}
+}
+
 // The boot pass: a restore cut off by a restart is failed and flags its service.
 func TestInterruptedRestoreIsFlaggedAtBoot(t *testing.T) {
 	g := newRig(t)

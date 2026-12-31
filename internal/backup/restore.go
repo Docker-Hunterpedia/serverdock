@@ -158,6 +158,15 @@ func (r *Runner) runRestore(ctx context.Context, job int64) (runOut, error) {
 		finish("failed", "nothing was restored: "+r.clean(pp, err))
 		return runOut{Restore: rid, State: "failed"}, err
 	}
+	args := agentops.BackupArgs{Container: pp.container, Service: p.Service, Target: from.Args, Key: b.key,
+		DataKey: base64.StdEncoding.EncodeToString(dataKey), Dump: agentops.DumpSpec{Engine: spec.Engine}, DumpBytes: b.dump, DumpSHA256: b.sha, RawBytes: b.raw}
+	// The whole copy is read, decrypted and compared before the database is touched: the restore
+	// below loads it as it arrives, so damage near its end would be met with the old data gone.
+	if _, err := d.Ops.BackupVerify(ctx, args); err != nil {
+		finish("failed", "nothing was restored: "+r.clean(pp, err))
+		return runOut{Restore: rid, State: "failed"}, fmt.Errorf("nothing was restored: the copy did not pass its check: %s", r.clean(pp, err))
+	}
+	args.Dump = spec
 	// The restored data may hold other users: closed until the database was checked again.
 	if d.HoldDatabase != nil {
 		release, herr := d.HoldDatabase(ctx, p.Service)
@@ -175,8 +184,7 @@ func (r *Runner) runRestore(ctx context.Context, job int64) (runOut, error) {
 			return runOut{Restore: rid, State: "failed"}, errors.New(msg)
 		}
 	}
-	_, err = d.Ops.BackupRestore(ctx, agentops.BackupArgs{Container: pp.container, Service: p.Service, Target: from.Args, Key: b.key,
-		DataKey: base64.StdEncoding.EncodeToString(dataKey), Dump: spec, DumpBytes: b.dump, DumpSHA256: b.sha, RawBytes: b.raw})
+	_, err = d.Ops.BackupRestore(ctx, args)
 	if err != nil {
 		msg := fmt.Sprintf("the restore failed and the database may be partly restored; backup %d (taken just before) can bring it back: %s", pre, r.clean(pp, err))
 		finish("failed", msg)
