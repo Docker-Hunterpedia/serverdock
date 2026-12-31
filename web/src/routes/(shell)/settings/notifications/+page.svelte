@@ -547,7 +547,7 @@
 							<p class="note wrap" role="status">{uncovered.length ? `No channel gets the alerts of: ${uncovered.join(', ')}.` : ''}</p>
 						{/if}
 						<label class="chk"><input type="checkbox" bind:checked={deploys} aria-describedby="n-deploys-hint" /> Also tell this channel when a deploy starts and how it ends</label>
-						<p id="n-deploys-hint" class="hint">For the projects and apps of this channel, rollbacks included. Not for previews or automatic image updates. Sent silently, and not to phones.</p>
+						<p id="n-deploys-hint" class="hint">For the projects and apps of this channel, rollbacks included. Not for previews or automatic image updates. Sent silently where the service allows it, and not to devices under Settings &gt; Devices.</p>
 						<label class="chk"><input type="checkbox" bind:checked={disabled} /> Paused: keep the channel but send nothing to it</label>
 						<div class="actions">
 							<button type="submit" class="primary" aria-disabled={busy ? 'true' : undefined}>{busy ? 'Saving…' : mode === 'add' ? 'Add channel' : 'Save changes'}</button>
