@@ -888,10 +888,7 @@ func (h *handlers) databaseLoadIn(ctx context.Context, raw json.RawMessage, out 
 			return err
 		}
 		var env []string
-		var src io.Reader = fr
-		if before != "" {
-			src = io.MultiReader(strings.NewReader(before), fr)
-		}
+		src, dropped := loadInput(a, fr, before)
 		env = append(env, "PGAPPNAME=serverdock-load-"+a.ID)
 		if a.Engine == "postgres" {
 			env = append(env, "PGOPTIONS=-c statement_timeout=0 "+pgPath)
@@ -901,7 +898,7 @@ func (h *handlers) databaseLoadIn(ctx context.Context, raw json.RawMessage, out 
 			return h.loadInError(ctx, err)
 		}
 		res.Code = code
-		added := strings.Count(before, "\n")
+		added := strings.Count(before, "\n") - dropped()
 		for _, re := range []*regexp.Regexp{psqlLine, mysqlLine} {
 			if m := re.FindStringSubmatch(stderr); m != nil {
 				if n, err := strconv.Atoi(m[1]); err == nil && n > added {
@@ -943,6 +940,20 @@ func (h *handlers) loadInError(ctx context.Context, err error) error {
 		return opErr(agent.CodeCancelled, "the sender gave up before the data was complete")
 	}
 	return loadRunErr(err)
+}
+
+// loadInput is what the loading program reads: before, then the dump. dropped is how many
+// lines of the dump were left out in front of the rest, known once it was read.
+func loadInput(a LoadArgs, dump io.Reader, before string) (src io.Reader, dropped func() int) {
+	dropped = func() int { return 0 }
+	if a.Kind == "mysql_sql" {
+		f := WithoutGTIDPurged(dump).(*gtidFilter)
+		dump, dropped = f, func() int { return f.dropped }
+	}
+	if before != "" {
+		dump = io.MultiReader(strings.NewReader(before), dump)
+	}
+	return dump, dropped
 }
 
 // restricts reports whether this psql knows \restrict, with which it takes no command of its
