@@ -118,7 +118,7 @@ func TestWrapperReadsOnlyAManifest(t *testing.T) {
 		}
 	}
 	for _, first := range []string{release.NewsHeaderLine, release.AgentHeaderLine, kind + "1x", kind + "1 ", kind + "1\t",
-		kind + "1\r", kind, strings.TrimSpace(kind), " " + release.HeaderLine, "x" + release.HeaderLine, ""} {
+		kind + "1\r", kind, strings.TrimSpace(kind), release.NewsHeaderLine + "\x00" + release.HeaderLine, " " + release.HeaderLine, "x" + release.HeaderLine, ""} {
 		if w.runs(signedFile(first, lines...)) {
 			t.Errorf("a signed file that starts with %q was taken as a manifest", first)
 		}
