@@ -383,7 +383,7 @@ func TestNetworksConnectedServerAppliesBeforeItStarts(t *testing.T) {
 		t.Fatal(err)
 	}
 	// What this Docker is asked is real; who it says it is follows the rig's install.
-	ops[agent.OpServerInfo] = hubtest.InfoHandler(inst, agent.CapDeploy, agent.CapProxy, agent.CapNetworks)
+	ops[agent.OpServerInfo] = hubtest.InfoHandler(inst, agent.CapDeploy, agent.CapNetworks)
 	ops[agent.OpProxyApply] = func(context.Context, json.RawMessage, *agent.Out) (any, error) {
 		return agentops.ApplyResult{Applied: true}, nil
 	}

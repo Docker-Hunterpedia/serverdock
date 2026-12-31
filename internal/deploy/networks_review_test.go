@@ -106,6 +106,21 @@ func TestAPoolerIsPendingWhenItsDatabaseChanged(t *testing.T) {
 	}
 }
 
+// A change of a pooler's own networks is refused with the reason: it follows its database.
+func TestAPoolersNetworksCannotBeSet(t *testing.T) {
+	st, pooler, db := isoStore(t)
+	mustExec(t, st, `INSERT INTO databases(service_id, engine, db_name, db_user, created_at) VALUES (?, 'postgres', 'app', 'app', 'x')`, db)
+	mustExec(t, st, `INSERT INTO db_poolers(service_id, database_id, mode, pool_size, max_clients, created_at) VALUES (?, ?, 'transaction', 10, 100, 'x')`, pooler, db)
+	m, err := loadNetModel(context.Background(), st.R, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := m.services[pooler]
+	if _, err := (&draft{m: m}).service(s.ProjectName, s.Name); err == nil || !strings.Contains(err.Error(), "database's networks") {
+		t.Errorf("%v", err)
+	}
+}
+
 // After a deploy that went live, "not applied yet" ends.
 func TestADeploySettlesPendingNetworks(t *testing.T) {
 	g := newRRig(t)
