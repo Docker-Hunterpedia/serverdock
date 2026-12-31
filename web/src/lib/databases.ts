@@ -23,6 +23,9 @@ export type StackCheck = Schemas['ComposeCheckOutput'];
 export type StackDeploy = Schemas['ComposeDeployOutput'];
 
 export const DATABASES_DOCS_URL = 'https://github.com/Docker-Hunterpedia/serverdock/blob/main/docs/plans/0008-m6-compose-databases-backups.md';
+export const LOCKED_BACKUP_URL = docUrl('guides/databases/#when-a-backup-waits-for-a-locked-table');
+/** The first words of a backup's reason when it gave up on a locked table (the server's constant). */
+export const LOCK_WAIT = 'the backup failed: the dump waited 30 minutes for a locked table and gave up.';
 export const COMPOSE_APPLIED_URL = docUrl('guides/first-deploy/#how-compose-files-are-applied');
 export const COMPOSE_DOCS_URL = docUrl('compose-support/');
 export const FOLDER_DATA_DOCS_URL = docUrl('guides/first-deploy/#put-your-folders-data-into-the-new-volume');

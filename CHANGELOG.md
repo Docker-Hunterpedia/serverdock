@@ -7,6 +7,9 @@ All notable changes are listed here. Each release has an honest **Breaking chang
 ### New
 - **A firewall for the server** (This server › Firewall): turn it on, limit who may use SSH and choose which ports stay open. A change that you do not keep within 60 seconds goes back by itself, also when ServerDock is stopped. It can take over from ufw. New command: `serverdock firewall off|enable|status`. [Guide](docs/guides/firewall.md).
 
+### Security
+- What ServerDock asks a Postgres database runs with a fixed search path. The upgrade check now names tables and functions with their schema.
+
 ### Added
 - **Pushes missed while ServerDock was down are shown.** After a start ServerDock looks once for a newer commit of each watched branch, says so with a Deploy button, and warns when the repository at that address is another one than before. It deploys nothing by itself. [Guide](https://serverdock.oday-bakkour.com/docs/guides/missed-pushes/).
 - **Stop and start a service.** A stopped service keeps its settings, data and domains, answers 503 "This service is stopped", and nothing starts it by itself. An administrator's Stop needs an administrator to start it, and an API token has to say `start: true` to deploy a stopped service. [Guide](https://serverdock.oday-bakkour.com/docs/guides/stop-and-start/).
@@ -24,6 +27,9 @@ All notable changes are listed here. Each release has an honest **Breaking chang
 ### Breaking changes
 - ServerDock 0.2.1 and older do not open the database after this upgrade. Restoring the backup made before the upgrade also starts services that were stopped since.
 
+### Backups
+- A backup of Postgres or MySQL no longer waits for hours on a locked table. It gives up after 30 minutes, and the reason and the alert name a locked table. [Guide](https://serverdock.oday-bakkour.com/docs/guides/databases/#when-a-backup-waits-for-a-locked-table).
+
 ### Logs and stopping
 - A service's output can be read or searched between two times, and the answer says what it left out: a limit of lines, lines that were not reached, lines that could be half of another. Before this, a search could stop early without a word. [Guide](docs/guides/app-logs.md).
 - A crash on the Overview links to the output before it.
@@ -34,6 +40,7 @@ All notable changes are listed here. Each release has an honest **Breaking chang
 - A line longer than 16 KiB stays in one piece when the app writes to its other output at the same time.
 
 ### Restoring a database
+- A MySQL 9 database can be restored into itself again: a backup no longer sets the server's transaction ids, and a restore of an older backup leaves that step out. Restore tests of those older backups said "passed" although a restore into the same database failed.
 - A restore now checks the whole backup before it touches the database. Before this, a backup that was damaged or cut off near its end was noticed only after part of it had been loaded: a MySQL, MongoDB or Redis database could be left partly restored. The download happens twice. A restore now has 24 hours to finish.
 - A Redis that a cut restore left stopped can be restored from the backup taken before it. Before, every try ended with "the database's live container is not running".
 - The backup taken before a restore is kept as long as the database is flagged as possibly half-restored. A ServerDock restart while the backup is still being checked no longer flags the database.

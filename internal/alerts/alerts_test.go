@@ -312,7 +312,7 @@ func TestRestoreTestFailureAlertsAndPassClears(t *testing.T) {
 	if f.count() != 1 || f.sent[0].Kind != KindRestoreTestFailed || !strings.Contains(f.sent[0].Text, "A test restore of a backup of shop/api failed: the restore command failed (exit 1). The live database was not touched") {
 		t.Fatalf("sent %+v", f.sent)
 	}
-	e.BackupFinished(1, true, false) // a good backup says nothing about the test
+	e.BackupFinished(1, true, false, 0) // a good backup says nothing about the test
 	e.Wait()
 	resolved := func() (v any) {
 		if err := st.R.QueryRow(`SELECT resolved_at FROM alerts WHERE key = 'restore_test_failed:1'`).Scan(&v); err != nil {
@@ -365,17 +365,17 @@ func TestRestoreTestThatDidNotRun(t *testing.T) {
 func TestBackupFailureAlertsAndSuccessClears(t *testing.T) {
 	e, f, _, st := rig(t)
 	seedService(t, st)
-	e.BackupFinished(1, false, false) // a good backup: nothing to send
+	e.BackupFinished(1, false, false, 0) // a good backup: nothing to send
 	e.Wait()
 	if f.count() != 0 {
 		t.Fatalf("a good backup sent %+v", f.sent)
 	}
-	e.BackupFinished(1, true, true)
+	e.BackupFinished(1, true, true, 0)
 	e.Wait()
 	if f.count() != 1 || f.sent[0].Kind != KindBackupFailed || !strings.Contains(f.sent[0].Text, "The scheduled backup of shop/api failed") {
 		t.Fatalf("sent %+v", f.sent)
 	}
-	e.BackupFinished(1, false, false)
+	e.BackupFinished(1, false, false, 0)
 	e.Wait()
 	var resolved any
 	if err := st.R.QueryRow(`SELECT resolved_at FROM alerts WHERE key = 'backup_failed:1'`).Scan(&resolved); err != nil || resolved == nil {
@@ -632,7 +632,7 @@ func TestPreviewServiceRaisesNoAlert(t *testing.T) {
 	seedService(t, st)
 	exec(t, st, `INSERT INTO previews(id, base_project, number, project_id, state, fork, head_ref, head_sha, event_at, provider, status_host, status_repo, expires_at, created_at, updated_at)
 		VALUES (1, 'web', 1, 1, 'active', 0, 'b', ?, 'x', 'gitea', 'h', 'r', 'x', 'x', 'x')`, strings.Repeat("a", 40))
-	e.BackupFinished(1, true, true)
+	e.BackupFinished(1, true, true, 0)
 	e.TaskFinished("t", 1, "job", "why", true)
 	e.DeployFinished(1, 1, "failed", "", "", true)
 	e.Wait()

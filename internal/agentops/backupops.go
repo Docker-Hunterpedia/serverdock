@@ -63,6 +63,10 @@ type DumpSpec struct {
 	Env    []string `json:"env"`    // NAME=value for the exec; may hold a secret
 	// backup_run without an estimate: prints the database's raw size in bytes.
 	SizeCmd []string `json:"size_cmd,omitempty"`
+	// backup_run of Postgres and MySQL (plan 0067): how long Cmd waits for a locked table,
+	// and what asks the database which tables are locked.
+	LockWaitS int      `json:"lock_wait_s,omitempty"`
+	LockCmd   []string `json:"lock_cmd,omitempty"`
 }
 
 // String, GoString, Format and LogValue keep the exec environment out of logs and errors.
@@ -140,7 +144,7 @@ func (a BackupArgs) check(needContainer bool) ([]byte, error) {
 	default:
 		return nil, opErr(agent.CodeInvalid, "bad engine")
 	}
-	if len(a.Dump.Cmd) > 32 || len(a.Dump.SizeCmd) > 32 || len(a.Dump.Env) > 8 {
+	if len(a.Dump.Cmd) > 32 || len(a.Dump.SizeCmd) > 32 || len(a.Dump.Env) > 8 || len(a.Dump.LockCmd) > 32 || a.Dump.LockWaitS < 0 {
 		return nil, opErr(agent.CodeInvalid, "bad dump spec")
 	}
 	key, err := base64.StdEncoding.DecodeString(a.DataKey)
@@ -366,6 +370,7 @@ func (h *handlers) dumpInto(ctx context.Context, a BackupArgs, key, wrapped []by
 	gz, _ := gzip.NewWriterLevel(io.MultiWriter(enc, dump), gzip.BestSpeed)
 	rawCount := &counter{h: sha256.New()}
 	var stderr stderrTail
+	start := time.Now()
 	code, err := h.Docker.ExecStart(ctx, execID, io.MultiWriter(gz, rawCount), &stderr)
 	if out.p.slow {
 		return nil, errSlow
@@ -377,6 +382,9 @@ func (h *handlers) dumpInto(ctx context.Context, a BackupArgs, key, wrapped []by
 		return nil, h.fail(ctx, "exec_start", err)
 	}
 	rawN := rawCount.n
+	if code != 0 && gaveUpOnALock(a.Dump, time.Since(start), stderr.String()) {
+		return nil, opErr(agent.CodeLocked, "%s", h.lockedSentence(ctx, a))
+	}
 	if code != 0 {
 		return nil, opErr(agent.CodeDocker, "the dump command failed (%s): %s", exitText(code), execText(stderr.String()))
 	}
@@ -584,7 +592,12 @@ func (h *handlers) restoreInto(ctx context.Context, a BackupArgs, key []byte, li
 		return nil, h.fail(ctx, "exec_create", err)
 	}
 	var stderr stderrTail
-	if err := h.Docker.ExecStdin(ctx, execID, checked, io.Discard, &stderr); err != nil {
+	var in io.Reader = checked
+	if a.Dump.Engine == "mysql" {
+		// Behind the check, which is of the copy as it was uploaded (gtid.go).
+		in = WithoutGTIDPurged(checked)
+	}
+	if err := h.Docker.ExecStdin(ctx, execID, in, io.Discard, &stderr); err != nil {
 		var oe *agent.OpError
 		if errors.As(err, &oe) || errors.Is(err, stream.ErrTampered) || errors.Is(err, stream.ErrTruncated) || errors.Is(err, stream.ErrFormat) ||
 			errors.Is(err, gzip.ErrChecksum) || errors.Is(err, gzip.ErrHeader) || errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
