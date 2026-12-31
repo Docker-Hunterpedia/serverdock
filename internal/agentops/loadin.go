@@ -389,17 +389,18 @@ func myEmpty(db string) string {
 	return fmt.Sprintf("SELECT NOT (EXISTS (SELECT 1 FROM information_schema.TABLES WHERE TABLE_SCHEMA = '%[1]s') OR EXISTS (SELECT 1 FROM information_schema.ROUTINES WHERE ROUTINE_SCHEMA = '%[1]s') OR EXISTS (SELECT 1 FROM information_schema.EVENTS WHERE EVENT_SCHEMA = '%[1]s'));\n", db)
 }
 
+// SHA2 and not MD5, which MySQL 9.6 and newer have only with a component.
 const myAccounts = `SET SESSION group_concat_max_len = 1048576;
 SELECT JSON_OBJECT('a', CONCAT(u.User, '@', u.Host),
  'r', CONCAT_WS(', ', IF(u.Super_priv = 'Y', 'superuser', NULL), IF(u.Grant_priv = 'Y', 'grants rights', NULL), IF(u.account_locked = 'Y', 'locked', NULL)),
- 'd', MD5(CONCAT_WS('|', HEX(u.authentication_string), u.plugin, u.account_locked,
+ 'd', SHA2(CONCAT_WS('|', HEX(u.authentication_string), u.plugin, u.account_locked,
    (SELECT GROUP_CONCAT(PRIVILEGE_TYPE, IS_GRANTABLE ORDER BY PRIVILEGE_TYPE) FROM information_schema.USER_PRIVILEGES WHERE GRANTEE = CONCAT('''', u.User, '''@''', u.Host, '''')),
-   (SELECT GROUP_CONCAT(MD5(CONCAT_WS(',', Db, Select_priv, Insert_priv, Update_priv, Delete_priv, Create_priv, Drop_priv, Grant_priv, References_priv, Index_priv, Alter_priv, Create_tmp_table_priv, Lock_tables_priv, Create_view_priv, Show_view_priv, Create_routine_priv, Alter_routine_priv, Execute_priv, Event_priv, Trigger_priv)) ORDER BY Db) FROM mysql.db d WHERE d.User = u.User AND d.Host = u.Host),
-   (SELECT GROUP_CONCAT(MD5(CONCAT_WS(',', Db, Table_name, Table_priv, Column_priv)) ORDER BY Db, Table_name) FROM mysql.tables_priv t WHERE t.User = u.User AND t.Host = u.Host),
-   (SELECT GROUP_CONCAT(MD5(CONCAT_WS(',', Db, Routine_name, Proc_priv)) ORDER BY Db, Routine_name) FROM mysql.procs_priv p WHERE p.User = u.User AND p.Host = u.Host),
+   (SELECT GROUP_CONCAT(SHA2(CONCAT_WS(',', Db, Select_priv, Insert_priv, Update_priv, Delete_priv, Create_priv, Drop_priv, Grant_priv, References_priv, Index_priv, Alter_priv, Create_tmp_table_priv, Lock_tables_priv, Create_view_priv, Show_view_priv, Create_routine_priv, Alter_routine_priv, Execute_priv, Event_priv, Trigger_priv), 256) ORDER BY Db) FROM mysql.db d WHERE d.User = u.User AND d.Host = u.Host),
+   (SELECT GROUP_CONCAT(SHA2(CONCAT_WS(',', Db, Table_name, Table_priv, Column_priv), 256) ORDER BY Db, Table_name) FROM mysql.tables_priv t WHERE t.User = u.User AND t.Host = u.Host),
+   (SELECT GROUP_CONCAT(SHA2(CONCAT_WS(',', Db, Routine_name, Proc_priv), 256) ORDER BY Db, Routine_name) FROM mysql.procs_priv p WHERE p.User = u.User AND p.Host = u.Host),
    (SELECT GROUP_CONCAT(PRIV, WITH_GRANT_OPTION ORDER BY PRIV) FROM mysql.global_grants g WHERE g.USER = u.User AND g.HOST = u.Host),
-   (SELECT GROUP_CONCAT(FROM_USER, '@', FROM_HOST ORDER BY FROM_USER) FROM mysql.role_edges e WHERE e.TO_USER = u.User AND e.TO_HOST = u.Host))),
- 'p', MD5(CONCAT(HEX(u.authentication_string), u.plugin)))
+   (SELECT GROUP_CONCAT(FROM_USER, '@', FROM_HOST ORDER BY FROM_USER) FROM mysql.role_edges e WHERE e.TO_USER = u.User AND e.TO_HOST = u.Host)), 256),
+ 'p', SHA2(CONCAT(HEX(u.authentication_string), u.plugin), 256))
 FROM mysql.user u ORDER BY u.User, u.Host LIMIT 2001;
 SELECT JSON_OBJECT('db', SCHEMA_NAME) FROM information_schema.SCHEMATA ORDER BY SCHEMA_NAME LIMIT 2001;
 `
