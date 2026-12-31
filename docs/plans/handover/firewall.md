@@ -4,11 +4,11 @@ Branch `wip/firewall`, with `feat/phase-3a` merged in. Delete this note when the
 
 ## State
 
-Built (S1 to S8), with the required points of the security, systems (two rounds) and accessibility reviews, and the five "should" points of the first note. No migration.
+Built (S1 to S8), with the required points of the security, systems (two rounds) and accessibility reviews (three rounds), and the five "should" points of the first note. No migration.
 
 ## Proven on a real machine
 
-- `TestE2EHostFirewall` passed on Ubuntu 22.04, 24.04, 26.04, Debian 12 and 13.
+- `TestE2EHostFirewall` passed on Ubuntu 22.04, 24.04, 26.04, Debian 12 and 13, and again on Ubuntu 24.04 and Debian 13 after the third reviews' points.
 - Debian 13 in QEMU, real restarts: after a clean restart the kept rules are loaded, also with `nftables.service` enabled; a power cut during a waiting change ends with the old rules, both when they were on and when it was off. No ordering cycle.
 
 ## Not tested
@@ -18,8 +18,6 @@ Built (S1 to S8), with the required points of the security, systems (two rounds)
 
 ## Still needed
 
-- Guide pictures `docs/guides/images/firewall-overview.webp` and `firewall-rules.webp`.
-- Screens with demo data for the maintainer (`npm run demo`; the firewall can be turned on, kept and taken back).
 - When SSH protection is merged: one gate in `runHostJob` that takes back what is overdue of both and then refuses every job while either waits (no exception for `firewall.set` or `ssh.set`); separate lock files and units; its `HostChangeArmed` takes both paths. It should use `web/src/lib/host/KeepBar.svelte` (spec `web/e2e/keep-bar.spec.ts`).
 
 ## Known, not changed
