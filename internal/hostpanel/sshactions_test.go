@@ -8,6 +8,7 @@ import (
 	"net"
 	"slices"
 	"testing"
+	"time"
 )
 
 func TestSSHNewSignIns(t *testing.T) {
@@ -87,6 +88,7 @@ func (s *toldSSH) SSHWayFine()            { s.told = append(s.told, "way fine") 
 // What is told of the sign-ins and of a way back.
 func TestSSHAlertsTold(t *testing.T) {
 	two := []GuessedSignIn{{Address: "198.51.100.7", Account: "deploy"}, {Address: "203.0.113.9", Account: "root"}}
+	hourAgo := time.Now().Add(-time.Hour).Unix()
 	for name, c := range map[string]struct {
 		data    SSHSignIns
 		accepts string
@@ -99,6 +101,10 @@ func TestSSHAlertsTold(t *testing.T) {
 		"many, nobody's account": {SSHSignIns{Known: true, Judged: true, Failed: 501}, PasswordUnknown, []string{"judged", "guessed over", "failures 501"}},
 		"many, passwords off":    {SSHSignIns{Known: true, Judged: true, Failed: 501}, PasswordOff, []string{"judged", "guessed over", "failures over"}},
 		"no log":                 {SSHSignIns{}, "", nil},
+		// A log that does not reach a day back (rotated by a flood) closes nothing.
+		"a short log":              {SSHSignIns{Known: true, Judged: true, Failed: 3, Since: hourAgo}, "", nil},
+		"a short log, one guessed": {SSHSignIns{Known: true, Judged: true, Guessed: two[:1], Since: hourAgo}, "", []string{"guessed 198.51.100.7 deploy"}},
+		"a short log, many":        {SSHSignIns{Known: true, Judged: true, Failed: 501, Since: hourAgo}, PasswordOff, []string{"failures over"}},
 	} {
 		r := newRig(t)
 		told := &toldSSH{}
@@ -119,7 +125,9 @@ func TestSSHAlertsTold(t *testing.T) {
 		p    SSHProtection
 		want []string
 	}{
-		"fine":    {SSHProtection{State: SSHReady}, []string{"way fine"}},
+		"fine": {SSHProtection{State: SSHReady, Listens: []string{"*:22"}}, []string{"way fine"}},
+		// Where SSH listens could not be read: that it is fine is not known.
+		"not seen": {SSHProtection{State: SSHReady}, nil},
 		"waiting": {SSHProtection{State: SSHWaiting}, nil},
 		"failed":  {SSHProtection{State: SSHReady, Notice: SSHNoticeNoAnswer}, []string{"way failed not_answering"}},
 	} {

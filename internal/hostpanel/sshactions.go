@@ -176,17 +176,19 @@ func (d *Deps) judgeSignIns(ctx context.Context, data SSHSignIns) {
 	for _, g := range data.Guessed {
 		d.SSHAlerts.SSHGuessed(g.Address, g.Account)
 	}
+	// A log that does not reach back a day (a flood rotated it) closes nothing.
+	whole := data.Since <= d.now().Add(-23*time.Hour).Unix()
 	switch {
-	case data.Judged:
+	case !data.Judged:
+		d.SSHAlerts.SSHUnjudged()
+	case whole:
 		d.SSHAlerts.SSHJudged()
 		if len(data.Guessed) == 0 {
 			d.SSHAlerts.SSHGuessedOver()
 		}
-	default:
-		d.SSHAlerts.SSHUnjudged()
 	}
 	if data.Failed <= FailedQuiet {
-		if !data.More {
+		if !data.More && whole {
 			d.SSHAlerts.SSHFailuresOver()
 		}
 		return
@@ -230,7 +232,7 @@ func (d *Deps) judgeNotice(p SSHProtection) {
 	case d.SSHAlerts == nil:
 	case p.Notice != "":
 		d.SSHAlerts.SSHWayFailed(p.Notice)
-	case p.State == SSHReady:
+	case p.State == SSHReady && len(p.Listens) > 0:
 		d.SSHAlerts.SSHWayFine()
 	}
 }
