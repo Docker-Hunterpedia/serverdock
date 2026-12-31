@@ -1331,7 +1331,7 @@ func runServer(ctx context.Context, cfg serverConfig, log *slog.Logger, ready fu
 		Flagged: func() { sched.CancelFlagged(cpCtx) },
 		Resolve: alertEngine.Resolve}
 	adopt.Register(reg, adoptDeps)
-	moveDeps = moving.Deps{DB: st, Look: opsClient, Box: box} // plan 0056
+	moveDeps = moving.Deps{DB: st, Look: opsClient, Box: box, OnRead: func() { panelRecordsAlert(alertEngine) }} // plan 0056
 	moving.Register(reg, moveDeps)
 	if err := moving.Sweep(ctx, moveDeps); err != nil {
 		log.Warn("moving in: old records could not be swept", "err", err.Error())

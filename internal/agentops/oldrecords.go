@@ -4,9 +4,9 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
-	"errors"
 	"net/url"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -25,13 +25,16 @@ const (
 	recordsMax     = 4 << 20
 	recordsBound   = 30 * time.Second
 	recordsMaxRows = 2000
+	// maxLoginHashes bounds the hashing: each hash costs a processor a good part of a second.
+	maxLoginHashes = 50
 )
 
 // knownMigrations are the newest migrations of the Dokploy versions whose database was
 // read and tried: 229 migrations, v0.32.1.
 var knownMigrations = []int64{1798194426675}
 
-const unknownVersion = "this Dokploy version is not known to ServerDock, so nothing of its records was read"
+// hashLogin is replaced by tests.
+var hashLogin = proxyspec.HashPassword
 
 // usedColumns are every column the read names, with its type, per table.
 var usedColumns = map[string]string{
@@ -81,9 +84,10 @@ func checkSQL() string {
 			WHERE n.nspname = 'public' AND a.attnum > 0 AND NOT a.attisdropped AND c.relname::text = ANY (ARRAY[` + strings.Join(names, ",") + `])))`
 }
 
-// rows is a query's result as one JSON list.
+// jsonRows is a query's result as one JSON list: one row more than may be read, so that a
+// longer list is seen and refused, never cut.
 func jsonRows(query string) string {
-	return `(SELECT coalesce(json_agg(r), '[]'::json) FROM (` + query + ` LIMIT 2000) r)`
+	return `(SELECT coalesce(json_agg(r), '[]'::json) FROM (` + query + ` LIMIT ` + strconv.Itoa(recordsMaxRows+1) + `) r)`
 }
 
 // recordsSQL builds the one query. It names every column and never says *.
@@ -134,8 +138,8 @@ func recordsSQL() string {
 		FROM public."schedule" x LEFT JOIN `+svc+` ON s.id = `+anyID) + `,
 	'backups', ` + jsonRows(`SELECT s.app AS app_name, x."databaseType"::text AS engine, x."schedule" AS schedule, x."enabled" AS enabled
 		FROM public."backup" x LEFT JOIN `+svc+` ON s.id = `+dbID) + `,
-	'destinations', (SELECT coalesce(json_agg(x."name"), '[]'::json) FROM public."destination" x),
-	'registries', (SELECT coalesce(json_agg(x."registryName"), '[]'::json) FROM public."registry" x))`
+	'destinations', (SELECT coalesce(json_agg(r.n), '[]'::json) FROM (SELECT x."name" AS n FROM public."destination" x LIMIT 2001) r),
+	'registries', (SELECT coalesce(json_agg(r.n), '[]'::json) FROM (SELECT x."registryName" AS n FROM public."registry" x LIMIT 2001) r))`
 }
 
 // readRecords is the answer of the query, before passwords are hashed.
@@ -166,7 +170,7 @@ func (a *adopter) psql(ctx context.Context, container, query string) ([]byte, er
 	argv := []string{"psql", "-X", "-q", "-At", "-v", "ON_ERROR_STOP=1", "-U", "dokploy", "-d", "dokploy", "-f", "-"}
 	// The script is fixed text of this program; it goes in on stdin because it is long.
 	script := strings.Join(append(append(slices.Clone(recordsHead), query), "ROLLBACK"), ";\n") + ";\n"
-	failed := opErr(agent.CodeConflict, "the records of the old panel could not be read")
+	failed := opErr(agent.CodeConflict, movein.RecordsFailed)
 	id, err := a.Docker.ExecCreateStdin(ctx, container, argv, nil)
 	if err != nil {
 		return nil, failed
@@ -179,7 +183,7 @@ func (a *adopter) psql(ctx context.Context, container, query string) ([]byte, er
 	code, err := a.Docker.ExecExitCode(ctx, id)
 	switch {
 	case out.over:
-		return nil, opErr(agent.CodeConflict, "the old panel's records are too large to read")
+		return nil, opErr(agent.CodeConflict, movein.RecordsTooLarge)
 	case err != nil || code != 0:
 		return nil, failed
 	}
@@ -204,7 +208,7 @@ func (c *cappedBuffer) Write(p []byte) (int, error) {
 
 // panelPostgres is the running container of Dokploy's own Postgres.
 func (a *adopter) panelPostgres(ctx context.Context) (string, error) {
-	missing := opErr(agent.CodeConflict, "Dokploy's database is not running on this server")
+	missing := opErr(agent.CodeConflict, movein.RecordsNoDatabase)
 	services, err := a.Docker.ServiceList(ctx)
 	if err != nil {
 		return "", err
@@ -222,12 +226,21 @@ func (a *adopter) panelPostgres(ctx context.Context) (string, error) {
 	if err != nil {
 		return "", err
 	}
+	// The label is one anybody's container can carry: with two, neither is believed.
+	found := ""
 	for _, c := range list {
-		if c.State == "running" {
-			return c.ID, nil
+		if c.State != "running" {
+			continue
 		}
+		if found != "" {
+			return "", opErr(agent.CodeConflict, movein.RecordsTwoDatabases)
+		}
+		found = c.ID
 	}
-	return "", missing
+	if found == "" {
+		return "", missing
+	}
+	return found, nil
 }
 
 // knownSchema holds the database's answer against what this version of ServerDock reads.
@@ -266,79 +279,122 @@ func (a *adopter) oldRecords(ctx context.Context, _ json.RawMessage, _ *agent.Ou
 	}
 	migration, ok := knownSchema(body)
 	if !ok {
-		return nil, opErr(agent.CodeConflict, unknownVersion)
+		return nil, opErr(agent.CodeConflict, movein.RecordsUnknownVersion)
 	}
 	if body, err = a.psql(ctx, container, recordsSQL()); err != nil {
 		return nil, a.fail(err)
 	}
-	out, err := decodeRecords(body)
+	out, err := decodeRecords(ctx, body)
 	if err != nil {
-		return nil, opErr(agent.CodeConflict, "the records of the old panel could not be read")
+		return nil, err
 	}
 	out.Migration = migration
 	spec, _ := agent.SpecFor(agent.OpOldRecords)
 	if fits(out, spec) != nil {
-		return nil, opErr(agent.CodeConflict, "the old panel's records are too large to read")
+		return nil, opErr(agent.CodeConflict, movein.RecordsTooLarge)
 	}
 	return out, nil
 }
 
-// decodeRecords reads the query's answer strictly, hashes the passwords and cleans the text.
-func decodeRecords(body []byte) (movein.Records, error) {
+// decodeRecords reads the query's answer strictly, hashes the passwords and cleans every
+// text of it. Its errors are fixed sentences: the decoder's own words can quote data.
+func decodeRecords(ctx context.Context, body []byte) (movein.Records, error) {
+	var none movein.Records
 	var in readRecords
 	d := json.NewDecoder(bytes.NewReader(body))
 	d.DisallowUnknownFields()
 	if err := d.Decode(&in); err != nil {
-		return movein.Records{}, errors.New("records: bad answer") // the decoder's words can quote data
+		return none, opErr(agent.CodeConflict, movein.RecordsFailed)
 	}
-	clean := func(s *string, n int) { *s = agent.CleanText(*s, n) }
-	out := movein.Records{Cleanup: in.Cleanup, Domains: in.Domains, Mounts: in.Mounts, Redirects: in.Redirects, Ports: in.Ports, Backups: in.Backups}
+	// A cut list would read as a complete one, and a sign-in could be missed.
+	for _, n := range []int{len(in.Apps), len(in.Compose), len(in.Postgres), len(in.Mysql), len(in.Mariadb), len(in.Mongo), len(in.Redis),
+		len(in.Domains), len(in.Mounts), len(in.Redirects), len(in.Ports), len(in.Logins), len(in.Schedules), len(in.Backups), len(in.Destinations), len(in.Registries)} {
+		if n > recordsMaxRows {
+			return none, opErr(agent.CodeConflict, movein.RecordsTooLarge)
+		}
+	}
+	clean := func(n int, list ...*string) {
+		for _, s := range list {
+			*s = agent.CleanText(*s, n)
+		}
+	}
+	// appName is the one way the name that ties the lists together is cleaned.
+	appName := func(s *string) { clean(200, s) }
+	out := movein.Records{Domains: in.Domains, Mounts: in.Mounts, Redirects: in.Redirects, Ports: in.Ports, Backups: in.Backups}
+	if in.Cleanup == movein.Yes || in.Cleanup == movein.No {
+		out.Cleanup = in.Cleanup
+	}
 	for _, list := range [][]movein.RecordApp{in.Apps, in.Compose, in.Postgres, in.Mysql, in.Mariadb, in.Mongo, in.Redis} {
 		for _, a := range list {
-			for _, s := range []*string{&a.AppName, &a.Name, &a.Project, &a.Environment, &a.Source, &a.BuildType, &a.Branch, &a.Dockerfile, &a.Database, &a.User, &a.Engine} {
-				clean(s, 200)
-			}
-			clean(&a.Image, 256)
+			appName(&a.AppName)
+			clean(200, &a.Kind, &a.Name, &a.Project, &a.Environment, &a.Source, &a.BuildType, &a.Branch, &a.Dockerfile, &a.Database, &a.User, &a.Engine)
+			clean(256, &a.Image)
 			a.Repository = withoutLogin(a.Repository)
 			out.Apps = append(out.Apps, a)
 		}
 	}
 	for i := range out.Domains {
 		x := &out.Domains[i]
-		clean(&x.Host, 253)
-		clean(&x.Path, 200)
-		clean(&x.Service, 128)
+		appName(&x.AppName)
+		clean(253, &x.Host)
+		clean(200, &x.Path)
+		clean(128, &x.Service)
+		clean(32, &x.Certificate)
 	}
 	for i := range out.Mounts {
 		x := &out.Mounts[i]
-		clean(&x.Volume, 255)
-		clean(&x.Folder, 512)
-		clean(&x.Target, 512)
+		appName(&x.AppName)
+		clean(32, &x.Type)
+		clean(255, &x.Volume)
+		clean(512, &x.Folder, &x.Target)
 	}
 	for i := range out.Redirects {
 		x := &out.Redirects[i]
-		clean(&x.Regex, 500)
-		clean(&x.Replacement, 500)
+		appName(&x.AppName)
+		clean(500, &x.Regex, &x.Replacement)
 	}
+	for i := range out.Ports {
+		x := &out.Ports[i]
+		appName(&x.AppName)
+		clean(16, &x.Protocol)
+	}
+	for i := range out.Backups {
+		x := &out.Backups[i]
+		appName(&x.AppName)
+		clean(32, &x.Engine)
+		clean(100, &x.Schedule)
+	}
+	hashed := 0
 	for _, l := range in.Logins {
-		x := movein.RecordLogin{AppName: agent.CleanText(l.AppName, 200), User: agent.CleanText(l.User, proxyspec.MaxLoginUser)}
-		if h, err := proxyspec.HashPassword(l.Password); err == nil {
-			x.Hash = h
+		if ctx.Err() != nil {
+			return none, opErr(agent.CodeConflict, movein.RecordsFailed)
+		}
+		x := movein.RecordLogin{AppName: l.AppName, User: l.User}
+		appName(&x.AppName)
+		clean(proxyspec.MaxLoginUser, &x.User)
+		// Past the bound a login keeps its name and its lock: its password is set anew.
+		if hashed < maxLoginHashes {
+			hashed++
+			if h, err := hashLogin(l.Password); err == nil {
+				x.Hash = h
+			}
 		}
 		out.Logins = append(out.Logins, x)
 	}
-	for _, s := range in.Schedules {
-		clean(&s.Name, 200)
-		clean(&s.Cron, 100)
-		if len(s.Command) > 4096 {
-			s.Command = "" // too long to keep: set it up again
+	for _, c := range in.Schedules {
+		appName(&c.AppName)
+		clean(200, &c.Name)
+		clean(100, &c.Cron)
+		clean(32, &c.Kind)
+		if len(c.Command) > 4096 {
+			c.Command = "" // too long to keep: set it up again
 		}
-		out.Schedules = append(out.Schedules, s)
+		out.Schedules = append(out.Schedules, c)
 	}
-	for _, n := range in.Destinations[:min(len(in.Destinations), recordsMaxRows)] {
+	for _, n := range in.Destinations {
 		out.Destinations = append(out.Destinations, agent.CleanText(n, 200))
 	}
-	for _, n := range in.Registries[:min(len(in.Registries), recordsMaxRows)] {
+	for _, n := range in.Registries {
 		out.Registries = append(out.Registries, agent.CleanText(n, 200))
 	}
 	return out, nil
@@ -353,6 +409,8 @@ func withoutLogin(s string) string {
 		}
 		u.User, u.RawQuery, u.Fragment = nil, "", ""
 		s = u.String()
+	} else if i := strings.LastIndexByte(s, '@'); i >= 0 && strings.Contains(s[:i], ":") {
+		s = s[i+1:] // "name:token@host/path", which names a login without a scheme
 	}
 	return agent.CleanText(s, 300)
 }

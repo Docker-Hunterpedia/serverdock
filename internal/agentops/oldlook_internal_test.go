@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
 	"io"
 	"net"
 	"net/http"
@@ -309,6 +310,11 @@ func TestLookSaysWhatItCannotRead(t *testing.T) {
 		"a toml file": func(d *lookDocker) { d.folder = append(d.folder, lookFile{name: "dynamic/x.toml", body: "x"}) },
 		"a link": func(d *lookDocker) {
 			d.folder = append(d.folder, lookFile{name: "dynamic/l.yml", kind: tar.TypeSymlink})
+		},
+		"more apps than are shown": func(d *lookDocker) {
+			for i := range lookMaxApps + 1 {
+				d.containers[fmt.Sprintf("%064x", i+1)] = lookContainer(fmt.Sprintf("app%d", i), "nginx:1", nil, nil)
+			}
 		},
 		"no static":      func(d *lookDocker) { d.folder = d.folder[1:] },
 		"another folder": func(d *lookDocker) { d.folder[0].body = strings.Replace(lookStatic, "traefik/dynamic", "elsewhere", 1) },

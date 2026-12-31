@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/Docker-Hunterpedia/serverdock/internal/actions"
+	"github.com/Docker-Hunterpedia/serverdock/internal/agent"
 	"github.com/Docker-Hunterpedia/serverdock/internal/movein"
 	"github.com/Docker-Hunterpedia/serverdock/internal/secretbox"
 	"github.com/Docker-Hunterpedia/serverdock/internal/store"
@@ -37,6 +38,8 @@ type Deps struct {
 	}
 	// Box seals what of the records is a secret.
 	Box *secretbox.Box
+	// OnRead tells people that the old panel's database was read; nil: nobody is told.
+	OnRead func()
 	// Ask and Now are replaced by tests; nil: movein.Ask and the clock.
 	Ask func(ctx context.Context, addr, host string) movein.Answer
 	Now func() time.Time
@@ -77,13 +80,19 @@ type RecordsView struct {
 	Cleanup movein.Fact `json:"cleanup" doc:"the old panel's nightly clean-up: yes, no or not known"`
 	// Apps holds, by the id of an app of the report, what the database says about it.
 	Apps         map[string]movein.RecordApp `json:"apps"`
-	Logins       []movein.RecordLogin        `json:"logins"`
+	Logins       []LoginView                 `json:"logins"`
 	Schedules    []ScheduleView              `json:"schedules"`
 	Backups      []movein.RecordBackup       `json:"backups"`
 	Redirects    []movein.RecordRedirect     `json:"redirects"`
 	Ports        []movein.RecordPort         `json:"ports"`
 	Destinations []string                    `json:"destinations"`
 	Registries   []string                    `json:"registries"`
+}
+
+// LoginView is a login of an app: who, never a password or its hash.
+type LoginView struct {
+	AppName string `json:"app_name"`
+	User    string `json:"user"`
 }
 
 // ScheduleView is a scheduled command without the command.
@@ -250,7 +259,10 @@ func readRecords(ctx context.Context, d Deps) (View, error) {
 	}
 	rec, err := d.Look.OldRecords(ctx)
 	if err != nil {
-		return View{}, err
+		return View{}, readError(err)
+	}
+	if d.OnRead != nil {
+		d.OnRead()
 	}
 	var secret sealedRecords
 	for i, l := range rec.Logins {
@@ -294,10 +306,24 @@ func readRecords(ctx context.Context, d Deps) (View, error) {
 	return read(ctx, d)
 }
 
+// readError is what a failed read says: one of the fixed sentences, never other text of the
+// agent or of anything behind it.
+func readError(err error) error {
+	said := []string{movein.RecordsTooLarge, movein.RecordsNoDatabase, movein.RecordsTwoDatabases, movein.RecordsUnknownVersion}
+	if oe := (*agent.OpError)(nil); errors.As(err, &oe) && slices.Contains(said, oe.Msg) {
+		return actions.Conflict("%s", oe.Msg)
+	}
+	return actions.Unavailable("%s", movein.RecordsFailed)
+}
+
+// forgotten is report_json without the records and without the answers, which name hosts
+// the records told of. A report that cannot be read is dropped whole.
+const forgotten = `CASE WHEN json_valid(report_json) THEN json_remove(report_json, '$.records', '$.answers') ELSE '{}' END`
+
 // forget removes the records of every move that where selects. where is a fixed text.
 func forget(ctx context.Context, d Deps, where string, args ...any) error {
 	return d.DB.WriteTx(ctx, func(tx *sql.Tx) error {
-		_, err := tx.ExecContext(ctx, `UPDATE movein SET report_json = json_remove(report_json, '$.records'), sealed = NULL, records_at = NULL,
+		_, err := tx.ExecContext(ctx, `UPDATE movein SET report_json = `+forgotten+`, sealed = NULL, records_at = NULL,
 			cleanup = 'unknown' WHERE `+where, args...)
 		return err
 	})
@@ -360,8 +386,11 @@ func read(ctx context.Context, d Deps) (View, error) {
 	if s.Records != nil {
 		rec := *s.Records
 		_, _, of := movein.Attach(s.Report, rec)
-		rv := &RecordsView{Cleanup: rec.Cleanup, Apps: of, Logins: orEmpty(rec.Logins), Schedules: []ScheduleView{}, Backups: orEmpty(rec.Backups),
+		rv := &RecordsView{Cleanup: rec.Cleanup, Apps: of, Logins: []LoginView{}, Schedules: []ScheduleView{}, Backups: orEmpty(rec.Backups),
 			Redirects: orEmpty(rec.Redirects), Ports: orEmpty(rec.Ports), Destinations: orEmpty(rec.Destinations), Registries: orEmpty(rec.Registries)}
+		for _, l := range rec.Logins {
+			rv.Logins = append(rv.Logins, LoginView{AppName: l.AppName, User: l.User})
+		}
 		for _, c := range rec.Schedules {
 			rv.Schedules = append(rv.Schedules, ScheduleView{AppName: c.AppName, Name: c.Name, Cron: c.Cron, Enabled: c.Enabled})
 		}

@@ -59,6 +59,8 @@ func text(kind string) (sentence, lead string, ok bool) {
 		return "Access to the server changed", "", true
 	case alerts.KindPersonJoined:
 		return "A person joined", "", true
+	case alerts.KindPanelRecords:
+		return "Another panel's database was read", "", true
 	case alerts.KindLoginReset:
 		return "A login was reset on the server", "", true
 	case alerts.KindAdminAdded:

@@ -532,7 +532,8 @@ func (st *lookState) proxy(ctx context.Context, rep *movein.Report, byName map[s
 			rep.ProxyPort = 443
 		}
 	}
-	rep.ProxyRead = rep.ProxyRead && rep.ProxyPort != 0
+	// An app that was left out has its rules left out too.
+	rep.ProxyRead = rep.ProxyRead && rep.ProxyPort != 0 && !rep.Truncated
 	ids := map[string]string{}
 	for _, x := range apps {
 		if x.compose != "" {

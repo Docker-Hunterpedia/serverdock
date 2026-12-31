@@ -30,7 +30,7 @@ func TestEveryJoinAndPromotionIsSent(t *testing.T) {
 	sent := &sentAlerts{}
 	eng := &alerts.Engine{DB: st, Sender: sent}
 	t.Cleanup(eng.Close)
-	for _, tell := range []func(int64, string){joinedAlert(eng), promotedAlert(eng)} {
+	for _, tell := range []func(int64, string){joinedAlert(eng), promotedAlert(eng), func(int64, string) { panelRecordsAlert(eng) }} {
 		sent.texts = nil
 		tell(2, "mo")
 		tell(2, "mo")

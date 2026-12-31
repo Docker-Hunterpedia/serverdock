@@ -59,7 +59,7 @@ func TestAdminResetLeavesNoCiphertextOfAnyAppColumn(t *testing.T) {
 		`INSERT INTO internal_ca(name, zones_json, root_pem, issuer_pem, issuer_key, state, not_after, created_at) VALUES ('corp', '["corp.internal"]', 'r', 'i', ?, 'active', 'x', 'x')`,
 		`INSERT INTO databases(service_id, engine, db_name, db_user, created_at) VALUES (1, 'postgres', 'app', 'app', 'x')`,
 		`INSERT INTO database_readers(service_id, account, password_enc, created_at) VALUES (1, 'serverdock_reader', ?, 1)`,
-		`INSERT INTO movein(kind, report_json, sealed, created_by, created_at) VALUES ('dokploy', '{}', ?, '1', 'x')`,
+		`INSERT INTO movein(kind, report_json, sealed, created_by, created_at) VALUES ('dokploy', '{"looked_at":"x","records":{"migration":1},"answers":{"lost-host.example.com":{}}}', ?, '1', 'x')`,
 		`INSERT INTO push_keys(id, public_key, private_enc, created_at) VALUES (1, zeroblob(65), ?, 1)`,
 		`INSERT INTO push_subscriptions(public_id, user_id, session_ref, endpoint_hash, sub_enc, provider, origin, label, created_at)
 			VALUES ('abcdefghijklmnopqrstuvwx', (SELECT min(id) FROM users), 's', zeroblob(32), ?, 'google', 'o', 'phone', 1)`,
@@ -91,6 +91,9 @@ func TestAdminResetLeavesNoCiphertextOfAnyAppColumn(t *testing.T) {
 	}
 	if got := dbString(t, a.data, `SELECT enabled || '/' || (SELECT quote(read_sha) FROM previews) || '/' || (SELECT count(*) FROM image_hooks) FROM preview_settings`); got != "0/NULL/0" {
 		t.Errorf("previews after the reset: %s", got)
+	}
+	if got := dbString(t, a.data, `SELECT report_json || '/' || quote(sealed) FROM movein`); got != `{"looked_at":"x"}/NULL` {
+		t.Errorf("another panel's records after the reset: %s", got)
 	}
 	if got := dbString(t, a.data, `SELECT state || '/' || quote(issuer_key) FROM internal_ca`); got != "lost/NULL" {
 		t.Errorf("the internal CA after the reset: %s", got)

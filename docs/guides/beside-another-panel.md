@@ -45,6 +45,12 @@ Then open `https://localhost:8443/setup`. The browser warns about the certificat
 
 ![The webhook card says that Git hosts cannot reach the panel yet](images/beside-another-panel-webhook.webp)
 
+## What is kept of the other panel
+
+Looking at the other panel and reading its records are API calls for a signed-in administrator; there is no page yet. Reading Dokploy's records asks for your code again and sends an alert. Login passwords become hashes, and those and the scheduled commands are kept encrypted. They are forgotten when you say so, or after 30 days without use.
+
+A state backup made after a read and before you forget still holds them, encrypted.
+
 ## Check it
 
 ```sh

@@ -2,7 +2,18 @@ package movein
 
 // What the old panel's database says (D6). The agent reads named columns only, never a
 // variable's value and never a file mount's content. Records holds schedules' commands and
-// password hashes: it is never logged, and only its plain fields reach a browser.
+// password hashes: it is never logged, and only its plain fields reach a browser. Login and
+// database user names are among the plain fields.
+
+// The sentences with which a read of the records fails. Only these are passed on: any other
+// text of a failed read is replaced.
+const (
+	RecordsFailed         = "the records of the old panel could not be read"
+	RecordsTooLarge       = "the old panel's records are too large to read"
+	RecordsNoDatabase     = "Dokploy's database is not running on this server"
+	RecordsTwoDatabases   = "more than one container answers as Dokploy's database, so none of them was read"
+	RecordsUnknownVersion = "this Dokploy version is not known to ServerDock, so nothing of its records was read"
+)
 
 // Records is one read of the database.
 type Records struct {

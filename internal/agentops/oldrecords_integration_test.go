@@ -77,9 +77,13 @@ func TestIntegrationReadTheRecords(t *testing.T) {
 	if body, err = a.psql(ctx, id, recordsSQL()); err != nil {
 		t.Fatal(err)
 	}
-	rec, err := decodeRecords(body)
+	rec, err := decodeRecords(ctx, body)
 	if err != nil {
 		t.Fatalf("%v: %s", err, body)
+	}
+	// What psql says of a failed query can quote data: none of it is passed on.
+	if _, err := a.psql(ctx, id, `SELECT 'planted-in-an-error'::int`); err == nil || strings.Contains(err.Error(), "planted") {
+		t.Fatalf("a failed query: %v", err)
 	}
 	// Nothing can be written.
 	if _, err := a.psql(ctx, id, `CREATE TABLE public."written" (x int)`); err == nil {

@@ -127,6 +127,13 @@ func joinedAlert(eng *alerts.Engine) func(int64, string) {
 	return personAlert(eng, alerts.KindPersonJoined, "Someone joined this ServerDock", " accepted an invitation and is now a member.")
 }
 
+// panelRecordsAlert tells every channel that another panel's database was read (plan 0056).
+func panelRecordsAlert(eng *alerts.Engine) {
+	if eng != nil {
+		eng.Notice(alerts.PanelRecords(time.Now().UnixNano()))
+	}
+}
+
 // promotedAlert tells every channel that a member is now an administrator (plan 0039).
 func promotedAlert(eng *alerts.Engine) func(int64, string) {
 	return personAlert(eng, alerts.KindAdminAdded, "A member is now an administrator", " was made an administrator of this ServerDock.")

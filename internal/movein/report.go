@@ -2,7 +2,8 @@
 // over (plan 0056). It holds no Docker client: the agent fills these types, and the rules on
 // them are plain functions.
 //
-// Nothing here carries the value of a variable, a user name, a password or a hash. Text from
+// Nothing here carries the value of a variable or a password. The records of the old panel's
+// database hold login and database user names, and their hashes until these are sealed. Text from
 // the other panel is untrusted: whoever fills a type cleans it, whoever shows it shows it as
 // text. What could not be read is said to be unknown, never guessed.
 package movein

@@ -108,6 +108,8 @@ const (
 	KindServerAccess = "server_access"
 	// KindLoginReset: a person's login was reset on the server, or made again (plan 0055; loud).
 	KindLoginReset = "login_reset"
+	// KindPanelRecords: another panel's database was read for a move (plan 0056; loud).
+	KindPanelRecords = "panel_records"
 )
 
 // Thresholds (plan 0011 decisions D9, D10).

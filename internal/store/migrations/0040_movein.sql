@@ -1,7 +1,8 @@
 -- 0040: moving in (docs/plans/0056 D9). Never edited once merged.
 
 -- One open move for each old panel. report_json holds plain fields only: no variable's
--- value, user name or hash. sealed holds commands and password hashes, under the master key.
+-- value, password or hash; login and database user names are among them. sealed holds
+-- commands and password hashes, under the master key.
 CREATE TABLE movein (
 	id          INTEGER PRIMARY KEY,
 	kind        TEXT    NOT NULL CHECK (kind IN ('dokploy', 'coolify', 'docker')),

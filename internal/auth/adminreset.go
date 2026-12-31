@@ -491,7 +491,8 @@ func (s *Store) AdminReset(ctx context.Context, forgetApp bool) (ResetResult, er
 			}
 			res.LookupTokensCleared, _ = r.RowsAffected()
 			// Plan 0056: what was read of another panel is read again.
-			if _, err = tx.ExecContext(ctx, `UPDATE movein SET report_json = json_remove(report_json, '$.records'), sealed = NULL, records_at = NULL,
+			if _, err = tx.ExecContext(ctx, `UPDATE movein SET report_json = CASE WHEN json_valid(report_json) THEN json_remove(report_json, '$.records', '$.answers') ELSE '{}' END,
+				sealed = NULL, records_at = NULL,
 				cleanup = 'unknown' WHERE sealed IS NOT NULL`); err != nil {
 				return err
 			}
