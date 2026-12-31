@@ -74,3 +74,38 @@ test('the project\'s card menu asks with the warning, and the Services list says
 	await page.getByRole('menuitem', { name: 'Deploy' }).click();
 	await expect(page.getByRole('dialog', { name: 'Build and deploy shop/api?' })).toContainText('Its name may belong to somebody else now.');
 });
+
+test('a held app: an administrator is asked with what was found, a member gets no Deploy', async ({ page, server, admin }) => {
+	await mockServiceDetail(page, api({ state: 'exited', restore_held: true, push_check: found }), live);
+	const sent: unknown[] = [];
+	await page.route('**/api/v1/actions/builds.start', (r) => {
+		sent.push(r.request().postDataJSON());
+		return r.fulfill({ contentType: 'application/json', body: JSON.stringify({ audit: 'recorded', data: { build: 2, status: 'queued' } }) });
+	});
+	await signIn(page, server, admin);
+	await page.goto(`${server.baseURL}/services/shop/api`);
+	await page.getByTestId('newer-commit').getByRole('button', { name: 'Deploy the newer commit' }).click();
+	const ask = page.getByRole('dialog', { name: 'Build and deploy shop/api?' });
+	await expect(ask).toContainText('This builds the newest commit of main: a1b2c3d, or a newer one if there is one.');
+	await expect(ask).toContainText('Running now: commit f0e1d2c.');
+	expect(sent).toHaveLength(0);
+	await ask.getByRole('button', { name: 'Build and deploy' }).click();
+	await expect.poll(() => sent).toEqual([{ service: 'shop/api' }]);
+
+	server.sql("UPDATE users SET scope = 'write'");
+	await page.reload();
+	await expect(page.getByTestId('newer-commit')).toBeVisible();
+	await expect(page.getByTestId('newer-commit').getByRole('button')).toHaveCount(0);
+});
+
+test('"Deploy N services" of the shared variables says that a repository carries a warning', async ({ page, server, admin }) => {
+	const warned = api({ push_check: { checked_at: found.checked_at, host: 'github.com', branch: 'main', warning: 'other', warning_at: found.checked_at } });
+	await mockAction(page, 'services.list', { services: [warned] });
+	await mockAction(page, 'projects.list', { projects: [{ name: 'shop', created_at: '2026-01-01T00:00:00Z', services: 1, environment: 'production' }] });
+	await mockAction(page, 'projects.links', { project: 'shop', links: [], unread: [], positions: [] });
+	await mockAction(page, 'projects.variables', { project: 'shop', scopes: [], stale: [{ service: 'shop/api', build_again: true }] });
+	await signIn(page, server, admin);
+	await page.goto(`${server.baseURL}/projects/shop/variables`);
+	await page.getByRole('button', { name: 'Deploy 1 service' }).click();
+	await expect(page.getByRole('dialog')).toContainText('api: The repository at this address is not the one that pushed before.');
+});
