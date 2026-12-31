@@ -317,7 +317,7 @@ test('a second stop on the same page is said too', async ({ page, server, admin,
 	await expect(page.getByTestId('stopped')).toContainText('Failed to stop');
 	now.service = stopping({ elapsed_s: 0, longest_s: 30, over: false });
 	await mockAction(page, 'services.stop', { service: 'shop/api', job: 7, status: 'queued' });
-	await page.getByRole('button', { name: 'Retry stop' }).click();
+	await page.getByRole('button', { name: 'Retry stop', exact: true }).click();
 	await page.getByRole('dialog').getByRole('button', { name: /^(Retry stop|Stop)$/ }).click();
 	await expect(page.getByTestId('stopping')).toHaveText('Stopping, 0 of 30 s');
 	for (let i = 0; i < 2; i++) await page.clock.runFor(2500);
