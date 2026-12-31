@@ -141,3 +141,70 @@ func TestOneEndOfSupportAlertForAProductAndVersion(t *testing.T) {
 		}
 	}
 }
+
+// A check that stopped working says so once, quietly, after three days.
+func TestACheckThatStoppedWorkingSaysSo(t *testing.T) {
+	r := newRig(t)
+	r.on(t)
+	r.run(t, true)
+	r.alerts = nil
+	daily := func(n int) {
+		for range n {
+			r.clock = r.clock.Add(24 * time.Hour)
+			if _, err := r.d.Task(context.Background()); err != nil {
+				t.Fatal(err)
+			}
+			r.run(t, true)
+		}
+	}
+	delete(r.files, "/noble") // the publisher is gone
+	// Three days the list is still current, and three more are waited.
+	daily(6)
+	if r.open("stale") {
+		t.Fatalf("too early: %+v", r.d.Episodes.Open())
+	}
+	daily(2)
+	var told []string
+	for _, a := range r.alerts {
+		if a.Episode.Key == "stale" {
+			told = append(told, a.Episode.Title)
+			if !a.Episode.Quiet {
+				t.Error("loud")
+			}
+		}
+	}
+	if len(told) != 1 || told[0] != "The daily check for known problems has had no current answer since 1 January 2027" {
+		t.Fatalf("%q", told)
+	}
+	// Off closes it.
+	if _, err := r.d.set(context.Background(), false); err != nil {
+		t.Fatal(err)
+	}
+	daily(2)
+	if r.open("stale") {
+		t.Fatal("still open")
+	}
+}
+
+func TestACheckThatWorksAgainClosesItsAlert(t *testing.T) {
+	r := newRig(t)
+	r.on(t)
+	// Nothing was ever downloaded: counted from the day it was switched on.
+	list := r.files["/noble"]
+	delete(r.files, "/noble")
+	for range 5 {
+		r.clock = r.clock.Add(24 * time.Hour)
+		r.run(t, true)
+	}
+	if !r.open("stale") {
+		t.Fatalf("%+v", r.d.Episodes.Open())
+	}
+	r.files["/noble"] = list
+	r.d.Read = func(context.Context, vuln.Task) (vuln.Answer, error) {
+		return vuln.Answer{Entries: 100, ListDate: stamp(r.clock)}, nil
+	}
+	r.days(t, 3)
+	if r.open("stale") {
+		t.Fatal("still open")
+	}
+}

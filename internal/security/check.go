@@ -188,6 +188,7 @@ func (d *Deps) Run(ctx context.Context, j jobs.Job) error {
 		return err
 	}
 	d.vulnAlerts(ctx)
+	d.staleAlert(ctx)
 	d.eolAlerts(ctx)
 	return nil
 }

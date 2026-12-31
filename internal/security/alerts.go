@@ -47,6 +47,29 @@ func (d *Deps) vulnAlerts(ctx context.Context) {
 	d.Episodes.Observe(ctx, SourceVuln, "server", "Known problems: "+strconv.Itoa(urgent)+" high or critical with a fix ("+strings.Join(names, ", ")+")", urgent > 0)
 }
 
+// staleAlert keeps one quiet episode while the check is on and has not known anything for
+// more than three days: nothing else would tell an administrator who waits for alerts.
+func (d *Deps) staleAlert(ctx context.Context) {
+	if d.Episodes == nil || !d.On(ctx) {
+		return // closeGone closes it
+	}
+	v, err := d.view(ctx)
+	if err != nil {
+		return
+	}
+	since := d.meta(ctx, metaOKAt)
+	switch {
+	case v.State == StateOK || v.State == StateUnknown && since == "":
+		err = d.setMeta(ctx, metaOKAt, stamp(d.now()))
+		d.Episodes.Observe(ctx, SourceVuln, "stale", "", false)
+	case v.State == StateUnknown && older(since, d.now(), maxFetchAge):
+		d.Episodes.ObserveQuiet(ctx, SourceVuln, "stale", "The daily check for known problems has had no current answer since "+day(since), true)
+	}
+	if err != nil {
+		d.log().Warn("security: the alert state was not stored", "err", err.Error())
+	}
+}
+
 // closeGone says "good" for open episodes that nothing looks at any more: the check of
 // vulnerabilities is off, or the last database of a line of releases is gone. While the
 // version of one of that product is unknown, nothing of the product is called gone. Two

@@ -33,6 +33,7 @@ const MetaOn = "security_check_on"
 const (
 	metaReadError  = "security_read_error"
 	metaReadMemory = "security_read_memory"
+	metaOKAt       = "security_ok_at" // when the check last knew, or was switched on
 )
 
 // The alert sources.
@@ -286,6 +287,9 @@ func (d *Deps) set(ctx context.Context, on bool) (Queued, error) {
 		if err := d.setMeta(ctx, MetaOn, "1"); err != nil {
 			return Queued{}, err
 		}
+		if err := d.setMeta(ctx, metaOKAt, stamp(d.now())); err != nil {
+			return Queued{}, err
+		}
 		if err := d.Queue.EnqueueSecurity(ctx, jobs.SecurityPayload{Download: true}); err != nil {
 			return Queued{}, err
 		}
@@ -299,7 +303,7 @@ func (d *Deps) set(ctx context.Context, on bool) (Queued, error) {
 			return Queued{}, err
 		}
 	}
-	for _, k := range []string{metaReadError, metaReadMemory} {
+	for _, k := range []string{metaReadError, metaReadMemory, metaOKAt} {
 		if err := d.setMeta(ctx, k, ""); err != nil {
 			return Queued{}, err
 		}
@@ -315,6 +319,7 @@ func (d *Deps) set(ctx context.Context, on bool) (Queued, error) {
 func (d *Deps) Task(ctx context.Context) (string, error) {
 	d.eolAlerts(ctx)
 	d.closeGone(ctx)
+	d.staleAlert(ctx)
 	if !d.On(ctx) {
 		return "The daily check is off.", nil
 	}

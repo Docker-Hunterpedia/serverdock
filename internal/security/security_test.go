@@ -240,7 +240,8 @@ func TestNeverNoneWithoutAGoodList(t *testing.T) {
 			if v.State == StateOK || v.Reason == "" || (v.Counts != nil && !v.Old) {
 				t.Fatalf("%+v", v)
 			}
-			if len(r.d.Episodes.Open()) != open {
+			// The quiet "no current answer" alert is another matter.
+			if n := len(r.d.Episodes.Open()); n != open && !(r.open("stale") && n == open+1) {
 				t.Fatal("unknown opened or closed an episode")
 			}
 		})
