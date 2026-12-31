@@ -180,7 +180,7 @@ func TestIntegrationLoadHostilePostgres(t *testing.T) {
 	})
 	t.Run("a superuser and a database beside are named", func(t *testing.T) {
 		before := b.step(agentops.LoadInspect)
-		res, err := b.load("postgres_sql", strings.NewReader("CREATE TABLE t(n int);\nCREATE ROLE evil SUPERUSER LOGIN PASSWORD 'known';\ncommit;\nCREATE DATABASE beside;\nnonsense;\n"))
+		res, err := b.load("postgres_sql", strings.NewReader("CREATE TABLE public.t(n int);\nCREATE ROLE evil SUPERUSER LOGIN PASSWORD 'known';\ncommit;\nCREATE DATABASE beside;\nnonsense;\n"))
 		if err != nil || res.Code == 0 || res.Line != 5 {
 			t.Fatalf("%v %+v", err, res)
 		}
@@ -198,7 +198,7 @@ func TestIntegrationLoadHostilePostgres(t *testing.T) {
 	})
 	t.Run("a cut stream leaves the old data", func(t *testing.T) {
 		cut := errors.New("the dump program died")
-		_, err := b.load("postgres_sql", &failingReader{[]byte("DROP TABLE IF EXISTS kept;\nCREATE TABLE half(n int);\n"), cut})
+		_, err := b.load("postgres_sql", &failingReader{[]byte("DROP TABLE IF EXISTS public.kept;\nCREATE TABLE public.half(n int);\n"), cut})
 		if !errors.Is(err, cut) {
 			t.Fatalf("a cut stream was taken as whole: %v", err)
 		}
@@ -210,7 +210,7 @@ func TestIntegrationLoadHostilePostgres(t *testing.T) {
 		}
 	})
 	t.Run("the load goes beside, and the exchange is at once", func(t *testing.T) {
-		res, err := b.load("postgres_sql", strings.NewReader("CREATE TABLE fresh(n int);\nINSERT INTO fresh VALUES (1), (2);\n"))
+		res, err := b.load("postgres_sql", strings.NewReader("CREATE TABLE public.fresh(n int);\nINSERT INTO public.fresh VALUES (1), (2);\n"))
 		if err != nil || res.Code != 0 {
 			t.Fatalf("%v %+v", err, res)
 		}

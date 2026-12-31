@@ -213,13 +213,17 @@ func (h *handlers) run(ctx context.Context, a LoadArgs, user string, argv, env [
 
 // ---- Postgres ----
 
+// Every psql and pg_restore of a load is a superuser's, so no name in what it runs is looked
+// up where a user of the database can write. A dump says its own search path.
+const pgPath = "-c search_path=pg_catalog"
+
 // psql runs a script of ServerDock's own, connected to database db.
 func (h *handlers) psql(ctx context.Context, a LoadArgs, db, script string, vars ...string) (*loadOut, error) {
 	argv := []string{"psql", "-X", "-q", "-At", "-v", "ON_ERROR_STOP=1", "-U", a.User, "-d", db}
 	for _, v := range vars {
 		argv = append(argv, "-v", v)
 	}
-	code, out, _, err := h.run(ctx, a, "postgres", argv, []string{"PGOPTIONS=-c statement_timeout=120000 -c client_min_messages=error", "PGAPPNAME=serverdock-load-" + a.ID}, strings.NewReader(script))
+	code, out, _, err := h.run(ctx, a, "postgres", argv, []string{"PGOPTIONS=-c statement_timeout=120000 -c client_min_messages=error " + pgPath, "PGAPPNAME=serverdock-load-" + a.ID}, strings.NewReader(script))
 	if err != nil {
 		return nil, loadRunErr(err)
 	}
@@ -890,7 +894,7 @@ func (h *handlers) databaseLoadIn(ctx context.Context, raw json.RawMessage, out 
 		}
 		env = append(env, "PGAPPNAME=serverdock-load-"+a.ID)
 		if a.Engine == "postgres" {
-			env = append(env, "PGOPTIONS=-c statement_timeout=0")
+			env = append(env, "PGOPTIONS=-c statement_timeout=0 "+pgPath)
 		}
 		code, _, stderr, err := h.run(ctx, a, user, argv, env, src)
 		if err != nil {
@@ -944,7 +948,7 @@ func (h *handlers) loadInError(ctx context.Context, err error) error {
 // restricts reports whether this psql knows \restrict, with which it takes no command of its
 // own from the dump.
 func (h *handlers) restricts(ctx context.Context, a LoadArgs) (bool, error) {
-	code, _, _, err := h.run(ctx, a, "postgres", []string{"psql", "-X", "-q", "-v", "ON_ERROR_STOP=1", "-U", a.User, "-d", "template1"}, nil,
+	code, _, _, err := h.run(ctx, a, "postgres", []string{"psql", "-X", "-q", "-v", "ON_ERROR_STOP=1", "-U", a.User, "-d", "template1"}, []string{"PGOPTIONS=" + pgPath},
 		strings.NewReader("\\restrict serverdockprobe\n\\unrestrict serverdockprobe\n"))
 	if err != nil {
 		return false, loadRunErr(err)
