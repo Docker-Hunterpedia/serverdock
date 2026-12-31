@@ -523,7 +523,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Restore a database from one of its verified backups. A verified pre-restore backup is taken first; if that fails nothing is restored. A Postgres backup is loaded as the database's superuser: code in it, written by any of its roles, runs with all rights. Destructive: needs a signed-in session and the exact <project>/<service> as Confirm; API tokens and MCP are always denied. */
+        /** Restore a database from one of its verified backups. The whole copy is checked first, then a verified pre-restore backup is taken; if either fails nothing is restored. One exception: a Redis that a cut restore left stopped or crashing gets no new backup, and the one taken before the cut restore stays the way back. A Postgres backup is loaded as the database's superuser: code in it, written by any of its roles, runs with all rights. Destructive: needs a signed-in session and the exact <project>/<service> as Confirm; API tokens and MCP are always denied. */
         post: operations["backups.restore"];
         delete?: never;
         options?: never;
