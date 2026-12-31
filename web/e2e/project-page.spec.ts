@@ -100,6 +100,7 @@ test.describe('The page of a project', () => {
 		const sent = await fake(page);
 		await signIn(page, server, admin);
 		await page.goto(`${server.baseURL}/projects/shop`);
+		await card(page, 'db').scrollIntoViewIfNeeded(); // the raw mouse below does not scroll
 		const box = (await card(page, 'db').boundingBox())!;
 		await page.mouse.move(box.x + 40, box.y + 20);
 		await page.mouse.down();

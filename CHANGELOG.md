@@ -78,11 +78,6 @@ These are faults of v0.2.1.
 - Turn the firewall off with `sudo serverdock firewall off`. [Guide](https://serverdock.oday-bakkour.com/docs/guides/firewall/#on-the-server).
 - On each project choose **Open project** and allow internet everywhere. [Guide](https://serverdock.oday-bakkour.com/docs/guides/networks/#good-to-know).
 
-### Security checks (after v0.3.0)
-- **ShieldDock › Vulnerabilities** compares the server's packages with Ubuntu's or Debian's security list and CISA's list of problems used in attacks. Off until you switch it on; only public files are downloaded. [Guide](docs/guides/vulnerabilities.md).
-- **ShieldDock › End of support** shows until when the system, Docker, databases and apps get security fixes. [Guide](docs/guides/end-of-support.md).
-- **ShieldDock › App dependencies** checks an app's lock file against OSV.dev. Off for every app until an administrator switches it on, because names and versions of the packages are sent. Names that must stay private can be kept from being sent. [Guide](docs/guides/app-dependencies.md).
-
 ## v0.2.1 — 2026-12-29
 
 The first passkey of an account can sign in, adding a first domain is easier, and two-factor is asked at sign-in instead of at every step.

@@ -2,6 +2,15 @@
 
 Branch `wip/vulns`, ready for reviews. It ships after v0.3.0 and is not merged into `feat/phase-3a`.
 
+## For the changelog of the release after v0.3.0
+
+Kept here so that they are not in v0.3.0's notes. Move them into `CHANGELOG.md` when this branch is merged; the links there start at the repository root.
+
+### Security checks
+- **ShieldDock › Vulnerabilities** compares the server's packages with Ubuntu's or Debian's security list and CISA's list of problems used in attacks. Off until you switch it on; only public files are downloaded. [Guide](../../guides/vulnerabilities.md).
+- **ShieldDock › End of support** shows until when the system, Docker, databases and apps get security fixes. [Guide](../../guides/end-of-support.md).
+- **ShieldDock › App dependencies** checks an app's lock file against OSV.dev. Off for every app until an administrator switches it on, because names and versions of the packages are sent. Names that must stay private can be kept from being sent. [Guide](../../guides/app-dependencies.md).
+
 ## State
 
 - The points of the first security, systems and accessibility reviews of the second security review ([reviews/vulns-security.md](reviews/vulns-security.md)) and of the third are worked in, with its recommended field "Never send names that begin with". What solved each is in the "review" sections of the two plans.
