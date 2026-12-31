@@ -253,7 +253,13 @@ func TestNetworksAPoolerFollowsItsDatabaseApart(t *testing.T) {
 
 // A new environment of a separated project is separated the same way, and no nearer to
 // production.
-func TestNetworksAnEnvironmentOfASeparatedProject(t *testing.T) {
+func TestNetworksAnEnvironmentOfASeparatedProject(t *testing.T) { copyOfASeparatedProject(t, false) }
+
+// The same for a preview, which also never joins a shared network. The row that makes the
+// copy a preview is written here; the webhook that writes it is tested in package previews.
+func TestNetworksAPreviewOfASeparatedProject(t *testing.T) { copyOfASeparatedProject(t, true) }
+
+func copyOfASeparatedProject(t *testing.T, preview bool) {
 	n := newIsoRig(t)
 	n.separate()
 	n.offline("db")
@@ -272,6 +278,28 @@ func TestNetworksAnEnvironmentOfASeparatedProject(t *testing.T) {
 	mustExec(t, n.x.st, `UPDATE services SET health_kind = 'tcp'`)
 	if _, err := n.x.reg.Invoke(context.Background(), adminActor(), "environments.create", []byte(`{"project":"p","name":"staging","secrets":"copy"}`), actions.Options{}); err != nil {
 		t.Fatal(err)
+	}
+	if preview {
+		mustExec(t, n.x.st, `INSERT INTO previews(base_project, number, project_id, state, fork, head_ref, head_sha, event_at, provider, status_host, status_repo, expires_at, created_at, updated_at)
+			SELECT 'p', 7, id, 'active', 0, 'change', ?, 'x', 'github', 'github.com', 'example/p', '2999-01-01T00:00:00Z', 'x', 'x' FROM projects WHERE name = 'p-staging'`, strings.Repeat("a", 40))
+		m, err := loadNetModel(context.Background(), n.x.st.R, "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		seen := 0
+		for _, s := range m.services {
+			if s.ProjectName == "p-staging" && s.Preview {
+				seen++
+			}
+		}
+		if seen != 3 {
+			t.Fatalf("%d services of the copy are seen as a preview", seen)
+		}
+	}
+	var shared int
+	if err := n.x.st.R.QueryRow(`SELECT count(*) FROM network_members m JOIN networks w ON w.id = m.network_id JOIN services s ON s.id = m.service_id
+		JOIN projects p ON p.id = s.project_id WHERE w.project_id IS NULL AND p.name = 'p-staging'`).Scan(&shared); err != nil || shared != 0 {
+		t.Fatalf("%d services of the copy are in a shared network %v", shared, err)
 	}
 	staging := map[string]string{}
 	for _, name := range []string{"db", "api", "web"} {
