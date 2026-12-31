@@ -252,7 +252,11 @@ func searchTimed(ctx context.Context, tg logTarget, ref string, span aiSpan, tai
 	}
 	notes := t.notes(span, tail, cutOff)
 	if query != "" && t.read > 0 && len(t.matches) == 0 {
-		notes = append(notes, "Read "+grouped(t.read)+" lines; none matched.")
+		lines := grouped(t.read) + " lines"
+		if t.read == 1 {
+			lines = "1 line"
+		}
+		notes = append(notes, "Read "+lines+"; none matched.")
 	}
 	so.Note = strings.Join(notes, " ")
 	return so, t.matches, t.trimmed
@@ -284,7 +288,8 @@ func (l *LiveLogs) wentLive(ctx context.Context, ref string, from time.Time) str
 	var number int
 	var finished, server sql.NullString
 	if err := l.DB.R.QueryRowContext(ctx, `SELECT d.number, d.finished_at, p.server_name FROM services s JOIN projects p ON p.id = s.project_id
-		JOIN deploys d ON d.id = s.active_deploy_id WHERE p.name = ? AND s.name = ?`, project, name).Scan(&number, &finished, &server); err != nil {
+		JOIN deploys d ON d.id = s.active_deploy_id WHERE p.name = ? AND s.name = ?
+		AND EXISTS (SELECT 1 FROM deploys e WHERE e.service_id = s.id AND e.number < d.number AND e.committed_at IS NOT NULL)`, project, name).Scan(&number, &finished, &server); err != nil {
 		return ""
 	}
 	live, err := time.Parse(timeLayout, finished.String)

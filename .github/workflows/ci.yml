@@ -919,7 +919,7 @@ jobs:
     needs: [changes]
     if: needs.changes.outputs.full == 'true'
     runs-on: ubuntu-latest
-    # Its steps' own -timeout add up to 65 minutes: the job must outlast them, so that
+    # Its steps' own -timeout add up to 75 minutes: the job must outlast them, so that
     # a test that hangs is named by go test and not lost when the job is cut.
     timeout-minutes: 75
     permissions:
@@ -966,8 +966,9 @@ jobs:
           go test -race -tags integration -count=1 -timeout 20m -v ./internal/localops ./internal/tunnel 2>&1 | grep -v '^{' | tee db.log
           go test -race -tags integration -count=1 -timeout 10m -v -run '^TestIntegrationDumpScripts$' ./internal/backup 2>&1 | grep -v '^{' | tee -a db.log
           go test -race -tags integration -count=1 -timeout 15m -v -run '^TestIntegration' ./internal/databases 2>&1 | grep -v '^{' | tee -a db.log
+          go test -race -tags integration -count=1 -timeout 10m -v -run '^TestIntegrationLogsByTimeAndStop$' ./cmd/serverdock 2>&1 | grep -v '^\s*{' | tee -a db.log
           mapfile -t names < <(grep -hoE '^func TestIntegration[A-Za-z0-9_]+' internal/localops/*_integration_test.go internal/databases/*_integration_test.go | awk '{print $2}')
-          .github/scripts/pass-check.sh db.log TestIntegrationDumpScripts "${names[@]}"
+          .github/scripts/pass-check.sh db.log TestIntegrationLogsByTimeAndStop TestIntegrationDumpScripts "${names[@]}"
       - name: go test -race -tags integration, MongoDB, ClickHouse and PgBouncer end to end, and a preview's copy of data
         if: ${{ !cancelled() }}
         env:

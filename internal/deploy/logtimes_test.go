@@ -366,12 +366,13 @@ func (o offsets) Status(string) (SyncStatus, bool) {
 // The live version went live at 14:00:00. The sentence is left out only when the start is
 // later by ServerDock's clock and by the server's.
 func TestSearchSaysWhenTheLiveVersionIsNewer(t *testing.T) {
-	const want = "Deploy 1 went live at 14:00 UTC. Output of the version before is not here; its last lines are on its deploy's page."
+	const want = "Deploy 2 went live at 14:00 UTC. Output of the version before is not here; its last lines are on its deploy's page."
 	for name, c := range map[string]struct {
 		from   time.Duration
 		offset time.Duration
 		remote bool
 		says   bool
+		first  bool
 	}{
 		"between the deploy's start and end":     {from: -5 * time.Minute, says: true},
 		"later":                                  {from: time.Second},
@@ -383,6 +384,11 @@ func TestSearchSaysWhenTheLiveVersionIsNewer(t *testing.T) {
 	} {
 		r := newAIRig(t)
 		mustExec(t, r.l.DB, `UPDATE deploys SET started_at = ?, finished_at = ?`, t0.Add(-10*time.Minute).Format(timeLayout), t0.Format(timeLayout))
+		// A version served before this one; without it there is nothing that is not here.
+		mustExec(t, r.l.DB, `UPDATE deploys SET number = 2`)
+		if !c.first {
+			mustExec(t, r.l.DB, `INSERT INTO deploys(service_id, number, status, kind, snapshot_json, actor_kind, actor_id, created_at, committed_at) SELECT service_id, 1, 'succeeded', kind, snapshot_json, actor_kind, actor_id, created_at, created_at FROM deploys`)
+		}
 		if c.remote {
 			mustExec(t, r.l.DB, `INSERT INTO servers(name, state, cert_serial, cert_sha256, cert_not_after, enrolled_at, created_at, updated_at) VALUES ('web1', 'enrolled', '01', '01', 'x', 'x', 'x', 'x')`)
 			mustExec(t, r.l.DB, `DROP TRIGGER projects_server_fixed`)

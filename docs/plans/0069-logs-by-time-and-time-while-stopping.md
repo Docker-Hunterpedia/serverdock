@@ -194,3 +194,11 @@ UTC in the two fields, with the person's own time under them. The count follows 
 | 11 Count after decision A | D8 (one object), D9, D10; S4 |
 | Should: Requests tab in UTC | S6, own commit |
 | Should: "oldest line" only over a minute; long lines; `aiGot.limit`; clock by the fields | D4; D3; D4; D5 |
+
+## What the build found
+
+- **A line of the other output inside a long line.** Where Docker cuts a line at 16 KiB, the other output's line could stand between the parts. When it landed right at the cut, the reader could not tell, the second part read as a line of its own, and a secret across the cut was not recognised. So the plan's "no agent change" does not hold: the agent now keeps the parts of one line together (`dockerapi/loglines.go`), for live output, search and the AI read. It holds at most about 65 KiB for each output; a longer line is cut there, as readers drop it anyway. The protocol is the same. An older agent does not do this: the hub still says "a line of the other output stands inside it" when it can see it, and cannot see the case at the cut. For the security review.
+- Still so, as before: Docker's `tail` can begin in the middle of a long line, and when the other output's line comes before the rest of it, that rest is not the first line and is not left out.
+- "Deploy N went live" is said only when an earlier version had gone live: a first deploy has nothing that is missing.
+- S3 and S4 are `TestIntegrationLogsByTimeAndStop` (real Docker). The window of the kill came from a server with one clock; other clocks are tested with a given difference.
+- Not done here: S6 (the Requests tab in UTC).
