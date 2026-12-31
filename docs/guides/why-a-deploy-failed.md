@@ -73,6 +73,8 @@ ServerDock reads each container's memory every 15 seconds. The number is the hig
 
 That is why it differs from the graph. The graph includes file cache the app is using, adds up all containers of the app, and over 30 days shows averages of 10 minutes. Extra processes are not part of the number, because they have their own limits.
 
+On an older server with cgroup v1, the memory the kernel uses for file names cannot be told apart. An app with very many small files can be warned there without need.
+
 ### When nothing is said
 
 - Less than one hour of running was measured in the last 7 days. This is also so right after the update that brought this warning.
