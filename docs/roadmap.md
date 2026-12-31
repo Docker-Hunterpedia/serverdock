@@ -139,7 +139,7 @@ Set by the maintainer on 2026-12-28, in four parts, each released by itself: [pl
 - [ ] **Missed pushes are shown** after a restart or an update of ServerDock: "a newer commit is there", with a Deploy button ([plan 0066](plans/0066-missed-pushes.md))
 - [ ] **A backup does not wait for hours on a locked table**, and names it; **a warning when a memory limit is lower than what the app uses**; **a "Deploy started" notification**, off by default ([plan 0067](plans/0067-locks-limits-and-deploy-started.md))
 - [ ] **Logs by time** ("since" and "until") in the panel and for MCP, and **the seconds passed while a service stops** ([plan 0069](plans/0069-logs-by-time-and-time-while-stopping.md))
-- [ ] **Restore tests:** a damaged archive or a cut-off download never touches live data and is never called a success; binary MySQL data comes back complete
+- [x] **Restore tests:** a damaged archive or a cut-off download never touches live data and is never called a success; binary MySQL data comes back complete
 - [ ] **Guides on the website** for every topic, and a link from each panel page to its guide *(31 guides are live since 2026-12-28)*
 
 **Exit:** a new server cared for during a week without SSH after the install; a firewall change that locks the browser out goes back by itself.
