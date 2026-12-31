@@ -139,7 +139,7 @@ func TestADamagedArchiveNeverTouchesTheLiveData(t *testing.T) {
 		}
 		before := liveSums(t, g.data)
 		g.web.cfg.Exit = func() { t.Error(name, ": it restarted") }
-		if err := g.web.Run(context.Background(), jobs.Job{ID: job}); err == nil || !strings.Contains(err.Error(), "Nothing was changed") {
+		if err := g.web.Run(limited(t), jobs.Job{ID: job}); err == nil || !strings.Contains(err.Error(), "Nothing was changed") {
 			t.Errorf("%s: the job says %v", name, err)
 		}
 		if liveSums(t, g.data) != before {

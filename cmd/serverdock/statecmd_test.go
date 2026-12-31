@@ -319,7 +319,9 @@ func TestStateRehearsalPreparesItsCopy(t *testing.T) {
 		`INSERT INTO users(username, scope, created_at) VALUES ('alice', 'admin', 1)`,
 		`INSERT INTO sessions(id_hash, public_id, user_id, created_at, last_seen_at, idle_expires_at, abs_expires_at, mfa_fresh_until, ip_key, user_agent)
 			VALUES (x'01', 's1', 1, 1, 1, 9999999999, 9999999999, 0, 'ip', 'ua')`,
-		`CREATE TRIGGER stop BEFORE DELETE ON sessions BEGIN SELECT RAISE(ABORT, 'stop here'); END`)
+		// A trigger would be refused before anything is prepared, so the fault is in the data.
+		`INSERT INTO projects(name, created_at) VALUES ('shop', 'x')`,
+		`UPDATE sqlite_sequence SET seq = 'stop here' WHERE name = 'projects'`)
 	code, out, errs := runState(t, testPass+"\n", "restore", "--rehearse", "--data", newData(t), arch)
 	if code != 1 || !strings.Contains(out, "stop here") || !strings.Contains(out, "The rehearsal found a problem") {
 		t.Errorf("%d %q %q", code, out, errs)

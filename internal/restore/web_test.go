@@ -25,6 +25,14 @@ import (
 
 const pass = "correct horse battery staple 99"
 
+// limited ends a job that went on to restart although it had to stop, so that the test fails
+// with words and not by running out of time.
+func limited(t *testing.T) context.Context {
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	t.Cleanup(cancel)
+	return ctx
+}
+
 type fakeRun struct {
 	paused, closed, exited int
 	others                 []jobs.RunningJob
@@ -222,7 +230,7 @@ func TestARestoreThatStopsChangesNothing(t *testing.T) {
 	}
 	g.web.cfg.Wait = time.Millisecond
 	g.run.others = []jobs.RunningJob{{ID: 3, Kind: "backup"}}
-	err = g.web.Run(context.Background(), jobs.Job{ID: job})
+	err = g.web.Run(limited(t), jobs.Job{ID: job})
 	if err == nil || !strings.Contains(err.Error(), "Nothing was changed") || !strings.Contains(err.Error(), "backup job 3") {
 		t.Fatal(err)
 	}

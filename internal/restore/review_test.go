@@ -292,7 +292,7 @@ func TestWhatOpensToMorePeople(t *testing.T) {
 	}
 	exec(t, g.st, `INSERT INTO site_logins(service_id, username, password_hash, created_at, updated_at) VALUES (6, 'late', 'x', 1, 1)`)
 	g.web.cfg.Exit = func() { t.Error("it restarted") }
-	refused(t, g.web.Run(context.Background(), jobs.Job{ID: job}), "changed since the practice run")
+	refused(t, g.web.Run(limited(t), jobs.Job{ID: job}), "changed since the practice run")
 }
 
 // Who can sign in, with which role, and who no longer can.
