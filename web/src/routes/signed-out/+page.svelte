@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { tabGet, tabRemove, tabSet } from '../../lib/tabstore';
 	import StatusIcon from '../../lib/StatusIcon.svelte';
 	import { page } from '$app/state';
 	import { flash } from '../../lib/flow.svelte';
@@ -21,10 +22,10 @@
 	flash.audit = undefined;
 	const reason = $derived(page.url.searchParams.get('reason') ?? 'ended');
 	// The restore page leaves this: the restored state ends every session (plan 0054 D7). Read once.
-	const sent = typeof sessionStorage !== 'undefined' ? sessionStorage.getItem(RESTORE_SENT) : null;
+	const sent = tabGet(RESTORE_SENT);
 	const restored = sent !== null && (page.url.searchParams.get('reason') ?? 'ended') === 'ended';
-	if (sent !== null) sessionStorage.removeItem(RESTORE_SENT);
-	if (restored) sessionStorage.setItem(RESTORE_HELP, sent);
+	if (sent !== null) tabRemove(RESTORE_SENT);
+	if (restored) tabSet(RESTORE_HELP, sent);
 	const text = $derived(reasons[reason] ?? reasons.ended);
 </script>
 

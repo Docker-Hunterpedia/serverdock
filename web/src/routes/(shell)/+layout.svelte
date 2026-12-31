@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { tabRemove } from '../../lib/tabstore';
 	import { goto } from '$app/navigation';
 	import { page } from '$app/state';
 	import { onMount, tick, onDestroy, untrack } from 'svelte';
@@ -33,7 +34,7 @@
 	// session, and another person's is deleted. A browser without one sends nothing.
 	onMount(() => void confirmThisBrowser().catch(() => {}));
 	// Signed in again: what the restore page left for the sign-in screen is done with.
-	onMount(() => sessionStorage.removeItem('sd-restore-help'));
+	onMount(() => tabRemove('sd-restore-help'));
 	onDestroy(forgetConfirmation);
 	let menuOpen = $state(false);
 	let menuButton: HTMLButtonElement | undefined = $state();
