@@ -17,6 +17,8 @@ The maintainer paused Phase 3 on 2026-12-29 and had it go on on 2026-12-30. Bran
 | Restore tests for databases and volumes (A22) | 0048 | Built, reviewed, run with real Docker (not MySQL 9). They found a real fault, also in v0.2.1, which is corrected: a damaged copy left a live database partly restored |
 | Warning when a memory limit is below what the app used (A18) | 0067 part 2 | Built, reviewed, measured with cgroup v1 and v2 on real kernels. Merged at `e46fb033`. The new line on the approved card "Why it failed" is not in: it waits for the maintainer's yes in one commit on `wip/memwarn` |
 | Project page, shared variables | 0051, [ADR 0065](../decisions/0065-shared-variables.md) | Built, reviewed twice by security, systems and accessibility, required points in. Deleting a project run with real Docker. Merged at `03b3edcc`; waits for the maintainer's look at the screens |
+| "Deploy started" notifications (A19) | 0067 part 3 | Built, reviewed by systems and accessibility. Merged at `58261055`. Not tested: real Telegram, e-mail and webhook delivery |
+| Missed pushes, the smaller version (A16) | 0066 part 1 | Built, all three reviews approved. Merged at `06c8c4d2`. Not tested: a real GitHub App and real Git hosts, a real restart from start to end |
 | Program size limit 40 MB | ADR 0064 | Done |
 
 **Faults of v0.2.1 that v0.3.0 corrects** (the maintainer decided on 2026-12-31: no v0.2.2, they wait for v0.3.0; name them in the release notes): a damaged database backup could leave a live database partly restored; Redis stayed stopped after a restore that broke off; "You signed out" could be said while the session lived (in `wip/a11y`); a rolled-back update could leave ServerDock stopped.
