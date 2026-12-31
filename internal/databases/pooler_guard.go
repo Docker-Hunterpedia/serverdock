@@ -36,6 +36,8 @@ var poolerRules = map[string]int{
 	"services.redeploy":        poolerAllowed,
 	"services.rollback":        poolerAllowed, // the card then says what the live one lacks
 	"services.restart":         poolerAllowed,
+	"services.stop":            poolerAllowed, // an administrator's (services.stop refuses a member)
+	"services.start":           poolerAllowed,
 	"services.set_resources":   poolerAllowed,
 	"services.remove_versions": poolerAllowed,
 	"services.auto_update_off": poolerAllowed,

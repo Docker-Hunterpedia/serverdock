@@ -24,13 +24,14 @@ import (
 // newShield builds ShieldDock's Phase 1 parts for the server (plan 0015 P1-1 to P1-3):
 // the alert episodes, the panel allowlist and the host checks. None of them starts a
 // goroutine or a timer.
-func newShield(ctx context.Context, cfg *serverConfig, st *store.Store, auditLog audit.Appender, log *slog.Logger, notify shield.Notifier) shield.Deps {
+func newShield(ctx context.Context, cfg *serverConfig, st *store.Store, auditLog audit.Appender, log *slog.Logger, notify shield.Notifier, firewall func() string) shield.Deps {
 	eps := shield.NewEpisodes(ctx, shield.EpisodesDeps{Store: st, Audit: auditLog, Log: log, Notify: notify})
 	// Hooks: the server always serves the signed webhook routes (buildwiring.go).
 	acc := shield.NewAccess(ctx, shield.AccessDeps{Store: st, Audit: auditLog, Log: log, Episodes: eps, RunDir: filepath.Join(cfg.Data, "run"), Hooks: true})
 	hc := shield.NewHostChecks(shield.HostChecksDeps{
 		FS: checks.OSFS{}, StatusPath: checks.HostStatusPath, InContainer: checks.RunningInContainer(checks.OSFS{}),
 		ExpectedPorts: func(ctx context.Context) []int { return expectedPorts(ctx, cfg, st) },
+		FirewallState: firewall,
 	})
 	return shield.Deps{Checks: hc, Access: acc, Episodes: eps, Surge: &shield.Surge{}, Now: time.Now,
 		AlertsDelivered: func(ctx context.Context) bool { return channelsEnabled(ctx, st) }}
@@ -108,6 +109,9 @@ func accessReset(args []string, euid int, stdout, stderr io.Writer) int {
 	// As root against a directory the service user owns, print the right command instead
 	// of leaving root-owned files in DATA.
 	if refuseRootOnForeignData("access reset", *data, st, euid, stderr) {
+		return 1
+	}
+	if refuseUnfinishedRestore("access reset", *data, stderr) {
 		return 1
 	}
 	ctx := context.Background()

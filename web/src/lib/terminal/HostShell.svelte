@@ -1,7 +1,8 @@
 <script lang="ts">
 	// The Terminal tab of the server (plan 0047), and the list of open terminals. The terminal is turned on here or at the
 	// server itself (plan 0049); each shell takes the server's name and a code of its own.
-	import { onMount, tick } from 'svelte';
+	import { afterRunning } from '../host/run.svelte';
+	import { onDestroy, onMount, tick } from 'svelte';
 	import Card from '../Card.svelte';
 	import ConfirmDialog from '../ConfirmDialog.svelte';
 	import OtpInput from '../OtpInput.svelte';
@@ -43,6 +44,8 @@
 		}
 	}
 	onMount(load);
+	let gone = false;
+	onDestroy(() => (gone = true));
 
 	// Turned off at the server itself, only the server turns it on: the panel then gives the command.
 	const buttons = $derived(srv.jobs?.state === 'on');
@@ -55,6 +58,7 @@
 		);
 	});
 	const turned = () => {
+		if (gone) return;
 		atConsole = undefined;
 		void load();
 	};
@@ -115,6 +119,8 @@
 		await load();
 		if (!loadError) said = 'The list is up to date.';
 	}
+	// A change that was still going when this page opened is read again as it ends.
+	onDestroy(afterRunning(turned));
 </script>
 
 <ConfirmDialog bind:this={confirmDialog} />

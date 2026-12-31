@@ -1,5 +1,5 @@
 <script lang="ts">
-	// The path of the project that is open, under the top bar: project, environment, app, and the project's own pages. The
+	// The path of the project that is open, under the top bar: project, environment and app. The
 	// project's name opens the list of the others. The list is read when another project is opened; no polling.
 	import { untrack } from 'svelte';
 	import EnvironmentSwitcher from './EnvironmentSwitcher.svelte';
@@ -9,7 +9,7 @@
 	import { previewNumber } from './previews';
 	import { listProjectRefs, servicePath } from './services';
 
-	let { project, app, database = false, path }: { project: string; app?: string; database?: boolean; path: string } = $props();
+	let { project, app, database = false }: { project: string; app?: string; database?: boolean } = $props();
 	let refs: ProjectRef[] | undefined = $state();
 	let open = $state(false);
 	let root: HTMLElement | undefined = $state();
@@ -28,13 +28,6 @@
 	const ref = $derived(refs?.find((r) => r.name === project));
 	const base = $derived(ref?.environment_of || project);
 	const others = $derived((refs ?? []).filter((r) => !r.environment_of));
-	const q = $derived(`?project=${encodeURIComponent(base)}`);
-	const tabs = $derived([
-		{ href: projectPath(project), label: 'Services', on: !path.startsWith('/services/environments') && !path.startsWith('/services/previews') },
-		{ href: `/services/environments${q}`, label: 'Environments', on: path.startsWith('/services/environments') },
-		{ href: `/services/previews${q}`, label: 'Previews', on: path.startsWith('/services/previews') }
-	]);
-
 	function keydown(e: KeyboardEvent) {
 		if (e.key !== 'Escape' || !open) return;
 		e.preventDefault();
@@ -53,6 +46,7 @@
 
 <div class="pathrow">
 	<nav aria-label="Where you are"><ol class="path" role="list">
+		<li><a href="/">Projects</a></li>
 		<li>
 			<!-- svelte-ignore a11y_no_static_element_interactions (Escape and focus leaving, of the button and links inside) -->
 			<div class="pick" bind:this={root} onkeydown={keydown} onfocusout={left}>
@@ -76,9 +70,6 @@
 		{/if}
 		{#if app}<li><a href={database ? `/databases/${encodeURIComponent(project)}/${encodeURIComponent(app)}` : servicePath({ project, name: app })}>{app}</a></li>{/if}
 	</ol></nav>
-	<nav aria-label="Project pages" class="ptabs">
-		{#each tabs as t (t.href)}<a href={t.href} aria-current={t.on ? (path === t.href ? 'page' : 'true') : undefined}>{t.label}</a>{/each}
-	</nav>
 </div>
 
 <style>
@@ -188,11 +179,5 @@
 	.pop .all {
 		margin-top: 0.25rem;
 		color: var(--muted);
-	}
-	.ptabs {
-		display: flex;
-		align-self: stretch;
-		gap: 1.25rem;
-		margin-left: auto;
 	}
 </style>

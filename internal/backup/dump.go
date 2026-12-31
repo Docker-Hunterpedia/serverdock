@@ -16,10 +16,16 @@ import (
 	"github.com/Docker-Hunterpedia/serverdock/internal/agentops"
 	"github.com/Docker-Hunterpedia/serverdock/internal/databases"
 	"github.com/Docker-Hunterpedia/serverdock/internal/deploy"
+	"github.com/Docker-Hunterpedia/serverdock/internal/jobs"
 	"github.com/Docker-Hunterpedia/serverdock/internal/redact"
+	"github.com/Docker-Hunterpedia/serverdock/internal/store"
 )
 
 // Taking one backup of a database: what the run needs, the dump command and the upload.
+
+// errSkippedStopped is the end of a dump that was not made because the database is stopped:
+// recorded on its row, and no failure to tell anyone about.
+var errSkippedStopped = errors.New("skipped: the database is stopped")
 
 func (r *Runner) runBackup(ctx context.Context, job int64, kind string) (runOut, error) {
 	p, err := r.payload(ctx, job)
@@ -199,6 +205,24 @@ const (
 	clickhouseSize = `clickhouse-client -q "SELECT sum(bytes_on_disk) FROM system.parts WHERE active AND database = '$SD_DB'"`
 )
 
+// lockWait is how long a dump waits for one locked table before it gives up (plan 0067). A
+// variable for tests.
+var lockWait = 30 * time.Minute
+
+// What asks a database which tables are locked, after a dump gave up: one JSON array of
+// schema, name and how many tables there are, or nothing. A table counts when it is held or
+// waited for: a dump queues behind a waiting ALTER TABLE too. Constants: nothing from the app
+// is in them.
+const (
+	postgresLocks = `SELECT pg_catalog.json_build_array(s, t, n) FROM (SELECT s, t, pg_catalog.count(*) OVER () AS n FROM (
+SELECT DISTINCT ns.nspname AS s, c.relname AS t FROM pg_catalog.pg_locks l JOIN pg_catalog.pg_class c ON c.oid = l.relation JOIN pg_catalog.pg_namespace ns ON ns.oid = c.relnamespace
+WHERE l.locktype = 'relation' AND l.mode = 'AccessExclusiveLock' AND l.database = (SELECT oid FROM pg_catalog.pg_database WHERE datname = pg_catalog.current_database())
+AND c.relkind IN ('r', 'p') AND ns.nspname <> 'information_schema' AND ns.nspname !~ '^pg_') x) y ORDER BY s, t LIMIT 1`
+	mysqlLocks = `SELECT JSON_ARRAY(s, t, n) FROM (SELECT s, t, COUNT(*) OVER () AS n FROM (
+SELECT DISTINCT object_schema AS s, object_name AS t FROM performance_schema.metadata_locks
+WHERE object_type = 'TABLE' AND lock_type IN ('EXCLUSIVE', 'SHARED_NO_READ_WRITE') AND object_schema = DATABASE() AND object_name NOT LIKE '#sql%') x) y ORDER BY s, t LIMIT 1`
+)
+
 // dumpSpec is the argv and environment of a dump (restore false) or a restore.
 func dumpSpec(p prepared, restore bool) (agentops.DumpSpec, error) {
 	t, _ := databases.TemplateFor(p.info.Engine)
@@ -210,14 +234,22 @@ func dumpSpec(p prepared, restore bool) (agentops.DumpSpec, error) {
 		}
 		// A time limit a person set for the role would cut even the SET with which pg_dump and
 		// pg_restore begin, and the size query.
-		s.Env = append(s.Env, "PGOPTIONS=-c statement_timeout=0")
+		options := "PGOPTIONS=-c statement_timeout=0"
+		if !restore {
+			// The questions about the database are asked as a superuser, so every name in
+			// them is looked up among Postgres' own only.
+			options += " -c search_path=pg_catalog"
+		}
+		s.Env = append(s.Env, options)
 		if restore {
 			// The dump arrives on stdin; one transaction, stopped at the first error, so
 			// a failed or cut-short restore commits nothing.
 			s.Cmd = []string{"pg_restore", "--clean", "--if-exists", "--no-owner", "--single-transaction", "--exit-on-error", "-U", p.info.User, "-d", p.info.DBName}
 		} else {
-			s.Cmd = []string{"pg_dump", "-Fc", "-U", p.info.User, "-d", p.info.DBName}
-			s.SizeCmd = []string{"psql", "-XAt", "-U", p.info.User, "-d", p.info.DBName, "-c", "SELECT pg_database_size(current_database())"}
+			s.Cmd = []string{"pg_dump", "-Fc", "--lock-wait-timeout=" + strconv.FormatInt(lockWait.Milliseconds(), 10), "-U", p.info.User, "-d", p.info.DBName}
+			s.LockWaitS = int(lockWait.Seconds())
+			s.LockCmd = []string{"psql", "-XAt", "-U", p.info.User, "-d", p.info.DBName, "-c", postgresLocks}
+			s.SizeCmd = []string{"psql", "-XAt", "-U", p.info.User, "-d", p.info.DBName, "-c", "SELECT pg_catalog.pg_database_size(pg_catalog.current_database())"}
 		}
 	case databases.MySQL:
 		root := p.env[t.RootVar]
@@ -231,7 +263,13 @@ func dumpSpec(p prepared, restore bool) (agentops.DumpSpec, error) {
 			s.Cmd = []string{"mysql", "-uroot", p.info.DBName}
 		} else {
 			s.SizeCmd = []string{"mysql", "-uroot", "-N", "-B", "-e", "SELECT SUM(data_length + index_length) FROM information_schema.tables WHERE table_schema = DATABASE()", p.info.DBName}
-			s.Cmd = []string{"mysqldump", "--single-transaction", "--routines", "--triggers", "--events", "--no-tablespaces", "-uroot", "--databases", p.info.DBName}
+			s.LockWaitS = int(lockWait.Seconds())
+			// --raw: without it mysql escapes backslashes and damages the JSON.
+			s.LockCmd = []string{"mysql", "-uroot", "-N", "-B", "--raw", "-e", mysqlLocks, p.info.DBName}
+			// --loose-: an image without the option keeps making backups.
+			// Without the server's transaction ids (MySQL 9 has them on): a dump that sets
+			// them cannot be loaded back into the server it came from.
+			s.Cmd = []string{"mysqldump", "--loose-set-gtid-purged=OFF", "--loose-init-command=SET SESSION lock_wait_timeout=" + strconv.Itoa(s.LockWaitS), "--single-transaction", "--routines", "--triggers", "--events", "--no-tablespaces", "-uroot", "--databases", p.info.DBName}
 		}
 	case databases.Redis:
 		if pw := p.env[t.PassVar]; pw != "" {
@@ -314,6 +352,12 @@ func (r *Runner) backup(ctx context.Context, service int64, kind string, job int
 		return 0, err
 	}
 	fail := d.failBackup(ctx, id)
+	// Plan 0052: a stopped database is not dumped. It is recorded as skipped, never as a
+	// success. There is no alert about old backups: the question before a Stop says so.
+	if jobs.RefuseStopped(ctx, d.DB.R, service) != nil {
+		id, _ = fail(errSkippedStopped.Error())
+		return id, errSkippedStopped
+	}
 	p, perr := r.prepare(ctx, service, id)
 	if perr != nil {
 		return fail(perr.Error())
@@ -338,11 +382,15 @@ func (r *Runner) backup(ctx context.Context, service int64, kind string, job int
 	args := agentops.BackupArgs{Container: p.container, Service: service, Target: p.target.Args, Key: key, Estimate: d.lastSize(ctx, service),
 		DataKey: dataKey, Wrapped: wrapped, Dump: spec}
 	out, err := d.Ops.BackupRun(ctx, args)
+	if agentops.IsCode(err, agent.CodeLocked) {
+		// The alert knows this case by these first words, which no database's text can take.
+		return fail("the backup failed: " + store.LockWaitNote + " " + r.clean(p, err))
+	}
 	if err != nil {
 		return fail("the backup failed: " + r.clean(p, err))
 	}
 	args.DumpBytes, args.DumpSHA256, args.RawBytes = out.DumpBytes, out.DumpSHA256, out.RawBytes
-	args.Wrapped, args.Dump.Cmd, args.Dump.Env, args.Dump.SizeCmd = "", nil, nil, nil
+	args.Wrapped, args.Dump = "", agentops.DumpSpec{Engine: spec.Engine}
 	if _, err := d.Ops.BackupVerify(ctx, args); err != nil {
 		r.deleteObject(context.WithoutCancel(ctx), p.target, key)
 		return fail("the backup was uploaded but did not verify, so it was deleted: " + r.clean(p, err))

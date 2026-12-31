@@ -23,6 +23,7 @@ import (
 	"github.com/Docker-Hunterpedia/serverdock/internal/agent/dockerapi"
 	"github.com/Docker-Hunterpedia/serverdock/internal/agentops"
 	"github.com/Docker-Hunterpedia/serverdock/internal/backup/stream"
+	"github.com/Docker-Hunterpedia/serverdock/internal/backup/targets"
 	"github.com/Docker-Hunterpedia/serverdock/internal/databases"
 	"github.com/Docker-Hunterpedia/serverdock/internal/deploy"
 	"github.com/Docker-Hunterpedia/serverdock/internal/hub"
@@ -50,6 +51,7 @@ type itOps struct {
 	volumes []string // the anonymous volumes of every test container
 
 	wrongDump, wrongRestore bool // the next backup or restore signs in with a wrong password
+	oldMySQLDump            bool // copies are made as before transaction ids were left out
 }
 
 // wrong replaces the password in a dump's environment.
@@ -76,6 +78,13 @@ func (o *itOps) BackupRun(ctx context.Context, a agentops.BackupArgs) (agentops.
 	}
 	if o.wrongDump {
 		a.Dump.Env = wrong(a.Dump.Env)
+	}
+	if o.oldMySQLDump {
+		n := len(a.Dump.Cmd)
+		a.Dump.Cmd = slices.DeleteFunc(slices.Clone(a.Dump.Cmd), func(s string) bool { return s == "--loose-set-gtid-purged=OFF" })
+		if len(a.Dump.Cmd) != n-1 {
+			o.t.Fatal("the dump command has no flag for transaction ids to leave out")
+		}
 	}
 	return o.Client.BackupRun(ctx, a)
 }
@@ -145,7 +154,9 @@ func itAgent(t *testing.T, inst string, dial func(bool) stream.DialFunc) *agento
 	t.Cleanup(docker.Close)
 	log := slog.New(slog.NewTextHandler(io.Discard, nil))
 	ops, err := agentops.Handlers(agentops.Deps{Docker: docker, Instance: inst, CheckCreate: policy.CheckCreateAgent, PanelOps: agentops.PanelOps, Log: log,
-		S3Dial: dial})
+		S3Dial: dial,
+		// As the server wires it: every kind of target but a local folder, which no test here has.
+		OpenTarget: func(t agentops.TargetArgs) (stream.Target, error) { return targets.Open(t, targets.Env{Dial: dial}) }})
 	if err != nil {
 		t.Fatal(err)
 	}

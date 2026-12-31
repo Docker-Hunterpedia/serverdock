@@ -16,6 +16,8 @@ export type Why = {
 	links: WhyLink[];
 	/** One sentence: why there is no button, or what to do. */
 	note?: string;
+	/** For an app that ran out of its limit: how much it used lately (plan 0067). */
+	used?: string;
 	question: string;
 };
 
@@ -40,6 +42,7 @@ export type ServiceFacts = {
 	replicas?: number;
 	processes?: unknown[];
 	memory_mb?: number;
+	recent_memory_mb?: number;
 	active_deploy?: number | null;
 };
 
@@ -71,6 +74,8 @@ export type DeployInput = {
 	folder?: boolean;
 	/** Nothing of the app is started from here (moved away, or held). */
 	noStart?: boolean;
+	/** Why this person may not start the stopped app; nothing that deploys it is offered then. */
+	startRefused?: string;
 	/** Whether the person may open a page. */
 	open?: (href: string) => boolean;
 };
@@ -177,6 +182,7 @@ export function again(i: DeployInput): Plan {
 	const toApp: [string, string] = [app, `Open ${i.project}/${i.name}`];
 	const toBuilds: [string, string] = [`${app}/builds`, 'Open Builds'];
 	if (!s || i.noStart || i.newest === undefined) return none();
+	if (i.startRefused) return none(i.startRefused, toApp, true);
 	if (!i.newest) return none('There is a newer deploy of this app.', toApp);
 	if (i.changesData) return none("This deploy changed the app's data. Start it again from where it was started.", toApp, true);
 	if (s.env_lost || s.files_lost) return none("The app's variables or files were lost. Set them again first.", [`${app}/environment`, 'Open Environment'], true);
@@ -250,7 +256,7 @@ function sentenceFor(i: DeployInput): string | undefined {
 
 /** Why the limit cannot be raised with a button, or undefined when it can. */
 function raiseNo(i: DeployInput, s: ServiceFacts, call: Again | undefined, toMB: number): string | undefined {
-	const settings = 'Change the limit in Settings › Resources.';
+	const settings = 'Change the limit under Resources on the app’s page.';
 	if (!call) return settings;
 	if (serverName(s.server) !== 'local') return `This app runs on another server. ${settings}`;
 	if ((s.replicas ?? 1) > 1 || s.processes?.length) return `This app runs more than one container. ${settings}`;
@@ -287,6 +293,7 @@ export function whyFailed(i: DeployInput): Why {
 				link(`/servers/${encodeURIComponent(server)}`, "Open the server's page");
 				break;
 			}
+			if (i.service?.recent_memory_mb) out.used = `The most measured in the last 7 days was ${mb(i.service.recent_memory_mb)}.`;
 			if (!i.admin) {
 				out.note = 'An administrator can raise the limit.';
 				break;
@@ -317,11 +324,11 @@ export function whyFailed(i: DeployInput): Why {
 				break;
 			}
 			out.note = no;
-			link(`${app}/settings#h-resources`, 'Open Settings › Resources');
+			link(`${app}#h-resources`, 'Open Resources');
 			break;
 		}
 		case 'health_timeout':
-			link(`${app}/settings#h-fields`, 'Open the health check');
+			link(`${app}#h-fields`, 'Open the health check');
 			if (!i.admin) out.note = 'An administrator can change the health check.';
 			break;
 		case 'pull_failed':

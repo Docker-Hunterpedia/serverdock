@@ -147,6 +147,8 @@ func runSystemJob(ctx context.Context, inv *actions.SystemInvoker, j jobs.Job) e
 		name = "autoupdate.run"
 	case jobs.KindNetdataRefresh:
 		name = "netdata.run_refresh" // plan 0040
+	case jobs.KindMissedPushes:
+		name = "missed_pushes.run" // plan 0066
 	default:
 		return errors.New("not a system job")
 	}

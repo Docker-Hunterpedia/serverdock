@@ -160,17 +160,17 @@ func TestEventAlertsSendEveryNewDetail(t *testing.T) {
 		t.Fatalf("sent %d, want 2", f.count())
 	}
 	c.add(10 * time.Minute)
-	e.DeployFinished(1, 4, "failed", "build", "x", true) // inside the flap guard
+	e.DeployFinished(1, 4, "failed", "build", "x", true) // another deploy: not a repeat
 	e.Wait()
-	if f.count() != 2 {
-		t.Fatalf("flap guard: %d", f.count())
+	if f.count() != 3 {
+		t.Fatalf("a second failed deploy within the hour: sent %d, want 3", f.count())
 	}
-	e.BackupFinished(1, true, true)
+	e.BackupFinished(1, true, true, 0)
 	e.Wait()
 	c.add(3 * time.Hour)
-	e.BackupFinished(1, true, true)
+	e.BackupFinished(1, true, true, 0)
 	e.Wait()
-	if f.count() != 4 {
+	if f.count() != 5 {
 		t.Fatalf("two failed backups: %d", f.count())
 	}
 }

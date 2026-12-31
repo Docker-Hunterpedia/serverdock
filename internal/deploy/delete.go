@@ -753,13 +753,8 @@ func (r *Runner) deleteRows(ctx context.Context, service int64) (projectGone boo
 		if _, err := tx.ExecContext(ctx, `DELETE FROM services WHERE id = ?`, service); err != nil {
 			return err
 		}
-		res, err := tx.ExecContext(ctx, `DELETE FROM projects WHERE id = ? AND NOT EXISTS (SELECT 1 FROM services WHERE project_id = ?)`, project, project)
-		if err != nil {
-			return err
-		}
-		n, _ := res.RowsAffected()
-		projectGone = n == 1
-		return nil
+		projectGone, err = dropEmpty(ctx, tx, project)
+		return err
 	})
 	if err != nil {
 		return false, err
@@ -1063,7 +1058,7 @@ func (d *svcDeps) forget(ctx context.Context, r svcRow, target string, gate erro
 		if err := forgetRows(ctx, tx, r.id); err != nil {
 			return err
 		}
-		_, err = tx.ExecContext(ctx, `DELETE FROM projects WHERE id = ? AND NOT EXISTS (SELECT 1 FROM services WHERE project_id = ?)`, project, project)
+		_, err = dropEmpty(ctx, tx, project)
 		return err
 	})
 	if err != nil {

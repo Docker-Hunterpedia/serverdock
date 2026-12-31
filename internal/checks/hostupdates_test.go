@@ -521,7 +521,27 @@ func TestHostUpdatesAvailability(t *testing.T) {
 			t.Errorf("%s: %s", name, got)
 		}
 	}
-	if HostChangeArmed(newMemFS()) {
-		t.Error("the deadman is not built yet")
+}
+
+// A firewall change that waits for Keep holds back updates, upgrades and restarts (plan 0050
+// D5); one of an earlier boot holds nothing, and one that cannot be read holds.
+func TestHostChangeArmed(t *testing.T) {
+	const boot = "/proc/sys/kernel/random/boot_id"
+	with := func(change string) *memFS {
+		return newMemFS().file(boot, "boot-a\n", 0o444, 0, 0).file(HostFirewallChange, change, 0o640, 0, 0)
+	}
+	for name, c := range map[string]struct {
+		fs   *memFS
+		want bool
+	}{
+		"nothing waits": {newMemFS(), false},
+		"waits":         {with(`{"boot_id":"boot-a"}`), true},
+		"earlier boot":  {with(`{"boot_id":"boot-b"}`), false},
+		"not readable":  {with(`{`), true},
+		"no boot id":    {newMemFS().file(HostFirewallChange, `{"boot_id":"boot-b"}`, 0o640, 0, 0), true},
+	} {
+		if got := HostChangeArmed(c.fs); got != c.want {
+			t.Errorf("%s: %v", name, got)
+		}
 	}
 }

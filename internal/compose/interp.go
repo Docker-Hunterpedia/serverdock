@@ -81,6 +81,9 @@ func (ip *interpolator) expand(s string) (string, bool, error) {
 			b.WriteByte('$')
 			i += 2
 		case n == '{':
+			if strings.HasPrefix(s[i:], "${{project.") || strings.HasPrefix(s[i:], "${{environment.") {
+				return "", false, errors.New("in a Compose file a reference to a shared variable is written $${{project.NAME}} or $${{environment.NAME}}")
+			}
 			end := matchBrace(s, i+2)
 			if end < 0 {
 				return "", false, errors.New("a ${ reference is not closed")

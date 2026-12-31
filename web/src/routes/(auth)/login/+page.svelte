@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { tabGet } from '../../../lib/tabstore';
 	import { docUrl } from '../../../lib/site';
 	import { goto } from '$app/navigation';
 	import { onDestroy, tick } from 'svelte';
@@ -10,6 +11,8 @@
 	import Field from '../../../lib/Field.svelte';
 	import PageHeading from '../../../lib/PageHeading.svelte';
 	import PasswordField from '../../../lib/PasswordField.svelte';
+	import RestoreHelp from '../../../lib/RestoreHelp.svelte';
+	import { RESTORE_HELP } from '../../../lib/restore';
 	import StatusIcon from '../../../lib/StatusIcon.svelte';
 	import type { IconName } from '../../../lib/mark';
 
@@ -20,6 +23,8 @@
 	let { data }: { data: { passkey?: boolean } } = $props();
 	// Offered only on the panel domain (the server says so) in a browser that can do it (plan 0013).
 	const offerPasskey = $derived(data.passkey === true && passkeySupported());
+	// After a restore the old password counts: said until this tab has signed in again.
+	const restoreSince = tabGet(RESTORE_HELP);
 	let username = $state(flow.username);
 	let password = $state('');
 	let busy = $state(false);
@@ -199,6 +204,7 @@
 		<p class="hint passkey-hint" id="passkey-hint">No password or code needed. Your device may ask for a fingerprint, your face, its PIN or a security key.</p>
 	</div>
 {/if}
+{#if restoreSince !== null}<RestoreHelp since={restoreSince} />{/if}
 <details class="help">
 	<summary>Can't sign in?</summary>
 	<p>Lost your authenticator? Sign in with your password and a recovery code.</p>

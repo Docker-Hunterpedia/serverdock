@@ -57,8 +57,12 @@ type fakeOps struct {
 	runErr    error
 	verifyErr error
 	restErr   error
+	stopped   bool // the database's container does not run
+	startedAt string
 	// onRun, if set, is told each uploaded key (the fake ops upload nothing themselves).
 	onRun func(key string)
+	// during, if set, runs while a dump runs.
+	during func()
 	fakeTests
 }
 
@@ -66,6 +70,9 @@ func (f *fakeOps) BackupRun(_ context.Context, a agentops.BackupArgs) (agentops.
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.runs = append(f.runs, a)
+	if f.during != nil {
+		f.during()
+	}
 	if f.onRun != nil {
 		f.onRun(a.Key)
 	}
@@ -97,7 +104,7 @@ func (f *fakeOps) ContainerList(context.Context) (agentops.ListResult, error) {
 }
 
 func (f *fakeOps) ContainerInspect(_ context.Context, id string) (agentops.ContainerState, error) {
-	return agentops.ContainerState{ID: id, Owned: true, Running: true}, nil
+	return agentops.ContainerState{ID: id, Owned: true, Running: !f.stopped, StartedAt: f.startedAt}, nil
 }
 
 type refresher struct{}
@@ -359,7 +366,7 @@ func TestManualBackupRecordsAVerifiedBackup(t *testing.T) {
 	}
 	a := g.ops.runs[0]
 	// The dump is argv only; the root password goes in the exec environment.
-	if strings.Join(a.Dump.Cmd, " ") != "mysqldump --single-transaction --routines --triggers --events --no-tablespaces -uroot --databases app" ||
+	if strings.Join(a.Dump.Cmd, " ") != "mysqldump --loose-set-gtid-purged=OFF --loose-init-command=SET SESSION lock_wait_timeout=1800 --single-transaction --routines --triggers --events --no-tablespaces -uroot --databases app" ||
 		len(a.Dump.Env) != 1 || !strings.HasPrefix(a.Dump.Env[0], "MYSQL_PWD=") || len(a.Dump.Env[0]) < 20 {
 		t.Fatalf("%v %d", a.Dump.Cmd, len(a.Dump.Env))
 	}
@@ -485,8 +492,45 @@ func TestFailedRestoreFlagsTheService(t *testing.T) {
 	}
 }
 
-// The boot pass: a restore cut off by a restart is failed and flags its service.
+// A copy that does not pass its check is never loaded: the database is not touched and the
+// service is not flagged.
+func TestACopyThatDoesNotCheckOutIsNotLoaded(t *testing.T) {
+	g := newRig(t)
+	g.database("mysql")
+	g.target()
+	out, _ := g.call(admin(), "backups.run", map[string]any{"service": "shop/db"})
+	g.runJob(out.(QueuedOut).Job)
+	g.ops.verifyErr = &agent.OpError{Code: agent.CodeInvalid, Msg: "backup: the backup is damaged or was changed"}
+	q, _ := g.call(admin(), "backups.restore", map[string]any{"service": "shop/db", "backup": 1}, "shop/db")
+	if err := g.runJob(q.(QueuedOut).Job); err == nil || !strings.HasPrefix(err.Error(), "nothing was restored") {
+		t.Fatalf("%v", err)
+	}
+	lo, _ := g.call(admin(), "backups.list", map[string]any{"service": "shop/db"})
+	l := lo.(ListOut)
+	// The check comes first: no backup of the database was taken for a copy that is not loaded.
+	if len(g.ops.runs) != 1 {
+		t.Fatalf("%d backups", len(g.ops.runs))
+	}
+	if len(g.ops.restores) != 0 || l.Attention != "" || l.Restores[0].State != "failed" || !strings.Contains(l.Restores[0].Error, "damaged") {
+		t.Fatalf("%d restores, %+v", len(g.ops.restores), l)
+	}
+}
+
+// The boot pass: a restore cut off by a restart is failed. It flags its service when the load
+// may have begun, which it cannot have before the pre-restore backup is recorded.
 func TestInterruptedRestoreIsFlaggedAtBoot(t *testing.T) {
+	for name, c := range map[string]struct {
+		pre             any
+		attention, says string
+	}{
+		"while loading":    {pre: 1, attention: deploy.AttentionRestoreInterrupted, says: "may be half-restored"},
+		"during the check": {pre: nil, says: "nothing was restored"},
+	} {
+		t.Run(name, func(t *testing.T) { interruptedRestore(t, c.pre, c.attention, c.says) })
+	}
+}
+
+func interruptedRestore(t *testing.T, pre any, attention, says string) {
 	g := newRig(t)
 	g.database("postgres")
 	g.target()
@@ -495,19 +539,161 @@ func TestInterruptedRestoreIsFlaggedAtBoot(t *testing.T) {
 	q, _ := g.call(admin(), "backups.restore", map[string]any{"service": "shop/db", "backup": 1}, "shop/db")
 	job := q.(QueuedOut).Job
 	g.st.W.Exec(`UPDATE jobs SET state = 'running', boot_id = 'old' WHERE id = ?`, job)
-	g.st.W.Exec(`INSERT INTO restores(service_id, backup_id, state, job_id, started_at) VALUES (1, 1, 'running', ?, 'x')`, job)
+	g.st.W.Exec(`INSERT INTO restores(service_id, backup_id, state, job_id, started_at, pre_backup_id) VALUES (1, 1, 'running', ?, 'x', ?)`, job, pre)
 	g.st.W.Exec(`INSERT INTO backups(service_id, service_ref, engine, kind, state, object_key, job_id, started_at) VALUES (1, 'shop/db', 'postgres', 'pre_restore', 'running', 'k-pre', ?, 'x')`, job)
 	n, err := deploy.ResolveInterrupted(context.Background(), g.st, "new", time.Now(), nil)
 	if err != nil || n != 1 {
 		t.Fatalf("%d %v", n, err)
 	}
-	var att, rstate, bstate, jerr string
-	g.st.R.QueryRow(`SELECT needs_attention FROM services WHERE id = 1`).Scan(&att)
-	g.st.R.QueryRow(`SELECT state FROM restores WHERE job_id = ?`, job).Scan(&rstate)
+	var att, rstate, bstate, jerr, why string
+	g.st.R.QueryRow(`SELECT COALESCE(needs_attention, '') FROM services WHERE id = 1`).Scan(&att)
+	g.st.R.QueryRow(`SELECT state, error FROM restores WHERE job_id = ?`, job).Scan(&rstate, &why)
 	g.st.R.QueryRow(`SELECT state FROM backups WHERE object_key = 'k-pre'`).Scan(&bstate)
 	g.st.R.QueryRow(`SELECT error FROM jobs WHERE id = ?`, job).Scan(&jerr)
-	if att != deploy.AttentionRestoreInterrupted || rstate != "failed" || bstate != "failed" || jerr != "interrupted by restart" {
-		t.Fatalf("%q %q %q %q", att, rstate, bstate, jerr)
+	if att != attention || !strings.Contains(why, says) || rstate != "failed" || bstate != "failed" || jerr != "interrupted by restart" {
+		t.Fatalf("%q %q %q %q %q", att, why, rstate, bstate, jerr)
+	}
+}
+
+// A restore has longer than a backup: check, backup, read-back and load.
+func TestARestoreJobHasADayToFinish(t *testing.T) {
+	g := newRig(t)
+	g.database("postgres")
+	g.target()
+	out, _ := g.call(admin(), "backups.run", map[string]any{"service": "shop/db"})
+	g.runJob(out.(QueuedOut).Job)
+	q, err := g.call(admin(), "backups.restore", map[string]any{"service": "shop/db", "backup": 1}, "shop/db")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var s int
+	if g.st.R.QueryRow(`SELECT timeout_s FROM jobs WHERE id = ?`, q.(QueuedOut).Job).Scan(&s); s != 86400 {
+		t.Fatal(s)
+	}
+}
+
+// A Redis that a cut restore left stopped takes the backup made before that restore: there is
+// only half a file to back up. One that runs, and any other state, is backed up first.
+func TestARedisLeftStoppedByACutRestoreCanBeRestored(t *testing.T) {
+	g := newRig(t)
+	g.database("redis")
+	g.target()
+	out, _ := g.call(admin(), "backups.run", map[string]any{"service": "shop/db"})
+	g.runJob(out.(QueuedOut).Job)
+	restore := func(backup int64) error {
+		q, err := g.call(admin(), "backups.restore", map[string]any{"service": "shop/db", "backup": backup}, "shop/db")
+		if err != nil {
+			t.Fatal(err)
+		}
+		return g.runJob(q.(QueuedOut).Job)
+	}
+	g.ops.restErr = &agent.OpError{Code: agent.CodeDocker, Msg: "the download broke off"}
+	if err := restore(1); err == nil {
+		t.Fatal("no error")
+	}
+	// Flagged and running: it may hold good data, so it is backed up.
+	runs := len(g.ops.runs)
+	if err := restore(2); err == nil || len(g.ops.runs) != runs+1 {
+		t.Fatal(err, len(g.ops.runs))
+	}
+	var pre int64
+	g.st.R.QueryRow(`SELECT pre_backup_id FROM restores ORDER BY id DESC LIMIT 1`).Scan(&pre)
+	g.ops.stopped, g.ops.restErr, runs = true, nil, len(g.ops.runs)
+	// Stopped by a person while the restore waited: it is not loaded, and so not started.
+	q, err := g.call(admin(), "backups.restore", map[string]any{"service": "shop/db", "backup": pre}, "shop/db")
+	if err != nil {
+		t.Fatal(err)
+	}
+	g.st.W.Exec(`UPDATE services SET stopped_at = 'x', stop_job_id = 999999 WHERE id = 1`)
+	loads := len(g.ops.restores)
+	if err := g.runJob(q.(QueuedOut).Job); err == nil || len(g.ops.restores) != loads {
+		t.Fatal("loaded into a stopped database:", err)
+	}
+	g.st.W.Exec(`UPDATE services SET stopped_at = NULL, stop_job_id = NULL WHERE id = 1`)
+	if err := restore(pre); err != nil {
+		t.Fatal(err)
+	}
+	var recorded int64
+	g.st.R.QueryRow(`SELECT pre_backup_id FROM restores ORDER BY id DESC LIMIT 1`).Scan(&recorded)
+	if len(g.ops.runs) != runs || recorded != pre {
+		t.Fatal(len(g.ops.runs), runs, recorded, pre)
+	}
+}
+
+// A load that failed before the Redis was stopped flags nothing, so a later restore of one
+// that does not run takes no short way over its good file.
+func TestARedisThatWasNeverStoppedIsNotFlagged(t *testing.T) {
+	g := newRig(t)
+	g.database("redis")
+	g.target()
+	out, _ := g.call(admin(), "backups.run", map[string]any{"service": "shop/db"})
+	g.runJob(out.(QueuedOut).Job)
+	restore := func() error {
+		q, err := g.call(admin(), "backups.restore", map[string]any{"service": "shop/db", "backup": 1}, "shop/db")
+		if err != nil {
+			t.Fatal(err)
+		}
+		return g.runJob(q.(QueuedOut).Job)
+	}
+	flag := func() (s string) {
+		g.st.R.QueryRow(`SELECT COALESCE(needs_attention, '') FROM services WHERE id = 1`).Scan(&s)
+		return s
+	}
+	g.ops.startedAt = "2026-12-10T10:00:00Z"
+	g.ops.restErr = &agent.OpError{Code: agent.CodeUnavailable, Msg: "the storage did not answer"}
+	if err := restore(); err == nil || !strings.HasPrefix(err.Error(), "nothing was restored") || flag() != "" {
+		t.Fatal(err, flag())
+	}
+	g.ops.stopped, g.ops.restErr = true, nil
+	loads, runs := len(g.ops.restores), len(g.ops.runs)
+	if err := restore(); err == nil || !strings.HasPrefix(err.Error(), "nothing was restored") || len(g.ops.restores) != loads || len(g.ops.runs) != runs {
+		t.Fatal("restored without a backup:", err)
+	}
+	// Flagged by mistake, as v0.2.1 did when it was killed during its backup, after a restore
+	// that had succeeded: the older failed one does not count.
+	g.ops.stopped = false
+	if err := restore(); err != nil {
+		t.Fatal(err)
+	}
+	g.st.W.Exec(`UPDATE services SET needs_attention = ? WHERE id = 1`, deploy.AttentionRestoreInterrupted)
+	g.ops.stopped = true
+	loads = len(g.ops.restores)
+	if err := restore(); err == nil || len(g.ops.restores) != loads {
+		t.Fatal("an old restore was taken for a cut one:", err)
+	}
+}
+
+// The backup that a flagged database is offered is kept, however old it is.
+func TestTheBackupBeforeARestoreStaysWhileFlagged(t *testing.T) {
+	g := newRig(t)
+	g.database("postgres")
+	g.bucketTarget()
+	run := func() {
+		out, err := g.call(admin(), "backups.run", map[string]any{"service": "shop/db"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := g.runJob(out.(QueuedOut).Job); err != nil {
+			t.Fatal(err)
+		}
+	}
+	run()
+	g.ops.restErr = &agent.OpError{Code: agent.CodeDocker, Msg: "the restore command failed"}
+	q, _ := g.call(admin(), "backups.restore", map[string]any{"service": "shop/db", "backup": 1}, "shop/db")
+	g.runJob(q.(QueuedOut).Job)
+	state := func() (s string) {
+		g.st.R.QueryRow(`SELECT state FROM backups WHERE kind = 'pre_restore'`).Scan(&s)
+		return s
+	}
+	g.now = g.now.Add(8 * 24 * time.Hour)
+	run()
+	if s := state(); s != "verified" {
+		t.Fatal("deleted while flagged:", s)
+	}
+	g.st.W.Exec(`UPDATE services SET needs_attention = NULL`)
+	run()
+	if s := state(); s != "deleted" {
+		t.Fatal("kept after the flag:", s)
 	}
 }
 
@@ -550,7 +736,7 @@ func TestSettleInterruptedAlertsAndAbortsTheUpload(t *testing.T) {
 		t.Fatal(err)
 	}
 	var alerts []string
-	g.deps.OnFinished = func(service int64, scheduled, failed bool) {
+	g.deps.OnFinished = func(service int64, scheduled, failed bool, _ int64) {
 		alerts = append(alerts, fmt.Sprint(service, scheduled, failed))
 	}
 	// The cut-off upload: started in the bucket, never completed.
@@ -605,7 +791,7 @@ func TestPreUpdateBackupAndRetention(t *testing.T) {
 		t.Fatal(err)
 	}
 	alerted := 0
-	g.deps.OnFinished = func(int64, bool, bool) { alerted++ }
+	g.deps.OnFinished = func(int64, bool, bool, int64) { alerted++ }
 	id, err := g.run.PreUpdate(context.Background(), 1)
 	if err != nil || id < 1 {
 		t.Fatalf("PreUpdate: %d %v", id, err)
@@ -692,7 +878,7 @@ func TestPreUpdateFailureIsReportedNotAlerted(t *testing.T) {
 	g := newRig(t)
 	g.database("postgres")
 	alerted := 0
-	g.deps.OnFinished = func(int64, bool, bool) { alerted++ }
+	g.deps.OnFinished = func(int64, bool, bool, int64) { alerted++ }
 	if _, err := g.run.PreUpdate(context.Background(), 1); err == nil { // no target
 		t.Fatal("a backup with no target succeeded")
 	}

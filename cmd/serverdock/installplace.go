@@ -220,6 +220,11 @@ func runInstall(ctx context.Context, e *installEnv, o installOpts) int {
 		return ref.Exit
 	}
 	defer unlock()
+	// Looked at again under the lock: a change may have begun during a download.
+	if e.firewallWaits(ctx) {
+		e.say("serverdock install: %s", textFirewallWaits)
+		return 1
+	}
 
 	tgt := e.verifyTarget(o)
 	st, endCode, ended, err := e.gatherSettled(ctx, o)

@@ -523,7 +523,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Restore a database from one of its verified backups. A verified pre-restore backup is taken first; if that fails nothing is restored. A Postgres backup is loaded as the database's superuser: code in it, written by any of its roles, runs with all rights. Destructive: needs a signed-in session and the exact <project>/<service> as Confirm; API tokens and MCP are always denied. */
+        /** Restore a database from one of its verified backups. The whole copy is checked first, then a verified pre-restore backup is taken; if either fails nothing is restored. One exception: a Redis that a cut restore left stopped or crashing gets no new backup, and the one taken before the cut restore stays the way back. A Postgres backup is loaded as the database's superuser: code in it, written by any of its roles, runs with all rights. Destructive: needs a signed-in session and the exact <project>/<service> as Confirm; API tokens and MCP are always denied. */
         post: operations["backups.restore"];
         delete?: never;
         options?: never;
@@ -2571,6 +2571,74 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/actions/host.firewall": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** The server's firewall: whether it is on, what listens and who reaches it. Session only. */
+        post: operations["host.firewall"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/actions/host.firewall_back": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Go back to the old firewall rules now. Needs a signed-in session. */
+        post: operations["host.firewall_back"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/actions/host.firewall_keep": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Keep the firewall change that waits. Only the session that made it can, over a connection opened after the change. Needs a signed-in session. */
+        post: operations["host.firewall_keep"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/actions/host.firewall_set": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Turn the server's firewall on or off, limit who may use SSH and choose which other ports stay open. A change that is not kept within 60 seconds goes back by itself; turning off does not wait. Needs a signed-in session and a recent two-factor code. */
+        post: operations["host.firewall_set"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/actions/host.folder_allow": {
         parameters: {
             query?: never;
@@ -4067,6 +4135,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/actions/projects.about_set": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Set the title and the description of a project. Both are labels: the name in addresses does not change. */
+        post: operations["projects.about_set"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/actions/projects.clone": {
         parameters: {
             query?: never;
@@ -4078,6 +4163,40 @@ export interface paths {
         put?: never;
         /** Make a new project with the same services: settings, variables, files and empty volumes. Nothing is deployed; domains, public ports, bind mounts, data and histories are not copied, databases get new passwords. Needs a signed-in session; API tokens cannot run it. */
         post: operations["projects.clone"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/actions/projects.delete": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Delete a project: every one of its services as services.delete does it, the databases last, and then the project with its shared variables. Refused while it has environments, previews are on or open, or an app of another project still runs with its variables. Needs a signed-in session and the project's name as Confirm. */
+        post: operations["projects.delete"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/actions/projects.layout_set": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Save where the cards stand on a project's canvas, or arrange them again. It changes layout only; one audit row stands for up to 5 minutes of moves by the same person in a project. */
+        post: operations["projects.layout_set"];
         delete?: never;
         options?: never;
         head?: never;
@@ -4112,6 +4231,57 @@ export interface paths {
         put?: never;
         /** List the projects and how many services each has. */
         post: operations["projects.list"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/actions/projects.variables": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** The shared variables of a project and of this environment: names and which services use them. No value is returned. */
+        post: operations["projects.variables"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/actions/projects.variables_reveal": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Show the values of one set of shared variables. Needs a signed-in session and a one-time code; API tokens and MCP cannot run it. */
+        post: operations["projects.variables_reveal"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/actions/projects.variables_set": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Add, change or delete shared variables. Services use them at their next deploy. Needs a signed-in session; API tokens cannot run it. */
+        post: operations["projects.variables_set"];
         delete?: never;
         options?: never;
         head?: never;
@@ -5206,6 +5376,40 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/actions/services.start": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Start a stopped service again and check its health. When its containers are gone, the live version is deployed again. A service that an administrator stopped needs an administrator. */
+        post: operations["services.start"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/actions/services.stop": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Stop a service. It stays stopped, whatever restarts, until a person starts or deploys it: its domains answer 503 and its containers are kept. What an administrator stops, only an administrator starts. A running backup is waited for. */
+        post: operations["services.stop"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/actions/services.update": {
         parameters: {
             query?: never;
@@ -5257,6 +5461,108 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/actions/state.outside_remove": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Remove the containers of an app that runs outside ServerDock since a restore, because the restored state does not know it. Its volumes stay. Needs a signed-in session; API tokens are always denied. */
+        post: operations["state.outside_remove"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/actions/state.restore": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Restore ServerDock's own state from a backup that was tried. ServerDock restarts. Takes the typed name, a one-time code each time and the passphrase. */
+        post: operations["state.restore"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/actions/state.restore_back": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Go back to the state from before the last restore, which was tried first. ServerDock restarts. Takes the typed name and a one-time code. */
+        post: operations["state.restore_back"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/actions/state.restore_sources": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** List the state backups that can be restored: the copies in storage and on this server. */
+        post: operations["state.restore_sources"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/actions/state.restore_status": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** The restore page's state: your practice run, the running restore, the last one, what going back would return to, and apps that run outside the restored state. */
+        post: operations["state.restore_status"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/actions/state.restore_try": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Try a state backup first: open it on a copy, check it and compare it with today. Changes nothing. The result is read with state.restore_status. */
+        post: operations["state.restore_try"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/actions/state.set_passphrase": {
         parameters: {
             query?: never;
@@ -5268,6 +5574,23 @@ export interface paths {
         put?: never;
         /** Set or change the passphrase of the encrypted state archives. The server keeps only a public key; archives made before a change still need the passphrase they were made with. Asks for a two-factor code from the last 5 minutes. */
         post: operations["state.set_passphrase"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/actions/state.upload_begin": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Announce a state backup file that is uploaded next with PUT /api/v1/state-archive/{id}. */
+        post: operations["state.upload_begin"];
         delete?: never;
         options?: never;
         head?: never;
@@ -6469,7 +6792,7 @@ export interface components {
                 count?: number;
                 /** @description deploy only: deploy, redeploy or rollback */
                 deploy_kind?: string;
-                /** @description what happened: deploy, signed_in, sign_in_step_old (an older record that may be only the password step), sign_in_incomplete (password accepted, second factor not completed), sign_in_refused, signed_out, password_changed, authenticator_reset, recovery_codes_regenerated, sessions_revoked, token_created, token_revoked, project_cloned, service_created, service_deleted, environment_changed, files_changed, resources_changed, volumes_changed, source_changed, processes_changed, public_port_changed, port_opened (also a change of an open one), port_closed, port_confirmed, database_access_opened, database_access_closed, service_restarted, service_rolled_back, domain_added, domain_removed, domain_moved, certificate_uploaded, certificate_added, certificate_replaced, certificate_deleted, certificate_used, certificates_moved, certificate_event, internal_ca_created, internal_ca_replaced, internal_ca_removed, internal_ca_server_confirmed, internal_ca_confirmed, internal_ca_used, panel_domain_changed, keep_ip_changed, acme_changed, registry_saved, registry_deleted, docker_acknowledged, lifecycle, docker_restarted, docker_reconnected, server_restarted restart_checked, restart_docker_down, environment_added, environment_set, environment_deleted, person_invited, person_joined, role_changed, person_removed, terminal_opened, server_shell_opened, terminal_ended, explorer_enabled, explorer_disabled, device_added, device_removed or server_removed */
+                /** @description what happened: deploy, signed_in, sign_in_step_old (an older record that may be only the password step), sign_in_incomplete (password accepted, second factor not completed), sign_in_refused, signed_out, password_changed, authenticator_reset, recovery_codes_regenerated, sessions_revoked, token_created, token_revoked, project_cloned, service_created, service_deleted, environment_changed, files_changed, resources_changed, volumes_changed, source_changed, processes_changed, public_port_changed, port_opened (also a change of an open one), port_closed, port_confirmed, database_access_opened, database_access_closed, service_restarted, service_stopped, service_started, service_rolled_back, domain_added, domain_removed, domain_moved, certificate_uploaded, certificate_added, certificate_replaced, certificate_deleted, certificate_used, certificates_moved, certificate_event, internal_ca_created, internal_ca_replaced, internal_ca_removed, internal_ca_server_confirmed, internal_ca_confirmed, internal_ca_used, panel_domain_changed, keep_ip_changed, acme_changed, registry_saved, registry_deleted, docker_acknowledged, lifecycle, docker_restarted, docker_reconnected, server_restarted restart_checked, restart_docker_down, environment_added, environment_set, environment_deleted, project_deleted, person_invited, person_joined, role_changed, person_removed, terminal_opened, server_shell_opened, terminal_ended, explorer_enabled, explorer_disabled, device_added, device_removed, server_removed, restore_started, restored or restore_returned */
                 kind: string;
                 /** @description deploy only: the deploy's number */
                 number?: number;
@@ -7505,6 +7828,8 @@ export interface components {
             commit?: string;
             /** @description <project>/<service> */
             service: string;
+            /** @description of a stopped service: also start it. An API token has to say true; what an administrator stopped needs an administrator */
+            start?: boolean;
         };
         BuildsStartOutput: {
             /** @description the build's number within the service */
@@ -7520,6 +7845,8 @@ export interface components {
             service: string;
             /** @description the SHA-256 of the gzip tar that was sent, in lowercase hex */
             sha256: string;
+            /** @description of a stopped service: also start it. An API token has to say true; what an administrator stopped needs an administrator */
+            start?: boolean;
             /** @description the id of builds.upload_begin, after its archive arrived */
             upload: string;
         };
@@ -9270,7 +9597,7 @@ export interface components {
                 /** @description the deploy committed once: it can be rolled back to */
                 was_live: boolean;
             };
-            /** @description the settings this deploy ran with that the live version does not have (names, never values): image, commit, port, health_check, strategy, timings, environment, files, storage, memory, cpus, no_new_privileges, command, run_options, config_file, deploy_commands */
+            /** @description the settings this deploy ran with that the live version does not have (names, never values): image, commit, port, health_check, strategy, timings, environment, shared_variables, files, storage, memory, cpus, no_new_privileges, command, run_options, config_file, deploy_commands */
             differs_from_live?: string[];
             /** @description the pull's latest progress, only while the deploy is pulling */
             progress?: {
@@ -11633,6 +11960,10 @@ export interface components {
             warnings?: string[];
         };
         EnvironmentsCreateInput: {
+            /** @description project variables that hold a database password of the copied project and may be used by the new environment all the same */
+            accept_shared?: string[];
+            /** @description an environment with no services, on production's server: then secrets, from and accept_shared are not given */
+            empty?: boolean;
             /** @description the name of the environment to copy (default production) */
             from?: string;
             /** @description the new environment's name, such as staging: 1 to 20 characters */
@@ -11642,7 +11973,7 @@ export interface components {
             /** @description the name of the new project (default <project>-<name>) */
             project_name?: string;
             /** @description copy: the secret variables and files too; names: leave them out and list them */
-            secrets: string;
+            secrets?: string;
         };
         EnvironmentsCreateOutput: {
             environment: string;
@@ -12441,6 +12772,114 @@ export interface components {
         };
         HostDiskCleanPackagesInput: Record<string, never>;
         HostDiskCleanPackagesOutput: {
+            job: number;
+            /** @description queued: the server has not done it yet; follow host.jobs_status */
+            status: string;
+        };
+        HostFirewallBackInput: {
+            /** @description change_id of host.firewall */
+            id: string;
+        };
+        HostFirewallBackOutput: {
+            done: boolean;
+            /** @description what is still to do */
+            message?: string;
+        };
+        HostFirewallInput: Record<string, never>;
+        HostFirewallKeepInput: {
+            /** @description change_id of host.firewall */
+            id: string;
+        };
+        HostFirewallKeepOutput: {
+            done: boolean;
+            /** @description what is still to do */
+            message?: string;
+        };
+        HostFirewallOutput: {
+            address?: string;
+            addresses: string[];
+            /** @description why turning on would be refused now */
+            blocker?: string;
+            /** @description this session made the change */
+            can_keep?: boolean;
+            change_id?: string;
+            /** @description published by containers through Docker: they do not pass this firewall */
+            docker: {
+                container: string;
+                port: number;
+                proto: string;
+            }[];
+            iface?: string;
+            /** @description ports kept open by hand, tcp/N or udp/N */
+            keep: string[];
+            /** @description turning on installs the package nftables first */
+            needs_nft?: boolean;
+            /** @description the confirmed rules are loaded */
+            on: boolean;
+            /** @description what listens on the server, not only for itself */
+            ports: {
+                app?: {
+                    database?: boolean;
+                    /** @description <project>/<service> */
+                    service: string;
+                    web?: boolean;
+                } | null;
+                /** @description the administrator keeps it open */
+                kept?: boolean;
+                /** @description the program's own word for itself: it proves nothing */
+                name: string;
+                /** @description bound to one address only, and let in on every address */
+                one_address?: boolean;
+                /** @description ssh, serverdock, docker, wireguard or other */
+                owner: string;
+                port: number;
+                /** @description tcp or udp */
+                proto: string;
+                /** @description open, limited (SSH: these addresses only) or closed */
+                reach: string;
+            }[];
+            seconds_left?: number;
+            /** @description everybody or these */
+            ssh: string;
+            ssh_ports: number[];
+            /** @description on, off, waiting, removed, not_loaded, restore_failed, console_off or unknown */
+            state: string;
+            ufw?: {
+                addresses: string[];
+                blocked: string[];
+                closing: string[];
+                docker: boolean;
+                keep: string[];
+                lost: string[];
+                ports: {
+                    everybody: boolean;
+                    from: string[];
+                    port: string;
+                }[];
+                seen: string;
+            } | null;
+            /** @description this firewall turned ufw off: it stays off when the firewall is turned off */
+            ufw_off?: boolean;
+            warnings: string[];
+        };
+        HostFirewallSetInput: {
+            /** @description at most 16 addresses or networks that may use SSH */
+            addresses?: string[];
+            /** @description at most 32 ports of other programs to keep open, tcp/N or udp/N */
+            keep?: string[];
+            on: boolean;
+            /** @description turn ufw off once the change is kept */
+            replace_ufw?: boolean;
+            /** @description everybody, or these for the listed addresses only */
+            ssh: string;
+            /** @description how many rules were accepted to be lost */
+            ufw_lost?: number;
+            /** @description the digest of the ufw rules that were shown */
+            ufw_seen?: string;
+            /** @description the ports of SSH and ServerDock that were accepted to get wider */
+            ufw_wider?: string[];
+        };
+        HostFirewallSetOutput: {
             job: number;
             /** @description queued: the server has not done it yet; follow host.jobs_status */
             status: string;
@@ -13776,6 +14215,8 @@ export interface components {
             channels: {
                 /** @description and the alerts of these apps, each <project>/<service> */
                 apps?: string[];
+                /** @description it is also told when a deploy of its apps starts and how it ends */
+                deploys?: boolean;
                 enabled: boolean;
                 /** @description whether the secret part is stored (a URL, signing key, token, user key, ntfy topic or password); it is never returned */
                 has_secret: boolean;
@@ -13816,6 +14257,8 @@ export interface components {
             bot_token?: string;
             /** @description telegram: the chat id (negative for a group) or @channel */
             chat_id?: string;
+            /** @description also tell this channel when a deploy or rollback of its apps starts and how it ends; off when left out. Not for previews or automatic image updates */
+            deploys?: boolean;
             /** @description keep the channel but send nothing to it */
             disabled?: boolean;
             /** @description email: the sender address */
@@ -13873,6 +14316,8 @@ export interface components {
             channel: {
                 /** @description and the alerts of these apps, each <project>/<service> */
                 apps?: string[];
+                /** @description it is also told when a deploy of its apps starts and how it ends */
+                deploys?: boolean;
                 enabled: boolean;
                 /** @description whether the secret part is stored (a URL, signing key, token, user key, ntfy topic or password); it is never returned */
                 has_secret: boolean;
@@ -14693,6 +15138,21 @@ export interface components {
             }[];
             waiting_full: boolean;
         };
+        ProjectsAboutSetInput: {
+            /**
+             * Format: password
+             * @description at most 500 characters; empty: none
+             */
+            description?: string;
+            /** @description the production project */
+            project: string;
+            /** @description a label of at most 60 characters; empty: the name alone */
+            title?: string;
+        };
+        ProjectsAboutSetOutput: {
+            project: string;
+            title: string;
+        };
         ProjectsCloneInput: {
             /** @description the project to copy */
             from: string;
@@ -14713,18 +15173,70 @@ export interface components {
             /** @description the new services, as <project>/<service>; none is deployed */
             services: string[];
         };
+        ProjectsDeleteInput: {
+            /** @description also delete the services' named volumes and their data (default false: they are kept) */
+            delete_volumes?: boolean;
+            /** @description keep ServerDock's DNS records of the services' domains at Cloudflare (default false: they are deleted) */
+            keep_dns?: boolean;
+            /** @description the project's name */
+            project: string;
+            /** @description the names of its services that you saw, needed while it has any; with one more in the project nothing is deleted */
+            services?: string[];
+            /** @description needed with delete_volumes: every named volume you saw as <service name>/<volume name> */
+            volumes?: string[];
+        };
+        ProjectsDeleteOutput: {
+            notice?: string;
+            project: string;
+            /** @description the service deletes this call queued; the project goes with the last one. Empty: the project is deleted */
+            queued?: {
+                cancelled?: number;
+                flagged?: number;
+                job: number;
+                /** @description <project>/<service> */
+                service: string;
+                /** @description queued: the delete runs when the service's running work has ended; queued deploys and restarts of it were cancelled */
+                status: string;
+            }[];
+        };
+        ProjectsLayoutSetInput: {
+            /** @description forget every position of the project, so the cards are arranged again */
+            arrange?: boolean;
+            /** @description at most 100; each coordinate is kept within -10000 and 10000 */
+            positions?: {
+                /** @description the service's name, without its project */
+                service: string;
+                x: number;
+                y: number;
+            }[];
+            /** @description the project's name */
+            project: string;
+        };
+        ProjectsLayoutSetOutput: {
+            project: string;
+            /** @description how many positions were kept */
+            saved: number;
+        };
         ProjectsLinksInput: {
             /** @description the project's name */
             project: string;
         };
         ProjectsLinksOutput: {
+            description: string;
             links: {
                 from: string;
                 /** @description the variables of from that point at to */
                 names: string[];
                 to: string;
             }[];
+            positions: {
+                /** @description the service's name, without its project */
+                service: string;
+                x: number;
+                y: number;
+            }[];
             project: string;
+            title: string;
             /** @description the services whose saved variables cannot be read (lost with the master key, or damaged): their links are unknown */
             unread: string[];
         };
@@ -14738,7 +15250,77 @@ export interface components {
                 environment_of: string;
                 name: string;
                 services: number;
+                /** @description the production project's title; empty when it has none */
+                title: string;
             }[];
+        };
+        ProjectsVariablesInput: {
+            /** @description the project's name */
+            project: string;
+        };
+        ProjectsVariablesOutput: {
+            project: string;
+            scopes: {
+                /** @description project or environment */
+                scope: string;
+                variables: {
+                    name: string;
+                    /** @description the services whose variables refer to it, as <project>/<service> */
+                    used_by: string[];
+                }[];
+                /** @description give it back as base_version; 0 when there is none */
+                version: number;
+            }[];
+            /** @description the services that see these sets and need a deploy to get the current values */
+            stale: {
+                /** @description one of the values went into the build as a secret: build it again, a deploy keeps the old one */
+                build_again?: boolean;
+                /** @description <project>/<service> */
+                service: string;
+            }[];
+        };
+        ProjectsVariablesRevealInput: {
+            /**
+             * Format: password
+             * @description a one-time code from the authenticator, used up by this reveal
+             */
+            code: string;
+            /** @description the project's name */
+            project: string;
+            /** @description project or environment */
+            scope: string;
+        };
+        ProjectsVariablesRevealOutput: {
+            project: string;
+            scope: string;
+            variables: {
+                name: string;
+                /** Format: password */
+                value: string;
+            }[];
+            version: number;
+        };
+        ProjectsVariablesSetInput: {
+            /** @description the version projects.variables returned; a different current one is refused with 409 */
+            base_version: number;
+            /** @description the project's name */
+            project: string;
+            /** @description names to delete */
+            remove?: string[];
+            /** @description project: seen by the project and its environments; environment: by this one only */
+            scope: string;
+            /** @description variables to add or change */
+            set?: {
+                name: string;
+                /** Format: password */
+                value: string;
+            }[];
+        };
+        ProjectsVariablesSetOutput: {
+            notice: string;
+            project: string;
+            scope: string;
+            version: number;
         };
         PushConfirmInput: {
             /** Format: password */
@@ -15997,7 +16579,7 @@ export interface components {
                     /** @description the memory limit that deploy ran with; absent when it had none. Only meaningful when deploy is set */
                     memory_mb?: number;
                 } | null;
-                /** @description what changed since the live deploy and applies at the next deploy: environment, files, storage, memory, cpus, no_new_privileges, command, run_options */
+                /** @description what changed since the live deploy and applies at the next deploy: environment, files, storage, memory, cpus, no_new_privileges, command, run_options, shared variables */
                 pending_changes?: string[];
                 /** @description the saved extra processes; left out when there are none */
                 processes?: {
@@ -16017,13 +16599,38 @@ export interface components {
                 protected?: boolean;
                 /** @description the host port the proxy serves; null when not exposed */
                 public_port?: number | null;
+                /** @description set when the look for missed pushes after this start found a newer commit, could not ask, or warns about the repository */
+                push_check?: {
+                    branch: string;
+                    /** @description when the Git host was asked */
+                    checked_at: string;
+                    /** @description a newer commit of the branch that was not built here */
+                    commit?: string;
+                    /** @description the Git host */
+                    host: string;
+                    /** @description unknown_id or hidden_id: the commit is offered, but that this is still the same repository could not be checked */
+                    identity?: string;
+                    /** @description the live version was not built from this branch: an image, a promoted version or an uploaded folder */
+                    not_from_branch?: boolean;
+                    /** @description why the branch could not be checked: no_answer, busy, refused, not_found, bad_answer, no_branch or not_reached */
+                    problem?: string;
+                    /** @description the live version is one that was rolled back to */
+                    rolled_back?: boolean;
+                    /** @description the commit of the live version, when it is known */
+                    running?: string;
+                    /** @description other or moved: the address may lead to another repository now; no commit is offered */
+                    warning?: string;
+                    warning_at?: string;
+                } | null;
+                /** @description the most memory one container of the app held in the last 7 days, in MB, without the file cache; left out of services.list and when too little was measured */
+                recent_memory_mb?: number;
                 /** @description a push that started nothing because a restore held the app or a move refused it, until a deploy other than a redeploy or a rollback goes live */
                 refused_push?: {
                     /** @description when the newest such push arrived */
                     at: string;
                     /** @description the commit it named; left out when it named none */
                     commit?: string;
-                    /** @description held: a restore of the server held the app; moved: a move of the app refused it */
+                    /** @description held: a restore of the server held the app; moved: a move of the app refused it; stopped: the service was stopped */
                     reason?: string;
                 } | null;
                 /** @description the saved copies of the web process; left out when it is 1 */
@@ -16078,7 +16685,7 @@ export interface components {
                 server_status?: string;
                 /** @description <project>/<service>: the name every service action takes */
                 service: string;
-                /** @description not_deployed, moved (the app runs on another server now and its old version is kept for going back), running, restarting, exited, missing or unknown (the events stream is down or the first resync has not finished); a static site shows published, or missing while its files are gone */
+                /** @description not_deployed, moved (the app runs on another server now and its old version is kept for going back), running, restarting, exited, missing, stopping, stopped, stop_failed, starting, start_failed or unknown (the events stream is down or the first resync has not finished); a static site shows published, or missing while its files are gone */
                 state: string;
                 /** @description how many seconds ago that last state was read (the server's last check) */
                 state_age_s?: number | null;
@@ -16086,6 +16693,17 @@ export interface components {
                 static?: {
                     dir: string;
                     spa: boolean;
+                } | null;
+                /** @description set while the service is wanted stopped (services.stop), and after a Start that failed */
+                stop?: {
+                    /** @description when it was stopped; left out for a failed Start */
+                    at?: string;
+                    /** @description an administrator stopped it: only an administrator starts it */
+                    by_admin?: boolean;
+                    /** @description why the Stop or the Start failed */
+                    reason?: string;
+                    /** @description while stopping: the kind of job the Stop waits for (backup, deploy, build, ...); the app still runs */
+                    waiting_for?: string;
                 } | null;
                 stop_grace_s: number;
                 /** @description blue_green or stop_first */
@@ -16148,6 +16766,8 @@ export interface components {
             image_ref?: string | null;
             /** @description <project>/<service> */
             service: string;
+            /** @description of a stopped service: also start it. An API token has to say true; what an administrator stopped needs an administrator */
+            start?: boolean;
         };
         ServicesDeployOutput: {
             /** @description the deploy's number within the service */
@@ -16177,6 +16797,8 @@ export interface components {
             service: string;
             vars: {
                 name: string;
+                /** @description the value refers to a shared variable and is filled in at deploy */
+                ref?: boolean;
                 secret: boolean;
                 /** @description plain variables only */
                 value?: string | null;
@@ -16586,7 +17208,7 @@ export interface components {
                 /** @description the memory limit that deploy ran with; absent when it had none. Only meaningful when deploy is set */
                 memory_mb?: number;
             } | null;
-            /** @description what changed since the live deploy and applies at the next deploy: environment, files, storage, memory, cpus, no_new_privileges, command, run_options */
+            /** @description what changed since the live deploy and applies at the next deploy: environment, files, storage, memory, cpus, no_new_privileges, command, run_options, shared variables */
             pending_changes?: string[];
             /** @description the saved extra processes; left out when there are none */
             processes?: {
@@ -16606,13 +17228,38 @@ export interface components {
             protected?: boolean;
             /** @description the host port the proxy serves; null when not exposed */
             public_port?: number | null;
+            /** @description set when the look for missed pushes after this start found a newer commit, could not ask, or warns about the repository */
+            push_check?: {
+                branch: string;
+                /** @description when the Git host was asked */
+                checked_at: string;
+                /** @description a newer commit of the branch that was not built here */
+                commit?: string;
+                /** @description the Git host */
+                host: string;
+                /** @description unknown_id or hidden_id: the commit is offered, but that this is still the same repository could not be checked */
+                identity?: string;
+                /** @description the live version was not built from this branch: an image, a promoted version or an uploaded folder */
+                not_from_branch?: boolean;
+                /** @description why the branch could not be checked: no_answer, busy, refused, not_found, bad_answer, no_branch or not_reached */
+                problem?: string;
+                /** @description the live version is one that was rolled back to */
+                rolled_back?: boolean;
+                /** @description the commit of the live version, when it is known */
+                running?: string;
+                /** @description other or moved: the address may lead to another repository now; no commit is offered */
+                warning?: string;
+                warning_at?: string;
+            } | null;
+            /** @description the most memory one container of the app held in the last 7 days, in MB, without the file cache; left out of services.list and when too little was measured */
+            recent_memory_mb?: number;
             /** @description a push that started nothing because a restore held the app or a move refused it, until a deploy other than a redeploy or a rollback goes live */
             refused_push?: {
                 /** @description when the newest such push arrived */
                 at: string;
                 /** @description the commit it named; left out when it named none */
                 commit?: string;
-                /** @description held: a restore of the server held the app; moved: a move of the app refused it */
+                /** @description held: a restore of the server held the app; moved: a move of the app refused it; stopped: the service was stopped */
                 reason?: string;
             } | null;
             /** @description the saved copies of the web process; left out when it is 1 */
@@ -16667,7 +17314,7 @@ export interface components {
             server_status?: string;
             /** @description <project>/<service>: the name every service action takes */
             service: string;
-            /** @description not_deployed, moved (the app runs on another server now and its old version is kept for going back), running, restarting, exited, missing or unknown (the events stream is down or the first resync has not finished); a static site shows published, or missing while its files are gone */
+            /** @description not_deployed, moved (the app runs on another server now and its old version is kept for going back), running, restarting, exited, missing, stopping, stopped, stop_failed, starting, start_failed or unknown (the events stream is down or the first resync has not finished); a static site shows published, or missing while its files are gone */
             state: string;
             /** @description how many seconds ago that last state was read (the server's last check) */
             state_age_s?: number | null;
@@ -16675,6 +17322,17 @@ export interface components {
             static?: {
                 dir: string;
                 spa: boolean;
+            } | null;
+            /** @description set while the service is wanted stopped (services.stop), and after a Start that failed */
+            stop?: {
+                /** @description when it was stopped; left out for a failed Start */
+                at?: string;
+                /** @description an administrator stopped it: only an administrator starts it */
+                by_admin?: boolean;
+                /** @description why the Stop or the Start failed */
+                reason?: string;
+                /** @description while stopping: the kind of job the Stop waits for (backup, deploy, build, ...); the app still runs */
+                waiting_for?: string;
             } | null;
             stop_grace_s: number;
             /** @description blue_green or stop_first */
@@ -17000,7 +17658,7 @@ export interface components {
                     /** @description the memory limit that deploy ran with; absent when it had none. Only meaningful when deploy is set */
                     memory_mb?: number;
                 } | null;
-                /** @description what changed since the live deploy and applies at the next deploy: environment, files, storage, memory, cpus, no_new_privileges, command, run_options */
+                /** @description what changed since the live deploy and applies at the next deploy: environment, files, storage, memory, cpus, no_new_privileges, command, run_options, shared variables */
                 pending_changes?: string[];
                 /** @description the saved extra processes; left out when there are none */
                 processes?: {
@@ -17020,13 +17678,38 @@ export interface components {
                 protected?: boolean;
                 /** @description the host port the proxy serves; null when not exposed */
                 public_port?: number | null;
+                /** @description set when the look for missed pushes after this start found a newer commit, could not ask, or warns about the repository */
+                push_check?: {
+                    branch: string;
+                    /** @description when the Git host was asked */
+                    checked_at: string;
+                    /** @description a newer commit of the branch that was not built here */
+                    commit?: string;
+                    /** @description the Git host */
+                    host: string;
+                    /** @description unknown_id or hidden_id: the commit is offered, but that this is still the same repository could not be checked */
+                    identity?: string;
+                    /** @description the live version was not built from this branch: an image, a promoted version or an uploaded folder */
+                    not_from_branch?: boolean;
+                    /** @description why the branch could not be checked: no_answer, busy, refused, not_found, bad_answer, no_branch or not_reached */
+                    problem?: string;
+                    /** @description the live version is one that was rolled back to */
+                    rolled_back?: boolean;
+                    /** @description the commit of the live version, when it is known */
+                    running?: string;
+                    /** @description other or moved: the address may lead to another repository now; no commit is offered */
+                    warning?: string;
+                    warning_at?: string;
+                } | null;
+                /** @description the most memory one container of the app held in the last 7 days, in MB, without the file cache; left out of services.list and when too little was measured */
+                recent_memory_mb?: number;
                 /** @description a push that started nothing because a restore held the app or a move refused it, until a deploy other than a redeploy or a rollback goes live */
                 refused_push?: {
                     /** @description when the newest such push arrived */
                     at: string;
                     /** @description the commit it named; left out when it named none */
                     commit?: string;
-                    /** @description held: a restore of the server held the app; moved: a move of the app refused it */
+                    /** @description held: a restore of the server held the app; moved: a move of the app refused it; stopped: the service was stopped */
                     reason?: string;
                 } | null;
                 /** @description the saved copies of the web process; left out when it is 1 */
@@ -17081,7 +17764,7 @@ export interface components {
                 server_status?: string;
                 /** @description <project>/<service>: the name every service action takes */
                 service: string;
-                /** @description not_deployed, moved (the app runs on another server now and its old version is kept for going back), running, restarting, exited, missing or unknown (the events stream is down or the first resync has not finished); a static site shows published, or missing while its files are gone */
+                /** @description not_deployed, moved (the app runs on another server now and its old version is kept for going back), running, restarting, exited, missing, stopping, stopped, stop_failed, starting, start_failed or unknown (the events stream is down or the first resync has not finished); a static site shows published, or missing while its files are gone */
                 state: string;
                 /** @description how many seconds ago that last state was read (the server's last check) */
                 state_age_s?: number | null;
@@ -17089,6 +17772,17 @@ export interface components {
                 static?: {
                     dir: string;
                     spa: boolean;
+                } | null;
+                /** @description set while the service is wanted stopped (services.stop), and after a Start that failed */
+                stop?: {
+                    /** @description when it was stopped; left out for a failed Start */
+                    at?: string;
+                    /** @description an administrator stopped it: only an administrator starts it */
+                    by_admin?: boolean;
+                    /** @description why the Stop or the Start failed */
+                    reason?: string;
+                    /** @description while stopping: the kind of job the Stop waits for (backup, deploy, build, ...); the app still runs */
+                    waiting_for?: string;
                 } | null;
                 stop_grace_s: number;
                 /** @description blue_green or stop_first */
@@ -17119,6 +17813,8 @@ export interface components {
             deploy?: number;
             /** @description <project>/<service> whose live version is copied */
             from: string;
+            /** @description of a stopped target: also start it. An API token has to say true; what an administrator stopped needs an administrator */
+            start?: boolean;
             /** @description <project>/<service> that gets it */
             to: string;
         };
@@ -17138,6 +17834,8 @@ export interface components {
             deploy?: number;
             /** @description <project>/<service> */
             service: string;
+            /** @description of a stopped service: also start it. An API token has to say true; what an administrator stopped needs an administrator */
+            start?: boolean;
         };
         ServicesRedeployOutput: {
             /** @description the deploy's number within the service */
@@ -17552,7 +18250,7 @@ export interface components {
                     /** @description the memory limit that deploy ran with; absent when it had none. Only meaningful when deploy is set */
                     memory_mb?: number;
                 } | null;
-                /** @description what changed since the live deploy and applies at the next deploy: environment, files, storage, memory, cpus, no_new_privileges, command, run_options */
+                /** @description what changed since the live deploy and applies at the next deploy: environment, files, storage, memory, cpus, no_new_privileges, command, run_options, shared variables */
                 pending_changes?: string[];
                 /** @description the saved extra processes; left out when there are none */
                 processes?: {
@@ -17572,13 +18270,38 @@ export interface components {
                 protected?: boolean;
                 /** @description the host port the proxy serves; null when not exposed */
                 public_port?: number | null;
+                /** @description set when the look for missed pushes after this start found a newer commit, could not ask, or warns about the repository */
+                push_check?: {
+                    branch: string;
+                    /** @description when the Git host was asked */
+                    checked_at: string;
+                    /** @description a newer commit of the branch that was not built here */
+                    commit?: string;
+                    /** @description the Git host */
+                    host: string;
+                    /** @description unknown_id or hidden_id: the commit is offered, but that this is still the same repository could not be checked */
+                    identity?: string;
+                    /** @description the live version was not built from this branch: an image, a promoted version or an uploaded folder */
+                    not_from_branch?: boolean;
+                    /** @description why the branch could not be checked: no_answer, busy, refused, not_found, bad_answer, no_branch or not_reached */
+                    problem?: string;
+                    /** @description the live version is one that was rolled back to */
+                    rolled_back?: boolean;
+                    /** @description the commit of the live version, when it is known */
+                    running?: string;
+                    /** @description other or moved: the address may lead to another repository now; no commit is offered */
+                    warning?: string;
+                    warning_at?: string;
+                } | null;
+                /** @description the most memory one container of the app held in the last 7 days, in MB, without the file cache; left out of services.list and when too little was measured */
+                recent_memory_mb?: number;
                 /** @description a push that started nothing because a restore held the app or a move refused it, until a deploy other than a redeploy or a rollback goes live */
                 refused_push?: {
                     /** @description when the newest such push arrived */
                     at: string;
                     /** @description the commit it named; left out when it named none */
                     commit?: string;
-                    /** @description held: a restore of the server held the app; moved: a move of the app refused it */
+                    /** @description held: a restore of the server held the app; moved: a move of the app refused it; stopped: the service was stopped */
                     reason?: string;
                 } | null;
                 /** @description the saved copies of the web process; left out when it is 1 */
@@ -17633,7 +18356,7 @@ export interface components {
                 server_status?: string;
                 /** @description <project>/<service>: the name every service action takes */
                 service: string;
-                /** @description not_deployed, moved (the app runs on another server now and its old version is kept for going back), running, restarting, exited, missing or unknown (the events stream is down or the first resync has not finished); a static site shows published, or missing while its files are gone */
+                /** @description not_deployed, moved (the app runs on another server now and its old version is kept for going back), running, restarting, exited, missing, stopping, stopped, stop_failed, starting, start_failed or unknown (the events stream is down or the first resync has not finished); a static site shows published, or missing while its files are gone */
                 state: string;
                 /** @description how many seconds ago that last state was read (the server's last check) */
                 state_age_s?: number | null;
@@ -17641,6 +18364,17 @@ export interface components {
                 static?: {
                     dir: string;
                     spa: boolean;
+                } | null;
+                /** @description set while the service is wanted stopped (services.stop), and after a Start that failed */
+                stop?: {
+                    /** @description when it was stopped; left out for a failed Start */
+                    at?: string;
+                    /** @description an administrator stopped it: only an administrator starts it */
+                    by_admin?: boolean;
+                    /** @description why the Stop or the Start failed */
+                    reason?: string;
+                    /** @description while stopping: the kind of job the Stop waits for (backup, deploy, build, ...); the app still runs */
+                    waiting_for?: string;
                 } | null;
                 stop_grace_s: number;
                 /** @description blue_green or stop_first */
@@ -17667,6 +18401,8 @@ export interface components {
         ServicesRollbackInput: {
             /** @description <project>/<service> */
             service: string;
+            /** @description of a stopped service: also start it. An API token has to say true; what an administrator stopped needs an administrator */
+            start?: boolean;
             /** @description the number of an earlier deploy that was once live */
             to: number;
         };
@@ -18090,7 +18826,7 @@ export interface components {
                     /** @description the memory limit that deploy ran with; absent when it had none. Only meaningful when deploy is set */
                     memory_mb?: number;
                 } | null;
-                /** @description what changed since the live deploy and applies at the next deploy: environment, files, storage, memory, cpus, no_new_privileges, command, run_options */
+                /** @description what changed since the live deploy and applies at the next deploy: environment, files, storage, memory, cpus, no_new_privileges, command, run_options, shared variables */
                 pending_changes?: string[];
                 /** @description the saved extra processes; left out when there are none */
                 processes?: {
@@ -18110,13 +18846,38 @@ export interface components {
                 protected?: boolean;
                 /** @description the host port the proxy serves; null when not exposed */
                 public_port?: number | null;
+                /** @description set when the look for missed pushes after this start found a newer commit, could not ask, or warns about the repository */
+                push_check?: {
+                    branch: string;
+                    /** @description when the Git host was asked */
+                    checked_at: string;
+                    /** @description a newer commit of the branch that was not built here */
+                    commit?: string;
+                    /** @description the Git host */
+                    host: string;
+                    /** @description unknown_id or hidden_id: the commit is offered, but that this is still the same repository could not be checked */
+                    identity?: string;
+                    /** @description the live version was not built from this branch: an image, a promoted version or an uploaded folder */
+                    not_from_branch?: boolean;
+                    /** @description why the branch could not be checked: no_answer, busy, refused, not_found, bad_answer, no_branch or not_reached */
+                    problem?: string;
+                    /** @description the live version is one that was rolled back to */
+                    rolled_back?: boolean;
+                    /** @description the commit of the live version, when it is known */
+                    running?: string;
+                    /** @description other or moved: the address may lead to another repository now; no commit is offered */
+                    warning?: string;
+                    warning_at?: string;
+                } | null;
+                /** @description the most memory one container of the app held in the last 7 days, in MB, without the file cache; left out of services.list and when too little was measured */
+                recent_memory_mb?: number;
                 /** @description a push that started nothing because a restore held the app or a move refused it, until a deploy other than a redeploy or a rollback goes live */
                 refused_push?: {
                     /** @description when the newest such push arrived */
                     at: string;
                     /** @description the commit it named; left out when it named none */
                     commit?: string;
-                    /** @description held: a restore of the server held the app; moved: a move of the app refused it */
+                    /** @description held: a restore of the server held the app; moved: a move of the app refused it; stopped: the service was stopped */
                     reason?: string;
                 } | null;
                 /** @description the saved copies of the web process; left out when it is 1 */
@@ -18171,7 +18932,7 @@ export interface components {
                 server_status?: string;
                 /** @description <project>/<service>: the name every service action takes */
                 service: string;
-                /** @description not_deployed, moved (the app runs on another server now and its old version is kept for going back), running, restarting, exited, missing or unknown (the events stream is down or the first resync has not finished); a static site shows published, or missing while its files are gone */
+                /** @description not_deployed, moved (the app runs on another server now and its old version is kept for going back), running, restarting, exited, missing, stopping, stopped, stop_failed, starting, start_failed or unknown (the events stream is down or the first resync has not finished); a static site shows published, or missing while its files are gone */
                 state: string;
                 /** @description how many seconds ago that last state was read (the server's last check) */
                 state_age_s?: number | null;
@@ -18179,6 +18940,17 @@ export interface components {
                 static?: {
                     dir: string;
                     spa: boolean;
+                } | null;
+                /** @description set while the service is wanted stopped (services.stop), and after a Start that failed */
+                stop?: {
+                    /** @description when it was stopped; left out for a failed Start */
+                    at?: string;
+                    /** @description an administrator stopped it: only an administrator starts it */
+                    by_admin?: boolean;
+                    /** @description why the Stop or the Start failed */
+                    reason?: string;
+                    /** @description while stopping: the kind of job the Stop waits for (backup, deploy, build, ...); the app still runs */
+                    waiting_for?: string;
                 } | null;
                 stop_grace_s: number;
                 /** @description blue_green or stop_first */
@@ -18593,7 +19365,7 @@ export interface components {
                     /** @description the memory limit that deploy ran with; absent when it had none. Only meaningful when deploy is set */
                     memory_mb?: number;
                 } | null;
-                /** @description what changed since the live deploy and applies at the next deploy: environment, files, storage, memory, cpus, no_new_privileges, command, run_options */
+                /** @description what changed since the live deploy and applies at the next deploy: environment, files, storage, memory, cpus, no_new_privileges, command, run_options, shared variables */
                 pending_changes?: string[];
                 /** @description the saved extra processes; left out when there are none */
                 processes?: {
@@ -18613,13 +19385,38 @@ export interface components {
                 protected?: boolean;
                 /** @description the host port the proxy serves; null when not exposed */
                 public_port?: number | null;
+                /** @description set when the look for missed pushes after this start found a newer commit, could not ask, or warns about the repository */
+                push_check?: {
+                    branch: string;
+                    /** @description when the Git host was asked */
+                    checked_at: string;
+                    /** @description a newer commit of the branch that was not built here */
+                    commit?: string;
+                    /** @description the Git host */
+                    host: string;
+                    /** @description unknown_id or hidden_id: the commit is offered, but that this is still the same repository could not be checked */
+                    identity?: string;
+                    /** @description the live version was not built from this branch: an image, a promoted version or an uploaded folder */
+                    not_from_branch?: boolean;
+                    /** @description why the branch could not be checked: no_answer, busy, refused, not_found, bad_answer, no_branch or not_reached */
+                    problem?: string;
+                    /** @description the live version is one that was rolled back to */
+                    rolled_back?: boolean;
+                    /** @description the commit of the live version, when it is known */
+                    running?: string;
+                    /** @description other or moved: the address may lead to another repository now; no commit is offered */
+                    warning?: string;
+                    warning_at?: string;
+                } | null;
+                /** @description the most memory one container of the app held in the last 7 days, in MB, without the file cache; left out of services.list and when too little was measured */
+                recent_memory_mb?: number;
                 /** @description a push that started nothing because a restore held the app or a move refused it, until a deploy other than a redeploy or a rollback goes live */
                 refused_push?: {
                     /** @description when the newest such push arrived */
                     at: string;
                     /** @description the commit it named; left out when it named none */
                     commit?: string;
-                    /** @description held: a restore of the server held the app; moved: a move of the app refused it */
+                    /** @description held: a restore of the server held the app; moved: a move of the app refused it; stopped: the service was stopped */
                     reason?: string;
                 } | null;
                 /** @description the saved copies of the web process; left out when it is 1 */
@@ -18674,7 +19471,7 @@ export interface components {
                 server_status?: string;
                 /** @description <project>/<service>: the name every service action takes */
                 service: string;
-                /** @description not_deployed, moved (the app runs on another server now and its old version is kept for going back), running, restarting, exited, missing or unknown (the events stream is down or the first resync has not finished); a static site shows published, or missing while its files are gone */
+                /** @description not_deployed, moved (the app runs on another server now and its old version is kept for going back), running, restarting, exited, missing, stopping, stopped, stop_failed, starting, start_failed or unknown (the events stream is down or the first resync has not finished); a static site shows published, or missing while its files are gone */
                 state: string;
                 /** @description how many seconds ago that last state was read (the server's last check) */
                 state_age_s?: number | null;
@@ -18682,6 +19479,17 @@ export interface components {
                 static?: {
                     dir: string;
                     spa: boolean;
+                } | null;
+                /** @description set while the service is wanted stopped (services.stop), and after a Start that failed */
+                stop?: {
+                    /** @description when it was stopped; left out for a failed Start */
+                    at?: string;
+                    /** @description an administrator stopped it: only an administrator starts it */
+                    by_admin?: boolean;
+                    /** @description why the Stop or the Start failed */
+                    reason?: string;
+                    /** @description while stopping: the kind of job the Stop waits for (backup, deploy, build, ...); the app still runs */
+                    waiting_for?: string;
                 } | null;
                 stop_grace_s: number;
                 /** @description blue_green or stop_first */
@@ -19059,7 +19867,7 @@ export interface components {
                     /** @description the memory limit that deploy ran with; absent when it had none. Only meaningful when deploy is set */
                     memory_mb?: number;
                 } | null;
-                /** @description what changed since the live deploy and applies at the next deploy: environment, files, storage, memory, cpus, no_new_privileges, command, run_options */
+                /** @description what changed since the live deploy and applies at the next deploy: environment, files, storage, memory, cpus, no_new_privileges, command, run_options, shared variables */
                 pending_changes?: string[];
                 /** @description the saved extra processes; left out when there are none */
                 processes?: {
@@ -19079,13 +19887,38 @@ export interface components {
                 protected?: boolean;
                 /** @description the host port the proxy serves; null when not exposed */
                 public_port?: number | null;
+                /** @description set when the look for missed pushes after this start found a newer commit, could not ask, or warns about the repository */
+                push_check?: {
+                    branch: string;
+                    /** @description when the Git host was asked */
+                    checked_at: string;
+                    /** @description a newer commit of the branch that was not built here */
+                    commit?: string;
+                    /** @description the Git host */
+                    host: string;
+                    /** @description unknown_id or hidden_id: the commit is offered, but that this is still the same repository could not be checked */
+                    identity?: string;
+                    /** @description the live version was not built from this branch: an image, a promoted version or an uploaded folder */
+                    not_from_branch?: boolean;
+                    /** @description why the branch could not be checked: no_answer, busy, refused, not_found, bad_answer, no_branch or not_reached */
+                    problem?: string;
+                    /** @description the live version is one that was rolled back to */
+                    rolled_back?: boolean;
+                    /** @description the commit of the live version, when it is known */
+                    running?: string;
+                    /** @description other or moved: the address may lead to another repository now; no commit is offered */
+                    warning?: string;
+                    warning_at?: string;
+                } | null;
+                /** @description the most memory one container of the app held in the last 7 days, in MB, without the file cache; left out of services.list and when too little was measured */
+                recent_memory_mb?: number;
                 /** @description a push that started nothing because a restore held the app or a move refused it, until a deploy other than a redeploy or a rollback goes live */
                 refused_push?: {
                     /** @description when the newest such push arrived */
                     at: string;
                     /** @description the commit it named; left out when it named none */
                     commit?: string;
-                    /** @description held: a restore of the server held the app; moved: a move of the app refused it */
+                    /** @description held: a restore of the server held the app; moved: a move of the app refused it; stopped: the service was stopped */
                     reason?: string;
                 } | null;
                 /** @description the saved copies of the web process; left out when it is 1 */
@@ -19140,7 +19973,7 @@ export interface components {
                 server_status?: string;
                 /** @description <project>/<service>: the name every service action takes */
                 service: string;
-                /** @description not_deployed, moved (the app runs on another server now and its old version is kept for going back), running, restarting, exited, missing or unknown (the events stream is down or the first resync has not finished); a static site shows published, or missing while its files are gone */
+                /** @description not_deployed, moved (the app runs on another server now and its old version is kept for going back), running, restarting, exited, missing, stopping, stopped, stop_failed, starting, start_failed or unknown (the events stream is down or the first resync has not finished); a static site shows published, or missing while its files are gone */
                 state: string;
                 /** @description how many seconds ago that last state was read (the server's last check) */
                 state_age_s?: number | null;
@@ -19148,6 +19981,17 @@ export interface components {
                 static?: {
                     dir: string;
                     spa: boolean;
+                } | null;
+                /** @description set while the service is wanted stopped (services.stop), and after a Start that failed */
+                stop?: {
+                    /** @description when it was stopped; left out for a failed Start */
+                    at?: string;
+                    /** @description an administrator stopped it: only an administrator starts it */
+                    by_admin?: boolean;
+                    /** @description why the Stop or the Start failed */
+                    reason?: string;
+                    /** @description while stopping: the kind of job the Stop waits for (backup, deploy, build, ...); the app still runs */
+                    waiting_for?: string;
                 } | null;
                 stop_grace_s: number;
                 /** @description blue_green or stop_first */
@@ -19592,7 +20436,7 @@ export interface components {
                     /** @description the memory limit that deploy ran with; absent when it had none. Only meaningful when deploy is set */
                     memory_mb?: number;
                 } | null;
-                /** @description what changed since the live deploy and applies at the next deploy: environment, files, storage, memory, cpus, no_new_privileges, command, run_options */
+                /** @description what changed since the live deploy and applies at the next deploy: environment, files, storage, memory, cpus, no_new_privileges, command, run_options, shared variables */
                 pending_changes?: string[];
                 /** @description the saved extra processes; left out when there are none */
                 processes?: {
@@ -19612,13 +20456,38 @@ export interface components {
                 protected?: boolean;
                 /** @description the host port the proxy serves; null when not exposed */
                 public_port?: number | null;
+                /** @description set when the look for missed pushes after this start found a newer commit, could not ask, or warns about the repository */
+                push_check?: {
+                    branch: string;
+                    /** @description when the Git host was asked */
+                    checked_at: string;
+                    /** @description a newer commit of the branch that was not built here */
+                    commit?: string;
+                    /** @description the Git host */
+                    host: string;
+                    /** @description unknown_id or hidden_id: the commit is offered, but that this is still the same repository could not be checked */
+                    identity?: string;
+                    /** @description the live version was not built from this branch: an image, a promoted version or an uploaded folder */
+                    not_from_branch?: boolean;
+                    /** @description why the branch could not be checked: no_answer, busy, refused, not_found, bad_answer, no_branch or not_reached */
+                    problem?: string;
+                    /** @description the live version is one that was rolled back to */
+                    rolled_back?: boolean;
+                    /** @description the commit of the live version, when it is known */
+                    running?: string;
+                    /** @description other or moved: the address may lead to another repository now; no commit is offered */
+                    warning?: string;
+                    warning_at?: string;
+                } | null;
+                /** @description the most memory one container of the app held in the last 7 days, in MB, without the file cache; left out of services.list and when too little was measured */
+                recent_memory_mb?: number;
                 /** @description a push that started nothing because a restore held the app or a move refused it, until a deploy other than a redeploy or a rollback goes live */
                 refused_push?: {
                     /** @description when the newest such push arrived */
                     at: string;
                     /** @description the commit it named; left out when it named none */
                     commit?: string;
-                    /** @description held: a restore of the server held the app; moved: a move of the app refused it */
+                    /** @description held: a restore of the server held the app; moved: a move of the app refused it; stopped: the service was stopped */
                     reason?: string;
                 } | null;
                 /** @description the saved copies of the web process; left out when it is 1 */
@@ -19673,7 +20542,7 @@ export interface components {
                 server_status?: string;
                 /** @description <project>/<service>: the name every service action takes */
                 service: string;
-                /** @description not_deployed, moved (the app runs on another server now and its old version is kept for going back), running, restarting, exited, missing or unknown (the events stream is down or the first resync has not finished); a static site shows published, or missing while its files are gone */
+                /** @description not_deployed, moved (the app runs on another server now and its old version is kept for going back), running, restarting, exited, missing, stopping, stopped, stop_failed, starting, start_failed or unknown (the events stream is down or the first resync has not finished); a static site shows published, or missing while its files are gone */
                 state: string;
                 /** @description how many seconds ago that last state was read (the server's last check) */
                 state_age_s?: number | null;
@@ -19681,6 +20550,17 @@ export interface components {
                 static?: {
                     dir: string;
                     spa: boolean;
+                } | null;
+                /** @description set while the service is wanted stopped (services.stop), and after a Start that failed */
+                stop?: {
+                    /** @description when it was stopped; left out for a failed Start */
+                    at?: string;
+                    /** @description an administrator stopped it: only an administrator starts it */
+                    by_admin?: boolean;
+                    /** @description why the Stop or the Start failed */
+                    reason?: string;
+                    /** @description while stopping: the kind of job the Stop waits for (backup, deploy, build, ...); the app still runs */
+                    waiting_for?: string;
                 } | null;
                 stop_grace_s: number;
                 /** @description blue_green or stop_first */
@@ -20040,7 +20920,7 @@ export interface components {
                     /** @description the memory limit that deploy ran with; absent when it had none. Only meaningful when deploy is set */
                     memory_mb?: number;
                 } | null;
-                /** @description what changed since the live deploy and applies at the next deploy: environment, files, storage, memory, cpus, no_new_privileges, command, run_options */
+                /** @description what changed since the live deploy and applies at the next deploy: environment, files, storage, memory, cpus, no_new_privileges, command, run_options, shared variables */
                 pending_changes?: string[];
                 /** @description the saved extra processes; left out when there are none */
                 processes?: {
@@ -20060,13 +20940,38 @@ export interface components {
                 protected?: boolean;
                 /** @description the host port the proxy serves; null when not exposed */
                 public_port?: number | null;
+                /** @description set when the look for missed pushes after this start found a newer commit, could not ask, or warns about the repository */
+                push_check?: {
+                    branch: string;
+                    /** @description when the Git host was asked */
+                    checked_at: string;
+                    /** @description a newer commit of the branch that was not built here */
+                    commit?: string;
+                    /** @description the Git host */
+                    host: string;
+                    /** @description unknown_id or hidden_id: the commit is offered, but that this is still the same repository could not be checked */
+                    identity?: string;
+                    /** @description the live version was not built from this branch: an image, a promoted version or an uploaded folder */
+                    not_from_branch?: boolean;
+                    /** @description why the branch could not be checked: no_answer, busy, refused, not_found, bad_answer, no_branch or not_reached */
+                    problem?: string;
+                    /** @description the live version is one that was rolled back to */
+                    rolled_back?: boolean;
+                    /** @description the commit of the live version, when it is known */
+                    running?: string;
+                    /** @description other or moved: the address may lead to another repository now; no commit is offered */
+                    warning?: string;
+                    warning_at?: string;
+                } | null;
+                /** @description the most memory one container of the app held in the last 7 days, in MB, without the file cache; left out of services.list and when too little was measured */
+                recent_memory_mb?: number;
                 /** @description a push that started nothing because a restore held the app or a move refused it, until a deploy other than a redeploy or a rollback goes live */
                 refused_push?: {
                     /** @description when the newest such push arrived */
                     at: string;
                     /** @description the commit it named; left out when it named none */
                     commit?: string;
-                    /** @description held: a restore of the server held the app; moved: a move of the app refused it */
+                    /** @description held: a restore of the server held the app; moved: a move of the app refused it; stopped: the service was stopped */
                     reason?: string;
                 } | null;
                 /** @description the saved copies of the web process; left out when it is 1 */
@@ -20121,7 +21026,7 @@ export interface components {
                 server_status?: string;
                 /** @description <project>/<service>: the name every service action takes */
                 service: string;
-                /** @description not_deployed, moved (the app runs on another server now and its old version is kept for going back), running, restarting, exited, missing or unknown (the events stream is down or the first resync has not finished); a static site shows published, or missing while its files are gone */
+                /** @description not_deployed, moved (the app runs on another server now and its old version is kept for going back), running, restarting, exited, missing, stopping, stopped, stop_failed, starting, start_failed or unknown (the events stream is down or the first resync has not finished); a static site shows published, or missing while its files are gone */
                 state: string;
                 /** @description how many seconds ago that last state was read (the server's last check) */
                 state_age_s?: number | null;
@@ -20129,6 +21034,17 @@ export interface components {
                 static?: {
                     dir: string;
                     spa: boolean;
+                } | null;
+                /** @description set while the service is wanted stopped (services.stop), and after a Start that failed */
+                stop?: {
+                    /** @description when it was stopped; left out for a failed Start */
+                    at?: string;
+                    /** @description an administrator stopped it: only an administrator starts it */
+                    by_admin?: boolean;
+                    /** @description why the Stop or the Start failed */
+                    reason?: string;
+                    /** @description while stopping: the kind of job the Stop waits for (backup, deploy, build, ...); the app still runs */
+                    waiting_for?: string;
                 } | null;
                 stop_grace_s: number;
                 /** @description blue_green or stop_first */
@@ -20531,7 +21447,7 @@ export interface components {
                     /** @description the memory limit that deploy ran with; absent when it had none. Only meaningful when deploy is set */
                     memory_mb?: number;
                 } | null;
-                /** @description what changed since the live deploy and applies at the next deploy: environment, files, storage, memory, cpus, no_new_privileges, command, run_options */
+                /** @description what changed since the live deploy and applies at the next deploy: environment, files, storage, memory, cpus, no_new_privileges, command, run_options, shared variables */
                 pending_changes?: string[];
                 /** @description the saved extra processes; left out when there are none */
                 processes?: {
@@ -20551,13 +21467,38 @@ export interface components {
                 protected?: boolean;
                 /** @description the host port the proxy serves; null when not exposed */
                 public_port?: number | null;
+                /** @description set when the look for missed pushes after this start found a newer commit, could not ask, or warns about the repository */
+                push_check?: {
+                    branch: string;
+                    /** @description when the Git host was asked */
+                    checked_at: string;
+                    /** @description a newer commit of the branch that was not built here */
+                    commit?: string;
+                    /** @description the Git host */
+                    host: string;
+                    /** @description unknown_id or hidden_id: the commit is offered, but that this is still the same repository could not be checked */
+                    identity?: string;
+                    /** @description the live version was not built from this branch: an image, a promoted version or an uploaded folder */
+                    not_from_branch?: boolean;
+                    /** @description why the branch could not be checked: no_answer, busy, refused, not_found, bad_answer, no_branch or not_reached */
+                    problem?: string;
+                    /** @description the live version is one that was rolled back to */
+                    rolled_back?: boolean;
+                    /** @description the commit of the live version, when it is known */
+                    running?: string;
+                    /** @description other or moved: the address may lead to another repository now; no commit is offered */
+                    warning?: string;
+                    warning_at?: string;
+                } | null;
+                /** @description the most memory one container of the app held in the last 7 days, in MB, without the file cache; left out of services.list and when too little was measured */
+                recent_memory_mb?: number;
                 /** @description a push that started nothing because a restore held the app or a move refused it, until a deploy other than a redeploy or a rollback goes live */
                 refused_push?: {
                     /** @description when the newest such push arrived */
                     at: string;
                     /** @description the commit it named; left out when it named none */
                     commit?: string;
-                    /** @description held: a restore of the server held the app; moved: a move of the app refused it */
+                    /** @description held: a restore of the server held the app; moved: a move of the app refused it; stopped: the service was stopped */
                     reason?: string;
                 } | null;
                 /** @description the saved copies of the web process; left out when it is 1 */
@@ -20612,7 +21553,7 @@ export interface components {
                 server_status?: string;
                 /** @description <project>/<service>: the name every service action takes */
                 service: string;
-                /** @description not_deployed, moved (the app runs on another server now and its old version is kept for going back), running, restarting, exited, missing or unknown (the events stream is down or the first resync has not finished); a static site shows published, or missing while its files are gone */
+                /** @description not_deployed, moved (the app runs on another server now and its old version is kept for going back), running, restarting, exited, missing, stopping, stopped, stop_failed, starting, start_failed or unknown (the events stream is down or the first resync has not finished); a static site shows published, or missing while its files are gone */
                 state: string;
                 /** @description how many seconds ago that last state was read (the server's last check) */
                 state_age_s?: number | null;
@@ -20620,6 +21561,17 @@ export interface components {
                 static?: {
                     dir: string;
                     spa: boolean;
+                } | null;
+                /** @description set while the service is wanted stopped (services.stop), and after a Start that failed */
+                stop?: {
+                    /** @description when it was stopped; left out for a failed Start */
+                    at?: string;
+                    /** @description an administrator stopped it: only an administrator starts it */
+                    by_admin?: boolean;
+                    /** @description why the Stop or the Start failed */
+                    reason?: string;
+                    /** @description while stopping: the kind of job the Stop waits for (backup, deploy, build, ...); the app still runs */
+                    waiting_for?: string;
                 } | null;
                 stop_grace_s: number;
                 /** @description blue_green or stop_first */
@@ -21003,7 +21955,7 @@ export interface components {
                     /** @description the memory limit that deploy ran with; absent when it had none. Only meaningful when deploy is set */
                     memory_mb?: number;
                 } | null;
-                /** @description what changed since the live deploy and applies at the next deploy: environment, files, storage, memory, cpus, no_new_privileges, command, run_options */
+                /** @description what changed since the live deploy and applies at the next deploy: environment, files, storage, memory, cpus, no_new_privileges, command, run_options, shared variables */
                 pending_changes?: string[];
                 /** @description the saved extra processes; left out when there are none */
                 processes?: {
@@ -21023,13 +21975,38 @@ export interface components {
                 protected?: boolean;
                 /** @description the host port the proxy serves; null when not exposed */
                 public_port?: number | null;
+                /** @description set when the look for missed pushes after this start found a newer commit, could not ask, or warns about the repository */
+                push_check?: {
+                    branch: string;
+                    /** @description when the Git host was asked */
+                    checked_at: string;
+                    /** @description a newer commit of the branch that was not built here */
+                    commit?: string;
+                    /** @description the Git host */
+                    host: string;
+                    /** @description unknown_id or hidden_id: the commit is offered, but that this is still the same repository could not be checked */
+                    identity?: string;
+                    /** @description the live version was not built from this branch: an image, a promoted version or an uploaded folder */
+                    not_from_branch?: boolean;
+                    /** @description why the branch could not be checked: no_answer, busy, refused, not_found, bad_answer, no_branch or not_reached */
+                    problem?: string;
+                    /** @description the live version is one that was rolled back to */
+                    rolled_back?: boolean;
+                    /** @description the commit of the live version, when it is known */
+                    running?: string;
+                    /** @description other or moved: the address may lead to another repository now; no commit is offered */
+                    warning?: string;
+                    warning_at?: string;
+                } | null;
+                /** @description the most memory one container of the app held in the last 7 days, in MB, without the file cache; left out of services.list and when too little was measured */
+                recent_memory_mb?: number;
                 /** @description a push that started nothing because a restore held the app or a move refused it, until a deploy other than a redeploy or a rollback goes live */
                 refused_push?: {
                     /** @description when the newest such push arrived */
                     at: string;
                     /** @description the commit it named; left out when it named none */
                     commit?: string;
-                    /** @description held: a restore of the server held the app; moved: a move of the app refused it */
+                    /** @description held: a restore of the server held the app; moved: a move of the app refused it; stopped: the service was stopped */
                     reason?: string;
                 } | null;
                 /** @description the saved copies of the web process; left out when it is 1 */
@@ -21084,7 +22061,7 @@ export interface components {
                 server_status?: string;
                 /** @description <project>/<service>: the name every service action takes */
                 service: string;
-                /** @description not_deployed, moved (the app runs on another server now and its old version is kept for going back), running, restarting, exited, missing or unknown (the events stream is down or the first resync has not finished); a static site shows published, or missing while its files are gone */
+                /** @description not_deployed, moved (the app runs on another server now and its old version is kept for going back), running, restarting, exited, missing, stopping, stopped, stop_failed, starting, start_failed or unknown (the events stream is down or the first resync has not finished); a static site shows published, or missing while its files are gone */
                 state: string;
                 /** @description how many seconds ago that last state was read (the server's last check) */
                 state_age_s?: number | null;
@@ -21092,6 +22069,17 @@ export interface components {
                 static?: {
                     dir: string;
                     spa: boolean;
+                } | null;
+                /** @description set while the service is wanted stopped (services.stop), and after a Start that failed */
+                stop?: {
+                    /** @description when it was stopped; left out for a failed Start */
+                    at?: string;
+                    /** @description an administrator stopped it: only an administrator starts it */
+                    by_admin?: boolean;
+                    /** @description why the Stop or the Start failed */
+                    reason?: string;
+                    /** @description while stopping: the kind of job the Stop waits for (backup, deploy, build, ...); the app still runs */
+                    waiting_for?: string;
                 } | null;
                 stop_grace_s: number;
                 /** @description blue_green or stop_first */
@@ -21449,7 +22437,7 @@ export interface components {
                     /** @description the memory limit that deploy ran with; absent when it had none. Only meaningful when deploy is set */
                     memory_mb?: number;
                 } | null;
-                /** @description what changed since the live deploy and applies at the next deploy: environment, files, storage, memory, cpus, no_new_privileges, command, run_options */
+                /** @description what changed since the live deploy and applies at the next deploy: environment, files, storage, memory, cpus, no_new_privileges, command, run_options, shared variables */
                 pending_changes?: string[];
                 /** @description the saved extra processes; left out when there are none */
                 processes?: {
@@ -21469,13 +22457,38 @@ export interface components {
                 protected?: boolean;
                 /** @description the host port the proxy serves; null when not exposed */
                 public_port?: number | null;
+                /** @description set when the look for missed pushes after this start found a newer commit, could not ask, or warns about the repository */
+                push_check?: {
+                    branch: string;
+                    /** @description when the Git host was asked */
+                    checked_at: string;
+                    /** @description a newer commit of the branch that was not built here */
+                    commit?: string;
+                    /** @description the Git host */
+                    host: string;
+                    /** @description unknown_id or hidden_id: the commit is offered, but that this is still the same repository could not be checked */
+                    identity?: string;
+                    /** @description the live version was not built from this branch: an image, a promoted version or an uploaded folder */
+                    not_from_branch?: boolean;
+                    /** @description why the branch could not be checked: no_answer, busy, refused, not_found, bad_answer, no_branch or not_reached */
+                    problem?: string;
+                    /** @description the live version is one that was rolled back to */
+                    rolled_back?: boolean;
+                    /** @description the commit of the live version, when it is known */
+                    running?: string;
+                    /** @description other or moved: the address may lead to another repository now; no commit is offered */
+                    warning?: string;
+                    warning_at?: string;
+                } | null;
+                /** @description the most memory one container of the app held in the last 7 days, in MB, without the file cache; left out of services.list and when too little was measured */
+                recent_memory_mb?: number;
                 /** @description a push that started nothing because a restore held the app or a move refused it, until a deploy other than a redeploy or a rollback goes live */
                 refused_push?: {
                     /** @description when the newest such push arrived */
                     at: string;
                     /** @description the commit it named; left out when it named none */
                     commit?: string;
-                    /** @description held: a restore of the server held the app; moved: a move of the app refused it */
+                    /** @description held: a restore of the server held the app; moved: a move of the app refused it; stopped: the service was stopped */
                     reason?: string;
                 } | null;
                 /** @description the saved copies of the web process; left out when it is 1 */
@@ -21530,7 +22543,7 @@ export interface components {
                 server_status?: string;
                 /** @description <project>/<service>: the name every service action takes */
                 service: string;
-                /** @description not_deployed, moved (the app runs on another server now and its old version is kept for going back), running, restarting, exited, missing or unknown (the events stream is down or the first resync has not finished); a static site shows published, or missing while its files are gone */
+                /** @description not_deployed, moved (the app runs on another server now and its old version is kept for going back), running, restarting, exited, missing, stopping, stopped, stop_failed, starting, start_failed or unknown (the events stream is down or the first resync has not finished); a static site shows published, or missing while its files are gone */
                 state: string;
                 /** @description how many seconds ago that last state was read (the server's last check) */
                 state_age_s?: number | null;
@@ -21538,6 +22551,17 @@ export interface components {
                 static?: {
                     dir: string;
                     spa: boolean;
+                } | null;
+                /** @description set while the service is wanted stopped (services.stop), and after a Start that failed */
+                stop?: {
+                    /** @description when it was stopped; left out for a failed Start */
+                    at?: string;
+                    /** @description an administrator stopped it: only an administrator starts it */
+                    by_admin?: boolean;
+                    /** @description why the Stop or the Start failed */
+                    reason?: string;
+                    /** @description while stopping: the kind of job the Stop waits for (backup, deploy, build, ...); the app still runs */
+                    waiting_for?: string;
                 } | null;
                 stop_grace_s: number;
                 /** @description blue_green or stop_first */
@@ -21897,7 +22921,7 @@ export interface components {
                     /** @description the memory limit that deploy ran with; absent when it had none. Only meaningful when deploy is set */
                     memory_mb?: number;
                 } | null;
-                /** @description what changed since the live deploy and applies at the next deploy: environment, files, storage, memory, cpus, no_new_privileges, command, run_options */
+                /** @description what changed since the live deploy and applies at the next deploy: environment, files, storage, memory, cpus, no_new_privileges, command, run_options, shared variables */
                 pending_changes?: string[];
                 /** @description the saved extra processes; left out when there are none */
                 processes?: {
@@ -21917,13 +22941,38 @@ export interface components {
                 protected?: boolean;
                 /** @description the host port the proxy serves; null when not exposed */
                 public_port?: number | null;
+                /** @description set when the look for missed pushes after this start found a newer commit, could not ask, or warns about the repository */
+                push_check?: {
+                    branch: string;
+                    /** @description when the Git host was asked */
+                    checked_at: string;
+                    /** @description a newer commit of the branch that was not built here */
+                    commit?: string;
+                    /** @description the Git host */
+                    host: string;
+                    /** @description unknown_id or hidden_id: the commit is offered, but that this is still the same repository could not be checked */
+                    identity?: string;
+                    /** @description the live version was not built from this branch: an image, a promoted version or an uploaded folder */
+                    not_from_branch?: boolean;
+                    /** @description why the branch could not be checked: no_answer, busy, refused, not_found, bad_answer, no_branch or not_reached */
+                    problem?: string;
+                    /** @description the live version is one that was rolled back to */
+                    rolled_back?: boolean;
+                    /** @description the commit of the live version, when it is known */
+                    running?: string;
+                    /** @description other or moved: the address may lead to another repository now; no commit is offered */
+                    warning?: string;
+                    warning_at?: string;
+                } | null;
+                /** @description the most memory one container of the app held in the last 7 days, in MB, without the file cache; left out of services.list and when too little was measured */
+                recent_memory_mb?: number;
                 /** @description a push that started nothing because a restore held the app or a move refused it, until a deploy other than a redeploy or a rollback goes live */
                 refused_push?: {
                     /** @description when the newest such push arrived */
                     at: string;
                     /** @description the commit it named; left out when it named none */
                     commit?: string;
-                    /** @description held: a restore of the server held the app; moved: a move of the app refused it */
+                    /** @description held: a restore of the server held the app; moved: a move of the app refused it; stopped: the service was stopped */
                     reason?: string;
                 } | null;
                 /** @description the saved copies of the web process; left out when it is 1 */
@@ -21978,7 +23027,7 @@ export interface components {
                 server_status?: string;
                 /** @description <project>/<service>: the name every service action takes */
                 service: string;
-                /** @description not_deployed, moved (the app runs on another server now and its old version is kept for going back), running, restarting, exited, missing or unknown (the events stream is down or the first resync has not finished); a static site shows published, or missing while its files are gone */
+                /** @description not_deployed, moved (the app runs on another server now and its old version is kept for going back), running, restarting, exited, missing, stopping, stopped, stop_failed, starting, start_failed or unknown (the events stream is down or the first resync has not finished); a static site shows published, or missing while its files are gone */
                 state: string;
                 /** @description how many seconds ago that last state was read (the server's last check) */
                 state_age_s?: number | null;
@@ -21986,6 +23035,17 @@ export interface components {
                 static?: {
                     dir: string;
                     spa: boolean;
+                } | null;
+                /** @description set while the service is wanted stopped (services.stop), and after a Start that failed */
+                stop?: {
+                    /** @description when it was stopped; left out for a failed Start */
+                    at?: string;
+                    /** @description an administrator stopped it: only an administrator starts it */
+                    by_admin?: boolean;
+                    /** @description why the Stop or the Start failed */
+                    reason?: string;
+                    /** @description while stopping: the kind of job the Stop waits for (backup, deploy, build, ...); the app still runs */
+                    waiting_for?: string;
                 } | null;
                 stop_grace_s: number;
                 /** @description blue_green or stop_first */
@@ -22353,7 +23413,7 @@ export interface components {
                     /** @description the memory limit that deploy ran with; absent when it had none. Only meaningful when deploy is set */
                     memory_mb?: number;
                 } | null;
-                /** @description what changed since the live deploy and applies at the next deploy: environment, files, storage, memory, cpus, no_new_privileges, command, run_options */
+                /** @description what changed since the live deploy and applies at the next deploy: environment, files, storage, memory, cpus, no_new_privileges, command, run_options, shared variables */
                 pending_changes?: string[];
                 /** @description the saved extra processes; left out when there are none */
                 processes?: {
@@ -22373,13 +23433,38 @@ export interface components {
                 protected?: boolean;
                 /** @description the host port the proxy serves; null when not exposed */
                 public_port?: number | null;
+                /** @description set when the look for missed pushes after this start found a newer commit, could not ask, or warns about the repository */
+                push_check?: {
+                    branch: string;
+                    /** @description when the Git host was asked */
+                    checked_at: string;
+                    /** @description a newer commit of the branch that was not built here */
+                    commit?: string;
+                    /** @description the Git host */
+                    host: string;
+                    /** @description unknown_id or hidden_id: the commit is offered, but that this is still the same repository could not be checked */
+                    identity?: string;
+                    /** @description the live version was not built from this branch: an image, a promoted version or an uploaded folder */
+                    not_from_branch?: boolean;
+                    /** @description why the branch could not be checked: no_answer, busy, refused, not_found, bad_answer, no_branch or not_reached */
+                    problem?: string;
+                    /** @description the live version is one that was rolled back to */
+                    rolled_back?: boolean;
+                    /** @description the commit of the live version, when it is known */
+                    running?: string;
+                    /** @description other or moved: the address may lead to another repository now; no commit is offered */
+                    warning?: string;
+                    warning_at?: string;
+                } | null;
+                /** @description the most memory one container of the app held in the last 7 days, in MB, without the file cache; left out of services.list and when too little was measured */
+                recent_memory_mb?: number;
                 /** @description a push that started nothing because a restore held the app or a move refused it, until a deploy other than a redeploy or a rollback goes live */
                 refused_push?: {
                     /** @description when the newest such push arrived */
                     at: string;
                     /** @description the commit it named; left out when it named none */
                     commit?: string;
-                    /** @description held: a restore of the server held the app; moved: a move of the app refused it */
+                    /** @description held: a restore of the server held the app; moved: a move of the app refused it; stopped: the service was stopped */
                     reason?: string;
                 } | null;
                 /** @description the saved copies of the web process; left out when it is 1 */
@@ -22434,7 +23519,7 @@ export interface components {
                 server_status?: string;
                 /** @description <project>/<service>: the name every service action takes */
                 service: string;
-                /** @description not_deployed, moved (the app runs on another server now and its old version is kept for going back), running, restarting, exited, missing or unknown (the events stream is down or the first resync has not finished); a static site shows published, or missing while its files are gone */
+                /** @description not_deployed, moved (the app runs on another server now and its old version is kept for going back), running, restarting, exited, missing, stopping, stopped, stop_failed, starting, start_failed or unknown (the events stream is down or the first resync has not finished); a static site shows published, or missing while its files are gone */
                 state: string;
                 /** @description how many seconds ago that last state was read (the server's last check) */
                 state_age_s?: number | null;
@@ -22442,6 +23527,17 @@ export interface components {
                 static?: {
                     dir: string;
                     spa: boolean;
+                } | null;
+                /** @description set while the service is wanted stopped (services.stop), and after a Start that failed */
+                stop?: {
+                    /** @description when it was stopped; left out for a failed Start */
+                    at?: string;
+                    /** @description an administrator stopped it: only an administrator starts it */
+                    by_admin?: boolean;
+                    /** @description why the Stop or the Start failed */
+                    reason?: string;
+                    /** @description while stopping: the kind of job the Stop waits for (backup, deploy, build, ...); the app still runs */
+                    waiting_for?: string;
                 } | null;
                 stop_grace_s: number;
                 /** @description blue_green or stop_first */
@@ -22491,6 +23587,32 @@ export interface components {
                 to: string;
             }[];
             service: string;
+        };
+        ServicesStartInput: {
+            /** @description <project>/<service> */
+            service: string;
+        };
+        ServicesStartOutput: {
+            /** @description set when the containers were gone, so the live version is deployed again */
+            deploy?: number;
+            job: number;
+            /** @description <project>/<service> */
+            service: string;
+            /** @description queued: it runs when the service's other work has ended; poll services.get */
+            status: string;
+        };
+        ServicesStopInput: {
+            /** @description <project>/<service> */
+            service: string;
+        };
+        ServicesStopOutput: {
+            /** @description set when the containers were gone, so the live version is deployed again */
+            deploy?: number;
+            job: number;
+            /** @description <project>/<service> */
+            service: string;
+            /** @description queued: it runs when the service's other work has ended; poll services.get */
+            status: string;
         };
         ServicesUpdateInput: {
             container_port?: number | null;
@@ -22842,7 +23964,7 @@ export interface components {
                     /** @description the memory limit that deploy ran with; absent when it had none. Only meaningful when deploy is set */
                     memory_mb?: number;
                 } | null;
-                /** @description what changed since the live deploy and applies at the next deploy: environment, files, storage, memory, cpus, no_new_privileges, command, run_options */
+                /** @description what changed since the live deploy and applies at the next deploy: environment, files, storage, memory, cpus, no_new_privileges, command, run_options, shared variables */
                 pending_changes?: string[];
                 /** @description the saved extra processes; left out when there are none */
                 processes?: {
@@ -22862,13 +23984,38 @@ export interface components {
                 protected?: boolean;
                 /** @description the host port the proxy serves; null when not exposed */
                 public_port?: number | null;
+                /** @description set when the look for missed pushes after this start found a newer commit, could not ask, or warns about the repository */
+                push_check?: {
+                    branch: string;
+                    /** @description when the Git host was asked */
+                    checked_at: string;
+                    /** @description a newer commit of the branch that was not built here */
+                    commit?: string;
+                    /** @description the Git host */
+                    host: string;
+                    /** @description unknown_id or hidden_id: the commit is offered, but that this is still the same repository could not be checked */
+                    identity?: string;
+                    /** @description the live version was not built from this branch: an image, a promoted version or an uploaded folder */
+                    not_from_branch?: boolean;
+                    /** @description why the branch could not be checked: no_answer, busy, refused, not_found, bad_answer, no_branch or not_reached */
+                    problem?: string;
+                    /** @description the live version is one that was rolled back to */
+                    rolled_back?: boolean;
+                    /** @description the commit of the live version, when it is known */
+                    running?: string;
+                    /** @description other or moved: the address may lead to another repository now; no commit is offered */
+                    warning?: string;
+                    warning_at?: string;
+                } | null;
+                /** @description the most memory one container of the app held in the last 7 days, in MB, without the file cache; left out of services.list and when too little was measured */
+                recent_memory_mb?: number;
                 /** @description a push that started nothing because a restore held the app or a move refused it, until a deploy other than a redeploy or a rollback goes live */
                 refused_push?: {
                     /** @description when the newest such push arrived */
                     at: string;
                     /** @description the commit it named; left out when it named none */
                     commit?: string;
-                    /** @description held: a restore of the server held the app; moved: a move of the app refused it */
+                    /** @description held: a restore of the server held the app; moved: a move of the app refused it; stopped: the service was stopped */
                     reason?: string;
                 } | null;
                 /** @description the saved copies of the web process; left out when it is 1 */
@@ -22923,7 +24070,7 @@ export interface components {
                 server_status?: string;
                 /** @description <project>/<service>: the name every service action takes */
                 service: string;
-                /** @description not_deployed, moved (the app runs on another server now and its old version is kept for going back), running, restarting, exited, missing or unknown (the events stream is down or the first resync has not finished); a static site shows published, or missing while its files are gone */
+                /** @description not_deployed, moved (the app runs on another server now and its old version is kept for going back), running, restarting, exited, missing, stopping, stopped, stop_failed, starting, start_failed or unknown (the events stream is down or the first resync has not finished); a static site shows published, or missing while its files are gone */
                 state: string;
                 /** @description how many seconds ago that last state was read (the server's last check) */
                 state_age_s?: number | null;
@@ -22931,6 +24078,17 @@ export interface components {
                 static?: {
                     dir: string;
                     spa: boolean;
+                } | null;
+                /** @description set while the service is wanted stopped (services.stop), and after a Start that failed */
+                stop?: {
+                    /** @description when it was stopped; left out for a failed Start */
+                    at?: string;
+                    /** @description an administrator stopped it: only an administrator starts it */
+                    by_admin?: boolean;
+                    /** @description why the Stop or the Start failed */
+                    reason?: string;
+                    /** @description while stopping: the kind of job the Stop waits for (backup, deploy, build, ...); the app still runs */
+                    waiting_for?: string;
                 } | null;
                 stop_grace_s: number;
                 /** @description blue_green or stop_first */
@@ -23032,6 +24190,193 @@ export interface components {
                 title: string;
             }[];
         };
+        StateOutsideRemoveInput: {
+            /** @description the id of the app, as the restore page lists it */
+            id: number;
+            /** @description the app's name, typed to confirm */
+            name: string;
+        };
+        StateOutsideRemoveOutput: {
+            /** @description how many containers were removed; volumes stay */
+            removed: number;
+            /** @description servers that could not be asked */
+            unchecked?: string[];
+        };
+        StateRestoreBackInput: {
+            /**
+             * Format: password
+             * @description a one-time code from the authenticator, used up by this restore
+             */
+            code: string;
+            /** @description the panel's domain, or the server's name, typed to confirm */
+            name: string;
+            /** @description accepts that the apps the practice run named are open to more people */
+            open_apps?: boolean;
+            /** Format: password */
+            passphrase?: string;
+            /** @description the id of the practice run */
+            try: string;
+        };
+        StateRestoreBackOutput: {
+            job: number;
+        };
+        StateRestoreInput: {
+            /**
+             * Format: password
+             * @description a one-time code from the authenticator, used up by this restore
+             */
+            code: string;
+            /** @description the panel's domain, or the server's name, typed to confirm */
+            name: string;
+            /** @description accepts that the apps the practice run named are open to more people */
+            open_apps?: boolean;
+            /** Format: password */
+            passphrase?: string;
+            /** @description the id of the practice run */
+            try: string;
+        };
+        StateRestoreOutput: {
+            job: number;
+        };
+        StateRestoreSourcesInput: Record<string, never>;
+        StateRestoreSourcesOutput: {
+            server: {
+                /** Format: date-time */
+                at: string;
+                elsewhere?: boolean;
+                name: string;
+                size: number;
+            }[];
+            server_dir: string;
+            storage: {
+                /** Format: date-time */
+                at: string;
+                elsewhere?: boolean;
+                name: string;
+                size: number;
+            }[];
+            storage_error?: string;
+            /** @description where the storage copies are; absent when there is no storage target */
+            storage_label?: string;
+        };
+        StateRestoreStatusInput: {
+            /** @description also ask Docker which apps run outside the restored state */
+            outside?: boolean;
+        };
+        StateRestoreStatusOutput: {
+            back?: {
+                name: string;
+                /**
+                 * Format: date-time
+                 * @description when it is deleted
+                 */
+                until: string;
+            } | null;
+            job?: {
+                error?: string;
+                id: number;
+                state: string;
+                /** @description queued, check, wait, prepare or restart */
+                step?: string;
+            } | null;
+            last?: {
+                /** Format: date-time */
+                backup_time?: string | null;
+                /** Format: date-time */
+                ended?: string | null;
+                error?: string;
+                id: string;
+                /** @description the job that did it; absent after a restore on the console */
+                job?: number;
+                /** @description restore or back */
+                kind: string;
+                phase: string;
+                source: string;
+            } | null;
+            /** @description what to type to confirm */
+            name: string;
+            outside: {
+                /** @description true: deploy it again; false: it can be removed */
+                known: boolean;
+                name: string;
+                server?: string;
+                service: number;
+            }[];
+            /** @description false: restore on the console, nothing would start ServerDock again */
+            supervised: boolean;
+            try?: {
+                comparison?: {
+                    /** @description apps the backup does not know: they keep running outside ServerDock */
+                    added_apps: string[];
+                    added_projects: string[];
+                    added_servers: string[];
+                    /** @description people removed since who can sign in again */
+                    come_back: string[];
+                    counts: {
+                        backup: number;
+                        now: number;
+                        what: string;
+                    }[];
+                    /** @description people whose password, authenticator, passkeys or recovery codes differ */
+                    credentials: string[];
+                    /** @description come back, stopped */
+                    deleted_since: string[];
+                    /** @description not reachable until deployed again */
+                    deployed_since: string[];
+                    /** @description people who can sign in now and cannot afterwards */
+                    lost_sign_in: string[];
+                    /** @description apps that would be open to more people; restoring needs its own tick */
+                    opens: {
+                        name: string;
+                        why?: string;
+                    }[];
+                    other_install?: boolean;
+                    /** @description how you reach the dashboard afterwards, when it differs */
+                    panel: string[];
+                    revoked_servers: string[];
+                    role_changes: {
+                        name: string;
+                        why?: string;
+                    }[];
+                    /** @description who can sign in afterwards, with the role */
+                    sign_in: {
+                        name: string;
+                        why?: string;
+                    }[];
+                    unchecked_servers: string[];
+                } | null;
+                /**
+                 * Format: date-time
+                 * @description when the backup was made
+                 */
+                created?: string | null;
+                error?: string;
+                id: string;
+                name: string;
+                source: string;
+                /** @description running, ok or failed */
+                state: string;
+                /** @description fetch, check or compare */
+                step?: string;
+                /** @description the ServerDock that made it */
+                version?: string;
+            } | null;
+            unasked_servers: string[];
+        };
+        StateRestoreTryInput: {
+            /** @description the backup's name, the upload's id, or the kept state's name */
+            name: string;
+            /**
+             * Format: password
+             * @description the backup passphrase; a kept state needs none
+             */
+            passphrase?: string;
+            /** @description storage, server, upload or kept (the state from before the last restore) */
+            source: string;
+        };
+        StateRestoreTryOutput: {
+            id: string;
+        };
         StateSetPassphraseInput: {
             /** @description set the passphrase even when it is weak (the warnings were shown) */
             accept_weak?: boolean;
@@ -23041,6 +24386,14 @@ export interface components {
         StateSetPassphraseOutput: {
             set: boolean;
             warnings: string[];
+        };
+        StateUploadBeginInput: {
+            /** @description the file's size in bytes, at most 512 MiB */
+            size: number;
+        };
+        StateUploadBeginOutput: {
+            /** @description send the file with PUT /api/v1/state-archive/{id} */
+            id: string;
         };
         SystemChecksInput: Record<string, never>;
         SystemChecksOutput: {
@@ -42182,6 +43535,474 @@ export interface operations {
             };
         };
     };
+    "host.firewall": {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description 1: report what the action would do, run nothing (only for actions with a dry run) */
+                "SD-Dry-Run"?: "1";
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["HostFirewallInput"];
+            };
+        };
+        responses: {
+            /** @description The action ran (or, with SD-Dry-Run, its plan). */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @enum {string} */
+                        audit: "recorded" | "unrecorded" | "not_audited";
+                        data?: components["schemas"]["HostFirewallOutput"];
+                        plan?: {
+                            steps?: string[];
+                            summary?: string;
+                        };
+                        request_id: string;
+                    };
+                };
+            };
+            /** @description Error (invalid_input). */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (unauthenticated, token_expired, idle_expired, absolute_expired or revoked). */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (denied, mfa_required, confirm, csrf or origin). */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (unknown_action or not_found). */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (conflict or needs_ack). */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (misdirected). */
+            421: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (rate_limited). */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (action_failed). */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (audit_unavailable, busy or unavailable). */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    "host.firewall_back": {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description 1: report what the action would do, run nothing (only for actions with a dry run) */
+                "SD-Dry-Run"?: "1";
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["HostFirewallBackInput"];
+            };
+        };
+        responses: {
+            /** @description The action ran (or, with SD-Dry-Run, its plan). */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @enum {string} */
+                        audit: "recorded" | "unrecorded" | "not_audited";
+                        data?: components["schemas"]["HostFirewallBackOutput"];
+                        plan?: {
+                            steps?: string[];
+                            summary?: string;
+                        };
+                        request_id: string;
+                    };
+                };
+            };
+            /** @description Error (invalid_input). */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (unauthenticated, token_expired, idle_expired, absolute_expired or revoked). */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (denied, mfa_required, confirm, csrf or origin). */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (unknown_action or not_found). */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (conflict or needs_ack). */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (misdirected). */
+            421: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (rate_limited). */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (action_failed). */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (audit_unavailable, busy or unavailable). */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    "host.firewall_keep": {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description 1: report what the action would do, run nothing (only for actions with a dry run) */
+                "SD-Dry-Run"?: "1";
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["HostFirewallKeepInput"];
+            };
+        };
+        responses: {
+            /** @description The action ran (or, with SD-Dry-Run, its plan). */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @enum {string} */
+                        audit: "recorded" | "unrecorded" | "not_audited";
+                        data?: components["schemas"]["HostFirewallKeepOutput"];
+                        plan?: {
+                            steps?: string[];
+                            summary?: string;
+                        };
+                        request_id: string;
+                    };
+                };
+            };
+            /** @description Error (invalid_input). */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (unauthenticated, token_expired, idle_expired, absolute_expired or revoked). */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (denied, mfa_required, confirm, csrf or origin). */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (unknown_action or not_found). */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (conflict or needs_ack). */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (misdirected). */
+            421: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (rate_limited). */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (action_failed). */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (audit_unavailable, busy or unavailable). */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    "host.firewall_set": {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description 1: report what the action would do, run nothing (only for actions with a dry run) */
+                "SD-Dry-Run"?: "1";
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["HostFirewallSetInput"];
+            };
+        };
+        responses: {
+            /** @description The action ran (or, with SD-Dry-Run, its plan). */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @enum {string} */
+                        audit: "recorded" | "unrecorded" | "not_audited";
+                        data?: components["schemas"]["HostFirewallSetOutput"];
+                        plan?: {
+                            steps?: string[];
+                            summary?: string;
+                        };
+                        request_id: string;
+                    };
+                };
+            };
+            /** @description Error (invalid_input). */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (unauthenticated, token_expired, idle_expired, absolute_expired or revoked). */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (denied, mfa_required, confirm, csrf or origin). */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (unknown_action or not_found). */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (conflict or needs_ack). */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (misdirected). */
+            421: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (rate_limited). */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (action_failed). */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (audit_unavailable, busy or unavailable). */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
     "host.folder_allow": {
         parameters: {
             query?: never;
@@ -52492,6 +54313,123 @@ export interface operations {
             };
         };
     };
+    "projects.about_set": {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description 1: report what the action would do, run nothing (only for actions with a dry run) */
+                "SD-Dry-Run"?: "1";
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ProjectsAboutSetInput"];
+            };
+        };
+        responses: {
+            /** @description The action ran (or, with SD-Dry-Run, its plan). */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @enum {string} */
+                        audit: "recorded" | "unrecorded" | "not_audited";
+                        data?: components["schemas"]["ProjectsAboutSetOutput"];
+                        plan?: {
+                            steps?: string[];
+                            summary?: string;
+                        };
+                        request_id: string;
+                    };
+                };
+            };
+            /** @description Error (invalid_input). */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (unauthenticated, token_expired, idle_expired, absolute_expired or revoked). */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (denied, mfa_required, confirm, csrf or origin). */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (unknown_action or not_found). */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (conflict or needs_ack). */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (misdirected). */
+            421: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (rate_limited). */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (action_failed). */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (audit_unavailable, busy or unavailable). */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
     "projects.clone": {
         parameters: {
             query?: never;
@@ -52518,6 +54456,242 @@ export interface operations {
                         /** @enum {string} */
                         audit: "recorded" | "unrecorded" | "not_audited";
                         data?: components["schemas"]["ProjectsCloneOutput"];
+                        plan?: {
+                            steps?: string[];
+                            summary?: string;
+                        };
+                        request_id: string;
+                    };
+                };
+            };
+            /** @description Error (invalid_input). */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (unauthenticated, token_expired, idle_expired, absolute_expired or revoked). */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (denied, mfa_required, confirm, csrf or origin). */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (unknown_action or not_found). */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (conflict or needs_ack). */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (misdirected). */
+            421: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (rate_limited). */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (action_failed). */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (audit_unavailable, busy or unavailable). */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    "projects.delete": {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description 1: report what the action would do, run nothing (only for actions with a dry run) */
+                "SD-Dry-Run"?: "1";
+                /** @description the exact target of the action */
+                "SD-Confirm": string;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ProjectsDeleteInput"];
+            };
+        };
+        responses: {
+            /** @description The action ran (or, with SD-Dry-Run, its plan). */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @enum {string} */
+                        audit: "recorded" | "unrecorded" | "not_audited";
+                        data?: components["schemas"]["ProjectsDeleteOutput"];
+                        plan?: {
+                            steps?: string[];
+                            summary?: string;
+                        };
+                        request_id: string;
+                    };
+                };
+            };
+            /** @description Error (invalid_input). */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (unauthenticated, token_expired, idle_expired, absolute_expired or revoked). */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (denied, mfa_required, confirm, csrf or origin). */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (unknown_action or not_found). */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (conflict or needs_ack). */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (misdirected). */
+            421: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (rate_limited). */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (action_failed). */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (audit_unavailable, busy or unavailable). */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    "projects.layout_set": {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description 1: report what the action would do, run nothing (only for actions with a dry run) */
+                "SD-Dry-Run"?: "1";
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ProjectsLayoutSetInput"];
+            };
+        };
+        responses: {
+            /** @description The action ran (or, with SD-Dry-Run, its plan). */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @enum {string} */
+                        audit: "recorded" | "unrecorded" | "not_audited";
+                        data?: components["schemas"]["ProjectsLayoutSetOutput"];
                         plan?: {
                             steps?: string[];
                             summary?: string;
@@ -52752,6 +54926,357 @@ export interface operations {
                         /** @enum {string} */
                         audit: "recorded" | "unrecorded" | "not_audited";
                         data?: components["schemas"]["ProjectsListOutput"];
+                        plan?: {
+                            steps?: string[];
+                            summary?: string;
+                        };
+                        request_id: string;
+                    };
+                };
+            };
+            /** @description Error (invalid_input). */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (unauthenticated, token_expired, idle_expired, absolute_expired or revoked). */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (denied, mfa_required, confirm, csrf or origin). */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (unknown_action or not_found). */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (conflict or needs_ack). */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (misdirected). */
+            421: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (rate_limited). */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (action_failed). */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (audit_unavailable, busy or unavailable). */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    "projects.variables": {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description 1: report what the action would do, run nothing (only for actions with a dry run) */
+                "SD-Dry-Run"?: "1";
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ProjectsVariablesInput"];
+            };
+        };
+        responses: {
+            /** @description The action ran (or, with SD-Dry-Run, its plan). */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @enum {string} */
+                        audit: "recorded" | "unrecorded" | "not_audited";
+                        data?: components["schemas"]["ProjectsVariablesOutput"];
+                        plan?: {
+                            steps?: string[];
+                            summary?: string;
+                        };
+                        request_id: string;
+                    };
+                };
+            };
+            /** @description Error (invalid_input). */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (unauthenticated, token_expired, idle_expired, absolute_expired or revoked). */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (denied, mfa_required, confirm, csrf or origin). */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (unknown_action or not_found). */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (conflict or needs_ack). */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (misdirected). */
+            421: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (rate_limited). */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (action_failed). */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (audit_unavailable, busy or unavailable). */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    "projects.variables_reveal": {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description 1: report what the action would do, run nothing (only for actions with a dry run) */
+                "SD-Dry-Run"?: "1";
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ProjectsVariablesRevealInput"];
+            };
+        };
+        responses: {
+            /** @description The action ran (or, with SD-Dry-Run, its plan). */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @enum {string} */
+                        audit: "recorded" | "unrecorded" | "not_audited";
+                        data?: components["schemas"]["ProjectsVariablesRevealOutput"];
+                        plan?: {
+                            steps?: string[];
+                            summary?: string;
+                        };
+                        request_id: string;
+                    };
+                };
+            };
+            /** @description Error (invalid_input). */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (unauthenticated, token_expired, idle_expired, absolute_expired or revoked). */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (denied, mfa_required, confirm, csrf or origin). */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (unknown_action or not_found). */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (conflict or needs_ack). */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (misdirected). */
+            421: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (rate_limited). */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (action_failed). */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (audit_unavailable, busy or unavailable). */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    "projects.variables_set": {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description 1: report what the action would do, run nothing (only for actions with a dry run) */
+                "SD-Dry-Run"?: "1";
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ProjectsVariablesSetInput"];
+            };
+        };
+        responses: {
+            /** @description The action ran (or, with SD-Dry-Run, its plan). */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @enum {string} */
+                        audit: "recorded" | "unrecorded" | "not_audited";
+                        data?: components["schemas"]["ProjectsVariablesSetOutput"];
                         plan?: {
                             steps?: string[];
                             summary?: string;
@@ -60337,6 +62862,240 @@ export interface operations {
             };
         };
     };
+    "services.start": {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description 1: report what the action would do, run nothing (only for actions with a dry run) */
+                "SD-Dry-Run"?: "1";
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ServicesStartInput"];
+            };
+        };
+        responses: {
+            /** @description The action ran (or, with SD-Dry-Run, its plan). */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @enum {string} */
+                        audit: "recorded" | "unrecorded" | "not_audited";
+                        data?: components["schemas"]["ServicesStartOutput"];
+                        plan?: {
+                            steps?: string[];
+                            summary?: string;
+                        };
+                        request_id: string;
+                    };
+                };
+            };
+            /** @description Error (invalid_input). */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (unauthenticated, token_expired, idle_expired, absolute_expired or revoked). */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (denied, mfa_required, confirm, csrf or origin). */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (unknown_action or not_found). */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (conflict or needs_ack). */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (misdirected). */
+            421: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (rate_limited). */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (action_failed). */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (audit_unavailable, busy or unavailable). */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    "services.stop": {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description 1: report what the action would do, run nothing (only for actions with a dry run) */
+                "SD-Dry-Run"?: "1";
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ServicesStopInput"];
+            };
+        };
+        responses: {
+            /** @description The action ran (or, with SD-Dry-Run, its plan). */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @enum {string} */
+                        audit: "recorded" | "unrecorded" | "not_audited";
+                        data?: components["schemas"]["ServicesStopOutput"];
+                        plan?: {
+                            steps?: string[];
+                            summary?: string;
+                        };
+                        request_id: string;
+                    };
+                };
+            };
+            /** @description Error (invalid_input). */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (unauthenticated, token_expired, idle_expired, absolute_expired or revoked). */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (denied, mfa_required, confirm, csrf or origin). */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (unknown_action or not_found). */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (conflict or needs_ack). */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (misdirected). */
+            421: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (rate_limited). */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (action_failed). */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (audit_unavailable, busy or unavailable). */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
     "services.update": {
         parameters: {
             query?: never;
@@ -60688,6 +63447,714 @@ export interface operations {
             };
         };
     };
+    "state.outside_remove": {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description 1: report what the action would do, run nothing (only for actions with a dry run) */
+                "SD-Dry-Run"?: "1";
+                /** @description the exact target of the action */
+                "SD-Confirm": string;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["StateOutsideRemoveInput"];
+            };
+        };
+        responses: {
+            /** @description The action ran (or, with SD-Dry-Run, its plan). */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @enum {string} */
+                        audit: "recorded" | "unrecorded" | "not_audited";
+                        data?: components["schemas"]["StateOutsideRemoveOutput"];
+                        plan?: {
+                            steps?: string[];
+                            summary?: string;
+                        };
+                        request_id: string;
+                    };
+                };
+            };
+            /** @description Error (invalid_input). */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (unauthenticated, token_expired, idle_expired, absolute_expired or revoked). */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (denied, mfa_required, confirm, csrf or origin). */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (unknown_action or not_found). */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (conflict or needs_ack). */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (misdirected). */
+            421: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (rate_limited). */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (action_failed). */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (audit_unavailable, busy or unavailable). */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    "state.restore": {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description 1: report what the action would do, run nothing (only for actions with a dry run) */
+                "SD-Dry-Run"?: "1";
+                /** @description the exact target of the action */
+                "SD-Confirm": string;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["StateRestoreInput"];
+            };
+        };
+        responses: {
+            /** @description The action ran (or, with SD-Dry-Run, its plan). */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @enum {string} */
+                        audit: "recorded" | "unrecorded" | "not_audited";
+                        data?: components["schemas"]["StateRestoreOutput"];
+                        plan?: {
+                            steps?: string[];
+                            summary?: string;
+                        };
+                        request_id: string;
+                    };
+                };
+            };
+            /** @description Error (invalid_input). */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (unauthenticated, token_expired, idle_expired, absolute_expired or revoked). */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (denied, mfa_required, confirm, csrf or origin). */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (unknown_action or not_found). */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (conflict or needs_ack). */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (misdirected). */
+            421: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (rate_limited). */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (action_failed). */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (audit_unavailable, busy or unavailable). */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    "state.restore_back": {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description 1: report what the action would do, run nothing (only for actions with a dry run) */
+                "SD-Dry-Run"?: "1";
+                /** @description the exact target of the action */
+                "SD-Confirm": string;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["StateRestoreBackInput"];
+            };
+        };
+        responses: {
+            /** @description The action ran (or, with SD-Dry-Run, its plan). */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @enum {string} */
+                        audit: "recorded" | "unrecorded" | "not_audited";
+                        data?: components["schemas"]["StateRestoreBackOutput"];
+                        plan?: {
+                            steps?: string[];
+                            summary?: string;
+                        };
+                        request_id: string;
+                    };
+                };
+            };
+            /** @description Error (invalid_input). */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (unauthenticated, token_expired, idle_expired, absolute_expired or revoked). */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (denied, mfa_required, confirm, csrf or origin). */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (unknown_action or not_found). */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (conflict or needs_ack). */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (misdirected). */
+            421: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (rate_limited). */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (action_failed). */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (audit_unavailable, busy or unavailable). */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    "state.restore_sources": {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description 1: report what the action would do, run nothing (only for actions with a dry run) */
+                "SD-Dry-Run"?: "1";
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["StateRestoreSourcesInput"];
+            };
+        };
+        responses: {
+            /** @description The action ran (or, with SD-Dry-Run, its plan). */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @enum {string} */
+                        audit: "recorded" | "unrecorded" | "not_audited";
+                        data?: components["schemas"]["StateRestoreSourcesOutput"];
+                        plan?: {
+                            steps?: string[];
+                            summary?: string;
+                        };
+                        request_id: string;
+                    };
+                };
+            };
+            /** @description Error (invalid_input). */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (unauthenticated, token_expired, idle_expired, absolute_expired or revoked). */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (denied, mfa_required, confirm, csrf or origin). */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (unknown_action or not_found). */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (conflict or needs_ack). */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (misdirected). */
+            421: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (rate_limited). */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (action_failed). */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (audit_unavailable, busy or unavailable). */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    "state.restore_status": {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description 1: report what the action would do, run nothing (only for actions with a dry run) */
+                "SD-Dry-Run"?: "1";
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["StateRestoreStatusInput"];
+            };
+        };
+        responses: {
+            /** @description The action ran (or, with SD-Dry-Run, its plan). */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @enum {string} */
+                        audit: "recorded" | "unrecorded" | "not_audited";
+                        data?: components["schemas"]["StateRestoreStatusOutput"];
+                        plan?: {
+                            steps?: string[];
+                            summary?: string;
+                        };
+                        request_id: string;
+                    };
+                };
+            };
+            /** @description Error (invalid_input). */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (unauthenticated, token_expired, idle_expired, absolute_expired or revoked). */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (denied, mfa_required, confirm, csrf or origin). */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (unknown_action or not_found). */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (conflict or needs_ack). */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (misdirected). */
+            421: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (rate_limited). */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (action_failed). */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (audit_unavailable, busy or unavailable). */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    "state.restore_try": {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description 1: report what the action would do, run nothing (only for actions with a dry run) */
+                "SD-Dry-Run"?: "1";
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["StateRestoreTryInput"];
+            };
+        };
+        responses: {
+            /** @description The action ran (or, with SD-Dry-Run, its plan). */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @enum {string} */
+                        audit: "recorded" | "unrecorded" | "not_audited";
+                        data?: components["schemas"]["StateRestoreTryOutput"];
+                        plan?: {
+                            steps?: string[];
+                            summary?: string;
+                        };
+                        request_id: string;
+                    };
+                };
+            };
+            /** @description Error (invalid_input). */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (unauthenticated, token_expired, idle_expired, absolute_expired or revoked). */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (denied, mfa_required, confirm, csrf or origin). */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (unknown_action or not_found). */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (conflict or needs_ack). */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (misdirected). */
+            421: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (rate_limited). */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (action_failed). */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (audit_unavailable, busy or unavailable). */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
     "state.set_passphrase": {
         parameters: {
             query?: never;
@@ -60714,6 +64181,123 @@ export interface operations {
                         /** @enum {string} */
                         audit: "recorded" | "unrecorded" | "not_audited";
                         data?: components["schemas"]["StateSetPassphraseOutput"];
+                        plan?: {
+                            steps?: string[];
+                            summary?: string;
+                        };
+                        request_id: string;
+                    };
+                };
+            };
+            /** @description Error (invalid_input). */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (unauthenticated, token_expired, idle_expired, absolute_expired or revoked). */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (denied, mfa_required, confirm, csrf or origin). */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (unknown_action or not_found). */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (conflict or needs_ack). */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (misdirected). */
+            421: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (rate_limited). */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (action_failed). */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (audit_unavailable, busy or unavailable). */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    "state.upload_begin": {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description 1: report what the action would do, run nothing (only for actions with a dry run) */
+                "SD-Dry-Run"?: "1";
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["StateUploadBeginInput"];
+            };
+        };
+        responses: {
+            /** @description The action ran (or, with SD-Dry-Run, its plan). */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @enum {string} */
+                        audit: "recorded" | "unrecorded" | "not_audited";
+                        data?: components["schemas"]["StateUploadBeginOutput"];
                         plan?: {
                             steps?: string[];
                             summary?: string;

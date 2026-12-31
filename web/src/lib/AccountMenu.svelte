@@ -37,7 +37,8 @@
 			<a href="/settings/security"><Icon name="lockshield" /> Security</a>
 			<a href="/settings/devices"><Icon name="phone" /> Devices</a>
 			<div class="theme"><span aria-hidden="true">Theme</span><ThemeSwitch /></div>
-			<button type="button" class="out" onclick={signOut}><Icon name="signout" /> Sign out</button>
+			<!-- The menu closes: when the sign-out is not confirmed the page stays, and says so. -->
+			<button type="button" class="out" onclick={() => { open = false; button?.focus(); signOut(); }}><Icon name="signout" /> Sign out</button>
 		</div>
 	{/if}
 </div>

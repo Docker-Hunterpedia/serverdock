@@ -8,11 +8,13 @@ import (
 	"errors"
 	"io/fs"
 	"log/slog"
+	"net/netip"
 	"sync"
 	"time"
 
 	"github.com/Docker-Hunterpedia/serverdock/internal/actions"
 	"github.com/Docker-Hunterpedia/serverdock/internal/checks"
+	"github.com/Docker-Hunterpedia/serverdock/internal/hostfw"
 	. "github.com/Docker-Hunterpedia/serverdock/internal/hostjob"
 	"github.com/Docker-Hunterpedia/serverdock/internal/jobs"
 )
@@ -61,7 +63,9 @@ const (
 	TextUpdate      = "A server update is running."
 	TextSelfUpdate  = "ServerDock is updating itself."
 	TextPaused      = "ServerDock is paused (an update or a restore is under way)."
-	TextDeadman     = "A ShieldDock change is waiting for confirmation."
+	TextDeadman     = "A firewall change is waiting for Keep. Keep it or go back first."
+	TextUFWStillOn  = "Kept. ufw is still on: run sudo ufw disable on the server. That leaves the FORWARD policy at ACCEPT, so then run sudo iptables -P FORWARD DROP and sudo ip6tables -P FORWARD DROP."
+	TextUFWForward  = "Kept, and ufw is off. Run on the server: sudo iptables -P FORWARD DROP and sudo ip6tables -P FORWARD DROP."
 	TextAdopting    = "An app is being adopted. Try again when that has finished."
 	TextOtherJobs   = "Another job is running. A restart would cut it short."
 	TextAlreadyOn   = "Server buttons are already on."
@@ -208,6 +212,32 @@ func reasonText(job, reason string) string {
 		return "ServerDock did not come back, and taking the change back did not work either. On the server run `sudo systemctl status serverdock` and look at " + checks.HostFoldersDropIn + "."
 	case ReasonTimerMasked:
 		return "A timer that installs updates is masked on this server, so nothing was changed. On the server run: `sudo systemctl unmask apt-daily.timer apt-daily-upgrade.timer`"
+	case hostfw.ReasonConsoleOff:
+		return "The firewall was turned off at the server, so only the server turns it on again: sudo serverdock firewall enable"
+	case hostfw.ReasonOther:
+		return "Another firewall (ufw or firewalld) is on, so nothing was changed."
+	case hostfw.ReasonPending:
+		return "A firewall change already waits for Keep, so nothing was changed."
+	case hostfw.ReasonIface:
+		return "The way to the internet leaves by an interface these rules would let everything in from, so nothing was changed."
+	case hostfw.ReasonGone:
+		return "That change already went back."
+	case hostfw.ReasonScan:
+		return "The server could not read everything that listens, so nothing was changed. Try again."
+	case hostfw.ReasonNft:
+		return "nft is missing and the package nftables could not be installed."
+	case hostfw.ReasonUFWChanged:
+		return "ufw's rules are not the ones you saw, so nothing was changed. Look at them again."
+	case hostfw.ReasonUFWUnread:
+		return "ufw has something ServerDock cannot carry over, so ufw stays on. The Firewall tab names it."
+	case hostfw.ReasonUFWDocker:
+		return "ufw guards ports that Docker publishes, or its rules could not be read, so it is not replaced from here."
+	case hostfw.ReasonUFWStillOn:
+		return TextUFWStillOn
+	case hostfw.ReasonUFWForward:
+		return TextUFWForward
+	case hostfw.ReasonSession:
+		return "Only the session that made the change can keep it."
 	case ReasonInstall:
 		return "unattended-upgrades could not be installed. See `journalctl -u 'serverdock-host-job@*'`."
 	}
@@ -309,6 +339,17 @@ type Deps struct {
 	FolderInUse func(ctx context.Context, path string) (bool, error)
 	// FolderProblem is why ServerDock does not use an allowed folder, or "".
 	FolderProblem func(path string) string
+	// FirewallAlert tells of a firewall that should be on and is not; "" resolves it.
+	FirewallAlert func(title, detail string)
+	// FirewallPortsAlert tells of a sync of the open ports that failed for good; "" resolves it.
+	FirewallPortsAlert func(title, detail string)
+	// PortApps names the apps behind ServerDock's own ports, by "tcp/N" (nil: none).
+	PortApps func(ctx context.Context) map[string]PortApp
+	// LocalNets are the networks of the container bridges (nil: the real ones).
+	LocalNets func() []netip.Prefix
+	// Mono is CLOCK_MONOTONIC (nil: the real one).
+	Mono func() int64
+	fw   firewallSide
 	// Alert tells the administrators of a change that outlives a session.
 	Alert func(job int64, title, detail string)
 	Log   *slog.Logger
@@ -529,6 +570,7 @@ func (d *Deps) busy(ctx context.Context, jobID int64) string {
 	case d.Paused != nil && d.Paused():
 		return TextPaused
 	case checks.HostChangeArmed(d.FS):
+		d.watchWaiting()
 		return TextDeadman
 	}
 	if jobID == 0 && d.Jobs != nil {
@@ -692,6 +734,10 @@ func (d *Deps) end(ctx context.Context, j jobs.Job, p Payload, err error) error 
 		if err.Error() == TextUnknown {
 			state = StateUnknown
 		}
+	}
+	// Also a success that was only found later, in root's record.
+	if state == StateSucceeded && p.Job == JobFirewallSet {
+		d.watchApplied()
 	}
 	d.record(j.ID, p, state)
 	return err

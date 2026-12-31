@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"os"
 	"sort"
 	"strconv"
 	"strings"
@@ -11,6 +12,7 @@ import (
 	"time"
 
 	"github.com/Docker-Hunterpedia/serverdock/internal/checks"
+	"github.com/Docker-Hunterpedia/serverdock/internal/hostfw"
 )
 
 // HostChecksTTL is how long the host checks keep their answer. The cache is lazy: the
@@ -61,6 +63,8 @@ type HostChecksDeps struct {
 	Now           func() time.Time
 	// InContainer: ServerDock runs in a container, so the host's restart flag is out of sight.
 	InContainer bool
+	// FirewallState is what root last read of ServerDock's firewall, "" before a read.
+	FirewallState func() string
 }
 
 // HostChecks answers the host checks with a 60-second lazy cache.
@@ -108,7 +112,7 @@ func (h *HostChecks) read(ctx context.Context) []HostCheck {
 		h.updatesCheck(),
 		restartCheck(checks.RebootRequired(h.d.FS, h.d.InContainer)),
 		portsCheck(portsOK, unexpected),
-		firewallCheck(doc, statusErr, portsOK, unexpected),
+		h.firewall(firewallCheck(doc, statusErr, portsOK, unexpected)),
 	}
 	for i := range out {
 		out[i].Docs = DocsURL + "#" + out[i].ID
@@ -288,6 +292,30 @@ func portsCheck(ok bool, unexpected []int) HostCheck {
 	default:
 		c.State = "warning"
 		c.Detail = "These TCP ports listen on a public address and are not ServerDock's: " + portList(unexpected) + ". If you did not mean to expose them, close them or bind them to 127.0.0.1. To see which program owns each port, run: sudo ss -tlnp"
+	}
+	return c
+}
+
+// firewall says so when ServerDock's own firewall is on, by what root saved (plan 0050 D8).
+// status.json gets no new value, so older readers keep working.
+func (h *HostChecks) firewall(c HostCheck) HostCheck {
+	s, err := hostfw.ReadSettings(h.d.FS, 0, uint32(os.Getegid()))
+	if err != nil || !s.On {
+		return c
+	}
+	read := ""
+	if h.d.FirewallState != nil {
+		read = h.d.FirewallState()
+	}
+	// The saved settings alone are not the server's state.
+	c.Source = "service"
+	switch read {
+	case hostfw.StateOn:
+		c.State, c.Detail = "ok", "ServerDock's firewall is on."
+	case hostfw.StateRemoved, hostfw.StateNotLoaded, hostfw.StateRestoreFailed:
+		c.State, c.Detail = "warning", "ServerDock's firewall is turned on and its rules are not loaded. Open the Firewall tab."
+	default:
+		c.State, c.Detail = "unknown", "ServerDock's firewall is turned on; open the Firewall tab to see whether its rules are loaded."
 	}
 	return c
 }

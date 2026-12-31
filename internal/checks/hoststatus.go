@@ -19,10 +19,12 @@ import (
 // cleaned and redacted but treated as sensitive, so it is 0750 and its files 0640, readable
 // by the service's group only. See hostupdates.go.)
 const (
-	HostStateDir     = "/var/lib/serverdock-host"
-	HostStatusPath   = HostStateDir + "/status.json"
-	MaxHostStatus    = 8 << 10
-	HostStatusFormat = 1
+	HostStateDir = "/var/lib/serverdock-host"
+	// HostFirewallChange is there while a firewall change waits for Keep.
+	HostFirewallChange = HostStateDir + "/firewall/pending/change.json"
+	HostStatusPath     = HostStateDir + "/status.json"
+	MaxHostStatus      = 8 << 10
+	HostStatusFormat   = 1
 )
 
 // Firewall kinds the status file records.

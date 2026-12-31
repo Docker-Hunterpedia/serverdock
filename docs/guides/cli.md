@@ -46,6 +46,14 @@ printf '%s\n' "$SERVERDOCK_TOKEN" | serverdock app login https://203.0.113.7 --f
 
 `--json` prints the panel's answer as JSON. `--no-wait` returns as soon as a deploy is queued.
 
+**A stopped app** (see [Stop and start](stop-and-start.md)) is not deployed by `deploy`, `redeploy`, `rollback`, `promote` or `up` unless you add `--start`, which starts it too:
+
+```sh
+serverdock app deploy shop/web --start
+```
+
+An app that an administrator stopped needs an admin token. A token that may only upload to one app cannot start it.
+
 ## Run a command
 
 `run` waits for the end, prints what the command wrote (the last 32 KiB, with the app's saved secrets removed) and ends with the command's own exit code:
@@ -58,10 +66,10 @@ printf '%s\n' "$SERVERDOCK_TOKEN" | serverdock app login https://203.0.113.7 --f
 | 130 | It was stopped |
 
 - There is no shell and no terminal. For `&&`, `|` or `$NAME` use `-- /bin/sh -c 'your line'`.
-- An app that uses folders of the server (a bind mount) refuses `run`: such a command needs a signed-in administrator, so run it under the app's **Settings > Jobs and commands**.
+- An app that uses folders of the server (a bind mount) refuses `run`: such a command needs a signed-in administrator, so run it on the app's page, under **Jobs**.
 - On such an app, a variable that can run code (`PATH`, `LD_PRELOAD`, `NODE_OPTIONS` and the like, or one a command uses as `$(NAME)`) cannot be added or changed with a token, also not with `serverdock app call services.env_set` in a CI job, nor by rolling back to a version with another value. A person has to do it in the panel.
 - Ctrl-C stops the command. A second Ctrl-C leaves it running and says so. If your connection drops, it goes on.
-- Revoking a token does not stop a command it started: stop that one under the service's **Settings > Jobs and commands**.
+- Revoking a token does not stop a command it started: stop that one on the service's page, under **Jobs**.
 - One command at a time per app, and two on the whole installation. Another one is refused, not queued.
 - The audit log keeps the program's name and the number of arguments, not the arguments.
 
@@ -82,6 +90,7 @@ It first shows what goes and what stays, and asks before it sends. The app is re
 | `--service shop/web` | The app. Asked for the first time if you leave it out |
 | `--create`, `--port 3000` | Makes the app first. Needs an admin token |
 | `--yes` | Does not ask; needs `--service` |
+| `--start` | If the app is stopped, starts it with this version (not with an upload-only token) |
 | `--dry-run` | Lists what would be sent and left out, and sends nothing. Signed in and with a known app, it uses that app's settings; otherwise it says that it assumed `./Dockerfile` |
 | `--include-env`, `--include PATH` | Sends a file that was left out because it may hold a secret |
 

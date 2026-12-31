@@ -15,6 +15,7 @@
 	import { METRICS_TEXT } from '../../../../../../lib/servers';
 	import { hasShape, names, shapeWords, summary, visitorWords, visitorsServed } from '../../../../../../lib/processes';
 	import { useService } from '../../../../../../lib/servicectx.svelte';
+	import ServiceSettings from '../../../../../../lib/ServiceSettings.svelte';
 	import KeptApp from '../../../../../../lib/KeptApp.svelte';
 	import { SEC6_DOCS_URL, appAddress, breakable, isKept, servicePath, sharesPanelText, strategyWord } from '../../../../../../lib/services';
 	import { absolute } from '../../../../../../lib/time';
@@ -34,7 +35,7 @@
 	const clock = (iso: string) => (Number.isNaN(Date.parse(iso)) ? 'unknown' : new Date(iso).toISOString().slice(11, 16) + ' UTC');
 	const sec6 = $derived(svc?.warnings.find((w) => w.code === 'shares_panel_address'));
 	const forced = $derived(svc.strategy !== 'stop_first' && (svc.volumes ?? []).some((m) => !m.read_only) && (svc.effective_strategy ?? 'stop_first') === 'stop_first');
-	const down = $derived(several ? !several.webUp : svc.state === 'exited' || svc.state === 'missing');
+	const down = $derived(several ? !several.webUp : ['exited', 'missing', 'stopped'].includes(svc.state) || liveC?.state === 'exited');
 	const restarts = (n: number) => `${n} ${n === 1 ? 'restart' : 'restarts'}`;
 	const health = $derived.by(() => {
 		const h = svc.health;
@@ -69,6 +70,7 @@
 
 {#if isKept(svc)}
 	{#key ctx.ref}<KeptApp {svc} />{/key}
+	{#if isAdmin()}{#key ctx.ref}<ServiceSettings />{/key}{/if}
 {:else}
 {#if svc.static}
 	<StaticSite {ctx} />
@@ -161,7 +163,7 @@
 
 	<div class="row two">
 		<Card landmark={false} id="c-traffic" title="Traffic" testid="card-traffic">
-			{#snippet actions()}{#if isAdmin()}<a class="edit" href="{servicePath(svc)}/settings">Change<span class="sr"> how this service is reached and deployed</span></a>{/if}{/snippet}
+			{#snippet actions()}{#if isAdmin()}<a class="edit" href="{servicePath(svc)}#part-network">Change<span class="sr"> how this service is reached and deployed</span></a>{/if}{/snippet}
 			<dl class="kv">
 				<dt>Address</dt>
 				<dd>
@@ -176,9 +178,9 @@
 			<div class="cardtext">
 				{#if forced}<p class="hint" data-testid="strategy-forced"><span aria-hidden="true">◆</span> A writable mount forces stop-first, whatever the settings say.</p>{/if}
 				{#if svc.route_error}
-					<p class="warn" data-testid="route-error"><StatusIcon name="error" /> Route problem: {svc.route_error} {#if isAdmin()}<a href="{servicePath(svc)}/settings#port">Open Settings to try again</a>.{:else}An administrator can try again.{/if}</p>
+					<p class="warn" data-testid="route-error"><StatusIcon name="error" /> Route problem: {svc.route_error} {#if isAdmin()}<a href="{servicePath(svc)}#port">Try again under Public port</a>.{:else}An administrator can try again.{/if}</p>
 				{:else if svc.public_port && svc.routes_stale}
-					<p class="warn"><StatusIcon name="warn" /> The proxy may not match the saved route. {#if isAdmin()}<a href="{servicePath(svc)}/settings#port">Open Settings to try again</a>.{:else}An administrator can try again.{/if}</p>
+					<p class="warn"><StatusIcon name="warn" /> The proxy may not match the saved route. {#if isAdmin()}<a href="{servicePath(svc)}#port">Try again under Public port</a>.{:else}An administrator can try again.{/if}</p>
 				{:else if svc.public_port && !svc.routes_ready}
 					<p class="hint"><span aria-hidden="true">◌</span> Routes are not served yet: ServerDock is still reading the container list.</p>
 				{/if}
@@ -194,7 +196,7 @@
 		<div class="side">
 		<Card landmark={false} id="c-runtime" title={list ? 'Containers' : 'Container'} testid="card-runtime">
 			{#if hasShape(svc)}
-				<p class="sl" data-testid="shape-saved">Set up: {shapeWords(svc)}.{#if svc.pending_changes?.some((c) => c === 'copies' || c === 'processes')}{' '}Saved, runs from the next deploy.{/if}{#if isAdmin()}{' '}<a href="{servicePath(svc)}/settings">Change<span class="sr"> copies and workers</span></a>{/if}</p>
+				<p class="sl" data-testid="shape-saved">Set up: {shapeWords(svc)}.{#if svc.pending_changes?.some((c) => c === 'copies' || c === 'processes')}{' '}Saved, runs from the next deploy.{/if}{#if isAdmin()}{' '}<a href="{servicePath(svc)}#part-resources">Change<span class="sr"> copies and workers</span></a>{/if}</p>
 			{/if}
 			{#if several}<p class="count" data-testid="running-count"><strong>{several.running} of {several.of} running</strong></p>{/if}
 			{#if list}
@@ -274,6 +276,12 @@
 {/if}
 
 {#key ctx.ref}<UsageCard service={ctx.ref} />{/key}
+{/if}
+<!-- What is set up, under what runs (plan 0051 D4). -->
+{#if isAdmin()}
+	{#key ctx.ref}<ServiceSettings />{/key}
+{:else if !svc.static || svc.static.dir.startsWith('/')}
+	<p><a href="{servicePath(svc)}/jobs">Jobs and commands</a></p>
 {/if}
 {/if}
 
