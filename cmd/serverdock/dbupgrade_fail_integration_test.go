@@ -520,7 +520,7 @@ CREATE TABLE lowt (a int CHECK (public.chk(a))); INSERT INTO lowt VALUES (1);`)
 			t.Fatalf("the problems: %q", p)
 		}
 		losses := strings.Join(strs(check["losses"]), "\n")
-		for _, want := range []string{"SECURITY DEFINER", "PUBLIC may not run adminonly()"} {
+		for _, want := range []string{"SECURITY DEFINER", "PUBLIC may not run public.adminonly()"} {
 			if !strings.Contains(losses, want) {
 				t.Errorf("the losses do not say %q:\n%s", want, losses)
 			}

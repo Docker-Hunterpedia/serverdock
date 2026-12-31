@@ -67,6 +67,9 @@ jobs:
       # lock-order checker, over the whole package, so any lock taken out of order fails the run (TestMain).
       - name: go test (${{ matrix.part }})
         env:
+          # -race everywhere but inside SQLite's own code (C translated to Go): watching that made every new
+          # test database take seconds, and each migration adds to it. How we and the driver call it is still watched.
+          GOFLAGS: -gcflags=modernc.org/sqlite/lib=-race=false
           PART: ${{ matrix.part }}
           FULL: ${{ needs.changes.outputs.full }}
         run: |

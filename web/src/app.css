@@ -1532,7 +1532,7 @@ details.more[open] {
 	width: max-content;
 	list-style: none;
 	margin: 0;
-	padding: 0;
+	padding: 0 1px 0 0; /* a scroll ends on a whole pixel: without this the last tab can miss the end by a part of one */
 }
 .tabstrip a {
 	display: flex;

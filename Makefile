@@ -21,7 +21,7 @@ build:
 	@bin/serverdock version
 
 test:
-	go test -race ./...
+	go test -race -gcflags=modernc.org/sqlite/lib=-race=false ./...
 
 lint:
 	@test -z "$$(gofmt -l .)" || (gofmt -l . && exit 1)

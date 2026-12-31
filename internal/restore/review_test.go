@@ -74,14 +74,13 @@ func refused(t *testing.T, err error, words string) {
 }
 
 func TestARestoreIsRefused(t *testing.T) {
-	now := time.Now()
 	for name, c := range map[string]struct {
 		words string
 		set   func(g *webRig, in *RestoreIn)
 	}{
 		"nothing starts it again": {"nothing would start ServerDock again", func(g *webRig, _ *RestoreIn) { g.web.cfg.Supervised = false }},
 		"the practice run is old": {"30 minutes", func(g *webRig, _ *RestoreIn) {
-			g.web.cfg.Now = func() time.Time { return now.Add(31 * time.Minute) }
+			g.web.cfg.Now = func() time.Time { return time.Now().Add(31 * time.Minute) }
 		}},
 		"an adoption": {"an adoption is under way", func(g *webRig, _ *RestoreIn) {
 			exec(g.t, g.st, `INSERT INTO adoptions(project_name, source_name, digest, choices_json, state, created_at) VALUES ('p', 's', 'd', '{}', 'stopping', 'x')`)
@@ -95,7 +94,7 @@ func TestARestoreIsRefused(t *testing.T) {
 				VALUES (3, 'database_load', 'service:1', 'queued', 'system', 'system', '{}', 'x', '{}', 'x', 1, 'x')`)
 		}},
 		"an update on trial": {"an update of ServerDock has not ended", func(g *webRig, _ *RestoreIn) {
-			if err := update.Write(g.data, &update.State{Format: 1, From: "0.1.0", To: "0.2.0", Phase: update.PhaseTrial, Snapshot: "x.db", StartedAt: now}); err != nil {
+			if err := update.Write(g.data, &update.State{Format: 1, From: "0.1.0", To: "0.2.0", Phase: update.PhaseTrial, Snapshot: "x.db", StartedAt: time.Now()}); err != nil {
 				g.t.Fatal(err)
 			}
 		}},
@@ -109,7 +108,7 @@ func TestARestoreIsRefused(t *testing.T) {
 		}},
 		"a restore was just taken back": {"try again at", func(g *webRig, _ *RestoreIn) {
 			if err := statebackup.WriteJournal(g.data, &statebackup.Journal{Format: statebackup.JournalFormat, ID: "0123456789abcdef", Kind: statebackup.KindRestore,
-				Phase: statebackup.PhaseReturned, Source: SourceServer, Kept: "pre-restore-20260101T000000.000Z", Started: now, Ended: now.Add(-9 * time.Minute)}); err != nil {
+				Phase: statebackup.PhaseReturned, Source: SourceServer, Kept: "pre-restore-20260101T000000.000Z", Started: time.Now(), Ended: time.Now().Add(-9 * time.Minute)}); err != nil {
 				g.t.Fatal(err)
 			}
 		}},

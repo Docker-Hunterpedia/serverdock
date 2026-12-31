@@ -10,6 +10,15 @@ import (
 	"github.com/Docker-Hunterpedia/serverdock/internal/hostfw"
 )
 
+// rootFS says that root owns every file: the tests do not always run as root.
+type rootFS struct{ checks.OSFS }
+
+func (f rootFS) Lstat(name string) (checks.FileInfo, error) {
+	st, err := f.OSFS.Lstat(name)
+	st.UID = 0
+	return st, err
+}
+
 // "On" is said only from what root last read, never from what was saved (security review 6).
 func TestFirewallCheckSaysWhatWasRead(t *testing.T) {
 	root := t.TempDir()
@@ -38,7 +47,7 @@ func TestFirewallCheckSaysWhatWasRead(t *testing.T) {
 		hostfw.StateNotLoaded:     {"warning", "not loaded"},
 		hostfw.StateRestoreFailed: {"warning", "not loaded"},
 	} {
-		h := NewHostChecks(HostChecksDeps{FS: checks.OSFS{Root: root}, FirewallState: func() string { return read }})
+		h := NewHostChecks(HostChecksDeps{FS: rootFS{checks.OSFS{Root: root}}, FirewallState: func() string { return read }})
 		c := h.firewall(HostCheck{State: "ok", Detail: "doctor says fine"})
 		if c.State != want[0] || !strings.Contains(c.Detail, want[1]) {
 			t.Errorf("%q: %+v", read, c)

@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -142,7 +143,7 @@ func newRig(t *testing.T) *rig {
 }
 
 // helper is a stand-in for root's side on a real socket: it reads the request and does f.
-func (r *rig) helper(f func(req Request, conn net.Conn)) *int {
+func (r *rig) helper(f func(req Request, conn net.Conn)) *atomic.Int32 {
 	r.t.Helper()
 	dir, err := os.MkdirTemp("", "hj")
 	if err != nil {
@@ -154,7 +155,7 @@ func (r *rig) helper(f func(req Request, conn net.Conn)) *int {
 		r.t.Fatal(err)
 	}
 	r.t.Cleanup(func() { l.Close() })
-	n := new(int)
+	n := new(atomic.Int32)
 	go func() {
 		for {
 			c, err := l.Accept()
@@ -163,7 +164,7 @@ func (r *rig) helper(f func(req Request, conn net.Conn)) *int {
 			}
 			b, _ := io.ReadAll(c)
 			req, _ := DecodeRequest(b)
-			*n++
+			n.Add(1)
 			f(req, c)
 			c.Close()
 		}
@@ -231,10 +232,13 @@ func TestRunJobNoResult(t *testing.T) {
 			b, _ := os.ReadFile(p)
 			_ = os.WriteFile(p, b[:len(b)-20], 0o640)
 		}, TextUnknown},
-		"a foreign record": {func(r *rig) { r.record(StateSucceeded, bootA); r.d.UID++ }, TextUnknown},
+		"a foreign record": {func(r *rig) { r.record(StateSucceeded, bootA) }, TextUnknown},
 	}
 	for name, c := range cases {
 		r := newRig(t)
+		if name == "a foreign record" {
+			r.d.UID++ // not the owner of what the helper writes
+		}
 		r.helper(func(Request, net.Conn) { c.record(r) })
 		err := r.d.RunJob(context.Background(), job(false))
 		if c.want == "" && err != nil || c.want != "" && (err == nil || err.Error() != c.want) {
@@ -258,7 +262,7 @@ func TestFollowWhileTheHelperLives(t *testing.T) {
 	if err := r.d.RunJob(context.Background(), job(true)); err != nil {
 		t.Fatal(err)
 	}
-	if *n != 0 {
+	if n.Load() != 0 {
 		t.Error("a follow-only job asked the helper again")
 	}
 	if r.sleeps != 3 {
@@ -364,8 +368,8 @@ func TestRefuse(t *testing.T) {
 			continue
 		}
 		n := r.helper(func(Request, net.Conn) {})
-		if err := r.d.RunJob(context.Background(), job(false)); err == nil || err.Error() != c.want || *n != 0 {
-			t.Errorf("%s at the job: %v (%d requests)", name, err, *n)
+		if err := r.d.RunJob(context.Background(), job(false)); err == nil || err.Error() != c.want || n.Load() != 0 {
+			t.Errorf("%s at the job: %v (%d requests)", name, err, n.Load())
 		}
 	}
 }

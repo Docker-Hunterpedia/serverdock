@@ -229,7 +229,7 @@ func TestDroppedConnection(t *testing.T) {
 		c.record(r)
 		n := r.helper(func(Request, net.Conn) {})
 		err := r.d.RunJob(context.Background(), job(false))
-		if err == nil || err.Error() != c.want || *n != 1 {
+		if err == nil || err.Error() != c.want || n.Load() != 1 {
 			t.Errorf("%s: %v", name, err)
 		}
 	}
