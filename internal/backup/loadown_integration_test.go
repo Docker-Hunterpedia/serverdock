@@ -115,7 +115,7 @@ func TestIntegrationLoadProgramsAreNotRoot(t *testing.T) {
 			stop := make(chan struct{})
 			go func() {
 				for {
-					out, _ := box.in([]string{"sh", "-c", uids, "look", "'" + c.program + "'"})
+					out, _ := box.in([]string{"sh", "-c", uids, "look", c.program})
 					for _, line := range strings.Split(out, "\n") {
 						if strings.Contains(line, c.program) && !strings.Contains(line, "/proc/") {
 							seen <- line

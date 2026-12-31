@@ -10,6 +10,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"io"
+	"log/slog"
 	"os"
 	"os/exec"
 	"strings"
@@ -18,6 +19,8 @@ import (
 	"time"
 
 	"github.com/Docker-Hunterpedia/serverdock/internal/agentops"
+	"github.com/Docker-Hunterpedia/serverdock/internal/audit"
+	"github.com/Docker-Hunterpedia/serverdock/internal/deploy"
 	"github.com/Docker-Hunterpedia/serverdock/internal/databases"
 	"github.com/Docker-Hunterpedia/serverdock/internal/loads"
 )
@@ -134,7 +137,7 @@ func TestHelperLoadKill(t *testing.T) {
 		dump = myText("CREATE TABLE u (n int);\nSELECT SLEEP(60);")
 	case databases.Redis:
 		box.must(t, "sh", "-c", "redis-cli set a 1 && redis-cli set b 2 && redis-cli set c 3")
-		dump = box.must(t, "sh", "-c", "redis-cli set big \"$(head -c 200000 /dev/zero | tr '\\0' x)\" >/dev/null && redis-cli --rdb /tmp/dump.rdb >/dev/null && cat /tmp/dump.rdb")
+		dump = box.must(t, "sh", "-c", "redis-cli set big \"$(head -c 72000 /dev/urandom | base64 -w0)\" >/dev/null && redis-cli --rdb /tmp/dump.rdb >/dev/null && cat /tmp/dump.rdb")
 		box.must(t, "redis-cli", "del", "big")
 	}
 	switch step, when, _ := strings.Cut(point, " "); {
@@ -145,7 +148,7 @@ func TestHelperLoadKill(t *testing.T) {
 			}
 		}
 	case point == "cut":
-		o.cut = func(w io.Writer) io.Writer { return &killHalf{w: w, at: 100_000, die: die} }
+		o.cut = func(w io.Writer) io.Writer { return &killHalf{w: w, at: 50_000, die: die} }
 	default:
 		f := func(s string) {
 			if s == step {
@@ -220,6 +223,14 @@ func TestIntegrationLoadKill(t *testing.T) {
 			g.ops.deploy = "7"
 			store := newLoadStore(g, dir)
 			g.deps.Ops = &itOps{Client: itAgent(t, inst, g.deps.S3Dial), t: t, inst: inst}
+			al, err := audit.New(g.st, slog.New(slog.DiscardHandler))
+			if err != nil {
+				t.Fatal(err)
+			}
+			// As a start does before it settles: the jobs of the last boot are over.
+			if _, err := deploy.ResolveInterrupted(context.Background(), g.st, "the-next-boot", time.Now(), al); err != nil {
+				t.Fatal(err)
+			}
 			settle, err := g.run.SettleLoads(context.Background())
 			if err != nil {
 				t.Fatal(err)
@@ -388,4 +399,36 @@ func TestIntegrationLoadShapes(t *testing.T) {
 			t.Errorf("app holds %q", got)
 		}
 	})
+}
+
+// The whole way of a state backup made during a load: restored later and started, the live
+// database keeps what the apps wrote since.
+func TestIntegrationRestoredStateBackupTouchesNoDatabase(t *testing.T) {
+	box := newJobBox(t, databases.MySQL)
+	id := box.g.cutAt(databases.MySQL, stageLoading, true)
+	box.must(t, my("CREATE TABLE since(n int); INSERT INTO since VALUES (1),(2)")...)
+	g := newRigIn(t, stateRestored(t, box.g.st))
+	g.ops.deploy = "7"
+	old := box.g.deps.Ops.(*itOps)
+	g.deps.Ops = &itOps{Client: itAgent(t, old.inst, g.deps.S3Dial), t: t, inst: old.inst}
+	g.deps.LoadRetry, g.deps.LoadSettleFor = time.Second, time.Minute
+	store := newLoadStore(g, t.TempDir())
+	al, err := audit.New(g.st, slog.New(slog.DiscardHandler))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := deploy.ResolveInterrupted(context.Background(), g.st, "the-next-boot", time.Now(), al); err != nil {
+		t.Fatal(err)
+	}
+	settle, err := g.run.SettleLoads(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	settle(context.Background())
+	if got := box.must(t, my("SELECT count(*) FROM since")...); got != "2\n" {
+		t.Errorf("the live database holds %q", got)
+	}
+	if l, err := store.Get(context.Background(), id); err != nil || l.State != loads.Failed {
+		t.Error(err, l.State, l.Error)
+	}
 }
