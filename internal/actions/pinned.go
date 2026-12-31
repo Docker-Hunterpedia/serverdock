@@ -40,6 +40,7 @@ var pinnedReads = map[string]pinned{
 
 // pinnedChanges is the same for the actions of plan 0047 that change something.
 var pinnedChanges = map[string]pinned{
+	"movein.forget_records": {risk: RiskMutate, scope: ScopeAdmin, sessionOnly: true},
 	// Plan 0051: one write changes what many services run.
 	"projects.variables_set": {risk: RiskMutate, scope: ScopeAdmin, sensitive: true, sessionOnly: true},
 	// Plan 0054: removes containers that nothing else describes. The name is typed.
@@ -117,6 +118,8 @@ var pinnedRecentCode = map[string]pinned{
 	"host.firewall_set":              handOver,
 	"host.repair_serverdock":         handOver,
 	"host.repair_packages":           handOver,
+	// Plan 0056: reading another panel's database takes a fresh code.
+	"movein.read_records": handOver,
 	// Restarting the server and installing updates (plan 0049 D4, amends ADR 0052).
 	"host.reboot":          destroy,
 	"host.updates_upgrade": destroy,

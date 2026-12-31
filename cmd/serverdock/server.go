@@ -951,6 +951,7 @@ func runServer(ctx context.Context, cfg serverConfig, log *slog.Logger, ready fu
 	}
 	var adoptRun *adopt.Runner     // made with the actions; the jobs run only after that
 	var alertEngine *alerts.Engine // made below; a job that ends and the people actions raise through it
+	var moveDeps moving.Deps       // made with the actions
 	// Plan 0046: one app is settled by the resync of the server it is on.
 	resyncApp := func(server string, service int64) {
 		if server == "" {
@@ -964,6 +965,9 @@ func runServer(ctx context.Context, cfg serverConfig, log *slog.Logger, ready fu
 	sched, err := jobs.NewScheduler(jobs.Config{Store: jobStore, Log: log, Run: func(ctx context.Context, j jobs.Job) error {
 		switch j.Kind {
 		case jobs.KindHousekeeping:
+			if err := moving.Sweep(ctx, moveDeps); err != nil {
+				log.Warn("moving in: old records could not be swept", "err", err.Error())
+			}
 			return maint.runHousekeeping(ctx)
 		case jobs.KindUpdate:
 			return maint.upd.run(ctx, j)
@@ -1327,7 +1331,11 @@ func runServer(ctx context.Context, cfg serverConfig, log *slog.Logger, ready fu
 		Flagged: func() { sched.CancelFlagged(cpCtx) },
 		Resolve: alertEngine.Resolve}
 	adopt.Register(reg, adoptDeps)
-	moving.Register(reg, moving.Deps{DB: st, Look: opsClient}) // plan 0056
+	moveDeps = moving.Deps{DB: st, Look: opsClient, Box: box} // plan 0056
+	moving.Register(reg, moveDeps)
+	if err := moving.Sweep(ctx, moveDeps); err != nil {
+		log.Warn("moving in: old records could not be swept", "err", err.Error())
+	}
 	adoptRun = adopt.RegisterStart(reg, adoptDeps)
 	// One-click databases (plan 0008): services made from pinned templates, through the same actions.
 	databases.Register(reg, databases.Deps{DB: st, Registry: reg})

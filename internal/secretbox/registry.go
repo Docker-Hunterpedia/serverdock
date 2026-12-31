@@ -101,6 +101,8 @@ func AppColumns() []Column {
 				id, scope, _ := strings.Cut(rest, "/")
 				return ok && id != "" && scope != "" && !strings.Contains(scope, "/")
 			}},
+		// Moving in (plan 0056): the password hashes and schedules' commands of another panel.
+		{Table: "movein", Column: "sealed", Class: "movein", Key: []string{"id"}, AAD: joinAAD("movein/", "/sealed"), Match: shape("movein", "/sealed")},
 		{Table: "registries", Column: "secret", Class: "registries", Key: []string{"host"}, AAD: joinAAD("registries/", "/secret"), Match: shape("registries", "/secret")},
 		// Stored certificates (plan 0027). The old table keeps its entry until the next minor
 		// release drops it, so the start check and `admin reset` see both.

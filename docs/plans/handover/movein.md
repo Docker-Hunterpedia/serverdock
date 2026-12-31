@@ -4,15 +4,15 @@ Branch `wip/movein`, with `feat/phase-3a` merged in.
 
 ## State
 
-ServerDock can be installed beside another panel. No app can be moved yet: there is no page and no action for moving.
+ServerDock can be installed beside another panel. A signed-in administrator can, by the API only, look at what the other panel runs and read Dokploy's records. There is no page yet and no app can be moved.
 
 | Step | State |
 |---|---|
 | S1 guest install | Done, with a guide (its two pictures are missing) |
 | S2 installer | Done |
-| S3 look at the old panel | Part only: the report's types and the reading of the old proxy's rules (`internal/movein`) |
-| S4 records | Not started |
-| S5 verdicts, groups, room, asking the old route | Done as plain functions. Nothing calls them |
+| S3 look at the old panel | Done: `old_look`, the `movein` tables (migration 0040), `movein.look`, `movein.get` |
+| S4 records | Done: `old_records`, `movein.read_records`, `movein.forget_records` |
+| S5 verdicts, groups, room, asking the old route | Done; used by look and get (room is not used yet) |
 | S6a values of the old apps | Done (`old_values`). Nothing calls it |
 | S6b to S13 | Not started |
 
@@ -33,17 +33,17 @@ Stopped here for v0.3.0 (scope closed). Moving in is v0.4.0.
 
 ## Open
 
-- S3: the Swarm reads for the look, `old_look`, the `movein` tables, `movein.look`. The proxy's files may be read with a never-started helper, under the conditions now in D5.
-- For the caller of `ReadRules`: `ProxyRead` is its `Complete`; drop the rules that lead to the old panel itself before `SignIns`, or they count as a host of no app; set `Unread` when the file folder of the static settings is not the one read.
-- For the caller of `Ask`: the address is the old proxy's published port on this machine, never one from a label, file or record. Bound how many hosts are asked.
-- An entry point is public by the port inside the container: hold it against the published addresses.
-- S6b needs plan 0053 (networks), which is not in `feat/phase-3a`. S7 needs 0057. Sealing in S6b and the route file of plan 0058 go back to security.
+- Volume sizes are not asked yet (they show as -1) and the memory an app uses is not measured: S6b or S8 need both.
+- Records are read from Dokploy v0.32.1 only (229 migrations). Another version is said to be unknown. A further version is added by running the integration test with its migrations (`SD_DOKPLOY_SCHEMA`).
+- The activity entry of `movein.read_records` names the action and the server, not the panel's version and tables as the plan says.
+- D9: after a restore of state, open moves should show as ended by the restore. Not done.
+- `movein.cancel` is not made (S8); records of an ended move are swept.
+- The migration number is 0040, the one networks takes too: renumber on merge.
+- S6b needs plan 0053 (networks). S7 needs 0057 (branch `wip/loaddata`). Sealing of choices in S6b and the route file of plan 0058 go back to security.
 - The agent's list of reserved ports is read once at start: an app that already has 8443 keeps being served, but its port settings cannot be saved again.
 - For plan 0058: reset the start time of the certificate wait of waiting domains at the finish.
-- Pictures: `docs/guides/images/beside-another-panel-domain.webp` and `beside-another-panel-webhook.webp`; no shot is defined in `site/scripts/guide-screens.mjs`.
+- Pictures: `docs/guides/images/beside-another-panel-domain.webp` and `beside-another-panel-webhook.webp`.
 
 ## Not tested
 
-The last commit (webhook note, warning text, guide) was stopped before its checks ended: `npm run check` on the final card (its only failure before, a warning glyph, is fixed), the full `go test ./internal/deploy` (the guest and webhook tests passed), the site build with the new guide (its two pictures are missing), and `cmd/serverdock` since the merge.
-
-A real Dokploy, Coolify, Traefik or machine; `old_values` against a real Docker; the install kill-after-step scenarios with the step `front`; the install end-to-end test since `old_values`; browser tests.
+A real running Dokploy, Coolify, Traefik or machine: the look runs against a fake Docker (one hand check showed that Docker's archive call reads a bind mount of a never-started container, mode 600 files too). The records SQL ran against a real Postgres with Dokploy v0.32.1's migrations, without rows of a real install. `old_values` against a real Docker; the install kill-after-step scenarios with the step `front`; the install end-to-end test since `old_values`; browser tests; the site build.

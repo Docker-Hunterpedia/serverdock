@@ -136,6 +136,16 @@ func (r *rk) fill() {
 			if name == "provider" && c.Table == "push_subscriptions" {
 				v = "google"
 			}
+			if c.Table == "movein" { // CHECKed words (plan 0056)
+				switch name {
+				case "kind":
+					v = "docker"
+				case "state":
+					v = "open"
+				case "cleanup":
+					v = "unknown"
+				}
+			}
 			if name == "settings_json" { // CHECK: json (plan 0042)
 				v = "{}"
 			}

@@ -184,6 +184,10 @@ type noDocker struct{ adopt.Ops }
 // noPanel is a server with no other panel on it.
 type noPanel struct{}
 
+func (noPanel) OldRecords(context.Context) (movein.Records, error) {
+	return movein.Records{}, nil
+}
+
 func (noPanel) OldLook(context.Context) (movein.Report, error) {
 	return movein.Report{Kind: "docker"}, nil
 }
