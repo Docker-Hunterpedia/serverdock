@@ -157,23 +157,6 @@ test.describe('a browser in another time zone', () => {
 	});
 });
 
-test('a memory kill on the Overview links to the output before it', async ({ page, server, admin }) => {
-	await signIn(page, server, admin);
-	const killed = serviceFixture({
-		project: 'shop',
-		name: 'api',
-		oom: { at: '2026-11-20T14:02:00.000Z', live: true, deploy: 1, memory_mb: 256, logs_from: '2026-11-20T13:57:00.000Z', logs_until: '2026-11-20T14:02:10.000Z' }
-	});
-	await mockServices(page, [killed]);
-	await mockServiceDetail(page, killed, live);
-	const asked = await search(page);
-	await page.goto(`${server.baseURL}/`);
-	await page.getByTestId('needs-attention').getByRole('link', { name: /See the output before it/ }).click();
-	await expect(page.getByTestId('search-status')).toContainText('from 13:57:00 to 14:02:09 UTC');
-	await expect(page.locator('#search-title')).toBeFocused();
-	expect(asked).toHaveLength(1);
-});
-
 // ---- the seconds of a stop ----
 
 const stopping = (progress?: { elapsed_s: number; longest_s: number; over: boolean }) =>

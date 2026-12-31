@@ -126,7 +126,7 @@ export function attentionEntries(i: AttentionInput): Entry[] {
 	const out: Entry[] = [];
 	// A service on a server that is not connected has one entry for the server, not one per service (its state is not current).
 	const listed = new Set((i.servers ?? []).filter(needsAttention).map((x) => x.name));
-	for (const s of i.services ?? []) if (!s.server_status || s.server_status === 'connected' || !listed.has(s.server)) for (const it of attentionOf(s)) out.push({ key: `service:${s.service}:${it.text}`, kind: 'service', symbol: it.symbol, icon: it.icon, text: it.text, service: s, ...(it.link ? { href: it.link.href, hrefText: it.link.text } : {}) });
+	for (const s of i.services ?? []) if (!s.server_status || s.server_status === 'connected' || !listed.has(s.server)) for (const it of attentionOf(s)) out.push({ key: `service:${s.service}:${it.text}`, kind: 'service', symbol: it.symbol, icon: it.icon, text: it.text, service: s });
 	if (i.docker?.changed && i.docker.engine) {
 		out.push({ key: 'docker', kind: 'docker', symbol: '◆', text: `Docker changed from ${i.docker.acknowledged || 'an earlier version'} to ${i.docker.engine} since you last acknowledged it. Check that your services still run as expected.` });
 	}

@@ -443,7 +443,6 @@
 								{#if e.notice}<span class="wordtag">Notice</span>{/if}
 								{#if e.kind === 'service' && e.service}
 									<a href={servicePath(e.service)}>{e.service.service}</a>: {e.text}
-									{#if e.href}<div class="acts"><a href={e.href}>{e.hrefText}<span class="sr"> ({e.service.service})</span></a></div>{/if}
 								{:else if e.kind === 'check' && e.check}
 									<strong>{e.text}</strong>
 									{#if e.fix?.button}

@@ -15,7 +15,6 @@
 	import Alerts from '../../../../../../../lib/Alerts.svelte';
 	import Badge from '../../../../../../../lib/Badge.svelte';
 	import Card from '../../../../../../../lib/Card.svelte';
-	import { arriveAt } from '../../../../../../../lib/arrive';
 	import ConfirmDialog from '../../../../../../../lib/ConfirmDialog.svelte';
 	import FailedDeploy from '../../../../../../../lib/FailedDeploy.svelte';
 	import GuideLink from '../../../../../../../lib/GuideLink.svelte';
@@ -146,14 +145,6 @@
 	const cfg = $derived(watch.data?.config ?? undefined);
 	const file = $derived(watch.data?.config_file ?? undefined);
 	const logParts = $derived(watch.log.kind === 'text' ? splitLog(watch.log.log.text ?? '') : undefined);
-	// A link to the log arrives once the log is drawn (plan 0069, D7).
-	let arrivedAt = '';
-	$effect(() => {
-		const at = `${ref}#${d?.number}`;
-		if (!logParts || unfinished || arrivedAt === at) return;
-		arrivedAt = at;
-		arriveAt('log');
-	});
 
 	async function say(error: string) {
 		watch.status = '';
@@ -343,7 +334,7 @@
 
 	{#if d && watch.data && safety}
 		{#if d.status === 'failed'}
-			{#key `${ref}#${d.number}`}<FailedDeploy data={watch.data} {project} {name} {stale} {staleWhy} announce={(t) => watch.announce(t)} {say} hasOutput={!unfinished && !!logParts?.output.trim()} />{/key}
+			{#key `${ref}#${d.number}`}<FailedDeploy data={watch.data} {project} {name} {stale} {staleWhy} announce={(t) => watch.announce(t)} {say} />{/key}
 		{/if}
 		<div class="row">
 		<Card id="what" title="What happened" testid="what-happened">

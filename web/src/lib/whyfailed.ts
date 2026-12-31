@@ -73,8 +73,6 @@ export type DeployInput = {
 	noStart?: boolean;
 	/** Why this person may not start the stopped app; nothing that deploys it is offered then. */
 	startRefused?: string;
-	/** The kept log was read and holds output of the container. */
-	hasOutput?: boolean;
 	/** Whether the person may open a page. */
 	open?: (href: string) => boolean;
 };
@@ -285,9 +283,6 @@ export function whyFailed(i: DeployInput): Why {
 		if (call) out.fix = 'deploy';
 		else noCall();
 	};
-
-	// The container is gone: its kept lines are the last it printed, on this page.
-	if (i.hasOutput && (code === 'oom' || code === 'exited' || code === 'health_timeout')) link('#log-title', 'Go to its last output');
 
 	switch (code) {
 		case 'oom': {

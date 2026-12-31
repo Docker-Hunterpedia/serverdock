@@ -56,10 +56,7 @@ test('Raise the limit: the dialog says what happens, the other limits go back un
 	app.service = { cpus_milli: 1500 };
 	await expect(page.getByTestId('why-sentence')).toHaveText('The app stopped because it reached its 512 MB memory limit.');
 	await expect(page.getByTestId('deploy-reason')).toContainText('Boom');
-	// The kept log holds output: the one link goes there, and the focus with it (plan 0069).
-	await expect(card(page).getByRole('link')).toHaveCount(1);
-	await card(page).getByRole('link', { name: 'Go to its last output' }).press('Enter');
-	await expect(page.locator('#log-title')).toBeFocused();
+	await expect(card(page).getByRole('link')).toHaveCount(0);
 	await expect(page.getByRole('link', { name: /Guide/ })).toHaveAttribute('href', /\/docs\/guides\/why-a-deploy-failed\/$/);
 	await expectNoAxeViolations(page, 'why it failed, oom');
 	await noScroll(page);
@@ -182,7 +179,7 @@ for (const [what, over, note, href] of NO_BUTTON) {
 		await open(page, server, admin);
 		await expect(page.getByTestId('why-note')).toHaveText(note);
 		await expect(fix(page)).toHaveCount(0);
-		await expect(card(page).getByRole('link').filter({ hasNotText: 'Go to its last output' })).toHaveAttribute('href', href);
+		await expect(card(page).getByRole('link')).toHaveAttribute('href', href);
 	});
 }
 
@@ -283,7 +280,7 @@ test('A member: no button on a Git app, and a newer build is named; an image can
 	await go();
 	await expect(page.getByTestId('why-note')).toHaveText('An administrator can raise the limit.');
 	await expect(fix(page)).toHaveCount(0);
-	await expect(card(page).getByRole('link').filter({ hasNotText: 'Go to its last output' })).toHaveCount(0);
+	await expect(card(page).getByRole('link')).toHaveCount(0);
 });
 
 test('Ask your AI copies the question by keyboard, says so, and shows it; it holds no reason and no image', async ({ page, server, admin }) => {
