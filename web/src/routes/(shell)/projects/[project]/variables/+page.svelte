@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { warningSentence } from '../../../../../lib/pushcheck';
 	// The shared variables of a project (plan 0051 D4, D11). Names and users are read with the page; a value only after
 	// a one-time code, one set at a time, and it is forgotten when the page is left or unloaded.
 	import { onDestroy, tick, untrack } from 'svelte';
@@ -248,6 +249,11 @@
 		const lines = [`Deploys ${listed(wanted.map((s) => s.service))} with the current values. It runs in the background.`];
 		const built = wanted.filter((s) => s.build_again).map((s) => s.service);
 		if (built.length) lines.push(`${listed(built)} is built again from the newest commit, because a value is part of the build.`);
+		// A warning about a repository is said wherever a build of it is asked for (plan 0066).
+		for (const ref of built) {
+			const check = ctx.list.find((s) => s.service === ref)?.push_check;
+			if (check?.warning) lines.push(`${app(ref)}: ${warningSentence(check)}`);
+		}
 		if (!(await confirmDialog?.ask({ title: `Deploy ${wanted.length} ${wanted.length === 1 ? 'service' : 'services'}?`, lines, confirm: 'Deploy' }))) return;
 		busy = true;
 		[error, status] = ['', 'Sending the deploy requests…'];

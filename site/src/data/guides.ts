@@ -25,6 +25,7 @@ const list: [title: string, guides: [slug: string, label: string, text: string][
 		['shared-variables', 'Share variables between services', 'Set a value once and use it in many services.'],
 		['stop-and-start', 'Stop and start a service', 'Stop a service for a while without deleting it, and know what may start it again.'],
 		['environments', 'Add staging and other environments', 'Try a version in one environment, then promote the same image to the next.'],
+		['missed-pushes', 'Pushes missed while ServerDock was down', 'After a start, see which branches have a newer commit and deploy it with one button.'],
 		['previews', 'Preview pull requests', 'Run a copy of your project for each pull request, at its own address.'],
 		['workers-and-copies', 'Run workers and several copies', 'Share visitors between containers and run background programs beside the app.'],
 		['migrations', 'Run database migrations on deploy', 'Run your migration command before the new version goes live.'],
@@ -44,6 +45,7 @@ const list: [title: string, guides: [slug: string, label: string, text: string][
 		['restore-from-s3', 'Restore ServerDock from a backup', 'Bring ServerDock back from the dashboard or the console, and go back if needed.'],
 	]],
 	['Logs and alerts', [
+		['notifications', 'Get alerts in chat and e-mail', 'Add a channel, choose its apps and follow deploys as they start and end.'],
 		['request-logs', 'Search request logs', 'See every request to an app and follow one by its ID.'],
 		['terminal', 'Open a terminal in an app', 'Get a shell inside an app’s container, in the browser.'],
 		['phone-app', 'Get alerts on your phone', 'Receive urgent alerts as notifications on a phone or computer.'],

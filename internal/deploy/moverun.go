@@ -1147,6 +1147,9 @@ func handOver(ctx context.Context, tx *sql.Tx, from, to int64) error {
 		{`UPDATE cron_jobs SET enabled = 0, next_at = NULL WHERE service_id = ?`, []any{from}},
 		{`UPDATE git_sources SET auto_deploy = (SELECT o.auto_deploy FROM git_sources o WHERE o.service_id = ?1) WHERE service_id = ?2 AND EXISTS (SELECT 1 FROM git_sources o WHERE o.service_id = ?1)`, []any{from, to}},
 		{`UPDATE git_sources SET auto_deploy = 0 WHERE service_id = ?`, []any{from}},
+		// The moved app is the same app: what is known about its repository goes with it (plan 0066).
+		{`UPDATE git_sources SET (repo_id, repo_warning, repo_warning_at) = (SELECT o.repo_id, o.repo_warning, o.repo_warning_at FROM git_sources o WHERE o.service_id = ?1)
+			WHERE service_id = ?2 AND EXISTS (SELECT 1 FROM git_sources o WHERE o.service_id = ?1 AND o.repo_url = git_sources.repo_url)`, []any{from, to}},
 		// The addresses GitHub, GitLab and CI know: nothing has to change there.
 		{`UPDATE webhooks SET service_id = ? WHERE service_id = ?`, []any{to, from}},
 		{`UPDATE image_hooks SET service_id = ? WHERE service_id = ?`, []any{to, from}},

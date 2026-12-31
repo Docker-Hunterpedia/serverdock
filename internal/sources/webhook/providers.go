@@ -12,6 +12,7 @@ import (
 	"net/http"
 	"net/url"
 	"regexp"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -87,6 +88,8 @@ type pushed struct {
 	commit  string // the branch's new head; "" when there is nothing to build
 	other   bool   // the push is of another branch, or of a tag
 	message string // the head commit's message
+	// id is the host's fixed id of the repository (plan 0066), "" when the event has none.
+	id string
 }
 
 var commitRe = sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(`^[0-9a-f]{40}$`) })
@@ -128,6 +131,7 @@ func readPush(provider, branch string, h http.Header, body []byte) (p pushed, ok
 			Head  commit   `json:"head_commit"`
 			All   []commit `json:"commits"`
 			Repo  struct {
+				ID       int64  `json:"id"`
 				CloneURL string `json:"clone_url"`
 				HTMLURL  string `json:"html_url"`
 			} `json:"repository"`
@@ -139,6 +143,7 @@ func readPush(provider, branch string, h http.Header, body []byte) (p pushed, ok
 		if p.repo == "" {
 			p.repo = repoKey(in.Repo.HTMLURL)
 		}
+		p.id = numberID(in.Repo.ID)
 		p.other = in.Ref != ref
 		if !p.other {
 			p.commit, p.message = in.After, in.Head.Message
@@ -158,6 +163,7 @@ func readPush(provider, branch string, h http.Header, body []byte) (p pushed, ok
 			After   string   `json:"after"`
 			All     []commit `json:"commits"`
 			Project struct {
+				ID     int64  `json:"id"`
 				GitURL string `json:"git_http_url"`
 				WebURL string `json:"web_url"`
 			} `json:"project"`
@@ -169,6 +175,7 @@ func readPush(provider, branch string, h http.Header, body []byte) (p pushed, ok
 		if p.repo == "" {
 			p.repo = repoKey(in.Project.WebURL)
 		}
+		p.id = numberID(in.Project.ID)
 		p.other = in.Ref != ref
 		if in.Kind == "push" && !p.other {
 			p.commit = in.After
@@ -196,6 +203,7 @@ func readPush(provider, branch string, h http.Header, body []byte) (p pushed, ok
 				} `json:"changes"`
 			} `json:"push"`
 			Repo struct {
+				UUID     string `json:"uuid"`
 				FullName string `json:"full_name"`
 			} `json:"repository"`
 		}
@@ -203,6 +211,9 @@ func readPush(provider, branch string, h http.Header, body []byte) (p pushed, ok
 			return p, false, bad
 		}
 		p.repo = repoKey("https://bitbucket.org/" + in.Repo.FullName)
+		if len(in.Repo.UUID) <= 64 {
+			p.id = in.Repo.UUID
+		}
 		mine := false
 		for _, c := range in.Push.Changes {
 			switch {
@@ -221,6 +232,14 @@ func readPush(provider, branch string, h http.Header, body []byte) (p pushed, ok
 		p.commit = ""
 	}
 	return p, true, nil
+}
+
+// numberID is a host's numeric id as it is kept.
+func numberID(n int64) string {
+	if n <= 0 {
+		return ""
+	}
+	return strconv.FormatInt(n, 10)
 }
 
 // provider verifies a delivery of GitLab, Gitea or Bitbucket. A verified repeat, another
@@ -252,6 +271,18 @@ func (r *Resolver) provider(ctx context.Context, publicID, provider string, secr
 		return nil, nil
 	}
 	p, ok, err := readPush(provider, branch, h, body)
+	if err == nil && ok && p.id != "" && p.repo != "" && p.repo == repoKey(repoURL) {
+		// Plan 0066: a verified push of this repository names its fixed id, also one that
+		// starts nothing. It is written only while the app still has that address.
+		if werr := r.DB.WriteTx(ctx, func(tx *sql.Tx) error {
+			_, e := tx.ExecContext(ctx, `UPDATE git_sources SET repo_id = ?1, repo_warning = NULL, repo_warning_at = NULL
+				WHERE service_id = (SELECT service_id FROM webhooks WHERE public_id = ?2) AND repo_url = ?3 AND (repo_id IS NOT ?1 OR repo_warning IS NOT NULL)`,
+				p.id, publicID, repoURL)
+			return e
+		}); werr != nil {
+			return nil, werr
+		}
+	}
 	switch {
 	case err != nil || !ok:
 		return nil, err

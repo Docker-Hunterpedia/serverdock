@@ -317,6 +317,14 @@ type Engine struct {
 	sent    []time.Time // send times in the last hour (the hourly cap)
 	open    map[string]bool
 	loaded  bool
+	// progress holds the places taken by "started" and their ends in the last hour
+	// (progress.go).
+	progress []placed
+	// settled: SettleDeploys has run, so the alerts of the interrupted deploys are out
+	// (progress.go; only the worker touches it).
+	settled bool
+	// itemTimeout bounds one piece of queued work; 0 is a minute (tests set it).
+	itemTimeout time.Duration
 	// failures counts each app's failed-deploy messages of the last hour (deployfailed.go;
 	// only the worker touches it).
 	failures map[int64]failCount
@@ -405,7 +413,7 @@ func (e *Engine) work() {
 			e.mu.Unlock()
 			return
 		}
-		ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+		ctx, cancel := context.WithTimeout(context.Background(), cmp.Or(e.itemTimeout, time.Minute))
 		e.cancel = cancel
 		e.mu.Unlock()
 		func() {
@@ -469,6 +477,14 @@ func (e *Engine) Wait() {
 		e.idle.Wait()
 	}
 	e.mu.Unlock()
+}
+
+// preview reports whether the service is a preview's app: it raises no alert and its
+// deploys are not announced (plan 0045).
+func (e *Engine) preview(ctx context.Context, service int64) bool {
+	var preview bool
+	err := e.DB.R.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM services s JOIN previews v ON v.project_id = s.project_id WHERE s.id = ?)`, service).Scan(&preview)
+	return err == nil && preview
 }
 
 // Raise queues an occurrence.
@@ -571,11 +587,8 @@ func (e *Engine) takeSlot(now time.Time, loud bool) bool {
 func (e *Engine) raise(ctx context.Context, a Alert) {
 	// A preview's app raises no alert (plan 0045); only a removal that fails does, and that
 	// one names no service.
-	if a.Service > 0 {
-		var preview bool
-		if err := e.DB.R.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM services s JOIN previews v ON v.project_id = s.project_id WHERE s.id = ?)`, a.Service).Scan(&preview); err == nil && preview {
-			return
-		}
+	if a.Service > 0 && e.preview(ctx, a.Service) {
+		return
 	}
 	now := e.now()
 	e.loadOpen(ctx)
@@ -602,6 +615,13 @@ func (e *Engine) raise(ctx context.Context, a Alert) {
 			return err
 		case err != nil:
 			return err
+		}
+		// Another happening: what became of the one before says nothing about this one, also
+		// when ServerDock stops while it is being sent.
+		if a.Fresh && a.Detail != oldDetail {
+			if _, err := tx.ExecContext(ctx, `UPDATE alerts SET send_state = NULL, sent_to = NULL, send_error = NULL WHERE key = ?`, a.Key); err != nil {
+				return err
+			}
 		}
 		// A repeat clears digested_at: a handled alert that happens again is in the next
 		// digest.
@@ -840,6 +860,9 @@ func (e *Engine) DeployFinished(service int64, number int, status, stage, code s
 		return
 	}
 	key := fmt.Sprintf("%s:%d", KindDeployFailed, service)
+	// The ends that told channels await come after the alert, in the same queue.
+	at := e.now()
+	defer e.enqueue(func(ctx context.Context) { e.settleDeploys(ctx, service, at) })
 	switch {
 	case status == "succeeded":
 		e.Resolve(key)
@@ -1079,7 +1102,12 @@ type Usage struct {
 
 // Rollup is the metrics collector's hook, every 10 minutes: high memory and CPU.
 func (e *Engine) Rollup(us []Usage) {
-	if e == nil || len(us) == 0 {
+	if e == nil {
+		return
+	}
+	at := e.now()
+	e.enqueue(func(ctx context.Context) { e.settleDeploys(ctx, 0, at) }) // also with no app running
+	if len(us) == 0 {
 		return
 	}
 	cp := append([]Usage(nil), us...)

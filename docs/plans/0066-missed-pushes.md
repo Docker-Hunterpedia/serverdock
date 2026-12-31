@@ -44,10 +44,12 @@ The table is applied when the hosts are asked **and** when the page is read: swi
 | Never live; a preview's; the old side of a move | No |
 | **Stopped** (plan 0052), or held by a restore | Yes. What Deploy does there is as today (D4) |
 
+This table is about the commit line and about who is asked. A warning about the repository (D3) is shown whatever these settings say, because a build can still be started.
+
 ### D2. When and how
 
 - A system job `missed_pushes`, queued after the trial of an update or restore has passed. **Each start** sets the one queued row to now + 2 minutes + 0 to 60 seconds at random, or inserts it, in one transaction and **before** `sched.Run`, or an overdue row would be picked first. A crash loop so runs no check. One round; then nothing until the next start.
-- **Bounds:** 100 repositories, one after the other, one second apart, 10 seconds a request, 4 minutes in all. Longest not asked first. Each result is written when it is known, and only if repository and branch are still the same.
+- **Bounds:** one repository after the other, one second apart, 10 seconds a request, 4 minutes in all (an install has at most 100 services). What was not reached is asked first, then the longest not asked. Each result is written when it is known, and only if repository and branch are still the same.
 - It is a long kind: a running build or backup can delay it by hours. That does no harm.
 
 **The question** is the Git protocol, version 2, over HTTPS, with the credential the build uses: `ls-refs` with one `ref-prefix` per branch. 20 apps of one repository and credential are one question. Only exact names count; without the end mark it is no answer. The systems review ran this against one public repository each of GitHub, GitLab, Gitea and Bitbucket, and it worked.
@@ -69,8 +71,8 @@ The check asks for it when there is a new commit or a warning stands: for GitHub
 | Same id | Nothing more | Yes |
 | No id known yet (no push since the update to v0.3.0) | "ServerDock could not check that this is still the same repository: it learns that with the next push. Look at the commit at your Git host first." | Yes |
 | The host did not show the id (a private repository, a token that may only fetch) | The same, with "your Git host did not say" | Yes |
-| **Another id or path**, or the id question is answered with a redirect | Warning: "The repository at this address is not the one that pushed before. Its name may belong to somebody else now. Check the source before you deploy." | **No**, and no commit, on the page and in `services.get` |
-| **`ls-refs` is answered with a redirect** (other than one that only adds `.git` to the same path on the same host) | Warning: "The repository has moved. Check the source before you deploy." It is not "no answer" | **No**, as above |
+| **Another id or path**, or the id question is answered with a redirect | Warning: "The repository at this address is not the one that pushed before. Its name may belong to somebody else now. Check the source on the Builds tab before you deploy." | **No**, and no commit, on the page and in `services.get` |
+| **`ls-refs` of the address with `.git` is answered with a redirect** and the saved address does not answer either (where a redirect goes is not looked at) | Warning: "The repository has moved. Check the source on the Builds tab before you deploy." It is not "no answer" | **No**, as above |
 
 **The warning is kept apart from the commit line** (`repo_warning`, `repo_warning_at`). It survives a restart, a build, and a later "no answer", "did not say" or "not reached": a stranger's host could else clear it by staying silent. It goes only when the repository's address is changed, a verified push of this repository arrives, or a later check finds the right id.
 
@@ -89,12 +91,12 @@ Kept is only the result of the last check; each result replaces the whole earlie
 
 So the first start needs no rule: nothing has to be known from before. A failed build of that commit has its own line already. When a refused push of the same commit is shown, only that line is.
 
-- **Builds page and the service's header:** "A newer commit is there: `a1b2c3d` on `main`. This ServerDock has no build of it. Checked 30 December, 10:02." with **Deploy**. The small print says "Not built can also mean that the commit asks for no build, or that the branch was moved back": ServerDock did not look.
+- **Builds page and the service's header:** "There is a newer commit on `main`: `a1b2c3d`. It was not built here. Checked 30 December, 10:02." with **Deploy**. The small print says "Not built can also mean that the commit asks for no build, or that the branch was moved back": ServerDock did not look.
 - **The question before the deploy** always names both: what runs now, and what will run.
 
 | What runs now | Added to the question |
 |---|---|
-| A rollback | "You went back to this version. Deploying replaces it." |
+| A rollback | "The version that runs now was rolled back to: commit `…`. Deploying replaces it." |
 | An image, a promoted version, a sent folder | "The version that runs was not built from this branch. Deploying replaces it." |
 | A commit | Its short id. One that a person chose cannot be told from an ordinary one in Part 1, so the id is what helps |
 | Nothing: the service is **stopped** | Plan 0052's words: this also starts it. Who may do so is plan 0052's rule |
@@ -134,6 +136,8 @@ The limit stays at 20 in v0.3.0. New is that it is said: the answer to GitHub an
 ## Footprint
 
 Idle memory and CPU: **0**: one row on the scheduler's timer, gone after the run. In the run one request at a time, about 1 MiB. Program under +25 KB gzip, panel JavaScript under +1.5 KB. No new dependency.
+
+Measured (Part 1, against feat/phase-3a without it): program **+28 KB** gzip -9, built without the web app, about 3 KB over the figure above, accepted for v0.3.0; panel JavaScript +1.3 KB, CSS +0.1 KB.
 
 ## Steps
 

@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"math/rand/v2"
 	"net"
 	"net/http"
 	"net/netip"
@@ -1131,7 +1132,7 @@ func runServer(ctx context.Context, cfg serverConfig, log *slog.Logger, ready fu
 	}
 	// M7b: state backups, the housekeeping job and the self-update (plan 0010).
 	reg.SetWriteGate(gate.Closed)
-	maint = &maintenance{data: cfg.Data, version: version, st: st, jobs: jobStore, sched: sched, log: log, now: time.Now, boot: upd, markDone: cfg.hooks.MarkDone, box: box, backupRoots: dirs.Unusable, bindRoots: binds.Unusable(), portProblems: routes.PortProblems}
+	maint = &maintenance{data: cfg.Data, version: version, st: st, jobs: jobStore, sched: sched, log: log, now: time.Now, boot: upd, markDone: cfg.hooks.MarkDone, box: box, backupRoots: dirs.Unusable, bindRoots: binds.Unusable(), portProblems: routes.PortProblems, missed: builds.engine.MissedNotice, started: processStart}
 	maint.upd = &updater{Data: cfg.Data, Version: version, Floor: floor, BaseURL: cfg.ReleaseBaseURL, HTTP: cfg.update.HTTP, Keys: cfg.update.Keys,
 		RootKeys: cfg.update.RootKeys, DB: st, Jobs: jobStore, Sched: sched, Gate: gate, Exit: stopForUpdate, Log: log,
 		SelfCheck: cfg.update.SelfCheck, Wait: cfg.update.Wait, Poll: cfg.update.Poll, OnDeferred: maint.noteDeferred,
@@ -1249,6 +1250,8 @@ func runServer(ctx context.Context, cfg serverConfig, log *slog.Logger, ready fu
 	})
 	// "serverdock up" (plan 0044): the archives wait in DATA/uploads for their builds.
 	ups := uploads.New(uploads.Config{Dir: filepath.Join(cfg.Data, "uploads"), Free: uploads.LowestFree(agentupgrade.FreeBytes, docker.DataRoot), InUse: deploy.UploadsInUse(st), Log: log})
+	deploy.RegisterMissedPushes(reg, builds.engine) // plan 0066
+	builds.engine.Started = processStart
 	builds.engine.Uploads = ups
 	builds.engine.RegisterUploads(reg, ups)
 	builds.engine.RegisterImageHooks(reg, func(a alerts.Alert) { // plan 0045: CI deploys
@@ -1507,7 +1510,7 @@ func runServer(ctx context.Context, cfg serverConfig, log *slog.Logger, ready fu
 		AutoUpdate: autoHub, AfterAutoUpdate: func(ctx context.Context) { afterAutoUpdate(ctx) }, Servers: ss, OnTask: taskEnded, OnStop: func(service int64, ok bool, by string) {
 			kind, id, _ := strings.Cut(by, ":")
 			alertEngine.StopEnded(service, ok, kind, id)
-		}, OnStarted: alertEngine.Stopped, HoldTasks: cronJobs.Hold, HoldNewTasks: cronJobs.HoldNew, Hooks: tr.Hooks,
+		}, OnStarted: alertEngine.Stopped, OnDeployStarted: alertEngine.DeployStarted, HoldTasks: cronJobs.Hold, HoldNewTasks: cronJobs.HoldNew, Hooks: tr.Hooks,
 		Preview: previewHooks})
 	cronJobs.SetRunner(runner)
 	deploy.WireMoveRunner(tr.Hooks, runner)
@@ -1785,6 +1788,7 @@ func runServer(ctx context.Context, cfg serverConfig, log *slog.Logger, ready fu
 			defer cancel()
 			backupDeps.SettleInterrupted(bctx, processStart)
 			deploy.AlertInterrupted(bctx, st, processStart, alertEngine.DeployFinished)
+			alertEngine.SettleDeploys() // plan 0067: after the interrupted deploys were ended
 			tr.VolumeSettle(bctx, processStart)
 			// The container of a restore test that was cut off is found by its label, once the
 			// agent answers.
@@ -1799,6 +1803,11 @@ func runServer(ctx context.Context, cfg serverConfig, log *slog.Logger, ready fu
 		// none is, so a restart never moves the daily run.
 		if _, err := jobStore.EnsureRecurring(schedCtx, jobs.KindHousekeeping, time.Now().Add(housekeeping.FirstDelay)); err != nil {
 			log.Warn("the daily housekeeping job could not be queued", "err", err.Error())
+		}
+		// Plan 0066: two to three minutes after each start, one look for pushes that were
+		// missed. Set before the scheduler runs, or an overdue row would be picked first.
+		if err := jobStore.QueueAt(schedCtx, jobs.KindMissedPushes, time.Now().Add(2*time.Minute+rand.N(time.Minute))); err != nil {
+			log.Warn("the look for missed pushes could not be queued", "err", err.Error())
 		}
 		sched.Run(schedCtx)
 	}()

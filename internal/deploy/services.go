@@ -248,6 +248,7 @@ type ServiceOut struct {
 	MoveID      int64           `json:"move_id,omitempty" doc:"set on a moved app, one left by a failed move, and one whose move a restore ended: the move's id in moves.list"`
 	MoveLeft    string          `json:"move_left,omitempty" doc:"set on the new app of a move that failed: it starts nothing and is removed, at once or when its server is connected again"`
 	RefusedPush *RefusedPushOut `json:"refused_push,omitempty" doc:"a push that started nothing because a restore held the app or a move refused it, until a deploy other than a redeploy or a rollback goes live"`
+	PushCheck   *PushCheckOut   `json:"push_check,omitempty" doc:"set when the look for missed pushes after this start found a newer commit, could not ask, or warns about the repository"`
 	// DatabaseOpen stands beside NeedsAttention, not in it.
 	DatabaseOpen bool `json:"database_open,omitempty" doc:"the database accepted a wrong password over the network: its own access rules let anyone in"`
 	// DatabaseUnchecked is set until a recorded database answered the check.
@@ -1091,6 +1092,9 @@ func (d *svcDeps) out(ctx context.Context, r svcRow) (ServiceOut, error) {
 	if err := d.fillAutoUpdate(ctx, []svcRow{r}, []*ServiceOut{&o}); err != nil {
 		return ServiceOut{}, err
 	}
+	if err := d.fillPushChecks(ctx, []svcRow{r}, []*ServiceOut{&o}); err != nil {
+		return ServiceOut{}, err
+	}
 	if d.Builds != nil {
 		g, ok, err := loadGit(ctx, d.DB.R, r.id)
 		if err != nil {
@@ -1469,6 +1473,9 @@ func (d *svcDeps) list(ctx context.Context) (ServicesOut, error) {
 	}
 	d.fillDomains(ctx, ptrs)
 	if err := d.fillAutoUpdate(ctx, rows, ptrs); err != nil {
+		return ServicesOut{}, err
+	}
+	if err := d.fillPushChecks(ctx, rows, ptrs); err != nil {
 		return ServicesOut{}, err
 	}
 	return out, nil

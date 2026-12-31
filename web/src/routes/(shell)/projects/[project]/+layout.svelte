@@ -1,4 +1,6 @@
 <script lang="ts">
+	import { getService } from '../../../../lib/services';
+	import { deployLines } from '../../../../lib/pushcheck';
 	// The frame of one project's pages (plan 0051): its name, what can be created, the tabs, and the menu of a service.
 	// The services are read on load, on return to the tab, on Refresh and after an action; no polling unless one is deploying.
 	import { page } from '$app/state';
@@ -92,17 +94,27 @@
 		}
 	}
 	const after = ' It runs in the background.';
+	/** Read again when the question opens: what was last found about the branch stands in it (plan 0066). */
+	async function buildAndDeploy(card: Service) {
+		const ref = card.service;
+		const end = begin('Reading the service…');
+		if (!end) return;
+		const s = await getService(ref).catch(() => card);
+		end();
+		ctx.status = '';
+		const found = s.push_check ? deployLines(s.push_check) : [];
+		await act(`Build and deploy ${ref}?`, [`Builds the newest commit of ${s.git?.branch}, then deploys it when the build succeeds.`, ...found, ...alsoStarts(s)], 'Build and deploy', async () => {
+			const out = await runAction<{ build: number; status: string }>('builds.start', { service: ref });
+			return out.status === 'duplicate' ? `That commit was already built or queued: build #${out.build}.` : `Build #${out.build} queued. It builds, then deploys.${after}`;
+		});
+	}
 	const todo: ServiceDo = {
 		get admin() {
 			return isAdmin();
 		},
 		deploy: (s: Service) => {
 			const ref = s.service;
-			if (s.git)
-				return void act(`Build and deploy ${ref}?`, [`Builds the newest commit of ${s.git.branch}, then deploys it when the build succeeds.`, ...alsoStarts(s)], 'Build and deploy', async () => {
-					const out = await runAction<{ build: number; status: string }>('builds.start', { service: ref });
-					return out.status === 'duplicate' ? `That commit was already built or queued: build #${out.build}.` : `Build #${out.build} queued. It builds, then deploys.${after}`;
-				});
+			if (s.git) return void buildAndDeploy(s);
 			const line = builtHere(s.image_ref)
 				? "Runs the image of the newest upload that built. To deploy new code, run serverdock up again in the app's folder."
 				: `Starts a new deploy. It pulls ${s.image_ref} again, so a moving tag such as latest may bring a newer version.`;

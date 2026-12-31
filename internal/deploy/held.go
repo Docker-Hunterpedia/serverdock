@@ -69,6 +69,7 @@ var heldRules = map[string]heldRef{
 
 	"state.outside_remove":      heldNone, // an app without a row
 	"services.confirm_restored": heldNone, // ends a restore's hold only; the resync still leaves a held app alone
+	"missed_pushes.run":         heldNone, // system only; notes commits and changes no app
 
 	// Previews (plan 0045): previews copy a project, so they are not set up on a held one.
 	// An event and a new hook secret change no service (settle asks before it copies).
