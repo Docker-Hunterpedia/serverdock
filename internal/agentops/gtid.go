@@ -6,6 +6,7 @@ import (
 	"errors"
 	"io"
 	"regexp"
+	"sync"
 )
 
 // A MySQL dump made by a server with transaction ids (MySQL 9 has them on) says in its head
@@ -22,8 +23,10 @@ var (
 	gtidHeadEnds = [][]byte{[]byte("CREATE "), []byte("USE "), []byte("-- Current Database"), []byte("-- Table structure"), []byte("DROP "), []byte("INSERT ")}
 	// The statement as mysqldump writes it, line by line: the ids in one quoted string. A
 	// line of any other form is not it, and everything then passes on as it is.
-	gtidFirst = regexp.MustCompile(`^SET @@GLOBAL\.GTID_PURGED=(/\*!\d+ '\+'\*/ )?'[0-9A-Za-z_:, -]*(';)?\r?\n?$`)
-	gtidNext  = regexp.MustCompile(`^[0-9A-Za-z_:, -]*(';)?\r?\n?$`)
+	gtidFirst = sync.OnceValue(func() *regexp.Regexp {
+		return regexp.MustCompile(`^SET @@GLOBAL\.GTID_PURGED=(/\*!\d+ '\+'\*/ )?'[0-9A-Za-z_:, -]*(';)?\r?\n?$`)
+	})
+	gtidNext = sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(`^[0-9A-Za-z_:, -]*(';)?\r?\n?$`) })
 )
 
 // gtidMax is more than the ids of thousands of servers take.
@@ -105,9 +108,9 @@ func (f *gtidFilter) take(part []byte) {
 // endLine looks at the statement's line that just ended: the statement goes on, is complete
 // and is left out, or is not the one expected.
 func (f *gtidFilter) endLine() {
-	form := gtidNext
+	form := gtidNext()
 	if f.line == 0 {
-		form = gtidFirst
+		form = gtidFirst()
 	}
 	line := f.held[f.line:]
 	switch {
