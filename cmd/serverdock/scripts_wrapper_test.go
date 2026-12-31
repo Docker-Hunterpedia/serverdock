@@ -540,7 +540,7 @@ func TestWrapperUsesNoTmpfs(t *testing.T) {
 	if strings.Count(wrapperScript, "/run/") != 1 || strings.Contains(wrapperScript, "/run/serverdock-cli.XXXXXX/bin") {
 		t.Error("/run is used for more than the manifests of a full disk")
 	}
-	text := strings.ReplaceAll(strings.ReplaceAll(wrapperScript, "T=$(mktemp -d /run/serverdock-cli.XXXXXX)", ""), `find "$CLI" /run -maxdepth 1`, "")
+	text := strings.ReplaceAll(strings.ReplaceAll(wrapperScript, "T=$(mktemp -d /run/serverdock-cli.XXXXXX)", ""), `find /run -maxdepth 1 -name 'serverdock-cli.*'`, "")
 	for _, bad := range []string{`/tmp(/|"|\s|$)`, `/run(/|"|\s|$)`, `/dev/shm`, `/var/tmp`, `TMPDIR`} {
 		if regexp.MustCompile(bad).MatchString(strings.ReplaceAll(text, "go to /run:", "")) {
 			t.Errorf("the wrapper mentions %s", bad)
@@ -727,9 +727,9 @@ func TestWrapperAcceptsAFutureFormatItCanVerify(t *testing.T) {
 	forEachImage(t, func(t *testing.T, img string) {
 		bin := stubBinaryText("future", 0)
 		rel := newTestRelease(t, releaseOpts{bins: map[string][]byte{"amd64": bin, "arm64": bin}, rawManif: func(m []byte) []byte {
-			// A later format: another header, new keywords, the lines the wrapper needs kept.
+			// A later format: a higher number, new keywords, the lines the wrapper needs kept.
 			s := strings.Replace(string(m), "serverdock-release-manifest 1", "serverdock-release-manifest 7", 1)
-			s = "notes this release has new lines the wrapper does not know\n" + s + "sbom sbom.cdx.json 123 " + strings.Repeat("a", 64) + "\n"
+			s = strings.Replace(s, "\n", "\nnotes this release has new lines the wrapper does not know\n", 1) + "sbom sbom.cdx.json 123 " + strings.Repeat("a", 64) + "\n"
 			return []byte(s)
 		}})
 		h := newHostTree(t)
