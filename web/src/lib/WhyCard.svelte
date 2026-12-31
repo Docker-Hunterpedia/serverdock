@@ -46,6 +46,7 @@
 {:else}
 	<p class="why" data-testid={reasonTestid}><StatusIcon name="error" /> <span>{reason}</span></p>
 {/if}
+{#if why.used}<p data-testid="why-used">{why.used}</p>{/if}
 {#if why.note}<p data-testid="why-note">{why.note}</p>{/if}
 <div class="actions">
 	{#if why.fix && onfix}
