@@ -1,6 +1,7 @@
 package agentops
 
 import (
+	"bytes"
 	"compress/gzip"
 	"context"
 	"crypto/sha256"
@@ -284,11 +285,23 @@ func (c *counter) Write(p []byte) (int, error) {
 	return len(p), nil
 }
 
+// execTextMax is the most bytes of a tool's message that go into an error.
+const execTextMax = 196
+
 // execText is the start of a failed command's stderr, cleaned, for the error. The
 // exec env is never part of it; a password the database echoes would be (none of the
 // three does), and the control plane redacts the text again with the service's secrets.
 func execText(stderr string) string {
-	s := agent.CleanText(strings.TrimSpace(stderr), 200)
+	s := agent.CleanText(strings.TrimSpace(stderr), 4096)
+	// The control plane can only remove a secret that is whole, so a cut takes the whole
+	// word it falls in.
+	if len(s) > execTextMax {
+		s = strings.TrimSpace(s[:strings.LastIndexByte(s[:execTextMax+1], ' ')+1])
+		if s == "" {
+			return "the message is too long to show"
+		}
+		s += " ..."
+	}
 	if s == "" {
 		return "no message"
 	}
@@ -721,16 +734,26 @@ func (c *checkedReader) Read(p []byte) (int, error) {
 }
 
 // stderrTail keeps the first 4 KiB written to it (a command's stderr, for the error text).
-type stderrTail struct{ b []byte }
+type stderrTail struct {
+	b    []byte
+	full bool // something was dropped
+}
 
 func (c *stderrTail) Write(p []byte) (int, error) {
-	if room := 4096 - len(c.b); room > 0 {
-		c.b = append(c.b, p[:min(room, len(p))]...)
-	}
+	room := max(4096-len(c.b), 0)
+	c.full = c.full || len(p) > room
+	c.b = append(c.b, p[:min(room, len(p))]...)
 	return len(p), nil
 }
 
-func (c *stderrTail) String() string { return string(c.b) }
+// String is what was kept. Of what was cut, the word the cut fell in is left out: it can be
+// the start of a secret.
+func (c *stderrTail) String() string {
+	if c.full {
+		return string(c.b[:bytes.LastIndexAny(c.b, " \n\t")+1])
+	}
+	return string(c.b)
+}
 
 func restoreErr(err error) error {
 	var oe *agent.OpError
