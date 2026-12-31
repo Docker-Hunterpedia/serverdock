@@ -136,6 +136,8 @@ jobs:
           # 11b
           - TestE2ERestoreForm1ThenDowngrade
           - TestE2ERestoreForm2ThenInstallShReinstall
+          - TestE2ERestoreAtStart
+          - TestE2ERestoreFromDashboard
           # the update button on a full disk (plan 0054)
           - TestE2EUpdateOnAFullDiskOfABadVersion
           - TestE2EUpdateOnAFullDiskOfAGoodVersion
@@ -150,6 +152,7 @@ jobs:
           - TestE2EHostServer
           - TestE2EHostAccess
           - TestE2EHostRepair
+          - TestE2EHostFirewall
           - TestE2EStopAndStart
         exclude:
           # The longest scenarios (a 10 minute cap; the interrupted installs: each cut scenario has its own 5 minute

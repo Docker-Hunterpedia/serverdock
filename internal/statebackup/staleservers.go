@@ -32,23 +32,33 @@ type RevokedServer struct {
 
 // currentCerts is the certificate serial of each enrolled server in the database of data,
 // by name in lower case. ok is false when that database cannot tell: there is none, it is
-// another installation's (another authority or install id than the archive's, in src), it
-// is itself an unchecked restore, or it cannot be read (which a stop by force can cause).
-func currentCerts(ctx context.Context, data, src string) (serials map[string]string, ok bool) {
+// another installation's (another authority or install id than the archive's, in src), or it
+// is itself an unchecked restore. err is that it should be able to and could not be read
+// (which a stop by force can cause); ok is then false too.
+func currentCerts(ctx context.Context, data, src string) (serials map[string]string, ok bool, err error) {
 	ca := filepath.Join("pki", "ca.crt")
 	mine, err1 := os.ReadFile(filepath.Join(data, ca))
 	theirs, err2 := os.ReadFile(filepath.Join(src, ca))
-	if err1 != nil || err2 != nil || !bytes.Equal(mine, theirs) {
-		return nil, false
+	if errors.Is(err1, os.ErrNotExist) || errors.Is(err2, os.ErrNotExist) {
+		return nil, false, nil
+	}
+	if err := errors.Join(err1, err2); err != nil {
+		return nil, false, err
+	}
+	if !bytes.Equal(mine, theirs) {
+		return nil, false, nil
+	}
+	if there, err := exists(filepath.Join(data, ItemDB)); err != nil || !there {
+		return nil, false, err
 	}
 	ro, err := store.OpenReadOnly(data, store.ReadOnlyOptions{})
 	if err != nil {
-		return nil, false
+		return nil, false, err
 	}
 	defer func() { _ = ro.Close() }()
 	arch, err := store.OpenReadOnly(src, store.ReadOnlyOptions{Immutable: true})
 	if err != nil {
-		return nil, false
+		return nil, false, err
 	}
 	defer func() { _ = arch.Close() }()
 	meta := func(db *sql.DB, key string) (v string, err error) {
@@ -61,23 +71,29 @@ func currentCerts(ctx context.Context, data, src string) (serials map[string]str
 	id, err1 := meta(ro.DB, "install_id")
 	archID, err2 := meta(arch.DB, "install_id")
 	mark, err3 := meta(ro.DB, ServersUncheckedKey)
-	if err1 != nil || err2 != nil || err3 != nil || id != archID || mark != "" {
-		return nil, false
+	if err := errors.Join(err1, err2, err3); err != nil {
+		return nil, false, err
+	}
+	if id != archID || mark != "" {
+		return nil, false, nil
 	}
 	rows, err := ro.DB.QueryContext(ctx, `SELECT lower(name), cert_serial FROM servers WHERE state = 'enrolled'`)
 	if err != nil {
-		return nil, false
+		return nil, false, err
 	}
 	defer func() { _ = rows.Close() }()
 	serials = map[string]string{}
 	for rows.Next() {
 		var name, serial string
-		if rows.Scan(&name, &serial) != nil {
-			return nil, false
+		if err := rows.Scan(&name, &serial); err != nil {
+			return nil, false, err
 		}
 		serials[name] = serial
 	}
-	return serials, rows.Err() == nil
+	if err := rows.Err(); err != nil {
+		return nil, false, err
+	}
+	return serials, true, nil
 }
 
 // checkServers revokes, in the copy, each enrolled server whose certificate is not the

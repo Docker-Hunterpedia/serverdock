@@ -112,6 +112,8 @@ type Config struct {
 	// Uploads receives the archives of "serverdock up" (plan 0044); nil means the route
 	// does not exist.
 	Uploads UploadReceiver
+	// StateUploads receives state backups to restore (plan 0054); nil means no route.
+	StateUploads StateReceiver
 	// UploadStall and UploadTotal bound a transfer; 0 is uploads.Stall and uploads.Total.
 	UploadStall, UploadTotal time.Duration
 	// TemplateLogo is the picture of a template of the catalog, by its id; nil means there

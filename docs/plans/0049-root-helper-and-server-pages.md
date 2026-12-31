@@ -242,3 +242,12 @@ S1 is built and reviewed first; the rest depends on it. No push before 3A is com
 | Connected servers in 3A | No, 3D |
 
 **Not tested yet, only known:** the behaviour of systemd, apt and sshd in D5, D6, D7 and D10 on the five systems. The tests with real systemd decide, and the text follows them.
+
+## Server pages: small points left open (2026-12-31)
+
+- `HostRun.svelte`: an unreadable answer to the code check is thrown on, and the dialog says nothing. With no
+  connection the page can say "not started" together with "may or may not have gone through".
+- A change that ends while another modal dialog is open is filled into an inert region and may not be read out.
+- Sizes of what can be freed may be read twice when the Disk tab is opened during a change.
+- The sign-in functions that `web/scripts/session.test.mjs` tries are listed by hand.
+- Not tested: WebKit, a real screen reader, a real root helper.
