@@ -60,7 +60,13 @@ func (e *Engine) toldAlready(ctx context.Context, key, begins string) bool {
 	var detail string
 	var state sql.NullString
 	err := e.DB.R.QueryRowContext(ctx, `SELECT detail, send_state FROM alerts WHERE key = ?`, key).Scan(&detail, &state)
+	return err == nil && aboutDeploy(detail, begins) && state.Valid && state.String != SendFailed
+}
+
+// aboutDeploy reports whether an alert's detail is the one that begins with these words
+// (deployFailed: the number, the app, "failed"). What follows is a space or the full stop,
+// so deploy #1 is never taken for #12.
+func aboutDeploy(detail, begins string) bool {
 	rest, same := strings.CutPrefix(detail, begins)
-	// "#1" must not be taken for "#10": what follows the words is a space or the full stop.
-	return err == nil && same && (strings.HasPrefix(rest, " ") || strings.HasPrefix(rest, ".")) && state.Valid && state.String != SendFailed
+	return same && (strings.HasPrefix(rest, " ") || strings.HasPrefix(rest, "."))
 }

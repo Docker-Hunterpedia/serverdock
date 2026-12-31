@@ -13814,6 +13814,8 @@ export interface components {
             channels: {
                 /** @description and the alerts of these apps, each <project>/<service> */
                 apps?: string[];
+                /** @description it is also told when a deploy of its apps starts and how it ends */
+                deploys?: boolean;
                 enabled: boolean;
                 /** @description whether the secret part is stored (a URL, signing key, token, user key, ntfy topic or password); it is never returned */
                 has_secret: boolean;
@@ -13854,6 +13856,8 @@ export interface components {
             bot_token?: string;
             /** @description telegram: the chat id (negative for a group) or @channel */
             chat_id?: string;
+            /** @description also tell this channel when a deploy or rollback of its apps starts and how it ends; off when left out. Not for previews or automatic image updates */
+            deploys?: boolean;
             /** @description keep the channel but send nothing to it */
             disabled?: boolean;
             /** @description email: the sender address */
@@ -13911,6 +13915,8 @@ export interface components {
             channel: {
                 /** @description and the alerts of these apps, each <project>/<service> */
                 apps?: string[];
+                /** @description it is also told when a deploy of its apps starts and how it ends */
+                deploys?: boolean;
                 enabled: boolean;
                 /** @description whether the secret part is stored (a URL, signing key, token, user key, ntfy topic or password); it is never returned */
                 has_secret: boolean;

@@ -930,5 +930,16 @@ func endOldAccess(ctx context.Context, tx *sql.Tx, now time.Time) (ended Ended, 
 			}
 		}
 	}
+	// Plan 0067: the copy tells no channel how the other installation's deploys ended. An
+	// archive from before has no such column.
+	var told bool
+	if err := tx.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM pragma_table_info('deploys') WHERE name = 'start_told')`).Scan(&told); err != nil {
+		return ended, err
+	}
+	if told {
+		if _, err := tx.ExecContext(ctx, `UPDATE deploys SET start_told = NULL WHERE start_told IS NOT NULL`); err != nil {
+			return ended, fmt.Errorf("deploys: %w", err)
+		}
+	}
 	return ended, nil
 }
