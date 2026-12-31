@@ -310,3 +310,19 @@ func TestMissedPushesRunIsSystemOnly(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+// Plan 0066 D4: the Overview's notice counts this start's check only.
+func TestMissedNoticeCountsThisStartOnly(t *testing.T) {
+	r := newMissedRig(t)
+	r.app("web", acme)
+	r.app("other", "https://dead.example.com/acme/app")
+	r.host.down = "dead.example.com"
+	r.check()
+	if n, f, err := r.e.MissedNotice(context.Background()); n != 1 || f != 1 || err != nil {
+		t.Fatalf("%d newer, %d failed, %v", n, f, err)
+	}
+	r.e.Started = time.Now().Add(time.Hour)
+	if n, f, _ := r.e.MissedNotice(context.Background()); n != 0 || f != 0 {
+		t.Fatalf("after a restart: %d newer, %d failed", n, f)
+	}
+}

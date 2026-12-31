@@ -10,6 +10,7 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync/atomic"
 	"time"
 
@@ -56,15 +57,18 @@ type maintenance struct {
 	backupRoots []targets.UnusableRoot
 	// portProblems are the public ports that need a person (plan 0043).
 	portProblems func() []deploy.PortProblem
-	bindRoots    []policy.UnusableRoot // the same for --bind-root
-	data         string
-	version      string
-	st           *store.Store
-	jobs         *jobs.Store
-	sched        *jobs.Scheduler
-	upd          *updater
-	log          *slog.Logger
-	now          func() time.Time
+	// missed counts what the look for missed pushes found after this start (plan 0066).
+	missed    func(context.Context) (newer, failed int, err error)
+	started   time.Time
+	bindRoots []policy.UnusableRoot // the same for --bind-root
+	data      string
+	version   string
+	st        *store.Store
+	jobs      *jobs.Store
+	sched     *jobs.Scheduler
+	upd       *updater
+	log       *slog.Logger
+	now       func() time.Time
 	// boot is what update.Boot decided at this start (stale files are shown).
 	boot update.Decision
 	// markDone replaces update.MarkDone (tests).
@@ -612,9 +616,39 @@ func (m *maintenance) statusRaw(ctx context.Context) (housekeeping.MaintenanceOu
 	if st := m.appIPv6.Load(); st != nil && st.On && st.Reason != "" {
 		out.Attention = append(out.Attention, housekeeping.AttentionOut{Code: "app_ipv6", Severity: "warning", Link: "/servers/local", Text: st.Reason})
 	}
+	if m.missed != nil {
+		newer, failed, err := m.missed(ctx)
+		if err != nil {
+			m.log.Warn("the newer commits could not be counted", "err", err.Error())
+		}
+		out.Attention = append(out.Attention, missedAttention(m.started, newer, failed)...)
+	}
 	out.Attention = append(out.Attention, bindRootAttention(m.bindRoots)...)
 	out.Attention = append(out.Attention, backupRootAttention(m.backupRoots)...)
 	return out, nil
+}
+
+// missedAttention is the notice after a start: numbers only. Its key names the start, so
+// closing it does not hide the next one.
+func missedAttention(started time.Time, newer, failed int) []housekeeping.AttentionOut {
+	var parts []string
+	switch {
+	case newer == 1:
+		parts = append(parts, "1 app has a newer commit that was not built here.")
+	case newer > 1:
+		parts = append(parts, fmt.Sprintf("%d apps have a newer commit that was not built here.", newer))
+	}
+	switch {
+	case failed == 1:
+		parts = append(parts, "1 app could not be checked for newer commits.")
+	case failed > 1:
+		parts = append(parts, fmt.Sprintf("%d apps could not be checked for newer commits.", failed))
+	}
+	if parts == nil {
+		return nil
+	}
+	return []housekeeping.AttentionOut{{Code: "missed_pushes", Severity: "info", Link: "/services",
+		DismissKey: "missed_pushes:" + started.UTC().Format(time.RFC3339), Text: strings.Join(parts, " ")}}
 }
 
 // deferredNote is meta update_deferred.

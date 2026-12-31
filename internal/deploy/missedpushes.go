@@ -382,20 +382,18 @@ type PushCheckOut struct {
 	WarningAt string `json:"warning_at,omitempty"`
 }
 
-// fillPushChecks sets PushCheck on the outputs (services.get and services.list): one query
-// for all of them. Who is shown is decided again here, so a change since the check counts.
-func (d *svcDeps) fillPushChecks(ctx context.Context, rows []svcRow, outs []*ServiceOut) error {
-	if d.Builds == nil || len(rows) == 0 {
-		return nil
-	}
-	since := jobs.FormatTime(d.Builds.Started)
-	res, err := d.DB.R.QueryContext(ctx, `SELECT g.service_id, g.repo_url, g.branch, g.check_at, g.check_commit, g.check_result, g.repo_warning, g.repo_warning_at,
+// pushChecks is what there is to show, by service id: one query. Who is shown is decided
+// again here, so a change since the check counts.
+func (e *BuildEngine) pushChecks(ctx context.Context) (map[int64]*PushCheckOut, error) {
+	since := jobs.FormatTime(e.Started)
+	res, err := e.DB.R.QueryContext(ctx, `SELECT g.service_id, g.repo_url, g.branch, g.check_at, g.check_commit, g.check_result, g.repo_warning, g.repo_warning_at,
 		EXISTS (SELECT 1 FROM builds b WHERE b.service_id = s.id AND b.commit_sha = g.check_commit),
-		EXISTS (SELECT 1 FROM builds b WHERE b.service_id = s.id AND (b.status IN ('queued', 'running') OR b.created_at > g.check_at))
+		EXISTS (SELECT 1 FROM builds b WHERE b.service_id = s.id AND (b.status IN ('queued', 'running') OR b.created_at > g.check_at)),
+		s.refused_push_at IS NOT NULL AND s.refused_push_commit IS g.check_commit
 		FROM git_sources g JOIN services s ON s.id = g.service_id LEFT JOIN webhooks w ON w.service_id = g.service_id
 		WHERE (g.check_at IS NOT NULL OR g.repo_warning IS NOT NULL) AND `+watched)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	defer res.Close()
 	found := map[int64]*PushCheckOut{}
@@ -403,9 +401,9 @@ func (d *svcDeps) fillPushChecks(ctx context.Context, rows []svcRow, outs []*Ser
 		var id int64
 		var repoURL, branch string
 		var at, commit, result, warning, warningAt sql.NullString
-		var built, newer bool
-		if err := res.Scan(&id, &repoURL, &branch, &at, &commit, &result, &warning, &warningAt, &built, &newer); err != nil {
-			return err
+		var built, newer, refused bool
+		if err := res.Scan(&id, &repoURL, &branch, &at, &commit, &result, &warning, &warningAt, &built, &newer, &refused); err != nil {
+			return nil, err
 		}
 		out := PushCheckOut{Branch: branch, Warning: warning.String, WarningAt: warningAt.String}
 		if repo, err := build.ParseRepoURL(repoURL); err == nil {
@@ -416,7 +414,8 @@ func (d *svcDeps) fillPushChecks(ctx context.Context, rows []svcRow, outs []*Ser
 			out.CheckedAt = at.String
 			switch result.String {
 			case checkSame, checkUnknownID, checkHiddenID:
-				if commit.Valid && !built && !newer && !warning.Valid {
+				// A refused push of the same commit is shown instead.
+				if commit.Valid && !built && !newer && !refused && !warning.Valid {
 					out.Commit = commit.String
 					if result.String != checkSame {
 						out.Identity = result.String
@@ -432,22 +431,36 @@ func (d *svcDeps) fillPushChecks(ctx context.Context, rows []svcRow, outs []*Ser
 			found[id] = &out
 		}
 	}
-	if err := res.Err(); err != nil {
+	return found, res.Err()
+}
+
+// fillPushChecks sets PushCheck on the outputs (services.get and services.list).
+func (d *svcDeps) fillPushChecks(ctx context.Context, rows []svcRow, outs []*ServiceOut) error {
+	if d.Builds == nil || len(rows) == 0 {
+		return nil
+	}
+	found, err := d.Builds.pushChecks(ctx)
+	if err != nil {
 		return err
 	}
 	for i, r := range rows {
-		c := found[r.id]
-		if c == nil {
-			continue
-		}
-		// The refused push of the same commit is shown instead.
-		if c.Commit != "" && outs[i].RefusedPush != nil && outs[i].RefusedPush.Commit == c.Commit {
-			c.Commit, c.Identity = "", ""
-			if c.Warning == "" {
-				continue
-			}
-		}
-		outs[i].PushCheck = c
+		outs[i].PushCheck = found[r.id]
 	}
 	return nil
+}
+
+// MissedNotice counts, of this start's check, the apps with a newer commit and those that
+// could not be checked (the Overview's notice). No name and no address.
+func (e *BuildEngine) MissedNotice(ctx context.Context) (newer, failed int, err error) {
+	found, err := e.pushChecks(ctx)
+	for _, c := range found {
+		switch {
+		case c.CheckedAt == "":
+		case c.Commit != "":
+			newer++
+		default:
+			failed++
+		}
+	}
+	return newer, failed, err
 }
