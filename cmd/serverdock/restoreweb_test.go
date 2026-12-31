@@ -14,8 +14,8 @@ import (
 	"github.com/Docker-Hunterpedia/serverdock/internal/statebackup"
 )
 
-// signIn is a new session of the same administrator: a restore ends every one.
-func (a *adminSession) signIn() {
+// signInAgain is a new session of the same administrator: a restore ends every one.
+func (a *adminSession) signInAgain() {
 	a.t.Helper()
 	a.cookies, a.csrf = map[string]string{}, ""
 	code, out := a.post("/api/v1/auth/login", map[string]string{"username": "admin", "password": a.pass})
@@ -115,7 +115,7 @@ func TestARestoreThroughTheServer(t *testing.T) {
 		if code, _ := a.post("/api/v1/actions/state.restore_status", map[string]any{}); code != http.StatusUnauthorized {
 			t.Errorf("the session from before: %d", code)
 		}
-		a.signIn()
+		a.signInAgain()
 		if j := journalOf(t, cfg.Data); j.Phase != statebackup.PhaseDone || j.Job == 0 {
 			t.Fatalf("%+v", j)
 		}
