@@ -181,3 +181,51 @@ func TestASharedNetworkChangeNamesWhatItAlsoApplies(t *testing.T) {
 		t.Fatalf("applied before the yes: %v", ops.calls)
 	}
 }
+
+// A held repair reads the containers while "Apply now" (or a deploy) wants them: it compares
+// and marks under the server's lock, so what was applied is not said as not applied after it.
+func TestApplyNowDuringAHeldRepairStaysApplied(t *testing.T) {
+	st, _, db := isoStore(t)
+	const inst = "0123456789abcdef0123456789abcdef"
+	mustExec(t, st, `INSERT INTO meta(key, value) VALUES (?, '{"deploy":1000}')`, statebackup.OutsideKey)
+	mustExec(t, st, `UPDATE services SET no_internet = 1, network_rev = 1, network_applied_rev = 1 WHERE id = ?`, db)
+	ops := &isoOps{services: []int64{db, 9999}, deploy: map[int64]int64{db: 2000, 9999: 5}}
+	n := isoNets(st, ops)
+	ops.on = []agentops.NetworkOn{{Name: policy.AppNetworkName(inst), Ours: true}}
+	applied := make(chan struct{})
+	ops.during = func() { // within the held repair's read
+		ops.during = nil
+		go func() { n.Apply(context.Background(), "", []int64{db}); close(applied) }()
+		select {
+		case <-applied: // it did not wait for the repair
+		case <-time.After(200 * time.Millisecond):
+		}
+	}
+	n.Repair(context.Background(), "")
+	<-applied
+	if pendingNow(t, st, db) {
+		t.Error("applied, and said as not applied by the repair that read before it")
+	}
+}
+
+// What the held repair finds as saved is no longer said as not applied. A change of its own
+// revision stays pending: a read of networks does not show the names in them.
+func TestAHeldRepairClearsItsOwnMarkOnly(t *testing.T) {
+	st, _, db := isoStore(t)
+	const inst = "0123456789abcdef0123456789abcdef"
+	mustExec(t, st, `INSERT INTO meta(key, value) VALUES (?, '{"deploy":1000}')`, statebackup.OutsideKey)
+	mustExec(t, st, `UPDATE services SET no_internet = 1, network_rev = 2, network_applied_rev = -1 WHERE id = ?`, db)
+	ops := &isoOps{services: []int64{db, 9999}, deploy: map[int64]int64{db: 2000, 9999: 5}}
+	ops.on = []agentops.NetworkOn{{Name: policy.OffNetworkName(inst), Ours: true, Internal: true}, {Name: policy.ProjectNetworkName(inst, 1), Ours: true, Internal: true},
+		{Name: "theirs"}} // a network with a way out that ServerDock did not make: the page warns of it
+	n := isoNets(st, ops)
+	n.Repair(context.Background(), "")
+	if pendingNow(t, st, db) {
+		t.Error("as saved, and still said as not applied")
+	}
+	mustExec(t, st, `UPDATE services SET network_rev = network_rev + 1 WHERE id = ?`, db)
+	n.Repair(context.Background(), "")
+	if !pendingNow(t, st, db) {
+		t.Error("a change that was saved is said as applied")
+	}
+}

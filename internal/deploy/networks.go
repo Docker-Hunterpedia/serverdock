@@ -937,7 +937,7 @@ func (n *Nets) RepairOn(ctx context.Context, server string, h NetHost) {
 	var failed map[int64]error
 	if held {
 		// Only what is not as saved is said to be so: an "Apply now" that worked stays done.
-		differ, err := n.differing(ctx, h, server, ids)
+		differ, err := n.holdOn(ctx, server, h, ids)
 		if err != nil {
 			warn(err)
 			return
@@ -951,6 +951,9 @@ func (n *Nets) RepairOn(ctx context.Context, server string, h NetHost) {
 	}
 	for id, err := range failed {
 		n.cfg.Log.Warn("a service's networks are still pending", "service", id, "err", agent.CleanText(err.Error(), 200))
+		if held {
+			continue // marked by holdOn, under the lock
+		}
 		// What could not be repaired is pending, so that the page says so.
 		if werr := n.markPending(ctx, id); werr != nil {
 			warn(werr)
