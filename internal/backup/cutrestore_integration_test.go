@@ -127,3 +127,38 @@ func TestIntegrationCutRestoreHasAWayBack(t *testing.T) {
 		})
 	}
 }
+
+// A load that fails before the Redis is stopped (the storage does not answer the second
+// download) flags nothing: the Redis runs on as it did.
+func TestIntegrationRedisNeverStoppedIsNotFlagged(t *testing.T) {
+	l := newLiveDB(t, databases.Redis, []string{"sh", "-c", `redis-cli ping | grep PONG`})
+	g := l.g
+	l.must("redis-cli", "set", "a", "1")
+	g.manualBackup()
+	l.must("redis-cli", "set", "a", "2")
+	started := l.started()
+	var key string
+	if err := g.st.R.QueryRow(`SELECT object_key FROM backups WHERE id = 1`).Scan(&key); err != nil {
+		t.Fatal(err)
+	}
+	var gets atomic.Int32
+	down := func(w http.ResponseWriter, r *http.Request) bool {
+		if r.Method != http.MethodGet || !strings.HasSuffix(r.URL.Path, key) || gets.Add(1) != 3 {
+			return false
+		}
+		http.Error(w, "<Error><Code>ServiceUnavailable</Code></Error>", http.StatusServiceUnavailable)
+		return true
+	}
+	l.fault.Store(&down)
+	err := l.restore()
+	l.fault.Store(nil)
+	var attention string
+	g.st.R.QueryRow(`SELECT COALESCE(needs_attention, '') FROM services WHERE id = 1`).Scan(&attention)
+	if err == nil || gets.Load() != 3 || !strings.HasPrefix(err.Error(), "nothing was restored") || attention != "" {
+		t.Fatalf("%d downloads, attention %q: %v", gets.Load(), attention, err)
+	}
+	t.Log(err)
+	if now := l.must("redis-cli", "get", "a"); now != "2" || l.started() != started {
+		t.Errorf("the Redis was touched: %q, %s, was %s", now, l.started(), started)
+	}
+}
