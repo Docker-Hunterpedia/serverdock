@@ -1,6 +1,19 @@
 # Phase 3: where it stands
 
-The maintainer paused Phase 3 on 2026-12-29 and had it go on on 2026-12-30. Branch `feat/phase-3a`. Read this, then [plan 0048](0048-phase-3.md). Remove this file and [handover/](handover/) before the pull request is merged.
+The maintainer paused Phase 3 on 2026-12-29 and had it go on on 2026-12-30. **Stopped again on 2026-12-31 at the maintainer's request.** Branch `feat/phase-3a`. Read this, then [plan 0048](0048-phase-3.md). Remove this file and [handover/](handover/) before the pull request is merged.
+
+## Go on here (stopped on 2026-12-31)
+
+**v0.3.0 is built and pushed.** Left before the pull request:
+
+1. **The remote-server group of the real Docker tests** (`internal/agentops`) was stopped in the middle: run it again. The groups deploy, networks, adopting, static sites and reading logs passed. `TestTasksInRealDocker` needs cgroup v2 and did not run here.
+2. **The last security look at what runs as root** was stopped before it reported. It has to cover `cmd/serverdock/uninstall.go`, which no review has seen, the root helper files that changed after their reviews (`hostjob*.go`, `hostunits.go`, `internal/hostjob`, `internal/hostfw`), and whether uninstall removes every new unit, socket, rule and file.
+3. The browser tests in all sizes ran before the last six small fixes for phones; after them, seven specs ran on two phone sizes and the desktop. GitHub's full run decides (`ci:full`).
+4. The maintainer's OK to open the pull request, then the steps in [the checklist](v0.3.0-checklist.md).
+
+**v0.4.0:** the parts below, and three plans that are not built: missed pushes by themselves ([0066](0066-missed-pushes.md) part 2), the deploy lock ([0074](0074-deploy-lock.md)), the "not available" page ([0075](0075-unavailable-page-reloads.md)). Their security and systems reviews were stopped before a result: start them again before any code.
+
+**Waits for the maintainer:** the screens of known problems, load data and SSH protection, with new pictures. Networks and the restore of a whole server can only be tried on real servers.
 
 ## In this branch
 
@@ -12,11 +25,11 @@ The maintainer paused Phase 3 on 2026-12-29 and had it go on on 2026-12-30. Bran
 | Why it failed | 0055 part 1 | Built. The fixes of its reviews were not reviewed a second time |
 | Update button for ServerDock | 0054 part B | Built, all three reviews approved. Real updates, one that works and one that goes back, were watched in a browser on 2026-12-30; the two faults found are corrected |
 | Stop and Start | 0052 | Built, reviewed, run with real Docker on Ubuntu 24.04. Merged and approved by the maintainer 2026-12-30 |
-| The server's firewall | 0050 | Built, all three reviews approved. Run on real Ubuntu 22.04, 24.04, 26.04, Debian 12 and 13, and through real restarts and a power cut in a virtual machine. Merged at `403dc223`; waits for the maintainer's look at the screens. Not tested: IPv6 on a real system, Keep through Cloudflare |
-| Restore ServerDock from the dashboard | 0054 part A | Built, all three reviews approved. Restored on real systemd (from the page, at the start, going back, going back to an older version). Merged at `1c3e934f`; waits for the maintainer's look at the screens. Not tested: restoring a whole server on another machine, a real S3 storage |
+| The server's firewall | 0050 | Built, all three reviews approved. Run on real Ubuntu 22.04, 24.04, 26.04, Debian 12 and 13, and through real restarts and a power cut in a virtual machine. Merged at `403dc223`; screens approved on 2026-12-31. Not tested: IPv6 on a real system, Keep through Cloudflare |
+| Restore ServerDock from the dashboard | 0054 part A | Built, all three reviews approved. Restored on real systemd (from the page, at the start, going back, going back to an older version). Merged at `1c3e934f`; screens approved on 2026-12-31. Not tested: restoring a whole server on another machine, a real S3 storage |
 | Restore tests for databases and volumes (A22) | 0048 | Built, reviewed, run with real Docker (not MySQL 9). They found a real fault, also in v0.2.1, which is corrected: a damaged copy left a live database partly restored |
 | Warning when a memory limit is below what the app used (A18) | 0067 part 2 | Built, reviewed, measured with cgroup v1 and v2 on real kernels. Merged at `e46fb033`. The line on "Why it failed" was approved by the maintainer on 2026-12-31 and is in |
-| Project page, shared variables | 0051, [ADR 0065](../decisions/0065-shared-variables.md) | Built, reviewed twice by security, systems and accessibility, required points in. Deleting a project run with real Docker. Merged at `03b3edcc`; waits for the maintainer's look at the screens |
+| Project page, shared variables | 0051, [ADR 0065](../decisions/0065-shared-variables.md) | Built, reviewed twice by security, systems and accessibility, required points in. Deleting a project run with real Docker. Merged at `03b3edcc`; screens approved on 2026-12-31 |
 | "Deploy started" notifications (A19) | 0067 part 3 | Built, reviewed by systems and accessibility. Merged at `58261055`. Not tested: real Telegram, e-mail and webhook delivery |
 | Missed pushes, the smaller version (A16) | 0066 part 1 | Built, all three reviews approved. Merged at `06c8c4d2`. Not tested: a real GitHub App and real Git hosts, a real restart from start to end |
 | Security review of the `make release` changes | (none) | Two required points fixed, approved, merged at `1b471e83`; wrapper tests on all five images passed. Not tested: a real release, `sesign` on macOS |
@@ -33,11 +46,11 @@ Each part has its own branch on GitHub (`wip/...`, unfinished code, never merged
 
 | Order | Branch | Part | Plan | What is missing | Note |
 |---|---|---|---|---|---|
-| 4 | `wip/sshprotect` | SSH protection | 0060 | The firewall is merged; it can use the shared pieces now | [sshprotect](handover/sshprotect.md) |
-| 8 | `wip/vulns` | Known problems, end of support | 0059, 0061 | A short second security look, the systems review, the maintainer's yes to the screens | [vulns](handover/vulns.md) |
-| 9 | `wip/dbhealth` | Database health | 0064 part A | Nothing: both reviews approved, the maintainer approved the screens on 2026-12-31. Merge after v0.3.0 | [dbhealth](handover/dbhealth.md) |
-| 10 | `wip/loaddata` | Load data | 0057 | Six points of the second security review, steps 4 and 5, the screens; open points of the [systems review](handover/reviews/loaddata-systems.md) | [loaddata](handover/loaddata.md) |
-| 11 | `wip/movein` | Moving in from Dokploy or Coolify | 0056 | Five points of the first security review, S6b to S13, the screens | [movein](handover/movein.md) |
+| 4 | `wip/sshprotect` | SSH protection | 0060 | **v0.4.0.** The firewall's shared pieces are used. One container test, another merge of this branch, all tests, security and systems reviews, the yes to the screens | [sshprotect](handover/sshprotect.md) |
+| 8 | `wip/vulns` | Known problems, end of support | 0059, 0061 | **v0.4.0.** The points of the last two reviews are written: a short confirmation, the tests on the last commit, new pictures, the yes to the screens | [vulns](handover/vulns.md) |
+| 9 | `wip/dbhealth` | Database health | 0064 part A | **v0.4.0.** Reviews and screens approved. The tests after the last merge of this branch | [dbhealth](handover/dbhealth.md) |
+| 10 | `wip/loaddata` | Load data | 0057 | **v0.4.0.** The last security point is written: a short confirmation, another merge, the tests, the yes to the screens | [loaddata](handover/loaddata.md) |
+| 11 | `wip/movein` | Moving in from Dokploy or Coolify | 0056 | **v0.5.0 or later.** A look at the five security points, the rest of S6b to S13, the screens | [movein](handover/movein.md) |
 | 12 | `wip/rollout` | Root program on other servers | 0062 | Security review, the root side moves after the firewall | [rollout](handover/rollout.md) |
 | 13 | `wip/uptime` | Uptime and status page | 0063 | Memory: 3.8 MB where 3 MB is allowed; S6 to S9 | [uptime](handover/uptime.md) |
 | any | `wip/repack` | Smaller template archive | ADR 0064 | Speed and memory not measured | [repack](handover/repack.md) |
