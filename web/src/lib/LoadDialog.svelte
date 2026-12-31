@@ -299,6 +299,7 @@
 		<form onsubmit={load} novalidate aria-busy={busy}>
 			<h3 id="{uid}-ready" tabindex="-1">The file was checked</h3>
 			<p>{file?.name} ({size(file?.size)}{findings.unpacked && findings.unpacked !== file?.size ? `, ${size(findings.unpacked)} unpacked` : ''}){findings.version ? `, from version ${findings.version}` : ''}.</p>
+			{#if !volume && !findings.unpacked}<p>Its size when unpacked is not known. Five times the file's size must be free on the server, and the disk is watched while it loads.</p>{/if}
 			{#if findings.volume}
 				<p>{findings.volume.entries} {findings.volume.entries === 1 ? 'entry' : 'entries'}{findings.volume.entries > findings.volume.names.length ? `; the first ${findings.volume.names.length}` : ''}:</p>
 				<!-- svelte-ignore a11y_no_noninteractive_tabindex (a list that scrolls has to be reachable by keyboard) -->
@@ -333,6 +334,7 @@
 					{/if}
 					<li>Access from outside is turned off before loading, and stays off.</li>
 					<li>A dump runs with all rights of the database: it can run commands inside the database's container. The check before loading catches mistakes, not attacks. Load only files you trust.</li>
+					{#if engine === 'redis'}<li>The file can bring Redis functions with it. They run when your apps call them.</li>{/if}
 					{#if engine === 'postgres'}<li>The old data stays in use until the file is loaded completely. What your apps write while this runs is not in the new data.</li>{/if}
 				</ul>
 				{#if findings.databases && findings.databases.length > 1}

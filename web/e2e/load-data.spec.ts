@@ -107,6 +107,7 @@ test('MySQL: the apps that use it are ticked, and closing the dialog gives the f
 	const apps = dialog(page).getByRole('group', { name: 'Apps that use this database' });
 	await expect(apps.getByRole('checkbox', { name: 'shop/web' })).toBeChecked();
 	await expect(apps.getByRole('checkbox', { name: 'shop/worker' })).not.toBeChecked();
+	await expect(dialog(page).getByText(/Its size when unpacked is not known/)).toBeVisible();
 	await sound(page, 'the apps to stop');
 	await picture(page, 'db-4-apps');
 	await apps.getByRole('checkbox', { name: 'shop/web' }).uncheck();
