@@ -94,6 +94,7 @@ var sharedRules = map[string]sharedRule{
 	"services.stop":                 sharedNone,
 	"services.start":                sharedNone,
 	"reconciler.stop_stopped":       sharedNone,
+	"reconciler.start_outside":      sharedNone,
 	"services.delete":               sharedNone,
 	"image_hooks.delete":            sharedNone,
 	"image_hooks.get":               sharedNone,
