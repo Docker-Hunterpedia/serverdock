@@ -28,7 +28,7 @@ The app must be built from a Git repository, on a branch. If the app's repositor
 
 ServerDock looks in the app's folder first, then at the root of the repository. `Gemfile.lock` is not read yet, and the page says so.
 
-A package is checked only when ServerDock can read where it comes from and that is the public registry. Everything else is left out and counted as "not checked": folders of your repository, Git addresses, other registries, npm and classic Yarn entries without an address, and lines it does not understand. A `requirements.txt` that names another package source sends nothing.
+A package is checked only when ServerDock can read where it comes from and that is the public registry. Everything else is left out and counted as "not checked": folders of your repository, Git addresses, other registries, npm and classic Yarn entries without an address, and lines it does not understand. A `requirements.txt` that names another package source sends nothing. So does one with `--trusted-host` for a host other than PyPI's own: that line is written for a private index, which may be named somewhere else.
 
 pip understands far more in `requirements.txt` than ServerDock reads: quoted options, backslashes, variables, other kinds of line ends and encodings. ServerDock reads only the plain form that `pip freeze` and `pip-compile` write. With anything else in the file it says that it cannot read it safely, and sends nothing of it. A file that pulls in another one with `-r` or `-c` is different: ServerDock does not open the second file, so it cannot see a private package index named there, and the names in the first file are sent. In that case leave the check off, or use **Never send names that begin with**.
 

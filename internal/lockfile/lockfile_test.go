@@ -63,6 +63,12 @@ func TestReaders(t *testing.T) {
 		{"requirements.txt", "a==1\n-i http://pypi.org/simple\n", "", 0, ErrOtherSource},
 		{"go.mod", "module github.com/acme/app\n\ngo 1.22\n\nrequire github.com/a/b v1.0.0\n\nrequire (\n\tgithub.com/acme/lib v1.0.0\n\tgithub.com/c/d v2.0.0+incompatible // indirect\n\tgithub.com/r/r v1.0.0\n)\n\nreplace github.com/r/r => ../r\n", "github.com/a/b 1.0.0; github.com/c/d 2.0.0+incompatible", 2, nil},
 		{"go.mod", "require a.com/b v1.0.0\n", "", 0, ErrForm},
+		// A host pip is told to trust is written for a private index, named elsewhere (pip.conf).
+		{"requirements.txt", "acme-secret==1.0\n--trusted-host pypi.acme.test\n", "", 0, ErrOtherSource},
+		{"requirements.txt", "acme-secret==1.0\n--trusted-host=pypi.acme.test\n", "", 0, ErrOtherSource},
+		{"requirements.txt", "a==1\n--trusted-host pypi.org --trusted-host files.pythonhosted.org\n--trusted-host=pypi.python.org\n", "a 1", 0, nil},
+		// Go reads escapes in a quoted path, so the replaced module is known by what it says.
+		{"go.mod", "module a.test/app\nrequire git.acme.test/s v1.0.0\nrequire github.com/c/d v1.0.0\nreplace \"git.acme.t\\x65st/s\" => ../s\n", "github.com/c/d 1.0.0", 1, nil},
 		// "go mod edit" reads a block without a space before "(".
 		{"go.mod", "module a.test/app\nrequire(\n\tgithub.com/r/r v1.0.0\n\tgithub.com/c/d v1.0.0\n)\nreplace(\n\tgithub.com/r/r => ../r\n)\n", "github.com/c/d 1.0.0", 1, nil},
 		// pnpm: only an entry whose resolution is a checksum and nothing else.

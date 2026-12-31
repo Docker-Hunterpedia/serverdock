@@ -6,6 +6,7 @@ import (
 	"io"
 	"net/url"
 	"regexp"
+	"strconv"
 	"strings"
 	"sync"
 	"unicode"
@@ -28,6 +29,14 @@ func eachLine(r io.Reader, fn func(string) error) error {
 }
 
 func unquote(s string) string { return strings.Trim(strings.TrimSpace(s), `"'`) }
+
+// goWord is a path as go.mod writes it: quoted, with Go's escapes, or plain.
+func goWord(s string) string {
+	if v, err := strconv.Unquote(s); err == nil {
+		return v
+	}
+	return unquote(s)
+}
 
 // splitAt splits "name@version" at the last "@" that is not the scope's.
 func splitAt(s string) (name, rest string, ok bool) {
@@ -341,6 +350,14 @@ func otherSource(line string) bool {
 		switch {
 		case name == "--no-index":
 			return true
+		case strings.HasPrefix(name, "--tr"): // a host to trust is written for a private index
+			if !has && i+1 < len(words) {
+				value = words[i+1]
+			}
+			if value != "pypi.org" && value != "files.pythonhosted.org" && value != "pypi.python.org" {
+				return true
+			}
+			continue
 		case strings.HasPrefix(name, "--i"), strings.HasPrefix(name, "--e"), strings.HasPrefix(name, "--f"):
 		case strings.HasPrefix(w, "-i"), strings.HasPrefix(w, "-f"): // also "-ihttps://..."
 			value, has = w[2:], len(w) > 2
@@ -556,14 +573,14 @@ func goMod(r io.Reader, out *found, owner string) error {
 		}
 		switch {
 		case verb == "module" && len(f) == 1:
-			module = unquote(f[0])
+			module = goWord(f[0])
 		case verb == "require" && len(f) == 2:
 			if len(required) >= 4*MaxPackages {
 				return ErrTooMany
 			}
-			required = append(required, Package{Ecosystem: Go, Name: unquote(f[0]), Version: strings.TrimPrefix(f[1], "v")})
+			required = append(required, Package{Ecosystem: Go, Name: goWord(f[0]), Version: strings.TrimPrefix(f[1], "v")})
 		case verb == "replace" && len(f) > 0:
-			replaced[unquote(f[0])] = true
+			replaced[goWord(f[0])] = true
 		}
 		return nil
 	})
