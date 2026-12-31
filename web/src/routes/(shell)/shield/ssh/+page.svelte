@@ -257,7 +257,7 @@
 		state={barState}
 		read={loadWait}
 		change={change ? `${change.unfinished ? 'A change of SSH is not finished. ' : ''}${waitWords(change)}` : ''}
-		blocked={whyNotKeep}
+		blocked={barState?.canKeep ? whyNotKeep : ''}
 		backOnly={change?.unfinished ? 'It is not finished, so it cannot be kept. You can press Go back.' : ''}
 		error={actionError}
 		{busy}

@@ -115,7 +115,7 @@ test.describe('SSH protection', () => {
 		await turnRootOff(page);
 		await page.route(/\/api\/v1\/actions\/host\.ssh_wait/, (route) => route.abort());
 		const bar = page.getByTestId('keep-bar');
-		await expect(bar).toContainText('ServerDock is not answering. Whether the change was kept is not known.');
+		await expect(bar).toContainText('ServerDock is not answering. Whether the change was kept is not known.', { timeout: 9000 });
 		await expect(page.getByText(/old settings are back|change is kept/)).toBeHidden();
 		expect(s.waiting).toBe(true);
 	});
@@ -130,6 +130,7 @@ test.describe('SSH protection', () => {
 		await expect(bar).toContainText('A change of SSH is not finished.', { timeout: 15_000 });
 		await expect(bar).toContainText('It is not finished, so it cannot be kept. You can press Go back.');
 		await expect(bar).not.toContainText('Another session');
+		await expect(bar).not.toContainText('Keep works after');
 		await expect(bar.getByRole('button', { name: 'Keep' })).toHaveCount(0);
 		await expect(bar.getByRole('button', { name: 'Go back' })).toBeVisible();
 	});

@@ -116,14 +116,14 @@ export const SERVER_READS = {
 	}),
 	'host.ssh_keys': () => ({
 		accounts: [
-			{ name: 'deploy', can_become_root: false, keys: [{ fingerprint: KEY(0), name: 'laptop', type: 'ssh-ed25519', removable: true, last_used: ago(200) }, { fingerprint: KEY(3), name: 'office-pc', type: 'ssh-rsa', removable: true }] },
+			{ name: 'deploy', sudo: true, can_become_root: true, keys: [{ fingerprint: KEY(0), name: 'laptop', type: 'ssh-ed25519', removable: true, last_used: ago(200) }, { fingerprint: KEY(3), name: 'office-pc', type: 'ssh-rsa', removable: true }] },
 			{ name: 'root', root: true, can_become_root: true, keys: [] }
 		],
 		ssh: { changeable: true, password_login: 'off', accepts_passwords: 'off', other_server: false, pubkey_off: false, unsure: [], authorized_keys_files: ['.ssh/authorized_keys'], authorized_keys_command: false },
 		protection: { state: 'ready', password: 'off', root: 'keys', root_now: 'keys', own_password: 'on', seen: 'demo', notice: '', refusals: { password_off: '', root_keys: '', root_off: '' }, provers: { password_off: [{ account: 'deploy', fingerprints: [KEY(0)] }], root_keys: [{ account: 'deploy', fingerprints: [KEY(0)] }], root_off: [{ account: 'deploy', fingerprints: [KEY(0)] }] }, listens: ['*:22'], configured: ['*:22'] }
 	}),
 	'host.ssh_wait': () => ({ mine: false, last_id: '', last_kept: false, password: 'off', root: 'keys', console_off: false }),
-	'host.ssh_signins': () => ({ known: true, since: Math.floor(Date.now() / 1000) - 86400, failed: 214, more: false, judged: true, top: [{ address: '203.0.113.77', count: 96 }, { address: '198.51.100.231', count: 61 }, { address: '2001:db8::5c', count: 22 }], guessed: [], keys: [], password_accounts: ['backup'], password_since: Math.floor(Date.now() / 1000) - 30 * 86400 }),
+	'host.ssh_signins': () => ({ known: true, since: Math.floor(Date.now() / 1000) - 7 * 86400, failed: 214, more: false, judged: true, top: [{ address: '203.0.113.77', count: 96 }, { address: '198.51.100.231', count: 61 }, { address: '2001:db8::5c', count: 22 }], guessed: [], keys: [], password_accounts: ['backup'], password_since: Math.floor(Date.now() / 1000) - 30 * 86400 }),
 	'host.check': () => ({
 		at: ago(0), packages: 'ok', repair: { known: true, differs: [], foreign: [], blocked: false },
 		lines: [
