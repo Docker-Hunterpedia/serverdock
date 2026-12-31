@@ -15,10 +15,11 @@ import (
 	"slices"
 	"strconv"
 	"strings"
-	"syscall"
 	"time"
 
 	"github.com/Docker-Hunterpedia/serverdock/internal/checks"
+	"github.com/Docker-Hunterpedia/serverdock/internal/connproof"
+	"github.com/Docker-Hunterpedia/serverdock/internal/hostchange"
 	"github.com/Docker-Hunterpedia/serverdock/internal/hostjob"
 )
 
@@ -78,7 +79,7 @@ func (g sshGuard) mono() int64 {
 	if g.e.Mono != nil {
 		return g.e.Mono()
 	}
-	return hostjob.Monotonic()
+	return connproof.Now()
 }
 
 func (g sshGuard) bootID() string { return hostjob.ReadBootID(g.fsys()) }
@@ -90,30 +91,11 @@ func (g sshGuard) bootID() string { return hostjob.ReadBootID(g.fsys()) }
 // once a way back may run, nobody asks systemd for anything of SSH's while holding it: apply
 // is the one exception, and its job ends before the timer fires.
 func (g sshGuard) lock(ctx context.Context) (release func(), err error) {
-	p := g.e.p(hostjob.SSHLockPath)
-	if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
-		return nil, err
-	}
-	f, err := os.OpenFile(p, os.O_RDONLY|os.O_CREATE|syscall.O_NOFOLLOW, 0o600)
+	release, err = hostchange.Lock(ctx, g.e.p(hostjob.SSHLockPath), sshLockWait)
 	if err != nil {
 		return nil, err
 	}
-	if err := f.Chmod(0o600); err != nil {
-		_ = f.Close()
-		return nil, err
-	}
-	deadline := time.Now().Add(sshLockWait)
-	for {
-		err = syscall.Flock(int(f.Fd()), syscall.LOCK_EX|syscall.LOCK_NB)
-		if err == nil {
-			return sync1(func() { _ = f.Close() }), nil
-		}
-		if !errors.Is(err, syscall.EWOULDBLOCK) || time.Now().After(deadline) || ctx.Err() != nil {
-			_ = f.Close()
-			return nil, err
-		}
-		time.Sleep(50 * time.Millisecond)
-	}
+	return sync1(release), nil
 }
 
 // sync1 is f, run once.
@@ -141,36 +123,7 @@ func syncPath(path string) error {
 // writeSSHFile replaces the file at abs atomically: a name sshd does not read, fsync, rename,
 // fsync of the folder.
 func (g sshGuard) writeSSHFile(abs string, b []byte, mode os.FileMode, gid int) error {
-	to := g.e.p(abs)
-	tmp := filepath.Join(filepath.Dir(to), "."+filepath.Base(to)+".tmp")
-	_ = os.Remove(tmp)
-	f, err := os.OpenFile(tmp, os.O_WRONLY|os.O_CREATE|os.O_EXCL|syscall.O_NOFOLLOW, 0o600)
-	if err != nil {
-		return err
-	}
-	defer func() { _ = os.Remove(tmp) }()
-	if gid >= 0 {
-		err = f.Chown(g.e.RootUID, gid)
-	}
-	if err == nil {
-		err = f.Chmod(mode)
-	}
-	if err == nil {
-		_, err = f.Write(b)
-	}
-	if err == nil {
-		err = f.Sync()
-	}
-	if cerr := f.Close(); err == nil {
-		err = cerr
-	}
-	if err != nil {
-		return err
-	}
-	if err := os.Rename(tmp, to); err != nil {
-		return err
-	}
-	return syncPath(filepath.Dir(to))
+	return hostchange.WriteFile(g.e.p(abs), b, g.e.RootUID, gid, mode)
 }
 
 // stateDirs makes the state folders: root's, readable by the service's group only.
@@ -489,21 +442,19 @@ func (g sshGuard) sshdProcesses() []int {
 	return out
 }
 
+// timerRun is run as the shared timer wants it.
+func (g sshGuard) timerRun(ctx context.Context, argv ...string) ([]byte, error) {
+	lines, err := g.run(ctx, argv...)
+	return []byte(strings.Join(lines, "\n")), err
+}
+
 func (g sshGuard) stopTimer(ctx context.Context) {
-	// A unit that is not there is not an error worth saying.
-	_, _ = g.run(ctx, "systemctl", "stop", hostjob.SSHTimer+".timer")
+	hostchange.StopTimer(ctx, g.timerRun, hostjob.SSHTimer)
 }
 
 // arm makes the timer that runs the way back and starts what ran before.
 func (g sshGuard) arm(ctx context.Context, active []string) error {
-	timer, service := hostjob.SSHTimer+".timer", hostjob.SSHTimer+".service"
-	_, _ = g.run(ctx, "systemctl", "stop", timer, service)
-	_, _ = g.run(ctx, "systemctl", "reset-failed", timer, service)
-	// Without AccuracySec systemd may add half a minute and more.
-	argv := []string{"systemd-run", "--collect", "--quiet", "--unit=" + hostjob.SSHTimer,
-		"--on-active=" + strconv.Itoa(hostjob.SSHWaitSeconds) + "s", "--timer-property=AccuracySec=100ms",
-		"systemctl", "start", hostjob.SSHUndoUnit}
-	_, err := g.run(ctx, append(argv, active...)...)
+	_, err := hostchange.ArmTimer(ctx, g.timerRun, hostjob.SSHTimer, hostjob.SSHWaitSeconds, append([]string{"systemctl", "start", hostjob.SSHUndoUnit}, active...)...)
 	return err
 }
 
