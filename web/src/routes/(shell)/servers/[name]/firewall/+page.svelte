@@ -288,7 +288,7 @@
 
 	{#if f}
 		{#if f.ufw && !waiting}<UfwTakeover ufw={f.ufw} firewall={f} onask={change} />{/if}
-		<div class="duo">
+		<div class="duo sides">
 			<Card id="reach" title="What can be reached from the internet" landmark={false} testid="fw-ports">
 				{#if f.ports.length}
 					<ul class="ports" role="list">
@@ -372,6 +372,9 @@
 		padding: 0.625rem 0;
 		border-bottom: 1px solid var(--line);
 	}
+	.ports li > :global(.badge) {
+		justify-self: end;
+	}
 	.who {
 		overflow-wrap: anywhere;
 	}
@@ -385,6 +388,19 @@
 		flex-wrap: wrap;
 		gap: 0.5rem;
 		grid-column: 2 / -1;
+	}
+	/* Room for it: the button stands in the row of its port. */
+	@media (min-width: 72rem) {
+		.sides {
+			grid-template-columns: minmax(0, 1fr) 20rem;
+		}
+		.ports li {
+			grid-template-columns: 3.25rem minmax(0, 1fr) 6rem 11rem;
+		}
+		.choices {
+			grid-column: auto;
+			justify-content: flex-end;
+		}
 	}
 	.honest {
 		display: flex;

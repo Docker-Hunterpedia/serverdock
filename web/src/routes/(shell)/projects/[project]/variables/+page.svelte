@@ -7,7 +7,6 @@
 	import ConfirmDialog from '../../../../../lib/ConfirmDialog.svelte';
 	import Dialog from '../../../../../lib/Dialog.svelte';
 	import Field from '../../../../../lib/Field.svelte';
-	import GuideLink from '../../../../../lib/GuideLink.svelte';
 	import MenuButton, { type MenuEntry } from '../../../../../lib/MenuButton.svelte';
 	import OtpInput from '../../../../../lib/OtpInput.svelte';
 	import ResponsiveTable from '../../../../../lib/ResponsiveTable.svelte';
@@ -19,7 +18,6 @@
 	import { getProject } from '../../../../../lib/project.svelte';
 	import { wantedStopped } from '../../../../../lib/power';
 	import { loadErrorMessage, mutationMessage } from '../../../../../lib/services';
-	import { docUrl } from '../../../../../lib/site';
 
 	type Sets = components['schemas']['ProjectsVariablesOutput'];
 	type Scope = 'project' | 'environment';
@@ -289,7 +287,6 @@
 <div class="top">
 	<p class="note">Values that several services share. Write a reference in a service's variable to use one.</p>
 	<div class="actions">
-		<GuideLink href={docUrl('guides/shared-variables/')} about="shared variables" />
 		{#if isAdmin() && sets}<button type="button" class="primary" onclick={() => edit('environment')}>Add variable</button>{/if}
 	</div>
 </div>

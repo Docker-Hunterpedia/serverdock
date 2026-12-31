@@ -9,16 +9,15 @@
 	import ConfirmDialog from './ConfirmDialog.svelte';
 	import Icon from './Icon.svelte';
 	import MenuButton from './MenuButton.svelte';
-	import PageHeading from './PageHeading.svelte';
 	import PreviewSettingsForm from './PreviewSettings.svelte';
-	import ResponsiveTable from './ResponsiveTable.svelte';
 	import StatusIcon from './StatusIcon.svelte';
 	import { ApiError, runAction, signedOutReason } from './api';
 	import { beforeNavigate, goto } from '$app/navigation';
 	import { listBuilds } from './builds';
 	import { copyText } from './copy';
+	import { absolute } from './time';
 	import { can, isAdmin } from './me.svelte';
-	import { ageText, canRebuild, isOpen, previewNotes, previewState, commitLink, pullLink, type Preview, type PreviewSettings } from './previews';
+	import { ageFacts, canRebuild, isOpen, previewNotes, previewState, commitLink, pullLink, type Preview, type PreviewSettings } from './previews';
 	import { listServices, loadErrorMessage, mutationMessage, servicePath, type Service } from './services';
 
 	// The layout of the project keys on the project, so it does not change under this component.
@@ -302,14 +301,8 @@
 		}
 	}
 
-	const columns = [
-		{ key: 'number', label: 'Pull request' },
-		{ key: 'state', label: 'State' },
-		{ key: 'commit', label: 'Commit' },
-		{ key: 'address', label: 'Address' },
-		{ key: 'age', label: 'Age' },
-		{ key: 'actions', label: 'Actions' }
-	];
+	/** The ages are as of the last read. */
+	const now = $derived(previews ? Date.now() : 0);
 	const askedCommit = $derived(asked ? commitLink(settings, asked.commit) : '');
 	const plain = $derived((settings?.variables ?? []).filter((v) => !v.secret).map((v) => `${v.service}: ${v.name}`));
 	/** A member cannot read the settings, so sees the section and is told there when there is no Compose file. */
@@ -351,18 +344,18 @@
 	{/if}
 </ConfirmDialog>
 
-<div class="sectionhead">
-	<button type="button" onclick={() => void load(true)}>Refresh</button>
-</div>
-
 <Alerts bind:this={alerts} {status} {error} {links} />
 
+{#snippet refresh()}<button type="button" onclick={() => void load(true)}>Refresh</button>{/snippet}
+
 {#if !previews}
+	{#if loadFailed}<p>{@render refresh()}</p>{/if}
 	<p class="note">{#if loadFailed}<span aria-hidden="true">◌</span> Status unknown: the previews could not be read.{:else}Loading the previews…{/if}</p>
 {:else}
 	<!-- A later read that fails keeps what is here: a secret on screen is not shown again. -->
 	{#if loadFailed}<p class="note"><span aria-hidden="true">◌</span> Status unknown: the previews could not be read. What is below may be out of date.</p>{/if}
 	<div class="stack"><Card landmark={false} subpage id="c-previews" title="Previews" testid="card-previews">
+		{#snippet actions()}{@render refresh()}{/snippet}
 		{#if settings?.configured && !settings.enabled}
 			<p><span aria-hidden="true">○</span> Previews are off: nothing new is built. Open ones run until their pull request is closed or they reach their age.</p>
 		{/if}
@@ -384,35 +377,39 @@
 				{/if}
 			</div>
 		{:else}
-			<p class="hint">A push to production can wait for one running preview build or deploy. A service added to the project after a preview was made does not reach that preview, also not with Rebuild: remove the preview, then press Rebuild when it says Closed. A fork's commit then needs its approval again.</p>
-			<ResponsiveTable caption="Previews, open ones first" hideCaption cardsWhenTight {columns} rows={previews} rowKey={(p: Preview) => p.number} rowLabel={(p: Preview) => `Pull request ${p.number}`} empty="No preview yet.">
-				{#snippet cell(p: Preview, key: string)}
-					{#if key === 'number'}
-						{const link = $derived(pullLink(settings, p.number))}
-						{#if link}<a href={link} target="_blank" rel="noopener noreferrer">#{p.number}<span class="sr"> (opens another site)</span></a>{:else}#{p.number}{/if}
-						<br /><span class="brk">Branch, named by the author: <bdi>{p.branch}</bdi></span>
-						{#if p.fork}<br />From a fork or a bot{/if}
-					{:else if key === 'state'}
-						{const s = $derived(previewState(p.state))}
-						<Badge symbol={s.symbol} icon={s.icon} word={s.word} />
-						{#each previewNotes(p, settings?.enabled !== false) as note (note)}<br /><span class="brk">{note}</span>{/each}
-						{#if p.reason}<br /><span class="brk">Reason, which may quote the author: <bdi>{p.reason}</bdi></span>{/if}
-						{#if p.state === 'failed' && said[p.number]}<br /><span class="brk">The build's last words, which may quote the author: <bdi>{said[p.number]}</bdi></span>{/if}
-					{:else if key === 'commit'}
-						<code>{p.commit.slice(0, 7)}</code>
-					{:else if key === 'address'}
-						{#each p.addresses as a (a)}
-							{const done = $derived(copied?.address === a && copied.ok)}
-							<span class="address">
-								<a class="brk" href="https://{a}" target="_blank" rel="noopener noreferrer">{a}<span class="sr"> (opens the preview in a new tab)</span></a>
-								<button type="button" class="copy" title={done ? 'Copied' : 'Copy the address'} onclick={() => void copy(a)}>{#if done}<StatusIcon name="ok" />{:else}<Icon name="copy" />{/if}<span class="sr">Copy {a}</span></button>
-							</span>
-							{#if copied?.address === a && !copied.ok}<span class="refused" aria-hidden="true"><StatusIcon name="warn" /> Not copied. Select the address and copy it yourself.</span>{/if}
-						{/each}
-						{#if p.addresses.length === 0}None{:else if p.behind_login}Behind a login{:else if p.login_pending}<strong>A changed login has not reached the proxy yet. Until then the old login applies. If there was none, anyone with the address can open the app.</strong>{:else}<strong>Open to everyone who knows the address</strong>{/if}
-					{:else if key === 'age'}
-						{ageText(p)}
-					{:else if key === 'actions'}
+			<ul class="list" role="list" aria-label="Previews, open ones first">
+				{#each previews as p (p.number)}
+					{const link = $derived(pullLink(settings, p.number))}
+					{const s = $derived(previewState(p.state))}
+					{const own = $derived(services.filter((x) => x.project === p.preview))}
+					<li>
+						<div class="what">
+							<h3>
+								<!-- The branch is a stranger's words: it is set apart, and a screen reader hears whose they are. -->
+								{#if link}<a class="num" href={link} target="_blank" rel="noopener noreferrer"><span class="sr">Pull request </span>#{p.number}<span class="sr"> (opens another site)</span></a>{:else}<span class="num"><span class="sr">Pull request </span>#{p.number}</span>{/if}
+								<span class="brk" title="Branch, named by the author"><span class="sr">Branch, named by the author: </span><bdi>{p.branch}</bdi></span>
+								<Badge symbol={s.symbol} icon={s.icon} word={s.word} />
+							</h3>
+							{#each p.addresses as a (a)}
+								{const done = $derived(copied?.address === a && copied.ok)}
+								<p class="address">
+									<a class="brk" href="https://{a}" target="_blank" rel="noopener noreferrer">{a}<span class="sr"> (opens the preview in a new tab)</span></a>
+									<button type="button" class="copy" title={done ? 'Copied' : 'Copy the address'} onclick={() => void copy(a)}>{#if done}<StatusIcon name="ok" />{:else}<Icon name="copy" />{/if}<span class="sr">Copy {a}</span></button>
+								</p>
+								{#if copied?.address === a && !copied.ok}<p aria-hidden="true"><StatusIcon name="warn" /> Not copied. Select the address and copy it yourself.</p>{/if}
+							{/each}
+							{#each previewNotes(p, settings?.enabled !== false) as note (note)}<p class="brk">{note}</p>{/each}
+							{#if p.reason}<p class="brk">Reason, which may quote the author: <bdi>{p.reason}</bdi></p>{/if}
+							{#if p.state === 'failed' && said[p.number]}<p class="brk">The build's last words, which may quote the author: <bdi>{said[p.number]}</bdi></p>{/if}
+							{#if p.login_pending && p.addresses.length && !p.behind_login}<p><StatusIcon name="warn" /> A changed login has not reached the proxy yet. Until then the old login applies. If there was none, anyone with the address can open the app.</p>{/if}
+							<ul class="facts" role="list">
+								{#if p.addresses.length && p.behind_login}<li>Behind a login</li>{:else if p.addresses.length && !p.login_pending}<li><strong>Open to everyone who knows the address</strong></li>{/if}
+								{#if p.fork}<li>From a fork or a bot</li>{/if}
+								<li>Commit <code>{p.commit.slice(0, 7)}</code></li>
+								{#each ageFacts(p, now) as fact (fact)}<li title={fact.startsWith('Made') ? absolute(p.created_at) : undefined}>{fact}</li>{/each}
+								{#if own.length}<li>{#each own as x, i (x.service)}{i ? ', ' : ''}<a href={servicePath(x)}>{x.name}<span class="sr">{' '}of {name(p)}</span></a>{/each}</li>{/if}
+							</ul>
+						</div>
 						<div class="actions">
 							{#if p.state === 'active' && p.addresses.length === 1}
 								<a class="button" href="https://{p.addresses[0]}" target="_blank" rel="noopener noreferrer"><Icon name="external" /> Open preview<span class="sr"> of {name(p)} (opens in a new tab)</span></a>
@@ -421,18 +418,16 @@
 							{/if}
 							{#if p.needs_approval && can('previews.approve') && isAdmin()}<button type="button" class="primary" onclick={() => void approve(p)}>Approve<span class="sr"> {name(p)}</span></button>{/if}
 							{#if can('previews.rebuild') && canRebuild(p)}<button type="button" onclick={() => void rebuild(p)}>Rebuild<span class="sr"> {name(p)}</span></button>{/if}
-							{#if rebuilt?.number === p.number}<span class="brk" aria-hidden="true" data-testid="rebuilt">{#if rebuilt.refused}<StatusIcon name="warn" />{' '}{/if}{rebuilt.text}</span>{/if}
 							{#if isAdmin() && p.state !== 'closed'}<button type="button" onclick={() => void remove(p)}>Remove<span class="sr"> {name(p)}</span></button>{/if}
-							{#each services.filter((s) => s.project === p.preview) as s (s.service)}<a href={servicePath(s)}>{s.name}<span class="sr">{' '}of {name(p)}</span></a>{/each}
 						</div>
-					{/if}
-				{/snippet}
-			</ResponsiveTable>
-			{#if composed}
-				{#each open as p (p.number)}
-					<ComposeChanges {project} number={p.number} commit={p.commit} since="{p.state} {p.approved_commit ?? ''} {p.applied_commit ?? ''}" label="What changes in the Compose file: {name(p)}" />
+						{#if rebuilt?.number === p.number}<p class="brk under" aria-hidden="true" data-testid="rebuilt">{#if rebuilt.refused}<StatusIcon name="warn" />{' '}{/if}{rebuilt.text}</p>{/if}
+						{#if composed && isOpen(p)}
+							<div class="under"><ComposeChanges {project} number={p.number} commit={p.commit} since="{p.state} {p.approved_commit ?? ''} {p.applied_commit ?? ''}" label="What changes in the Compose file: {name(p)}" /></div>
+						{/if}
+					</li>
 				{/each}
-			{/if}
+			</ul>
+			<p class="hint">A push to production can wait for one running preview build or deploy. A service added to the project after a preview was made does not reach that preview, also not with Rebuild: remove the preview, then press Rebuild when it says Closed. A fork's commit then needs its approval again.</p>
 			{#if isAdmin() && settings && !settings.enabled && open.length}
 				<div class="actions"><button type="button" onclick={removeAll}>Remove all previews</button></div>
 			{/if}
@@ -454,27 +449,45 @@
 {/if}
 
 <style>
-	.sectionhead {
+	.list,
+	.facts {
+		margin: 0;
+		padding: 0;
+		list-style: none;
+	}
+	.list > li {
+		display: grid;
+		grid-template-columns: minmax(0, 1fr) auto;
+		align-items: start;
+		gap: 0.5rem 1.5rem;
+		padding: 1.125rem 0;
+		border-bottom: 1px solid var(--line);
+	}
+	.list > li:first-child {
+		padding-top: 0;
+	}
+	.what p {
+		margin: 0.375rem 0 0;
+	}
+	h3 {
 		display: flex;
+		flex-wrap: wrap;
 		align-items: center;
-		justify-content: flex-end;
-		gap: 1rem;
+		gap: 0.25rem 0.625rem;
+		min-height: var(--target);
+		margin: 0;
+		font-size: 1rem;
+		font-weight: 600;
 	}
-	/* Else a table gives the address a few letters a line. */
-	:global(td) .address {
-		min-width: 8.5rem;
+	.num {
+		color: var(--muted);
+		font-weight: 500;
 	}
-	.address {
+	.what .address {
 		display: flex;
 		align-items: center;
 		gap: 0.25rem;
-	}
-	/* The other links of a table show their line under the pointer only; an address then reads as plain text. */
-	.address a {
-		text-decoration-color: currentColor;
-	}
-	.refused {
-		display: block;
+		margin: 0;
 	}
 	.copy {
 		flex: none;
@@ -491,10 +504,41 @@
 		background: var(--surface-2);
 		color: var(--text);
 	}
-	.actions .button {
-		white-space: nowrap;
+	.facts {
+		display: flex;
+		flex-wrap: wrap;
+		gap: 0.25rem 1.25rem;
+		margin-top: 0.375rem;
+		color: var(--muted);
+		font-size: 0.875rem;
+		overflow-wrap: anywhere;
+	}
+	.facts strong {
+		color: var(--text);
+	}
+	.list .actions {
+		justify-content: flex-end;
+		gap: 0.5rem;
+		margin: 0;
+	}
+	.list .button {
 		display: inline-flex;
 		align-items: center;
 		gap: 0.5rem;
+	}
+	.under {
+		grid-column: 1 / -1;
+		margin: 0;
+	}
+	@media (max-width: 56.24rem) {
+		.list > li {
+			grid-template-columns: minmax(0, 1fr);
+		}
+		.list .actions {
+			justify-content: flex-start;
+		}
+	}
+	.list + .hint {
+		margin: 1rem 0 0;
 	}
 </style>

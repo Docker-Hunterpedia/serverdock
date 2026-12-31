@@ -177,6 +177,10 @@
 	// Previews and Networks have their own messages and Refresh.
 	const ownPage = $derived(/\/(previews|networks)\/?$/.test(page.url.pathname));
 	const tabName = $derived(TABS.find(([seg]) => seg && page.url.pathname.replace(/\/$/, '').endsWith(`${root}/${seg}`))?.[1] ?? '');
+	/** Each tab has one guide link, in the head. */
+	const guide = $derived((
+		{ Previews: [docUrl('guides/previews/'), 'previews'], Networks: [docUrl('guides/networks/'), 'networks'], Variables: [docUrl('guides/shared-variables/'), 'shared variables'] } as Record<string, string[]>
+	)[tabName] ?? [docUrl('guides/project-page/'), 'the project page']);
 </script>
 
 <svelte:head>
@@ -186,17 +190,16 @@
 
 <div class="head">
 	<div>
-		<p class="eyebrow"><a href="/">Projects</a>{#if ctx.ref?.environment_of}{' '}/ {base}{/if}</p>
+		<!-- With room for it, the bar above says the same. -->
+		{#if !screen.wide}<p class="eyebrow"><a href="/">Projects</a>{#if ctx.ref?.environment_of}{' '}/ {base}{/if}</p>{/if}
 		<PageHeading>{ctx.known || fresh ? ctx.title || project : 'Project not found'}</PageHeading>
-		{#if ctx.title}<p class="sub">Address name: {base}</p>{/if}
 		{#if ctx.services && fresh}<p class="sub">New project. It is saved with its first service.</p>{/if}
-		{#if ctx.services && ctx.known}<p class="sub">{ctx.list.length} {ctx.list.length === 1 ? 'service' : 'services'}{#if ctx.ref?.environment}{' · '}{ctx.ref.environment}{#if ctx.ref.environment_of}{' '}of {base}{/if}{/if}{#if server}{' · '}on {server}{/if}</p>{/if}
+		{#if ctx.services && ctx.known}<p class="sub">{#if ctx.title}Address name: {base}{' · '}{/if}{ctx.list.length} {ctx.list.length === 1 ? 'service' : 'services'}{#if ctx.ref?.environment}{' · '}{ctx.ref.environment}{#if ctx.ref.environment_of}{' '}of {base}{/if}{/if}{#if server}{' · '}on {server}{/if}</p>{/if}
 		{#if !screen.wide && ctx.ref?.environment && !previewNumber(ctx.ref.environment)}<EnvironmentSwitcher {project} current={ctx.ref.environment} />{/if}
 	</div>
 	{#if ctx.known}
 		<div class="actions">
-			<!-- The Networks tab has the guide of its own. -->
-			{#if !page.url.pathname.replace(/\/$/, '').endsWith('/networks')}<GuideLink href={docUrl('guides/project-page/')} about="the project page" />{/if}
+			<GuideLink href={guide[0]} about={guide[1]} />
 			{#if !ownPage || !ctx.services}<button type="button" onclick={() => !ctx.loading && ctx.load(true)} aria-disabled={ctx.loading ? 'true' : undefined}>Refresh</button>{/if}
 			{#if isAdmin()}<div class="create"><MenuButton label="Create" icon="plus" items={create} /></div>{/if}
 		</div>

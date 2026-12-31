@@ -333,9 +333,12 @@
 {:else}
 	{#if stale}<p class="warnline"><StatusIcon name="warn" /> Could not refresh. Shown as read at {readAt}. <button type="button" bind:this={retry} onclick={tryAgain}>Try again</button></p>{/if}
 	<div class="bar">
-		{#if controls}<button type="button" class="primary" onclick={() => edit()}>Add network</button>{/if}
-		<button type="button" onclick={refresh} aria-disabled={loading ? 'true' : undefined}>Refresh</button>
-		{#if isAdmin()}<a class="button" href="/docker/networks{data.server ? `?server=${encodeURIComponent(data.server)}` : ''}">All networks on the server</a>{/if}
+		<p>Which services of {project} can reach each other.</p>
+		<div class="actions">
+			{#if isAdmin()}<a class="button" href="/docker/networks{data.server ? `?server=${encodeURIComponent(data.server)}` : ''}">All networks on the server</a>{/if}
+			<button type="button" onclick={refresh} aria-disabled={loading ? 'true' : undefined}>Refresh</button>
+			{#if controls}<button type="button" class="primary" onclick={() => edit()}>Add network</button>{/if}
+		</div>
 	</div>
 	{#if !isAdmin()}<p class="note">Only an administrator can change networks.</p>{/if}
 	{#if data.unsupported}<p class="warnline"><StatusIcon name="warn" /> {data.unsupported}. The controls are off.</p>{/if}
@@ -347,19 +350,6 @@
 			{#if controls}<button type="button" onclick={applyShown} aria-describedby={data.held ? 'networks-held' : undefined}>Apply now</button>{#if !data.held}<span class="small">Or deploy the service again.</span>{/if}{:else}<span class="small">Ask an administrator to apply it.</span>{/if}
 		</p>
 	{/if}
-
-	<h2 class="group">Made by ServerDock</h2>
-	<div class="nets">
-		<section class="box">
-			<h3>Website access</h3>
-			<p>Every app with a domain is reachable by the proxy. Nothing to set up.</p>
-		</section>
-		<section class="box">
-			<h3>Project network</h3>
-			<p>Services find each other by name, such as <code>http://api:8080</code></p>
-			<p class="small">{own.length === 0 ? `Now: every service of ${project}.` : unplaced.length ? `Now: only services with no network of their own: ${list(unplaced)}.` : 'Now: no service, each has a network of its own.'}</p>
-		</section>
-	</div>
 
 	<h2 class="group" tabindex="-1" bind:this={yours}>Your networks</h2>
 	<p class="explain">Services with a network of their own talk only inside the networks they share. Changes apply at once, without a restart.</p>
@@ -410,13 +400,26 @@
 		</section>
 	{/each}
 
+	<h2 class="group">Made by ServerDock</h2>
+	<div class="nets">
+		<section class="box">
+			<h3>Website access</h3>
+			<p>Every app with a domain is reachable by the proxy. Nothing to set up.</p>
+		</section>
+		<section class="box">
+			<h3>Project network</h3>
+			<p>Services find each other by name, such as <code>http://api:8080</code></p>
+			<p class="small">{own.length === 0 ? `Now: every service of ${project}.` : unplaced.length ? `Now: only services with no network of their own: ${list(unplaced)}.` : 'Now: no service, each has a network of its own.'}</p>
+		</section>
+	</div>
+
 	{#if services.length}
 		<Card id="internet" title="Internet">
 			<ul class="internet" role="list">
 				{#each services as s (s.name)}
 					<li>
 						<b>{s.name}</b>
-						<span>Internet: {s.kind === 'pooler' ? `Follows ${s.database}` : internet(s)}</span>
+						<span class="net">Internet: {s.kind === 'pooler' ? `Follows ${s.database}` : internet(s)}</span>
 						{#each s.warnings ?? [] as w (w)}<span class="small">{w}</span>{/each}
 						{#if controls && s.kind !== 'pooler'}
 							{#if blocked(s)}
@@ -514,8 +517,20 @@
 	.bar {
 		display: flex;
 		flex-wrap: wrap;
-		gap: 0.75rem;
+		align-items: center;
+		justify-content: space-between;
+		gap: 0.5rem 1rem;
 		margin-bottom: 1.25rem;
+	}
+	.bar p,
+	.bar .actions {
+		margin: 0;
+	}
+	.bar p {
+		color: var(--muted);
+	}
+	.bar .actions {
+		gap: 0.5rem;
 	}
 	.group {
 		margin: 0 0 0.625rem;
@@ -563,6 +578,9 @@
 		justify-content: space-between;
 		gap: 0.5rem 0.75rem;
 		min-height: var(--target);
+	}
+	.shared .row1 > :global(.badge) {
+		margin-right: auto;
 	}
 	.presets {
 		display: flex;
@@ -620,19 +638,35 @@
 		list-style: none;
 	}
 	.internet li {
-		display: flex;
-		flex-wrap: wrap;
+		display: grid;
+		grid-template-columns: minmax(6rem, 10rem) minmax(0, 1fr) auto;
 		align-items: center;
-		gap: 0.5rem 1rem;
+		gap: 0.125rem 1rem;
 		min-height: var(--target);
-		padding: 0.25rem 0;
-		border-bottom: 1px solid var(--line-2);
+		padding: 0.5rem 0;
+		border-bottom: 1px solid var(--line);
+		overflow-wrap: anywhere;
 	}
-	.internet b {
-		min-width: 8rem;
+	.internet li:last-child {
+		border-bottom: 0;
+	}
+	.internet .small {
+		grid-column: 2 / -1;
 	}
 	.internet button {
-		margin-left: auto;
+		grid-area: 1 / 3;
+	}
+	@media (max-width: 40rem) {
+		.internet li {
+			grid-template-columns: minmax(0, 1fr) auto;
+		}
+		.internet .net,
+		.internet .small {
+			grid-column: 1 / -1;
+		}
+		.internet button {
+			grid-area: 1 / 2;
+		}
 	}
 	.scroll {
 		overflow-x: auto;

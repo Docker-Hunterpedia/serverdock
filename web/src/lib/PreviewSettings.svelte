@@ -321,8 +321,9 @@
 		<div inert={busy}>
 		<p><label class="chk"><input type="checkbox" bind:checked={enabled} /> Previews are on</label></p>
 
-		<fieldset class="fcols">
+		<fieldset class="part">
 			<legend>Repository</legend>
+			<div class="fcols">
 			<div class="field">
 				<label for="pv-provider">Git host</label>
 				<select id="pv-provider" bind:value={provider} aria-invalid={errors['pv-provider'] ? 'true' : undefined} aria-describedby={errors['pv-provider'] ? 'pv-provider-error' : undefined}>
@@ -350,10 +351,11 @@
 				{/each}
 			{/if}
 			<Field id="pv-compose" label="Compose file (optional)" hint="Its path in the repository. Empty: the project's services as they are." error={errors['pv-compose']} bind:value={composePath} />
-		</fieldset>
+		</div></fieldset>
 
-		<fieldset class="fcols">
+		<fieldset class="part">
 			<legend>Where and at which address</legend>
+			<div class="fcols">
 			<div class="field">
 				<label for="pv-server">Server</label>
 				<select id="pv-server" bind:value={server} aria-invalid={errors['pv-server'] ? 'true' : undefined} aria-describedby={errors['pv-server'] ? 'pv-server-error' : undefined}>
@@ -372,10 +374,11 @@
 				<p><label class="chk"><input type="checkbox" bind:checked={sharedSiteOK} /> I accept that code in a preview can read and set cookies of the panel or an app under the same domain</label></p>
 				<p class="hint">Only needed when the domain is shared. A domain of its own avoids it.</p>
 			{/if}
-		</fieldset>
+		</div></fieldset>
 
-		<fieldset class="fcols">
+		<fieldset class="part">
 			<legend>Limits</legend>
+			<div class="fcols">
 			<Field id="pv-max" label="Previews open at once (1 to 20)" inputmode="numeric" error={errors['pv-max']} bind:value={maxOpen} />
 			<Field id="pv-age" label="Days after the last push before removal (1 to 90)" inputmode="numeric" error={errors['pv-age']} bind:value={maxAge} />
 			<Field id="pv-memory" label="Memory per container, MB (64 to 65536)" inputmode="numeric" error={errors['pv-memory']} bind:value={memory} />
@@ -387,10 +390,11 @@
 			{#if settings.preview_memory_mb}
 				<p data-testid="preview-memory">As saved, one preview may use up to {settings.preview_memory_mb} MB in all, counting the least each database needs.{#if seed.length && have && settings.preview_memory_mb + 400 > have}{' '}<strong>With 400 MB kept free for the server, that is too much for a copy of data.</strong>{/if}</p>
 			{/if}
-		</fieldset>
+		</div></fieldset>
 
-		<fieldset class="fcols">
+		<fieldset class="part">
 			<legend>Variables of previews</legend>
+			<div class="fcols">
 			<p class="hint">No value of the project is copied. A variable left empty is not set. A secret is never given to a fork. Write {'{{db.NAME}}'} for a variable of the preview's own database service db.</p>
 			<p>Commands are copied: put no secret in them.</p>
 			{#each variables as v (`${v.service}\n${v.name}`)}
@@ -420,11 +424,12 @@
 				<div class="actions"><button type="button" onclick={addVariable}>Add variable</button></div>
 			{/if}
 			{#if files.length}<p>Config files are not copied, because they often hold credentials: {files.join(', ')}.</p>{/if}
-		</fieldset>
+		</div></fieldset>
 
 		{#if databases.length}
-			<fieldset class="fcols">
+			<fieldset class="part">
 				<legend>Database data</legend>
+				<div class="fcols">
 				<p class="hint">A preview's database starts empty.</p>
 				{#if server}
 					<p class="hint">A copy of production's data is only possible on this server.</p>
@@ -434,16 +439,17 @@
 					{/each}
 					<p class="hint">Everyone who can push a branch can read this data. The app may write to real customers, for example by e-mail. A copy needs a login.</p>
 				{/if}
-			</fieldset>
+			</div></fieldset>
 		{/if}
 
-		<fieldset class="fcols">
+		<fieldset class="part">
 			<legend>Login</legend>
+			<div class="fcols">
 			<p class="hint">For addresses whose service has no login of its own. Recommended.</p>
 			<Field id="pv-user" label="User name (empty: no login)" bind:value={loginUser} autocomplete="off" error={errors['pv-user']} />
 			<Field id="pv-password" label="Password" type="password" noManager hint={settings.login_user ? 'Leave empty to keep the stored one.' : undefined} error={errors['pv-password']} bind:value={loginPassword} />
 			{#if unprotected}<p data-testid="preview-open"><StatusIcon name="warn" /> Without a login, previews are open to everyone who knows the address. On a public repository the status on the commit links to the preview, so anyone can open it.</p>{/if}
-		</fieldset>
+		</div></fieldset>
 
 		</div>
 
@@ -454,3 +460,48 @@
 	</form>
 	</div>
 </Card>
+
+<style>
+	/* The name of a part stands at the left of its fields where there is room, and over them on a phone. */
+	.part {
+		display: flow-root;
+		margin: 0;
+		padding: 1.25rem 0 0.25rem;
+		border: 0;
+		border-top: 1px solid var(--line);
+		border-radius: 0;
+	}
+	.part legend {
+		padding: 0;
+	}
+	.part .fcols :global(p) {
+		margin-top: 0;
+	}
+	/* What a tick means stands under its words. */
+	.part p:has(.chk) {
+		margin-bottom: 0;
+	}
+	.part p:has(.chk) + .hint {
+		margin-bottom: 0.75rem;
+		padding-left: 1.75rem;
+	}
+	@media (min-width: 62rem) {
+		.part legend {
+			float: left;
+			width: 12rem;
+		}
+		.part .fcols {
+			margin-left: 14rem;
+		}
+	}
+	@media (max-width: 61.99rem) {
+		.part legend {
+			float: left;
+			width: 100%;
+			margin-bottom: 0.75rem;
+		}
+		.part .fcols {
+			clear: both;
+		}
+	}
+</style>

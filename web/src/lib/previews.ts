@@ -1,6 +1,6 @@
 // Plan 0045 F1, F2: the previews of pull requests (previews.*): types and words.
 import type { components } from './api-types';
-import { absolute } from './time';
+import { absolute, relative } from './time';
 import type { IconName } from './mark';
 
 type Schemas = components['schemas'];
@@ -51,8 +51,8 @@ export const isOpen = (p: Preview) => p.state !== 'closed';
 export const canRebuild = (p: Preview) =>
 	p.state === 'closed' || p.state === 'removing' ? p.reason_code === 'age' || p.reason_code === 'removed' || p.reason_code === 'restored' : p.state !== 'waiting';
 
-export const ageText = (p: Preview) =>
-	p.state === 'closed' ? (p.closed_at ? `Closed ${absolute(p.closed_at)}` : 'Closed') : `Made ${absolute(p.created_at)}; ends ${absolute(p.expires_at)}`;
+export const ageFacts = (p: Preview, now: number): string[] =>
+	p.state === 'closed' ? [p.closed_at ? `Closed ${absolute(p.closed_at)}` : 'Closed'] : [`Made ${relative(p.created_at, now)}`, `Ends ${absolute(p.expires_at)}`];
 
 /** The repository's web address (GitHub's may be saved as owner/name). */
 export function repositoryURL(s: Pick<PreviewSettings, 'provider' | 'repository'> | undefined): string {
