@@ -22,6 +22,14 @@ mkdir -p ~/.serverdock-release && chmod 700 ~/.serverdock-release
 bin/sesign generate --key ~/.serverdock-release/current.sekey --pub internal/release/keys/current.pem
 ```
 
+`bin/sesign` is not rebuilt by itself. After a change of `build/sesign/sesign.swift` (such as the one that lets the Touch ID window name the news file), build it again, check that it still opens your key, and record the new commit in `docs/release-keys/current.txt`:
+
+```sh
+swiftc -O build/sesign/sesign.swift -o bin/sesign
+bin/sesign pub --key ~/.serverdock-release/current.sekey --pub /tmp/sesign-check.pem   # a new file: it never overwrites
+cmp /tmp/sesign-check.pem internal/release/keys/current.pem && echo "same key"
+```
+
 - `current.sekey` is a **handle**, not the key: only this Mac's Secure Enclave can use it, so a copy is worthless elsewhere. Keep it outside the repository (it is never committed) and do not rely on a backup of it: a new Mac, a wiped Mac, or adding or removing a fingerprint ends this key, and you rotate to `next`.
 - There is no attestation certificate for a Secure Enclave key. Its trust rests on the key id you publish (below). Record it with the tool that made it: commit `docs/release-keys/current.txt` holding the key id and the commit of `build/sesign/sesign.swift` you built from (`git rev-parse HEAD`).
 - If you lose the public key file, `bin/sesign pub --key ~/.serverdock-release/current.sekey --pub current.pem` writes it again.
@@ -61,7 +69,7 @@ There is no YubiKey (the maintainer's choice, 2026-12-11). `next` is a software 
 
 ## Before every release
 
-1. `CHANGELOG.md` has a `## vX.Y.Z — date` section (plan 0009 D23). **The release body is that section.** `release.yml` fails when it is missing or empty. **Before you tag**, check the text of the update dialog and read its lines: `go run ./internal/release/reltool news --version X.Y.Z --changelog CHANGELOG.md --out /tmp/serverdock-news-check.txt`. It fails when the **What you get.** part does not fit; a dry run of `release.yml` runs it too. A tag cannot be changed, so do this first.
+1. `CHANGELOG.md` has a `## vX.Y.Z — date` section (plan 0009 D23). **The release body is that section.** `release.yml` fails when it is missing or empty. **Before you tag**, check the text of the update dialog and read its lines: `go run ./internal/release/reltool news --version X.Y.Z --changelog CHANGELOG.md --out /tmp/serverdock-news-check.txt`. It fails when the **What you get.** part does not fit; `make release` (before the version is typed) and a dry run of `release.yml` run it too. No line may start like a line of a manifest (`version `, `floor `, `file `), and no two lines may be equal. A tag cannot be changed, so do this first.
 2. `build/FLOOR` is the security floor and **must not be above the version**. A release candidate (`0.1.0-rc.N`) therefore needs `build/FLOOR` at `0.0.0` in the commit you tag; the commit for `v0.1.0` raises it to `0.1.0`. `make release-build` refuses a floor above the version and says so. The floor only ever goes up between final releases; a floor raise is also how a key compromise is closed (see "Rotation" below).
 3. The release gates of `CONTRIBUTING.md` are green or noted. **The commit you tag has a full green `ci` run.** A pull request and a push to `main` run only a short part of the tests: the full run is the one of a push to `release/**`, the nightly run when it ran on that commit, or "Run workflow" on that commit's branch.
 4. The bump of the build image, if any, was its own reviewed pull request ("Bumping the build image").
@@ -182,7 +190,7 @@ bin/sesign sign --key ~/.serverdock-release/current.sekey \
 
 (With the `next` key use the same `openssl dgst -sha256 -sign` form on that file.) The main manifest's format is unchanged, so older hubs keep verifying it.
 
-**What is new, for the update dialog** (plan 0054): when the version's `CHANGELOG.md` section has a **What you get.** part, `make release-manifest` also writes `dist/serverdock-news.txt` (at most 6 lines of 200 plain characters: the list under that line, or else its sentences; it fails when they do not fit) and `make release-verify` compares it with the draft's copy. People read these lines before they update: read them, then sign the file in the same session, with the same key:
+**What is new, for the update dialog** (plan 0054): when the version's `CHANGELOG.md` section has a **What you get.** part, `make release-manifest` also writes `dist/serverdock-news.txt` (at most 6 lines of 200 plain characters: the list under that line, or else its sentences; it fails when they do not fit; each line starts with `- ` in the file) and `make release-verify` compares it with the draft's copy. People read these lines before they update: read them, then sign the file in the same session, with the same key:
 
 ```sh
 cat dist/serverdock-news.txt
