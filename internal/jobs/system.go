@@ -63,6 +63,11 @@ const (
 	KindNetdataRefresh = "netdata_refresh"
 	NetdataLockKey     = "install:netdata"
 
+	// Plan 0066: one round of questions to the Git hosts after a start. One row at most
+	// is queued, moved by each start; it is a long kind.
+	KindMissedPushes    = "missed_pushes"
+	MissedPushesLockKey = "install:missed_pushes"
+
 	// systemActor is what the actor columns say: no user, token or session.
 	systemActor = "system"
 )
@@ -75,7 +80,7 @@ const AutoUpdateTimeoutS = 5*BackupJobTimeoutS + 3600
 // IsSystemKind reports whether kind is a system job kind.
 func IsSystemKind(kind string) bool {
 	switch kind {
-	case KindDomainsPause, KindDomainsResume, KindHousekeeping, KindUpdate, KindAutoUpdate, KindRestartCheck, KindHostUpdate, KindHostJob, KindServerOffline, KindNetdataRefresh, KindStateRestore:
+	case KindDomainsPause, KindDomainsResume, KindHousekeeping, KindUpdate, KindAutoUpdate, KindRestartCheck, KindHostUpdate, KindHostJob, KindServerOffline, KindNetdataRefresh, KindStateRestore, KindMissedPushes:
 		return true
 	}
 	return false
@@ -102,6 +107,8 @@ func systemLockKey(kind string) string {
 		return ServerOfflineLockKey
 	case KindNetdataRefresh:
 		return NetdataLockKey
+	case KindMissedPushes:
+		return MissedPushesLockKey
 	}
 	return SystemLockKey
 }
@@ -145,6 +152,25 @@ func Deferred(msg string) error { return deferred{msg: msg} }
 func IsDeferred(err error) bool {
 	var d deferred
 	return errors.As(err, &d)
+}
+
+// QueueAt sets the one queued row of a system kind to runAfter, or queues it. Unlike
+// EnsureRecurring an existing row moves: an overdue one would run at once.
+func (s *Store) QueueAt(ctx context.Context, kind string, runAfter time.Time) error {
+	if !IsSystemKind(kind) {
+		return invalid("not a system job kind %q", kind)
+	}
+	return s.st.WriteTx(ctx, func(tx *sql.Tx) error {
+		res, err := tx.ExecContext(ctx, `UPDATE jobs SET run_after = ? WHERE kind = ? AND state = 'queued'`, FormatTime(runAfter), kind)
+		if err != nil {
+			return err
+		}
+		if n, err := res.RowsAffected(); err != nil || n > 0 {
+			return err
+		}
+		_, _, err = EnqueueSystemTx(ctx, tx, kind, runAfter, s.now())
+		return err
+	})
 }
 
 // EnsureRecurring queues one job of a system kind at runAfter only when no row of

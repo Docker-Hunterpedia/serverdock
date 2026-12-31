@@ -1214,6 +1214,46 @@ test.describe('Service detail: a push that was not deployed', () => {
 	});
 });
 
+test.describe('Service detail: a newer commit after a start', () => {
+	const git = { repo_url: 'https://github.com/acme/api.git', branch: 'main' };
+	const found = { checked_at: '2026-12-30T10:02:00Z', host: 'github.com', branch: 'main', commit: 'a1b2c3d4e5f60718293a4b5c6d7e8f9012345678' };
+	const api = (push_check: Record<string, unknown>) => serviceFixture({ project: 'shop', name: 'api', git, push_check });
+	const live = [deployFixture({ number: 1, active: true, was_live: true })];
+
+	test('names the commit, and the question says what runs and what could not be checked', async ({ page, server, admin }) => {
+		await mockServiceDetail(page, api({ ...found, rolled_back: true, identity: 'unknown_id' }), live);
+		await signIn(page, server, admin);
+		await open(page, server.baseURL, 'shop/api');
+		const line = page.getByTestId('newer-commit');
+		await expect(line).toContainText('There is a newer commit on main: a1b2c3d. It was not built here. Checked 2026-12-30 10:02 UTC.');
+		await expect(line).toContainText('it learns that with the next push');
+		await expectNoAxeViolations(page, 'newer commit');
+		await line.getByRole('button', { name: 'Deploy the newer commit' }).click();
+		const ask = dialog(page, 'Build and deploy shop/api?');
+		await expect(ask).toContainText('This builds the newest commit of main: a1b2c3d, or a newer one if there is one.');
+		await expect(ask).toContainText('The version that runs now was rolled back to. Deploying replaces it.');
+		await expect(ask).toContainText('it learns that with the next push. Look at the commit at your Git host first. Checked 2026-12-30 10:02 UTC.');
+	});
+
+	test('another repository at the address: a warning, no commit, and the Deploy question warns too', async ({ page, server, admin }) => {
+		await mockServiceDetail(page, api({ checked_at: found.checked_at, host: 'github.com', branch: 'main', warning: 'other', warning_at: found.checked_at }), live);
+		await signIn(page, server, admin);
+		await open(page, server.baseURL, 'shop/api');
+		await expect(page.getByTestId('repo-warning')).toContainText('is not the one that pushed before');
+		await expect(page.getByTestId('newer-commit')).toHaveCount(0);
+		await expectNoAxeViolations(page, 'repository warning');
+		await page.getByRole('button', { name: 'Deploy', exact: true }).click();
+		await expect(dialog(page, 'Build and deploy shop/api?')).toContainText('Its name may belong to somebody else now.');
+	});
+
+	test('a host that did not answer is named', async ({ page, server, admin }) => {
+		await mockServiceDetail(page, api({ checked_at: found.checked_at, host: 'github.com', branch: 'main', problem: 'no_answer' }), live);
+		await signIn(page, server, admin);
+		await open(page, server.baseURL, 'shop/api');
+		await expect(page.getByTestId('push-check-failed')).toContainText('ServerDock could not ask github.com about new commits (no answer).');
+	});
+});
+
 test.describe('Service detail: the page follows the work started on it', () => {
 	const OLD = deployFixture({ number: 1, active: true, was_live: true });
 	const NEXT = (status: string, over: Record<string, unknown> = {}) => deployFixture({ number: 2, kind: 'redeploy', status, stage: 'pull', finished_at: undefined, ...over });

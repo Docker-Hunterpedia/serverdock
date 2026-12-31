@@ -31211,6 +31211,63 @@
                   "null"
                 ]
               },
+              "push_check": {
+                "additionalProperties": false,
+                "description": "set when the look for missed pushes after this start found a newer commit, could not ask, or warns about the repository",
+                "properties": {
+                  "branch": {
+                    "type": "string"
+                  },
+                  "checked_at": {
+                    "description": "when the Git host was asked",
+                    "type": "string"
+                  },
+                  "commit": {
+                    "description": "a newer commit of the branch that was not built here",
+                    "type": "string"
+                  },
+                  "host": {
+                    "description": "the Git host",
+                    "type": "string"
+                  },
+                  "identity": {
+                    "description": "unknown_id or hidden_id: the commit is offered, but that this is still the same repository could not be checked",
+                    "type": "string"
+                  },
+                  "not_from_branch": {
+                    "description": "the live version was not built from this branch: an image, a promoted version or an uploaded folder",
+                    "type": "boolean"
+                  },
+                  "problem": {
+                    "description": "why the branch could not be checked: no_answer, busy, refused, not_found, bad_answer, no_branch or not_reached",
+                    "type": "string"
+                  },
+                  "rolled_back": {
+                    "description": "the live version is one that was rolled back to",
+                    "type": "boolean"
+                  },
+                  "running": {
+                    "description": "the commit of the live version, when it is known",
+                    "type": "string"
+                  },
+                  "warning": {
+                    "description": "other or moved: the address may lead to another repository now; no commit is offered",
+                    "type": "string"
+                  },
+                  "warning_at": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "checked_at",
+                  "host",
+                  "branch"
+                ],
+                "type": [
+                  "object",
+                  "null"
+                ]
+              },
               "recent_memory_mb": {
                 "description": "the most memory one container of the app held in the last 7 days, in MB, without the file cache; left out of services.list and when too little was measured",
                 "type": "integer"
@@ -33003,6 +33060,63 @@
               "null"
             ]
           },
+          "push_check": {
+            "additionalProperties": false,
+            "description": "set when the look for missed pushes after this start found a newer commit, could not ask, or warns about the repository",
+            "properties": {
+              "branch": {
+                "type": "string"
+              },
+              "checked_at": {
+                "description": "when the Git host was asked",
+                "type": "string"
+              },
+              "commit": {
+                "description": "a newer commit of the branch that was not built here",
+                "type": "string"
+              },
+              "host": {
+                "description": "the Git host",
+                "type": "string"
+              },
+              "identity": {
+                "description": "unknown_id or hidden_id: the commit is offered, but that this is still the same repository could not be checked",
+                "type": "string"
+              },
+              "not_from_branch": {
+                "description": "the live version was not built from this branch: an image, a promoted version or an uploaded folder",
+                "type": "boolean"
+              },
+              "problem": {
+                "description": "why the branch could not be checked: no_answer, busy, refused, not_found, bad_answer, no_branch or not_reached",
+                "type": "string"
+              },
+              "rolled_back": {
+                "description": "the live version is one that was rolled back to",
+                "type": "boolean"
+              },
+              "running": {
+                "description": "the commit of the live version, when it is known",
+                "type": "string"
+              },
+              "warning": {
+                "description": "other or moved: the address may lead to another repository now; no commit is offered",
+                "type": "string"
+              },
+              "warning_at": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "checked_at",
+              "host",
+              "branch"
+            ],
+            "type": [
+              "object",
+              "null"
+            ]
+          },
           "recent_memory_mb": {
             "description": "the most memory one container of the app held in the last 7 days, in MB, without the file cache; left out of services.list and when too little was measured",
             "type": "integer"
@@ -34233,6 +34347,63 @@
                   "description": "the host port the proxy serves; null when not exposed",
                   "type": [
                     "integer",
+                    "null"
+                  ]
+                },
+                "push_check": {
+                  "additionalProperties": false,
+                  "description": "set when the look for missed pushes after this start found a newer commit, could not ask, or warns about the repository",
+                  "properties": {
+                    "branch": {
+                      "type": "string"
+                    },
+                    "checked_at": {
+                      "description": "when the Git host was asked",
+                      "type": "string"
+                    },
+                    "commit": {
+                      "description": "a newer commit of the branch that was not built here",
+                      "type": "string"
+                    },
+                    "host": {
+                      "description": "the Git host",
+                      "type": "string"
+                    },
+                    "identity": {
+                      "description": "unknown_id or hidden_id: the commit is offered, but that this is still the same repository could not be checked",
+                      "type": "string"
+                    },
+                    "not_from_branch": {
+                      "description": "the live version was not built from this branch: an image, a promoted version or an uploaded folder",
+                      "type": "boolean"
+                    },
+                    "problem": {
+                      "description": "why the branch could not be checked: no_answer, busy, refused, not_found, bad_answer, no_branch or not_reached",
+                      "type": "string"
+                    },
+                    "rolled_back": {
+                      "description": "the live version is one that was rolled back to",
+                      "type": "boolean"
+                    },
+                    "running": {
+                      "description": "the commit of the live version, when it is known",
+                      "type": "string"
+                    },
+                    "warning": {
+                      "description": "other or moved: the address may lead to another repository now; no commit is offered",
+                      "type": "string"
+                    },
+                    "warning_at": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "checked_at",
+                    "host",
+                    "branch"
+                  ],
+                  "type": [
+                    "object",
                     "null"
                   ]
                 },
@@ -35912,6 +36083,63 @@
                   "null"
                 ]
               },
+              "push_check": {
+                "additionalProperties": false,
+                "description": "set when the look for missed pushes after this start found a newer commit, could not ask, or warns about the repository",
+                "properties": {
+                  "branch": {
+                    "type": "string"
+                  },
+                  "checked_at": {
+                    "description": "when the Git host was asked",
+                    "type": "string"
+                  },
+                  "commit": {
+                    "description": "a newer commit of the branch that was not built here",
+                    "type": "string"
+                  },
+                  "host": {
+                    "description": "the Git host",
+                    "type": "string"
+                  },
+                  "identity": {
+                    "description": "unknown_id or hidden_id: the commit is offered, but that this is still the same repository could not be checked",
+                    "type": "string"
+                  },
+                  "not_from_branch": {
+                    "description": "the live version was not built from this branch: an image, a promoted version or an uploaded folder",
+                    "type": "boolean"
+                  },
+                  "problem": {
+                    "description": "why the branch could not be checked: no_answer, busy, refused, not_found, bad_answer, no_branch or not_reached",
+                    "type": "string"
+                  },
+                  "rolled_back": {
+                    "description": "the live version is one that was rolled back to",
+                    "type": "boolean"
+                  },
+                  "running": {
+                    "description": "the commit of the live version, when it is known",
+                    "type": "string"
+                  },
+                  "warning": {
+                    "description": "other or moved: the address may lead to another repository now; no commit is offered",
+                    "type": "string"
+                  },
+                  "warning_at": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "checked_at",
+                  "host",
+                  "branch"
+                ],
+                "type": [
+                  "object",
+                  "null"
+                ]
+              },
               "recent_memory_mb": {
                 "description": "the most memory one container of the app held in the last 7 days, in MB, without the file cache; left out of services.list and when too little was measured",
                 "type": "integer"
@@ -37515,6 +37743,63 @@
                   "null"
                 ]
               },
+              "push_check": {
+                "additionalProperties": false,
+                "description": "set when the look for missed pushes after this start found a newer commit, could not ask, or warns about the repository",
+                "properties": {
+                  "branch": {
+                    "type": "string"
+                  },
+                  "checked_at": {
+                    "description": "when the Git host was asked",
+                    "type": "string"
+                  },
+                  "commit": {
+                    "description": "a newer commit of the branch that was not built here",
+                    "type": "string"
+                  },
+                  "host": {
+                    "description": "the Git host",
+                    "type": "string"
+                  },
+                  "identity": {
+                    "description": "unknown_id or hidden_id: the commit is offered, but that this is still the same repository could not be checked",
+                    "type": "string"
+                  },
+                  "not_from_branch": {
+                    "description": "the live version was not built from this branch: an image, a promoted version or an uploaded folder",
+                    "type": "boolean"
+                  },
+                  "problem": {
+                    "description": "why the branch could not be checked: no_answer, busy, refused, not_found, bad_answer, no_branch or not_reached",
+                    "type": "string"
+                  },
+                  "rolled_back": {
+                    "description": "the live version is one that was rolled back to",
+                    "type": "boolean"
+                  },
+                  "running": {
+                    "description": "the commit of the live version, when it is known",
+                    "type": "string"
+                  },
+                  "warning": {
+                    "description": "other or moved: the address may lead to another repository now; no commit is offered",
+                    "type": "string"
+                  },
+                  "warning_at": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "checked_at",
+                  "host",
+                  "branch"
+                ],
+                "type": [
+                  "object",
+                  "null"
+                ]
+              },
               "recent_memory_mb": {
                 "description": "the most memory one container of the app held in the last 7 days, in MB, without the file cache; left out of services.list and when too little was measured",
                 "type": "integer"
@@ -39028,6 +39313,63 @@
                   "null"
                 ]
               },
+              "push_check": {
+                "additionalProperties": false,
+                "description": "set when the look for missed pushes after this start found a newer commit, could not ask, or warns about the repository",
+                "properties": {
+                  "branch": {
+                    "type": "string"
+                  },
+                  "checked_at": {
+                    "description": "when the Git host was asked",
+                    "type": "string"
+                  },
+                  "commit": {
+                    "description": "a newer commit of the branch that was not built here",
+                    "type": "string"
+                  },
+                  "host": {
+                    "description": "the Git host",
+                    "type": "string"
+                  },
+                  "identity": {
+                    "description": "unknown_id or hidden_id: the commit is offered, but that this is still the same repository could not be checked",
+                    "type": "string"
+                  },
+                  "not_from_branch": {
+                    "description": "the live version was not built from this branch: an image, a promoted version or an uploaded folder",
+                    "type": "boolean"
+                  },
+                  "problem": {
+                    "description": "why the branch could not be checked: no_answer, busy, refused, not_found, bad_answer, no_branch or not_reached",
+                    "type": "string"
+                  },
+                  "rolled_back": {
+                    "description": "the live version is one that was rolled back to",
+                    "type": "boolean"
+                  },
+                  "running": {
+                    "description": "the commit of the live version, when it is known",
+                    "type": "string"
+                  },
+                  "warning": {
+                    "description": "other or moved: the address may lead to another repository now; no commit is offered",
+                    "type": "string"
+                  },
+                  "warning_at": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "checked_at",
+                  "host",
+                  "branch"
+                ],
+                "type": [
+                  "object",
+                  "null"
+                ]
+              },
               "recent_memory_mb": {
                 "description": "the most memory one container of the app held in the last 7 days, in MB, without the file cache; left out of services.list and when too little was measured",
                 "type": "integer"
@@ -40408,6 +40750,63 @@
                 "description": "the host port the proxy serves; null when not exposed",
                 "type": [
                   "integer",
+                  "null"
+                ]
+              },
+              "push_check": {
+                "additionalProperties": false,
+                "description": "set when the look for missed pushes after this start found a newer commit, could not ask, or warns about the repository",
+                "properties": {
+                  "branch": {
+                    "type": "string"
+                  },
+                  "checked_at": {
+                    "description": "when the Git host was asked",
+                    "type": "string"
+                  },
+                  "commit": {
+                    "description": "a newer commit of the branch that was not built here",
+                    "type": "string"
+                  },
+                  "host": {
+                    "description": "the Git host",
+                    "type": "string"
+                  },
+                  "identity": {
+                    "description": "unknown_id or hidden_id: the commit is offered, but that this is still the same repository could not be checked",
+                    "type": "string"
+                  },
+                  "not_from_branch": {
+                    "description": "the live version was not built from this branch: an image, a promoted version or an uploaded folder",
+                    "type": "boolean"
+                  },
+                  "problem": {
+                    "description": "why the branch could not be checked: no_answer, busy, refused, not_found, bad_answer, no_branch or not_reached",
+                    "type": "string"
+                  },
+                  "rolled_back": {
+                    "description": "the live version is one that was rolled back to",
+                    "type": "boolean"
+                  },
+                  "running": {
+                    "description": "the commit of the live version, when it is known",
+                    "type": "string"
+                  },
+                  "warning": {
+                    "description": "other or moved: the address may lead to another repository now; no commit is offered",
+                    "type": "string"
+                  },
+                  "warning_at": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "checked_at",
+                  "host",
+                  "branch"
+                ],
+                "type": [
+                  "object",
                   "null"
                 ]
               },
@@ -42030,6 +42429,63 @@
                   "null"
                 ]
               },
+              "push_check": {
+                "additionalProperties": false,
+                "description": "set when the look for missed pushes after this start found a newer commit, could not ask, or warns about the repository",
+                "properties": {
+                  "branch": {
+                    "type": "string"
+                  },
+                  "checked_at": {
+                    "description": "when the Git host was asked",
+                    "type": "string"
+                  },
+                  "commit": {
+                    "description": "a newer commit of the branch that was not built here",
+                    "type": "string"
+                  },
+                  "host": {
+                    "description": "the Git host",
+                    "type": "string"
+                  },
+                  "identity": {
+                    "description": "unknown_id or hidden_id: the commit is offered, but that this is still the same repository could not be checked",
+                    "type": "string"
+                  },
+                  "not_from_branch": {
+                    "description": "the live version was not built from this branch: an image, a promoted version or an uploaded folder",
+                    "type": "boolean"
+                  },
+                  "problem": {
+                    "description": "why the branch could not be checked: no_answer, busy, refused, not_found, bad_answer, no_branch or not_reached",
+                    "type": "string"
+                  },
+                  "rolled_back": {
+                    "description": "the live version is one that was rolled back to",
+                    "type": "boolean"
+                  },
+                  "running": {
+                    "description": "the commit of the live version, when it is known",
+                    "type": "string"
+                  },
+                  "warning": {
+                    "description": "other or moved: the address may lead to another repository now; no commit is offered",
+                    "type": "string"
+                  },
+                  "warning_at": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "checked_at",
+                  "host",
+                  "branch"
+                ],
+                "type": [
+                  "object",
+                  "null"
+                ]
+              },
               "recent_memory_mb": {
                 "description": "the most memory one container of the app held in the last 7 days, in MB, without the file cache; left out of services.list and when too little was measured",
                 "type": "integer"
@@ -43364,6 +43820,63 @@
                 "description": "the host port the proxy serves; null when not exposed",
                 "type": [
                   "integer",
+                  "null"
+                ]
+              },
+              "push_check": {
+                "additionalProperties": false,
+                "description": "set when the look for missed pushes after this start found a newer commit, could not ask, or warns about the repository",
+                "properties": {
+                  "branch": {
+                    "type": "string"
+                  },
+                  "checked_at": {
+                    "description": "when the Git host was asked",
+                    "type": "string"
+                  },
+                  "commit": {
+                    "description": "a newer commit of the branch that was not built here",
+                    "type": "string"
+                  },
+                  "host": {
+                    "description": "the Git host",
+                    "type": "string"
+                  },
+                  "identity": {
+                    "description": "unknown_id or hidden_id: the commit is offered, but that this is still the same repository could not be checked",
+                    "type": "string"
+                  },
+                  "not_from_branch": {
+                    "description": "the live version was not built from this branch: an image, a promoted version or an uploaded folder",
+                    "type": "boolean"
+                  },
+                  "problem": {
+                    "description": "why the branch could not be checked: no_answer, busy, refused, not_found, bad_answer, no_branch or not_reached",
+                    "type": "string"
+                  },
+                  "rolled_back": {
+                    "description": "the live version is one that was rolled back to",
+                    "type": "boolean"
+                  },
+                  "running": {
+                    "description": "the commit of the live version, when it is known",
+                    "type": "string"
+                  },
+                  "warning": {
+                    "description": "other or moved: the address may lead to another repository now; no commit is offered",
+                    "type": "string"
+                  },
+                  "warning_at": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "checked_at",
+                  "host",
+                  "branch"
+                ],
+                "type": [
+                  "object",
                   "null"
                 ]
               },
@@ -44844,6 +45357,63 @@
                   "null"
                 ]
               },
+              "push_check": {
+                "additionalProperties": false,
+                "description": "set when the look for missed pushes after this start found a newer commit, could not ask, or warns about the repository",
+                "properties": {
+                  "branch": {
+                    "type": "string"
+                  },
+                  "checked_at": {
+                    "description": "when the Git host was asked",
+                    "type": "string"
+                  },
+                  "commit": {
+                    "description": "a newer commit of the branch that was not built here",
+                    "type": "string"
+                  },
+                  "host": {
+                    "description": "the Git host",
+                    "type": "string"
+                  },
+                  "identity": {
+                    "description": "unknown_id or hidden_id: the commit is offered, but that this is still the same repository could not be checked",
+                    "type": "string"
+                  },
+                  "not_from_branch": {
+                    "description": "the live version was not built from this branch: an image, a promoted version or an uploaded folder",
+                    "type": "boolean"
+                  },
+                  "problem": {
+                    "description": "why the branch could not be checked: no_answer, busy, refused, not_found, bad_answer, no_branch or not_reached",
+                    "type": "string"
+                  },
+                  "rolled_back": {
+                    "description": "the live version is one that was rolled back to",
+                    "type": "boolean"
+                  },
+                  "running": {
+                    "description": "the commit of the live version, when it is known",
+                    "type": "string"
+                  },
+                  "warning": {
+                    "description": "other or moved: the address may lead to another repository now; no commit is offered",
+                    "type": "string"
+                  },
+                  "warning_at": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "checked_at",
+                  "host",
+                  "branch"
+                ],
+                "type": [
+                  "object",
+                  "null"
+                ]
+              },
               "recent_memory_mb": {
                 "description": "the most memory one container of the app held in the last 7 days, in MB, without the file cache; left out of services.list and when too little was measured",
                 "type": "integer"
@@ -46238,6 +46808,63 @@
                   "null"
                 ]
               },
+              "push_check": {
+                "additionalProperties": false,
+                "description": "set when the look for missed pushes after this start found a newer commit, could not ask, or warns about the repository",
+                "properties": {
+                  "branch": {
+                    "type": "string"
+                  },
+                  "checked_at": {
+                    "description": "when the Git host was asked",
+                    "type": "string"
+                  },
+                  "commit": {
+                    "description": "a newer commit of the branch that was not built here",
+                    "type": "string"
+                  },
+                  "host": {
+                    "description": "the Git host",
+                    "type": "string"
+                  },
+                  "identity": {
+                    "description": "unknown_id or hidden_id: the commit is offered, but that this is still the same repository could not be checked",
+                    "type": "string"
+                  },
+                  "not_from_branch": {
+                    "description": "the live version was not built from this branch: an image, a promoted version or an uploaded folder",
+                    "type": "boolean"
+                  },
+                  "problem": {
+                    "description": "why the branch could not be checked: no_answer, busy, refused, not_found, bad_answer, no_branch or not_reached",
+                    "type": "string"
+                  },
+                  "rolled_back": {
+                    "description": "the live version is one that was rolled back to",
+                    "type": "boolean"
+                  },
+                  "running": {
+                    "description": "the commit of the live version, when it is known",
+                    "type": "string"
+                  },
+                  "warning": {
+                    "description": "other or moved: the address may lead to another repository now; no commit is offered",
+                    "type": "string"
+                  },
+                  "warning_at": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "checked_at",
+                  "host",
+                  "branch"
+                ],
+                "type": [
+                  "object",
+                  "null"
+                ]
+              },
               "recent_memory_mb": {
                 "description": "the most memory one container of the app held in the last 7 days, in MB, without the file cache; left out of services.list and when too little was measured",
                 "type": "integer"
@@ -47566,6 +48193,63 @@
                 "description": "the host port the proxy serves; null when not exposed",
                 "type": [
                   "integer",
+                  "null"
+                ]
+              },
+              "push_check": {
+                "additionalProperties": false,
+                "description": "set when the look for missed pushes after this start found a newer commit, could not ask, or warns about the repository",
+                "properties": {
+                  "branch": {
+                    "type": "string"
+                  },
+                  "checked_at": {
+                    "description": "when the Git host was asked",
+                    "type": "string"
+                  },
+                  "commit": {
+                    "description": "a newer commit of the branch that was not built here",
+                    "type": "string"
+                  },
+                  "host": {
+                    "description": "the Git host",
+                    "type": "string"
+                  },
+                  "identity": {
+                    "description": "unknown_id or hidden_id: the commit is offered, but that this is still the same repository could not be checked",
+                    "type": "string"
+                  },
+                  "not_from_branch": {
+                    "description": "the live version was not built from this branch: an image, a promoted version or an uploaded folder",
+                    "type": "boolean"
+                  },
+                  "problem": {
+                    "description": "why the branch could not be checked: no_answer, busy, refused, not_found, bad_answer, no_branch or not_reached",
+                    "type": "string"
+                  },
+                  "rolled_back": {
+                    "description": "the live version is one that was rolled back to",
+                    "type": "boolean"
+                  },
+                  "running": {
+                    "description": "the commit of the live version, when it is known",
+                    "type": "string"
+                  },
+                  "warning": {
+                    "description": "other or moved: the address may lead to another repository now; no commit is offered",
+                    "type": "string"
+                  },
+                  "warning_at": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "checked_at",
+                  "host",
+                  "branch"
+                ],
+                "type": [
+                  "object",
                   "null"
                 ]
               },
@@ -48906,6 +49590,63 @@
                 "description": "the host port the proxy serves; null when not exposed",
                 "type": [
                   "integer",
+                  "null"
+                ]
+              },
+              "push_check": {
+                "additionalProperties": false,
+                "description": "set when the look for missed pushes after this start found a newer commit, could not ask, or warns about the repository",
+                "properties": {
+                  "branch": {
+                    "type": "string"
+                  },
+                  "checked_at": {
+                    "description": "when the Git host was asked",
+                    "type": "string"
+                  },
+                  "commit": {
+                    "description": "a newer commit of the branch that was not built here",
+                    "type": "string"
+                  },
+                  "host": {
+                    "description": "the Git host",
+                    "type": "string"
+                  },
+                  "identity": {
+                    "description": "unknown_id or hidden_id: the commit is offered, but that this is still the same repository could not be checked",
+                    "type": "string"
+                  },
+                  "not_from_branch": {
+                    "description": "the live version was not built from this branch: an image, a promoted version or an uploaded folder",
+                    "type": "boolean"
+                  },
+                  "problem": {
+                    "description": "why the branch could not be checked: no_answer, busy, refused, not_found, bad_answer, no_branch or not_reached",
+                    "type": "string"
+                  },
+                  "rolled_back": {
+                    "description": "the live version is one that was rolled back to",
+                    "type": "boolean"
+                  },
+                  "running": {
+                    "description": "the commit of the live version, when it is known",
+                    "type": "string"
+                  },
+                  "warning": {
+                    "description": "other or moved: the address may lead to another repository now; no commit is offered",
+                    "type": "string"
+                  },
+                  "warning_at": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "checked_at",
+                  "host",
+                  "branch"
+                ],
+                "type": [
+                  "object",
                   "null"
                 ]
               },
@@ -50266,6 +51007,63 @@
                 "description": "the host port the proxy serves; null when not exposed",
                 "type": [
                   "integer",
+                  "null"
+                ]
+              },
+              "push_check": {
+                "additionalProperties": false,
+                "description": "set when the look for missed pushes after this start found a newer commit, could not ask, or warns about the repository",
+                "properties": {
+                  "branch": {
+                    "type": "string"
+                  },
+                  "checked_at": {
+                    "description": "when the Git host was asked",
+                    "type": "string"
+                  },
+                  "commit": {
+                    "description": "a newer commit of the branch that was not built here",
+                    "type": "string"
+                  },
+                  "host": {
+                    "description": "the Git host",
+                    "type": "string"
+                  },
+                  "identity": {
+                    "description": "unknown_id or hidden_id: the commit is offered, but that this is still the same repository could not be checked",
+                    "type": "string"
+                  },
+                  "not_from_branch": {
+                    "description": "the live version was not built from this branch: an image, a promoted version or an uploaded folder",
+                    "type": "boolean"
+                  },
+                  "problem": {
+                    "description": "why the branch could not be checked: no_answer, busy, refused, not_found, bad_answer, no_branch or not_reached",
+                    "type": "string"
+                  },
+                  "rolled_back": {
+                    "description": "the live version is one that was rolled back to",
+                    "type": "boolean"
+                  },
+                  "running": {
+                    "description": "the commit of the live version, when it is known",
+                    "type": "string"
+                  },
+                  "warning": {
+                    "description": "other or moved: the address may lead to another repository now; no commit is offered",
+                    "type": "string"
+                  },
+                  "warning_at": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "checked_at",
+                  "host",
+                  "branch"
+                ],
+                "type": [
+                  "object",
                   "null"
                 ]
               },
@@ -51828,6 +52626,63 @@
                 "description": "the host port the proxy serves; null when not exposed",
                 "type": [
                   "integer",
+                  "null"
+                ]
+              },
+              "push_check": {
+                "additionalProperties": false,
+                "description": "set when the look for missed pushes after this start found a newer commit, could not ask, or warns about the repository",
+                "properties": {
+                  "branch": {
+                    "type": "string"
+                  },
+                  "checked_at": {
+                    "description": "when the Git host was asked",
+                    "type": "string"
+                  },
+                  "commit": {
+                    "description": "a newer commit of the branch that was not built here",
+                    "type": "string"
+                  },
+                  "host": {
+                    "description": "the Git host",
+                    "type": "string"
+                  },
+                  "identity": {
+                    "description": "unknown_id or hidden_id: the commit is offered, but that this is still the same repository could not be checked",
+                    "type": "string"
+                  },
+                  "not_from_branch": {
+                    "description": "the live version was not built from this branch: an image, a promoted version or an uploaded folder",
+                    "type": "boolean"
+                  },
+                  "problem": {
+                    "description": "why the branch could not be checked: no_answer, busy, refused, not_found, bad_answer, no_branch or not_reached",
+                    "type": "string"
+                  },
+                  "rolled_back": {
+                    "description": "the live version is one that was rolled back to",
+                    "type": "boolean"
+                  },
+                  "running": {
+                    "description": "the commit of the live version, when it is known",
+                    "type": "string"
+                  },
+                  "warning": {
+                    "description": "other or moved: the address may lead to another repository now; no commit is offered",
+                    "type": "string"
+                  },
+                  "warning_at": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "checked_at",
+                  "host",
+                  "branch"
+                ],
+                "type": [
+                  "object",
                   "null"
                 ]
               },
