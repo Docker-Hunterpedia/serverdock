@@ -41,6 +41,7 @@ const list: [title: string, guides: [slug: string, label: string, text: string][
 		['restore-from-s3', 'Restore ServerDock from a backup', 'Bring ServerDock back from the dashboard or the console, and go back if needed.'],
 	]],
 	['Logs and alerts', [
+		['notifications', 'Get alerts in chat and e-mail', 'Add a channel, choose its apps and follow deploys as they start and end.'],
 		['request-logs', 'Search request logs', 'See every request to an app and follow one by its ID.'],
 		['terminal', 'Open a terminal in an app', 'Get a shell inside an app’s container, in the browser.'],
 		['phone-app', 'Get alerts on your phone', 'Receive urgent alerts as notifications on a phone or computer.'],

@@ -23433,6 +23433,10 @@
                   },
                   "type": "array"
                 },
+                "deploys": {
+                  "description": "it is also told when a deploy of its apps starts and how it ends",
+                  "type": "boolean"
+                },
                 "enabled": {
                   "type": "boolean"
                 },
@@ -23546,6 +23550,10 @@
             "description": "telegram: the chat id (negative for a group) or @channel",
             "type": "string"
           },
+          "deploys": {
+            "description": "also tell this channel when a deploy or rollback of its apps starts and how it ends; off when left out. Not for previews or automatic image updates",
+            "type": "boolean"
+          },
           "disabled": {
             "description": "keep the channel but send nothing to it",
             "type": "boolean"
@@ -23651,6 +23659,10 @@
                   "type": "string"
                 },
                 "type": "array"
+              },
+              "deploys": {
+                "description": "it is also told when a deploy of its apps starts and how it ends",
+                "type": "boolean"
               },
               "enabled": {
                 "type": "boolean"

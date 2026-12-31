@@ -331,8 +331,12 @@ func (r *Runner) runDeploy(ctx context.Context, c actions.Call, jobID int64) (ou
 		if p := recover(); p != nil {
 			r.cfg.Log.Error("a deploy panicked", "job", jobID, "deploy", rn.deploy, "panic", p)
 			rn.noLogs = true // the clean-up must not depend on anything that may have caused the panic
-			out, err = RunDeployOut{Deploy: rn.svc.deployNumber, Status: rn.statusOf(&failure{})}, rn.finish(&failure{code: CodeInternal, appSafe: AppSafeUnknown,
-				msg: "ServerDock hit an internal error while deploying"})
+			f := &failure{code: CodeInternal, appSafe: AppSafeUnknown, msg: "ServerDock hit an internal error while deploying"}
+			status := rn.statusOf(&failure{})
+			out, err = RunDeployOut{Deploy: rn.svc.deployNumber, Status: status}, rn.finish(f)
+			if r.cfg.OnFinished != nil && !f.noRecord {
+				r.cfg.OnFinished(rn.svc.id, rn.svc.deployNumber, status, rn.stage, CodeInternal, true)
+			}
 		}
 	}()
 
@@ -478,6 +482,9 @@ func (rn *run) execute(ctx context.Context) *failure {
 	}
 	if f := rn.begin(ctx); f != nil {
 		return f
+	}
+	if rn.r.cfg.OnDeployStarted != nil {
+		rn.r.cfg.OnDeployStarted(rn.svc.id, rn.deploy, rn.svc.deployNumber, rn.svc.kind)
 	}
 	// The first thing a move or a way back does (plan 0046): nothing is sent to a machine
 	// that is not the one that was confirmed.
