@@ -322,9 +322,12 @@ type ContainerInfo struct {
 	// LabelsDropped is true when a serverdock.* label was not kept (see ourLabels):
 	// an ownership check must refuse such a container.
 	LabelsDropped bool
-	RestartCount  int
-	NetworkMode   string
-	Networks      map[string]ContainerNet
+	// Process names the extra process (plan 0043) this container is of; "" for the app itself.
+	// Its label, policy.LabelProcess, is not a serverdock.* one, so it is not in Labels.
+	Process      string
+	RestartCount int
+	NetworkMode  string
+	Networks     map[string]ContainerNet
 	// User is who the container's process runs as ("" is root): the image's own choice.
 	User string
 	// Mounts are the paths that are not the container's own files.
@@ -405,7 +408,7 @@ func (c *Client) ContainerInspect(ctx context.Context, idOrName string) (Contain
 	labels, dropped := ourLabels(r.Config.Labels)
 	info := ContainerInfo{
 		ID: r.ID, Name: strings.TrimPrefix(r.Name, "/"), ImageID: r.Image, Labels: labels, LabelsDropped: dropped,
-		RestartCount: r.RestartCount, NetworkMode: r.HostConfig.NetworkMode,
+		RestartCount: r.RestartCount, NetworkMode: r.HostConfig.NetworkMode, Process: agent.CleanText(r.Config.Labels[policy.LabelProcess], 64),
 		State: ContainerState{Status: agent.CleanText(r.State.Status, 32), Running: r.State.Running, Restarting: r.State.Restarting,
 			ExitCode: r.State.ExitCode, OOMKilled: r.State.OOMKilled},
 		Networks: map[string]ContainerNet{},

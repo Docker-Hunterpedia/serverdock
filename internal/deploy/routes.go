@@ -70,6 +70,8 @@ type Container struct {
 	// StartedAt is when the container last started: a database is checked anew after
 	// every start, Docker's own restarts included.
 	StartedAt string
+	// Process is set for a container of an extra process (plan 0043).
+	Process bool
 }
 
 // ContainerFromInspect turns a container_inspect result into a state map entry.
@@ -88,7 +90,7 @@ func ContainerFromInspect(st agentops.ContainerState) (Container, bool) {
 	if err1 != nil || err2 != nil || svc < 1 || dep < 1 {
 		return Container{}, false
 	}
-	c := Container{ID: st.ID, Service: svc, Deploy: dep, State: st.State, ImageID: st.ImageID, StartedAt: st.StartedAt}
+	c := Container{ID: st.ID, Service: svc, Deploy: dep, State: st.State, ImageID: st.ImageID, StartedAt: st.StartedAt, Process: st.Process != ""}
 	switch {
 	case st.Restarting:
 		c.State = StateRestarting

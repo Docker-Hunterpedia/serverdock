@@ -41,6 +41,18 @@ const offerUpdate = (then) => async (p) => {
 	await then?.(p);
 };
 
+// A limit below what the app used: the demo's own apps have none, so that no other picture shows the warning.
+const memoryWarning = async (p) => {
+	await p.route('**/api/v1/actions/services.get', async (r) => {
+		const res = await r.fetch();
+		const out = await res.json();
+		Object.assign(out.data, { memory_mb: 256, recent_memory_mb: 412, warnings: [{ code: 'memory_below_use', message: 'The limit is 256 MB, and this app used up to 412 MB on 28 December. With this limit it may be stopped for using too much memory.' }] });
+		await r.fulfill({ response: res, json: out });
+	});
+	await p.reload();
+	await p.getByText('With this limit it may be stopped').waitFor();
+};
+
 const SHOTS = [
 	['update-serverdock-page', '/settings/updates', offerUpdate(), panel('ServerDock updates')],
 	['update-serverdock-dialog', '/settings/updates', offerUpdate(async (p) => (await press('Update to 0.3.0')(p), await p.getByRole('dialog').getByRole('button', { name: 'Update now' }).waitFor())), dialog],
@@ -52,6 +64,7 @@ const SHOTS = [
 	['app-protection-service', '/services/shop/web/protection', null, panel('Protection', 'Under attack')],
 	['app-protection-bans', '/shield/bans', null, panel('Active bans')],
 	['why-a-deploy-failed-card', '/services/monitoring/grafana/deploys/3', press('Ask your AI'), panel('Why it failed')],
+	['why-a-deploy-failed-memory', '/services/shop/web/settings?part=resources', memoryWarning, panel('Resources')],
 	['builds-elsewhere-builders', '/settings/builds', null, panel('Builder servers')],
 	['cli-create-token', '/settings/security/tokens', press(/Create a token/), dialog],
 	['cloudflare-tunnel-card', '/servers/web1', null, panel('Cloudflare tunnel')],

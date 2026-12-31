@@ -211,6 +211,7 @@ type run struct {
 	cands      []*member
 	failedOne  *member // the container a failure is about, nil: none in particular
 	memoryNote string  // memoryWarning, for the check stage's detail
+	usedNote   string  // the limit is below what the app used (memused.go), for the same detail
 	archNote   string  // that the image runs here only through emulation, for the same detail
 	started    bool
 	failedDB   bool // a database write failed (logged once)
@@ -331,8 +332,12 @@ func (r *Runner) runDeploy(ctx context.Context, c actions.Call, jobID int64) (ou
 		if p := recover(); p != nil {
 			r.cfg.Log.Error("a deploy panicked", "job", jobID, "deploy", rn.deploy, "panic", p)
 			rn.noLogs = true // the clean-up must not depend on anything that may have caused the panic
-			out, err = RunDeployOut{Deploy: rn.svc.deployNumber, Status: rn.statusOf(&failure{})}, rn.finish(&failure{code: CodeInternal, appSafe: AppSafeUnknown,
-				msg: "ServerDock hit an internal error while deploying"})
+			f := &failure{code: CodeInternal, appSafe: AppSafeUnknown, msg: "ServerDock hit an internal error while deploying"}
+			status := rn.statusOf(&failure{})
+			out, err = RunDeployOut{Deploy: rn.svc.deployNumber, Status: status}, rn.finish(f)
+			if r.cfg.OnFinished != nil && !f.noRecord {
+				r.cfg.OnFinished(rn.svc.id, rn.svc.deployNumber, status, rn.stage, CodeInternal, true)
+			}
 		}
 	}()
 
@@ -1384,6 +1389,9 @@ func (rn *run) check(ctx context.Context) *failure {
 	if rn.archNote != "" {
 		detail += "; " + rn.archNote
 	}
+	if rn.usedNote != "" {
+		detail = rn.usedNote + "; " + detail // first: the detail is cut at its end
+	}
 	return rn.leave(ctx, StageCheck, detail)
 }
 
@@ -1472,6 +1480,14 @@ func (rn *run) checkHostLimits(ctx context.Context) *failure {
 	if w := memoryWarning(rn.snap.Replicas, rn.snap.MemoryMB, rn.snap.Processes, rn.snap.Strategy, f.MemTotal); w != "" {
 		rn.warn(w)
 		rn.memoryNote = w
+	}
+	// The limit this deploy froze against what the app used lately (plan 0067 D11): a line,
+	// never a stop.
+	if limit := rn.snap.MemoryMB; limit > 0 {
+		if u, ok := recentMemory(ctx, rn.r.cfg.DB.R, rn.svc.id, rn.r.cfg.Now()); ok && u.below(limit) {
+			rn.warn(u.warning(limit))
+			rn.usedNote = u.short(limit)
+		}
 	}
 	return nil
 }

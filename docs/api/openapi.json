@@ -31460,6 +31460,10 @@
                   "null"
                 ]
               },
+              "recent_memory_mb": {
+                "description": "the most memory one container of the app held in the last 7 days, in MB, without the file cache; left out of services.list and when too little was measured",
+                "type": "integer"
+              },
               "refused_push": {
                 "additionalProperties": false,
                 "description": "a push that started nothing because a restore held the app or a move refused it, until a deploy other than a redeploy or a rollback goes live",
@@ -33244,6 +33248,10 @@
               "null"
             ]
           },
+          "recent_memory_mb": {
+            "description": "the most memory one container of the app held in the last 7 days, in MB, without the file cache; left out of services.list and when too little was measured",
+            "type": "integer"
+          },
           "refused_push": {
             "additionalProperties": false,
             "description": "a push that started nothing because a restore held the app or a move refused it, until a deploy other than a redeploy or a rollback goes live",
@@ -34472,6 +34480,10 @@
                     "integer",
                     "null"
                   ]
+                },
+                "recent_memory_mb": {
+                  "description": "the most memory one container of the app held in the last 7 days, in MB, without the file cache; left out of services.list and when too little was measured",
+                  "type": "integer"
                 },
                 "refused_push": {
                   "additionalProperties": false,
@@ -36207,6 +36219,10 @@
                   "null"
                 ]
               },
+              "recent_memory_mb": {
+                "description": "the most memory one container of the app held in the last 7 days, in MB, without the file cache; left out of services.list and when too little was measured",
+                "type": "integer"
+              },
               "refused_push": {
                 "additionalProperties": false,
                 "description": "a push that started nothing because a restore held the app or a move refused it, until a deploy other than a redeploy or a rollback goes live",
@@ -37806,6 +37822,10 @@
                   "null"
                 ]
               },
+              "recent_memory_mb": {
+                "description": "the most memory one container of the app held in the last 7 days, in MB, without the file cache; left out of services.list and when too little was measured",
+                "type": "integer"
+              },
               "refused_push": {
                 "additionalProperties": false,
                 "description": "a push that started nothing because a restore held the app or a move refused it, until a deploy other than a redeploy or a rollback goes live",
@@ -39315,6 +39335,10 @@
                   "null"
                 ]
               },
+              "recent_memory_mb": {
+                "description": "the most memory one container of the app held in the last 7 days, in MB, without the file cache; left out of services.list and when too little was measured",
+                "type": "integer"
+              },
               "refused_push": {
                 "additionalProperties": false,
                 "description": "a push that started nothing because a restore held the app or a move refused it, until a deploy other than a redeploy or a rollback goes live",
@@ -40693,6 +40717,10 @@
                   "integer",
                   "null"
                 ]
+              },
+              "recent_memory_mb": {
+                "description": "the most memory one container of the app held in the last 7 days, in MB, without the file cache; left out of services.list and when too little was measured",
+                "type": "integer"
               },
               "refused_push": {
                 "additionalProperties": false,
@@ -42309,6 +42337,10 @@
                   "null"
                 ]
               },
+              "recent_memory_mb": {
+                "description": "the most memory one container of the app held in the last 7 days, in MB, without the file cache; left out of services.list and when too little was measured",
+                "type": "integer"
+              },
               "refused_push": {
                 "additionalProperties": false,
                 "description": "a push that started nothing because a restore held the app or a move refused it, until a deploy other than a redeploy or a rollback goes live",
@@ -43641,6 +43673,10 @@
                   "integer",
                   "null"
                 ]
+              },
+              "recent_memory_mb": {
+                "description": "the most memory one container of the app held in the last 7 days, in MB, without the file cache; left out of services.list and when too little was measured",
+                "type": "integer"
               },
               "refused_push": {
                 "additionalProperties": false,
@@ -45115,6 +45151,10 @@
                   "null"
                 ]
               },
+              "recent_memory_mb": {
+                "description": "the most memory one container of the app held in the last 7 days, in MB, without the file cache; left out of services.list and when too little was measured",
+                "type": "integer"
+              },
               "refused_push": {
                 "additionalProperties": false,
                 "description": "a push that started nothing because a restore held the app or a move refused it, until a deploy other than a redeploy or a rollback goes live",
@@ -46505,6 +46545,10 @@
                   "null"
                 ]
               },
+              "recent_memory_mb": {
+                "description": "the most memory one container of the app held in the last 7 days, in MB, without the file cache; left out of services.list and when too little was measured",
+                "type": "integer"
+              },
               "refused_push": {
                 "additionalProperties": false,
                 "description": "a push that started nothing because a restore held the app or a move refused it, until a deploy other than a redeploy or a rollback goes live",
@@ -47831,6 +47875,10 @@
                   "integer",
                   "null"
                 ]
+              },
+              "recent_memory_mb": {
+                "description": "the most memory one container of the app held in the last 7 days, in MB, without the file cache; left out of services.list and when too little was measured",
+                "type": "integer"
               },
               "refused_push": {
                 "additionalProperties": false,
@@ -49167,6 +49215,10 @@
                   "integer",
                   "null"
                 ]
+              },
+              "recent_memory_mb": {
+                "description": "the most memory one container of the app held in the last 7 days, in MB, without the file cache; left out of services.list and when too little was measured",
+                "type": "integer"
               },
               "refused_push": {
                 "additionalProperties": false,
@@ -50523,6 +50575,10 @@
                   "integer",
                   "null"
                 ]
+              },
+              "recent_memory_mb": {
+                "description": "the most memory one container of the app held in the last 7 days, in MB, without the file cache; left out of services.list and when too little was measured",
+                "type": "integer"
               },
               "refused_push": {
                 "additionalProperties": false,
@@ -52081,6 +52137,10 @@
                   "integer",
                   "null"
                 ]
+              },
+              "recent_memory_mb": {
+                "description": "the most memory one container of the app held in the last 7 days, in MB, without the file cache; left out of services.list and when too little was measured",
+                "type": "integer"
               },
               "refused_push": {
                 "additionalProperties": false,
