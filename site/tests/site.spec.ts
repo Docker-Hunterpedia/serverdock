@@ -76,6 +76,27 @@ test('guide pictures keep their shape and open at full size', async ({ page, req
 	}
 });
 
+test('the changelog shows each version with its breaking changes', async ({ page }) => {
+	await page.goto('/');
+	await page.locator('.foot').getByRole('link', { name: 'Changelog' }).click();
+	await expect(page).toHaveURL(/\/changelog\/$/);
+	const { release } = JSON.parse(readFileSync('src/data/status.json', 'utf8'));
+	const names = await page.locator('.rel h2').allTextContents();
+	expect(names[0]).toBe(`v${release.version}`);
+	const order = names.map((n) => n.slice(1).split('.').reduce((s, x) => s * 1000 + Number(x), 0));
+	expect(order).toEqual([...order].sort((a, b) => b - a));
+	await expect(page.locator('.rel-tag')).toHaveCount(1);
+	for (const n of names) await expect(page.getByRole('region', { name: `Breaking changes in ${n}` })).toBeVisible();
+	expect((await page.locator('main').innerText()).toLowerCase()).not.toContain('unreleased');
+	// Through the versions, from the newest to the oldest and back.
+	await page.getByRole('link', { name: `Everything in ${names[0]}` }).click();
+	for (const n of names.slice(1)) await page.getByRole('link', { name: `Older version ${n}` }).click();
+	await expect(page.getByRole('heading', { level: 1 })).toHaveText(`ServerDock ${names.at(-1)}`);
+	await expect(page.getByRole('link', { name: /^Older version/ })).toHaveCount(0);
+	await page.getByRole('link', { name: `Newer version ${names.at(-2)}` }).click();
+	await expect(page.getByRole('heading', { level: 1 })).toHaveText(`ServerDock ${names.at(-2)}`);
+});
+
 test('the header fits at tablet widths', async ({ page }, info) => {
 	test.skip(info.project.name !== 'desktop');
 	for (const width of [768, 896, 1024]) {
@@ -103,6 +124,15 @@ test.describe('without JavaScript', () => {
 		for (const id of ['api-rest', 'api-cli', 'api-mcp', 'api-gha']) await expect(page.locator(`#${id}`)).toBeVisible();
 		await expect(page.locator('#install-cmd')).toBeVisible();
 		await expect(page.locator('[data-copy]:visible')).toHaveCount(0);
+	});
+	test('the changelog is complete and its lists open', async ({ page }, info) => {
+		await page.goto('/changelog/');
+		for (const b of await page.locator('.rel-break').all()) await expect(b).toBeVisible();
+		await page.goto('/changelog/v0.2.0/');
+		if (info.project.name === 'phone') for (const s of ['.side-narrow summary', '.toc-narrow summary']) await page.locator(s).click();
+		await expect(page.getByRole('navigation', { name: 'Versions' }).getByRole('link', { name: 'v0.2.1' })).toBeVisible();
+		await page.getByRole('navigation', { name: /^On this page/ }).getByRole('link', { name: 'Upgrade notes' }).click();
+		await expect(page).toHaveURL(/#upgrade-notes$/);
 	});
 	test('the guides list is complete and no search box is shown', async ({ page }) => {
 		await page.goto('/guides/');

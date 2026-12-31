@@ -662,6 +662,55 @@ export function gateGuidesPage(siteDir, dist) {
 	];
 }
 
+// ---- Gate 16: the changelog pages (plan 0076) ----
+
+/** Letters and digits only, so that Markdown and the HTML made from it can be compared. */
+const bare = (s) => s.replace(/[^\p{L}\p{N}]+/gu, '').toLowerCase();
+const bareMd = (s) => bare(s.replace(/\]\([^)]*\)/g, ''));
+const bareHtml = (s) => bare(s.replace(/<span class="sr-only">[^<]*<\/span>/g, '').replace(/<\/?[a-z][^>]*>/gi, '').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&#39;/g, "'").replace(/&amp;/g, '&'));
+
+/**
+ * /changelog/ has a page for each final version of CHANGELOG.md up to status.json's release, with its whole
+ * text, and nothing else: no "Unreleased", no release candidate, no newer version. It reads the file by itself,
+ * so a mistake in src/lib/changelog.ts cannot hide here.
+ */
+export function gateChangelog(siteDir, dist) {
+	const base = join(dist, 'changelog');
+	const index = join(base, 'index.html');
+	if (!existsSync(index)) return ['changelog/index.html is not built'];
+	const errs = [];
+	const latest = JSON.parse(read(join(siteDir, 'src', 'data', 'status.json'))).release?.version;
+	const num = (v) => v.split('.').reduce((n, x) => n * 10000 + Number(x), 0);
+	const sections = read(join(siteDir, '..', 'CHANGELOG.md')).split(/^(?=## )/m).slice(1).map((s) => ({ name: s.slice(3).split(/\s/)[0], lines: s.split('\n').slice(1) }));
+	const want = sections.filter((s) => latest && /^v\d+\.\d+\.\d+$/.test(s.name) && num(s.name.slice(1)) <= num(latest));
+	const pages = walk(base).filter((f) => f.endsWith('.html'));
+	const names = new Set(want.map((s) => s.name));
+	for (const f of pages) {
+		const name = rel(base, f);
+		if (f !== index && !(name.endsWith('/index.html') && names.has(name.slice(0, -'/index.html'.length)))) errs.push(`changelog/${name}: not a published version`);
+		if ((read(f).match(/<h1[\s>]/g) ?? []).length !== 1) errs.push(`changelog/${name}: must have one h1`);
+	}
+	const overview = read(index);
+	for (const { name, lines } of want) {
+		const f = join(base, name, 'index.html');
+		if (!existsSync(f)) {
+			errs.push(`changelog/${name}/ is not built`);
+			continue;
+		}
+		if (!overview.includes(`href="/changelog/${name}/"`) || !overview.includes(`/releases/tag/${name}"`)) errs.push(`changelog/index.html does not link ${name} and its GitHub release`);
+		const text = bareHtml(read(f));
+		const lost = lines.filter((l) => !text.includes(bareMd(l))).length;
+		if (lost > 0) errs.push(`changelog/${name}/: ${lost} lines of its section are not on the page`);
+	}
+	// What is not out yet: neither the word nor a line of it, on a page or in the feed.
+	const hidden = sections.filter((s) => s.name === 'Unreleased').flatMap((s) => s.lines).filter((l) => /^\s*-\s/.test(l)).map(bareMd);
+	for (const f of [...pages, join(base, 'atom.xml')]) {
+		if (!existsSync(f)) errs.push('changelog/atom.xml is not built');
+		else if (/unreleased/i.test(read(f)) || hidden.some((l) => bareHtml(read(f)).includes(l))) errs.push(`changelog/${rel(base, f)}: shows what is not released yet`);
+	}
+	return errs;
+}
+
 /** Run gates; returns { name, errs }[] . `expectedDocs` is the allowlist of doc slugs. */
 export function runGates(dist, { distOnly = false, now = Date.now(), expectedDocs = [], expectedRoots = [], allowErrs = [], siteDir } = {}) {
 	const out = [
@@ -682,6 +731,7 @@ export function runGates(dist, { distOnly = false, now = Date.now(), expectedDoc
 			out.push(['12 benchmarks', gateBenchmarks(siteDir)]);
 			out.push(['14 release switch', gateReleaseSwitch(siteDir, dist)]);
 			out.push(['15 guides page', gateGuidesPage(siteDir, dist)]);
+			out.push(['16 changelog', gateChangelog(siteDir, dist)]);
 		}
 	}
 	return out.map(([name, errs]) => ({ name, errs }));
