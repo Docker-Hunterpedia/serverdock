@@ -44,10 +44,12 @@ The table is applied when the hosts are asked **and** when the page is read: swi
 | Never live; a preview's; the old side of a move | No |
 | **Stopped** (plan 0052), or held by a restore | Yes. What Deploy does there is as today (D4) |
 
+This table is about the commit line and about who is asked. A warning about the repository (D3) is shown whatever these settings say, because a build can still be started.
+
 ### D2. When and how
 
 - A system job `missed_pushes`, queued after the trial of an update or restore has passed. **Each start** sets the one queued row to now + 2 minutes + 0 to 60 seconds at random, or inserts it, in one transaction and **before** `sched.Run`, or an overdue row would be picked first. A crash loop so runs no check. One round; then nothing until the next start.
-- **Bounds:** 100 repositories, one after the other, one second apart, 10 seconds a request, 4 minutes in all. Longest not asked first. Each result is written when it is known, and only if repository and branch are still the same.
+- **Bounds:** one repository after the other, one second apart, 10 seconds a request, 4 minutes in all (an install has at most 100 services). What was not reached is asked first, then the longest not asked. Each result is written when it is known, and only if repository and branch are still the same.
 - It is a long kind: a running build or backup can delay it by hours. That does no harm.
 
 **The question** is the Git protocol, version 2, over HTTPS, with the credential the build uses: `ls-refs` with one `ref-prefix` per branch. 20 apps of one repository and credential are one question. Only exact names count; without the end mark it is no answer. The systems review ran this against one public repository each of GitHub, GitLab, Gitea and Bitbucket, and it worked.
