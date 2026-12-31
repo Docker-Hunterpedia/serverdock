@@ -147,7 +147,7 @@ func TestIntegrationLoadProgramsAreNotRoot(t *testing.T) {
 // What a dump holds reaches no row, job, activity entry or log line when the load fails.
 func TestIntegrationLoadLeaksNoRow(t *testing.T) {
 	const planted = "planted-secret-7f3a9c"
-	for _, engine := range []string{databases.Postgres, databases.MySQL} {
+	for _, engine := range []string{databases.Postgres, databases.MySQL, databases.MongoDB} {
 		t.Run(engine, func(t *testing.T) {
 			box := newJobBox(t, engine)
 			var log lockedBuffer
@@ -155,6 +155,12 @@ func TestIntegrationLoadLeaksNoRow(t *testing.T) {
 			dump := "--\n-- PostgreSQL database dump\n--\n\nCREATE TABLE public.u (n text PRIMARY KEY);\nINSERT INTO public.u VALUES ('" + planted + "');\nINSERT INTO public.u VALUES ('" + planted + "');\n\n--\n-- PostgreSQL database dump complete\n--\n"
 			if engine == databases.MySQL {
 				dump = "-- MySQL dump 10.13\n--\n-- Server version\t8.4.6\n\nCREATE TABLE u (n varchar(64) PRIMARY KEY);\nINSERT INTO u VALUES ('" + planted + "');\nINSERT INTO u VALUES ('" + planted + "');\n\n-- Dump completed on 2026-12-01\n"
+			}
+			if engine == databases.MongoDB { // an archive that stops before its end
+				box.must(t, mongo(`const d = c.getSiblingDB("app"); for (let i = 0; i < 2000; i++) d.u.insertOne({n: "` + planted + `-" + i})`)...)
+				dump = box.must(t, "bash", "-c", `mongodump --quiet --archive -u app -p "$MONGO_INITDB_ROOT_PASSWORD" --authenticationDatabase admin --db app`)
+				dump = dump[:len(dump)-200]
+				box.must(t, mongo(`c.getSiblingDB("app").dropDatabase()`)...)
 			}
 			l, err := box.g.press(person(true), box.g.upload(dump), map[string]any{"no_other_apps": true})
 			if err == nil || l.State == loads.Done {
