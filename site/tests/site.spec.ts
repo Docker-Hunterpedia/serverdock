@@ -1,4 +1,4 @@
-import { existsSync, readFileSync } from 'node:fs';
+import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import AxeBuilder from '@axe-core/playwright';
 import { expect, test } from '@playwright/test';
 
@@ -130,13 +130,13 @@ test.describe('without JavaScript', () => {
 		for (const b of await page.locator('.rel-break').all()) await expect(b).toBeVisible();
 		await page.goto('/changelog/v0.2.0/');
 		if (info.project.name === 'phone') for (const s of ['.side-narrow summary', '.toc-narrow summary']) await page.locator(s).click();
-		await expect(page.getByRole('navigation', { name: 'Versions' }).getByRole('link', { name: 'v0.2.1' })).toBeVisible();
+		await expect(page.getByRole('navigation', { name: 'Versions', exact: true }).getByRole('link', { name: 'v0.2.1' })).toBeVisible();
 		await page.getByRole('navigation', { name: /^On this page/ }).getByRole('link', { name: 'Upgrade notes' }).click();
 		await expect(page).toHaveURL(/#upgrade-notes$/);
 	});
 	test('the guides list is complete and no search box is shown', async ({ page }) => {
 		await page.goto('/guides/');
-		await expect(page.locator('.guides a:visible')).toHaveCount(32);
+		await expect(page.locator('.guides a:visible')).toHaveCount(readdirSync('../docs/guides').filter((n) => n.endsWith('.md')).length);
 		await expect(page.getByRole('searchbox')).toHaveCount(0);
 	});
 });
