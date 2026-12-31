@@ -22,6 +22,16 @@ A dump of **one** database. It may be gzipped. Run these on the old server, or a
 
 A file can be up to 20 GB.
 
+## Free space
+
+Before anything is written, ServerDock looks at the free space, and refuses with the number it needs and the number that is free.
+
+- **For the upload:** the size of the file, on the disk ServerDock keeps its data on.
+- **For loading:** on the disk Docker keeps its data on, three times the size of the unpacked dump. When that size is not known (a compressed Postgres custom file or MongoDB archive), five times the file. For files into a volume, the size of the unpacked files.
+- **1 GB stays free** on top. When both are one disk, the numbers are added up.
+
+The disk is also watched while it loads, and the load stops before it is full. For an app on another server, the upload is checked here and the load is watched there.
+
 ## Load it
 
 Open the database's page and choose **Load a dump**.
@@ -41,7 +51,7 @@ The page then says what happens. Press **Refresh** to follow it.
 
 Everything in the database is replaced by what is in the file.
 
-- **Postgres:** the file is loaded beside the old data. Only when all of it is there do the two change places. If loading fails, nothing was changed.
+- **Postgres:** the file is loaded beside the old data. Only when all of it is there do the two change places. If loading fails, nothing was changed. Rights set on the database itself (`GRANT` or `REVOKE` on the database) are not carried over; the result says when there were some.
 - **Redis** is started empty after a failed load, so that the backup can be put back.
 - **MySQL, MongoDB and Redis:** if loading fails, the database is incomplete. The page offers **Put back the backup from** the time it was taken. Your apps stay stopped until you do, or until you press **Start them anyway**.
 
@@ -59,7 +69,7 @@ For files there is nothing to go back from: the old volume is kept until you del
 
 ## After loading
 
-**Access from outside is off.** It was turned off before loading. Turn it on again under **Access** when you have looked at the data.
+**Access from outside is off.** It was turned off before loading, and cannot be turned on while the load runs. Turn it on again under **Access** when you have looked at the data.
 
 The page lists **new accounts, changed accounts and new databases**. They came with the file. Remove what you did not expect. A dump that ran with all rights can also hide what it did, so load only files you trust.
 

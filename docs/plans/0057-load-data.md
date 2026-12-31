@@ -52,6 +52,7 @@ What is missing: a way in for a large file, reading foreign formats, and the two
 - **Why the disk first?** The file is read once completely before anything is changed: format, version, other databases, the end of the file. A broken upload then costs nothing.
 - Limits: 20 GB; 60 s without a byte; 6 hours; **one upload or load in the whole install**. Each write keeps 1 GiB free on the disk.
 - The id belongs to the session and ends when the session ends. It is checked before the body is read, and again when it is complete.
+- **Room for the upload, asked before anything is written** (`loads.begin` and again at the `PUT`): the file's size on the disk of the upload folder, and at least what loading it takes on Docker's disk (the file's size, three times that for a database, as the unpacked size is not known yet), and 1 GiB that stays free. The two are added up only when both are one disk. The refusal gives the needed and the free space for each disk. An app on another server: only the upload folder is asked here.
 - **When the file is deleted:**
   - when its load ended, well or not;
   - at once when the first reading refuses it, at `loads.cancel`, and when its session is revoked (`OnRevoked`);
@@ -103,7 +104,7 @@ The job `database_load`, under the app's lock, with a time of its own: 13 hours 
 1. Read the file once more and compare its SHA-256.
 2. **Is the database empty?** Nothing outside the system schemas, in **any** schema: Postgres no table, view, sequence, function, type or large object; MySQL no table, view, routine or event; MongoDB no collection; Redis 0 keys in every numbered database. A question that fails or takes too long means **not empty**.
 3. **Not empty:** a backup first, as before a restore. No backup target, or the backup fails: refused, nothing changed. **Empty:** no backup is needed. So a first load works before S3 is set up.
-4. **Room.** Known unpacked size (text, RDB): three times that. Custom format and MongoDB archives are often compressed inside, so the page says "size not known" and five times the file must be free. Plus 1 GiB. Then **every** load runs under `watchDisk`, which stops it when less than 1 GiB or too few inodes are free.
+4. **Room.** Known unpacked size (text, RDB): three times that. Custom format and MongoDB archives are often compressed inside, so the page says "size not known" and five times the file must be free. Plus 1 GiB, asked of the disk that holds Docker's data, before anything is written; the refusal gives the needed and the free space. The dialog says when the size is not known. For a volume the unpacked size is counted from the archive (and 4 KiB for each entry) and asked the same way before a volume is made. Then, as the second guard, **every** load runs under `watchDisk`, which stops it when less than 1 GiB or too few inodes are free.
 5. Write down the accounts and databases of the server (D4).
 6. **Last look.** The person who pressed is still an administrator. The database is still as empty as at the press: the action stores "was empty, no code asked", and a job that now finds something in it stops, "nothing was changed, please press again".
 7. **Outside access goes off, and stays off.** The row in `port_forwards` is deleted and the closed port confirmed. No job turns it on again (D4).
@@ -208,7 +209,12 @@ Where this and D3 or D6 differ, this counts.
 - **Order for MySQL, MongoDB and Redis:** stop the apps, then back up, then change. The apps are down during the backup.
 - **One place settles every end**, for a job that failed and for a start of ServerDock: by the stage and, for Postgres, by which marked names exist. The exchange was done only at `exchanging` with a marked `<db>_sdold` and no `<db>_sdload`. Postgres before the exchange is never `incomplete`. After a failed load Redis is always given an empty file and started, so the backup can be put back. MySQL's database is made again if it is missing.
 - **The lock** is kept until the end is written. Only a stop of ServerDock ends the wait, not the job's cancel or time. A step has 5 minutes; a clean-up that fails is tried again for 15 minutes, then the load ends with the plain reason and the lock is free. Such a row is never emptied later.
-- **The file** is deleted when the job ends in any way (`OnDone`), and by the start and the housekeeping.
+- **The file** is deleted when the job ends in any way (`OnDone`), and by the start and the housekeeping. The file of a deleted app (its row goes with it) is deleted when the upload or load that has it ends, and at the latest by the housekeeping.
+- **Search paths.** ServerDock's own questions to a Postgres database run with `search_path=pg_catalog`, so nothing a dump made runs in them. Only the session that reads the dump has `public`: hand-written SQL with names without a schema must load. This is safe because its target is always new and empty.
+- **The dump session logs nothing** (`log_min_messages=fatal`, `log_statement=none` and the two related settings): errors quote rows, and the database's log is shown to members and AI clients. A hostile dump can set them back.
+- **`<db>_sdload` has `CONNECTION LIMIT 0`** while it is filled, so only a superuser connects. The exchange gives the new database the old one's limit inside its transaction. Rights on the database itself (`GRANT`/`REVOKE … ON DATABASE`) are not carried over, and the result says so.
+- **A state restore ends every load of the archive** as failed, without asking any database about it: the archive's loads are not this server's state.
+- **While a load runs** its database is not opened to the outside, and ServerDock is not restored.
 - The copy taken before a load that left the database incomplete is kept while the mark "restore interrupted" is there.
 
 ### D7. A source inside ServerDock

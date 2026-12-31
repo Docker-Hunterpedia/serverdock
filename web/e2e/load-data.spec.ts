@@ -130,7 +130,7 @@ test('a file that is refused: the reason, and the choice again', async ({ page, 
 	await choose(page);
 	await dialog(page).getByRole('button', { name: 'Upload and check' }).click();
 	await expect(dialog(page).getByRole('alert')).toContainText('The dump chooses or changes a database');
-	await expect(dialog(page).getByRole('alert')).toHaveClass('error');
+	await expect(dialog(page).getByRole('alert')).toHaveClass(/(^| )error( |$)/);
 	await expect(dialog(page).getByRole('alert')).toBeFocused();
 	await sound(page, 'a refused file');
 	await picture(page, 'db-10-refused');
@@ -350,10 +350,10 @@ test('a running upload is not lost by accident: Escape, leaving and reloading as
 	// leaving inside the app
 	await page.evaluate(() => {
 		const a = document.createElement('a');
-		a.href = '/projects';
+		a.href = '/settings'; // a page of the app
 		a.id = 'away';
 		a.textContent = 'away';
-		document.querySelector('dialog[open]')!.append(a);
+		document.querySelector('dialog[open] h2')!.after(a); // at the top, not under the pinned buttons
 	});
 	await page.locator('#away').click();
 	await ask.getByRole('button', { name: 'Cancel' }).click();
@@ -361,7 +361,7 @@ test('a running upload is not lost by accident: Escape, leaving and reloading as
 	expect(sent.filter((s) => s.name === 'loads.cancel')).toHaveLength(0);
 	await page.locator('#away').click();
 	await ask.getByRole('button', { name: 'Stop the upload' }).click();
-	await expect(page).toHaveURL(/\/projects/);
+	await expect(page).toHaveURL(/\/settings$/);
 	await expect.poll(() => sent.filter((s) => s.name === 'loads.cancel').length).toBe(1);
 	put.let();
 });
