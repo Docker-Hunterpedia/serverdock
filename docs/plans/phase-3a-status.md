@@ -15,6 +15,8 @@ The maintainer paused Phase 3 on 2026-12-29 and had it go on on 2026-12-30. Bran
 | The server's firewall | 0050 | Built, all three reviews approved. Run on real Ubuntu 22.04, 24.04, 26.04, Debian 12 and 13, and through real restarts and a power cut in a virtual machine. Merged at `403dc223`; waits for the maintainer's look at the screens. Not tested: IPv6 on a real system, Keep through Cloudflare |
 | Restore ServerDock from the dashboard | 0054 part A | Built, all three reviews approved. Restored on real systemd (from the page, at the start, going back, going back to an older version). Merged at `1c3e934f`; waits for the maintainer's look at the screens. Not tested: restoring a whole server on another machine, a real S3 storage |
 | Restore tests for databases and volumes (A22) | 0048 | Built, reviewed, run with real Docker (not MySQL 9). They found a real fault, also in v0.2.1, which is corrected: a damaged copy left a live database partly restored |
+| Warning when a memory limit is below what the app used (A18) | 0067 part 2 | Built, reviewed, measured with cgroup v1 and v2 on real kernels. Merged at `e46fb033`. The new line on the approved card "Why it failed" is not in: it waits for the maintainer's yes in one commit on `wip/memwarn` |
+| Project page, shared variables | 0051, [ADR 0065](../decisions/0065-shared-variables.md) | Built, reviewed twice by security, systems and accessibility, required points in. Deleting a project run with real Docker. Merged at `03b3edcc`; waits for the maintainer's look at the screens |
 | Program size limit 40 MB | ADR 0064 | Done |
 
 **Faults of v0.2.1 that v0.3.0 corrects** (the maintainer decided on 2026-12-31: no v0.2.2, they wait for v0.3.0; name them in the release notes): a damaged database backup could leave a live database partly restored; Redis stayed stopped after a restore that broke off; "You signed out" could be said while the session lived (in `wip/a11y`); a rolled-back update could leave ServerDock stopped.
@@ -27,7 +29,6 @@ Each part has its own branch on GitHub (`wip/...`, unfinished code, never merged
 |---|---|---|---|---|---|
 | 4 | `wip/sshprotect` | SSH protection | 0060 | The firewall is merged; it can use the shared pieces now | [sshprotect](handover/sshprotect.md) |
 | 5 | `wip/networks` | Networks | 0053 | 9 required points of the [systems review](handover/reviews/networks-systems.md), tests with real Docker | [networks](handover/networks.md) |
-| 6 | `wip/project` | Project page, shared variables | 0051 | The project page (S3 to S5), reviews of S10 to S12 | [project](handover/project.md) |
 | 8 | `wip/vulns` | Known problems, end of support | 0059, 0061 | 4 required points | [vulns](handover/vulns.md) |
 | 9 | `wip/dbhealth` | Database health | 0064 part A | Two short second reviews, two test runs | [dbhealth](handover/dbhealth.md) |
 | 10 | `wip/loaddata` | Load data | 0057 | The security points (two can lose or leave data) and 12 of the [systems review](handover/reviews/loaddata-systems.md) | [loaddata](handover/loaddata.md) |

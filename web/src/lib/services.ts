@@ -27,6 +27,10 @@ type ServiceSchema = Schemas['ServicesListOutput']['services'][number];
 export type Service = Omit<ServiceSchema, 'state'> & { state: ServiceState };
 export type LastDeploy = NonNullable<ServiceSchema['last_deploy']>;
 export type Warning = ServiceSchema['warnings'][number];
+/** The warning that the saved memory limit is below what the app used (plan 0067), for the form and the deploy dialogs. */
+/** Who may still keep a public port closed: ServerDock's own firewall opens it (plan 0050). */
+export const PORT_FIREWALL = "ServerDock's firewall, when it is on, opens the port by itself; another firewall may still block it.";
+export const memoryWarnings = (s: Pick<ServiceSchema, 'warnings'> | undefined): string[] => (s?.warnings ?? []).filter((w) => w.code === 'memory_below_use').map((w) => w.message);
 export type Exposure = Schemas['SystemExposureOutput'];
 export type ExposedContainer = Exposure['containers'][number];
 export type CreateInput = Schemas['ServicesCreateInput'];

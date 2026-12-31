@@ -282,6 +282,12 @@ func TestMoveToTheSwitch(t *testing.T) {
 			t.Errorf("%s %s: %v", c.name, c.service, err)
 		}
 	}
+	// The project's delete takes every service with it, so the move refuses it too (plan 0051).
+	for _, project := range []string{"p", "p-2"} {
+		if _, err := m.reg.Invoke(ctx, adminActor(), "projects.delete", []byte(`{"project":"`+project+`","services":["web"],"delete_volumes":true,"volumes":["web/data"]}`), actions.Options{Confirm: project}); err == nil || !strings.Contains(err.Error(), "moved") {
+			t.Errorf("projects.delete %s: %v", project, err)
+		}
+	}
 	if _, err := m.move(); err == nil {
 		t.Error("moved twice")
 	}

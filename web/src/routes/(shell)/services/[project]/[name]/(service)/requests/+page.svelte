@@ -18,6 +18,7 @@
 	import { neutralName, consoleOff, OFF_SENTENCE, DECISIONS, FIELD_LABELS, focusStatus, reasonWord, takeViewedAddress, type Form } from '../../../../../../../lib/guard';
 	import { GuardForm } from '../../../../../../../lib/guardform.svelte';
 	import { can, isAdmin } from '../../../../../../../lib/me.svelte';
+	import { cpu, mem } from '../../../../../../../lib/runtime';
 	import { useService } from '../../../../../../../lib/servicectx.svelte';
 	import { absolute } from '../../../../../../../lib/time';
 	import { fieldTime } from '../../../../../../../lib/logtimes';
@@ -187,6 +188,16 @@
 {/snippet}
 
 <div class="stack">
+	{#if !ctx.service?.static}
+		{const rt = $derived(ctx.runtime)}
+		<Card id="load" title="CPU and memory" testid="load-card">
+			{#if rt?.cpu_pct != null || rt?.mem_bytes != null}
+				<p>CPU {rt.cpu_pct != null ? `${cpu(rt.cpu_pct)} of one core` : 'unknown'} · Memory {rt.mem_bytes != null ? mem(rt.mem_bytes) : 'unknown'}{rt.containers.length > 1 ? ', all containers together' : ''}</p>
+			{:else}
+				<p class="note"><span aria-hidden="true">◌</span> {ctx.runtimeFailed ? 'Unknown: Docker could not be asked just now.' : rt ? 'Unknown: no sample in the last minute.' : 'Reading…'}</p>
+			{/if}
+		</Card>
+	{/if}
 	<Card id="requests" title="Requests" subpage testid="requests-card">
 		{#if g.guard && g.guard.settings?.log.mode === 'off'}<p class="unknown-note">This app keeps no request log. Switch it on below.</p>{/if}
 		<form

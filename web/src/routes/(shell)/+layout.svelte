@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { tabRemove } from '../../lib/tabstore';
 	import { goto } from '$app/navigation';
 	import { page } from '$app/state';
 	import { onMount, tick, onDestroy, untrack } from 'svelte';
@@ -33,7 +34,7 @@
 	// session, and another person's is deleted. A browser without one sends nothing.
 	onMount(() => void confirmThisBrowser().catch(() => {}));
 	// Signed in again: what the restore page left for the sign-in screen is done with.
-	onMount(() => sessionStorage.removeItem('sd-restore-help'));
+	onMount(() => tabRemove('sd-restore-help'));
 	onDestroy(forgetConfirmation);
 	let menuOpen = $state(false);
 	let menuButton: HTMLButtonElement | undefined = $state();
@@ -284,7 +285,7 @@
 		{#if screen.wide && sidebar.open}<Sidebar areas={all} {area} {path} {server} onclose={() => toggleSidebar(false)} />{/if}
 		<div class={['col', { beside: screen.wide && sidebar.open }]}>
 			{#if screen.wide && project}
-				<div class="sub"><ProjectBar {project} app={page.params.name} database={path.startsWith('/databases/')} {path} /></div>
+				<div class="sub"><ProjectBar {project} app={page.params.name} database={path.startsWith('/databases/')} /></div>
 			{:else if screen.wide && !sidebar.open && here && area !== 'settings' && here.items.length > 1}
 				<nav class="sub" aria-label="{here.title} pages">
 					{#each here.items as it (it.href)}<a href={it.href} aria-current={currentItem(here.items, path) === it ? (path === it.href ? 'page' : 'true') : undefined}>{it.label}</a>{/each}

@@ -7,15 +7,27 @@
 
 	const KEY = 'sd-restore-seen';
 	let last: NonNullable<RestoreStatus['last']> | undefined = $state();
+	/** Blocked storage remembers nothing: the result is then still told. */
+	const seen = () => {
+		try {
+			return localStorage.getItem(KEY);
+		} catch {
+			return null;
+		}
+	};
 	onMount(() => {
 		void runAction<RestoreStatus>('state.restore_status')
 			.then((s) => {
-				if (s.last && (s.last.phase === 'done' || s.last.phase === 'returned') && localStorage.getItem(KEY) !== s.last.id) last = s.last;
+				if (s.last && (s.last.phase === 'done' || s.last.phase === 'returned') && seen() !== s.last.id) last = s.last;
 			})
 			.catch(() => {});
 	});
 	function close() {
-		if (last) localStorage.setItem(KEY, last.id);
+		try {
+			if (last) localStorage.setItem(KEY, last.id);
+		} catch {
+			// Blocked: the notice comes again on the next load.
+		}
 		last = undefined;
 		document.getElementById('main')?.focus();
 	}

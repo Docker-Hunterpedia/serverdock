@@ -2,6 +2,7 @@
 	// Restore ServerDock from a backup (plan 0054 D3 to D7): choose, try it first, restore, go back. The passphrase stays in this
 	// page and is sent twice, for the practice run and for the restore. What the page says of a restore comes from the server's
 	// job; while there is no answer it says so, never that nothing happens.
+	import { tabGet, tabRemove, tabSet } from '../../../../../lib/tabstore';
 	import { onDestroy, onMount, tick } from 'svelte';
 	import { ApiError, Cancelled, putStateArchive, runAction, setStepUpHandler, withStepUp } from '../../../../../lib/api';
 	import Alerts from '../../../../../lib/Alerts.svelte';
@@ -191,7 +192,7 @@
 		}
 		// It ended and the session still works: it stopped, was taken back, or never began.
 		watch = 0;
-		sessionStorage.removeItem(RESTORE_SENT);
+		tabRemove(RESTORE_SENT);
 		say(j?.state === 'failed' ? 'The restore stopped. Nothing was changed.' : j?.state === 'cancelled' ? 'The restore was cancelled.' : 'No restore is running.');
 		await read(true).catch(() => {});
 		await tick();
@@ -202,7 +203,7 @@
 		stepSeen = status?.job?.id === job ? (status.job.step ?? '') : '';
 		lost = silent = signin = false;
 		goneSince = 0;
-		if (sessionStorage.getItem(RESTORE_SENT) === null) sessionStorage.setItem(RESTORE_SENT, '');
+		if (tabGet(RESTORE_SENT) === null) tabSet(RESTORE_SENT, '');
 		say(job === -1 ? 'No answer. The restore may have started.' : 'The restore has started. Keep this page open.');
 		await tick();
 		document.getElementById('running-title')?.focus();
@@ -318,7 +319,7 @@
 		busy = true;
 		const input = { try: run.id, name: typed, code, passphrase: back ? undefined : passphrase, open_apps: openOk };
 		// The signed-out screen says where to look: the session ends with the restore.
-		sessionStorage.setItem(RESTORE_SENT, back ? SENT_BACK : run.created ? absolute(run.created) : '');
+		tabSet(RESTORE_SENT, back ? SENT_BACK : run.created ? absolute(run.created) : '');
 		sentAt = Date.now();
 		try {
 			const out = await runAction<{ job: number }>(back ? 'state.restore_back' : 'state.restore', input, undefined, typed);
@@ -332,7 +333,7 @@
 				await startFollowing(-1);
 				return;
 			}
-			sessionStorage.removeItem(RESTORE_SENT);
+			tabRemove(RESTORE_SENT);
 			const message = err instanceof Error ? capital(err.message) : 'Nothing was changed.';
 			code = '';
 			if (/passphrase/i.test(message)) dialogError = `${message}. Cancel, correct the passphrase under "2. Which backup", and try again.`;
