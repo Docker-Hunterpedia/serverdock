@@ -102,6 +102,8 @@ Each table counts once, also when one session holds it and another waits. The qu
 
 **Footprint:** nothing while idle. One short query after a failed dump. No dependency. A failing backup now holds the service's lock for 30 minutes and not for 6 hours.
 
+**Found while building part 1 (L2).** MySQL 8.4 can end a dump at once with a deadlock (error 1213) when an `ALTER TABLE` waits for a table the dump has already looked at: no 30 minutes, and today's error, so D2 is unchanged. MySQL 9.7 waited and named the table. A temporary table of an `ALTER TABLE` (`#sql...`) was named first there, so the query leaves those out (D3).
+
 # Part 2 — A limit below what the app used
 
 ## What exists
@@ -139,7 +141,7 @@ Shared memory, such as Postgres' own buffers, still counts: it is not file cache
 
 **D11. Everything without a dialog gets a line, never a stop.** API tokens, MCP, the CLI, webhooks, automatic updates and `serverdock.toml` all end in the same run. `checkHostLimits` compares the limit **frozen in this deploy** (with a file that is the smaller of the file's and the panel's) and adds a line to the check stage. It has its own field beside `memoryNote`, so `memoryWarning` stays. The stage's detail is cut at 256 bytes, so the line is short and comes **first**, before the addresses: "limit 256 MB, used up to 412 MB on 28 December". The full sentence goes to the deploy's warnings (`rn.warn`). It shows on the deploy's page and in `deploys.get`. A failed query adds nothing and fails nothing. A rollback to a version with a lower limit gets the line too.
 
-**D12. Why it failed.** The card for `oom` with a limit (plan 0055, D2) adds: "In the last 7 days it used up to 412 MB." The button stays "Raise the limit to 2N MB". The copied question does not change. (Not built yet: the card is an approved screen, so the line waits for the maintainer's yes.)
+**D12. Why it failed.** The card for `oom` with a limit (plan 0055, D2) adds: "The most measured in the last 7 days was 412 MB." (Changed at review: the stopped container may never have been measured, so "it used up to" could stand beside "ran out of memory" and contradict it.) The button stays "Raise the limit to 2N MB". The copied question does not change.
 
 **Actions and roles:** none new. Whoever may read the app sees the warning, members and read tokens too; CPU and memory are not secret today either. Saving stays with administrators.
 

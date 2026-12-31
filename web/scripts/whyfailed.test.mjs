@@ -235,3 +235,15 @@ test('a person who may not start the stopped app is offered nothing that deploys
 	assert.equal(again(i).call, 'deploy');
 	assert.deepEqual(again({ ...i, startRefused: why }), { note: why, link: ['/services/shop/api', 'Open shop/api'], why: true, pending: [] });
 });
+
+test('an app that ran out of its limit says how much it used lately, and only when that is known', () => {
+	const with_ = { ...service, recent_memory_mb: 1412 };
+	assert.equal(whyFailed(input('oom', { service: with_ })).used, 'The most measured in the last 7 days was 1,412 MB.');
+	// A member reads it too; the question is the same with and without it.
+	assert.equal(whyFailed(input('oom', { service: with_, admin: false })).used, 'The most measured in the last 7 days was 1,412 MB.');
+	assert.equal(whyFailed(input('oom', { service: with_ })).question, whyFailed(input('oom')).question);
+	// The button stays as it was.
+	assert.equal(whyFailed(input('oom', { service: with_ })).toMB, 1024);
+	for (const over of [{}, { service: with_, limitMB: undefined }]) assert.equal(whyFailed(input('oom', over)).used, undefined);
+	assert.equal(whyFailed(input('exited', { service: with_ })).used, undefined);
+});

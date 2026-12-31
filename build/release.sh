@@ -314,6 +314,17 @@ check_changelog_and_version() {
 		die "the version $VERSION does not fit (see above)."
 	(cd "$REPO_DIR" && go run ./internal/release/reltool notes --version "$VERSION" --changelog "$TMP/CHANGELOG.md" --out "$TMP/notes.md" 2>&1 | clean) ||
 		die "CHANGELOG.md of the commit has no section for $TAG (RELEASING.md, \"Before every release\")."
+	# A text of the update dialog that does not fit must stop here, not after the tag is pushed.
+	if ! (cd "$REPO_DIR" && go run ./internal/release/reltool news --version "$VERSION" --changelog "$TMP/CHANGELOG.md" --out "$TMP/news-check.txt") >"$TMP/news.log" 2>&1; then
+		clean <"$TMP/news.log" >&2
+		die "the \"What you get.\" part of $TAG does not fit the update dialog (see above)."
+	fi
+	if [ -f "$TMP/news-check.txt" ]; then
+		say "The update dialog will say:"
+		sed -n 's/^- /  - /p' "$TMP/news-check.txt" | clean
+	else
+		say "The update dialog will show no list: the section has no \"What you get.\" part."
+	fi
 }
 
 gates() {

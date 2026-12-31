@@ -15,13 +15,15 @@ The maintainer paused Phase 3 on 2026-12-29 and had it go on on 2026-12-30. Bran
 | The server's firewall | 0050 | Built, all three reviews approved. Run on real Ubuntu 22.04, 24.04, 26.04, Debian 12 and 13, and through real restarts and a power cut in a virtual machine. Merged at `403dc223`; waits for the maintainer's look at the screens. Not tested: IPv6 on a real system, Keep through Cloudflare |
 | Restore ServerDock from the dashboard | 0054 part A | Built, all three reviews approved. Restored on real systemd (from the page, at the start, going back, going back to an older version). Merged at `1c3e934f`; waits for the maintainer's look at the screens. Not tested: restoring a whole server on another machine, a real S3 storage |
 | Restore tests for databases and volumes (A22) | 0048 | Built, reviewed, run with real Docker (not MySQL 9). They found a real fault, also in v0.2.1, which is corrected: a damaged copy left a live database partly restored |
-| Warning when a memory limit is below what the app used (A18) | 0067 part 2 | Built, reviewed, measured with cgroup v1 and v2 on real kernels. Merged at `e46fb033`. The new line on the approved card "Why it failed" is not in: it waits for the maintainer's yes in one commit on `wip/memwarn` |
+| Warning when a memory limit is below what the app used (A18) | 0067 part 2 | Built, reviewed, measured with cgroup v1 and v2 on real kernels. Merged at `e46fb033`. The line on "Why it failed" was approved by the maintainer on 2026-12-31 and is in |
 | Project page, shared variables | 0051, [ADR 0065](../decisions/0065-shared-variables.md) | Built, reviewed twice by security, systems and accessibility, required points in. Deleting a project run with real Docker. Merged at `03b3edcc`; waits for the maintainer's look at the screens |
 | "Deploy started" notifications (A19) | 0067 part 3 | Built, reviewed by systems and accessibility. Merged at `58261055`. Not tested: real Telegram, e-mail and webhook delivery |
 | Missed pushes, the smaller version (A16) | 0066 part 1 | Built, all three reviews approved. Merged at `06c8c4d2`. Not tested: a real GitHub App and real Git hosts, a real restart from start to end |
+| Security review of the `make release` changes | (none) | Two required points fixed, approved, merged at `1b471e83`; wrapper tests on all five images passed. Not tested: a real release, `sesign` on macOS |
+| Locked database backups (A17), MySQL 9.7, fixed search path for Postgres | 0067 part 1 | Built, both reviews approved, run with real MySQL 8.4 and 9.7 and Postgres. Merged on 2026-12-31 |
 | Program size limit 40 MB | ADR 0064 | Done |
 
-**Faults of v0.2.1 that v0.3.0 corrects** (the maintainer decided on 2026-12-31: no v0.2.2, they wait for v0.3.0; name them in the release notes): a damaged database backup could leave a live database partly restored; Redis stayed stopped after a restore that broke off; "You signed out" could be said while the session lived (in `wip/a11y`); a rolled-back update could leave ServerDock stopped.
+**Faults of v0.2.1 that v0.3.0 corrects** (the maintainer decided on 2026-12-31: no v0.2.2, they wait for v0.3.0; name them in the release notes): a damaged database backup could leave a live database partly restored; Redis stayed stopped after a restore that broke off; "You signed out" could be said while the session lived (in `wip/a11y`); a rolled-back update could leave ServerDock stopped; Live output, and log reads by an AI client, could in rare cases show part of a secret in a very long line; a backup of MySQL 9.7 could not be restored into the same database, and its restore test wrongly said that it passed; what ServerDock asks a Postgres database now has a fixed search path; the alert of a failed deploy could be lost when ServerDock stopped at that moment.
 
 ## Not in this branch
 
@@ -51,12 +53,23 @@ CI does not build the website for a pull request: before each push that touches 
 
 ## For the pull request
 
-List the changes to `make release` **separately** (they touch signing, and the maintainer wants a security review of their own): the signed news file `serverdock-news.txt` in `build/release.sh`, `build/sesign/sesign.swift` (names the file in the Touch ID window; not compiled here), `Makefile` (`release-manifest`), `.github/workflows/release.yml` and `release-preflight.yml`, `.github/scripts/release_test.sh`, `internal/release` (news, reltool) and `RELEASING.md`.
+List the changes to `make release` **separately** (they touch signing, and the maintainer wants a security review of their own). The change is the signed news file `serverdock-news.txt`, and what trusts it:
+
+- **Release and signing:** `build/release.sh`, `build/sesign/sesign.swift` (names the file in the Touch ID window; not compiled here; build `bin/sesign` again after the merge), `Makefile` (`release-manifest`), `.github/workflows/release.yml` and `release-preflight.yml`, `.github/scripts/release_test.sh`, `internal/release` (`news.go`, `news_test.go`, `reltool`), `RELEASING.md`, `docs/decisions/0017-release-signing.md`, `.github/CODEOWNERS`.
+- **Reads and shows the news:** `cmd/serverdock/maintenance.go`, `internal/housekeeping/actions.go`, `web/src/lib/UpdateDialog.svelte`, `update.svelte.ts`, `maintenance.ts`, `web/src/routes/(shell)/settings/updates/+page.svelte`; `CHANGELOG.md` is the source of the signed text.
+- **Root wrapper and service unit:** `cmd/serverdock/installtmpl.go` (checks signatures as root), `scripts_wrapper_test.go`, `wrapper_local_test.go`, `testdata/wrapper-v0.2.1.sh`, `internal/checks/doctor.go`. The wrapper now also checks the kind of file on the first line; a later format number is still accepted (ADR 0017, item 1).
+- **Update and rollback:** `internal/update/update.go`, `full_test.go`, `cmd/serverdock/selfupdate.go`, `updatesteps_test.go`, `upgrade.go`.
+- **Install and uninstall:** `cmd/serverdock/installenv.go`, `installplace.go`, `installstart.go`, `installhook_off.go`, `installhook_testkeys.go` (test build only: another download address for the repair), `installharness_test.go`, `uninstall.go`.
+- **Root helper, update and repair:** `cmd/serverdock/hostjobs_repair.go` and its test, `hostjobs_updates.go`, `hostjob.go`, `hostjobunits.go`, `hostunits.go`, `hostupdate.go`, `internal/hostjob/repair.go`, `internal/hostupdate/{actions,hostupdate,job,settle}.go`, `internal/jobs/hostupdate.go`.
+- **Release checks and test releases:** `.github/scripts/binary-size.sh` and its test (limit 28 to 40 MB), `.github/workflows/ci.yml`, `install-e2e.yml`, `internal/e2e/mkrelease/main.go`, `internal/e2e/relset/relset.go`.
+- **In the released program:** `web/package.json`, `web/package-lock.json` (new versions of Svelte, SvelteKit, Vite).
+
+The release security review did not review `uninstall.go` or the root helper files other than `hostjobs_repair.go` and `hostupdate`.
 
 ## Decided by the maintainer
 
 - 2026-12-30: these screens are approved as they are at `9a34d8f1`: the server pages (overview, services, logs, updates, disk, terminal, settings, check everything), the reason of a failed deploy, and the lost login page. **Only accessibility fixes and real faults may change them.** Anything else on them needs a new question to the maintainer.
-- 2026-12-30: still to be shown with demo data before the pull request, each as soon as it is merged into `feat/phase-3a`: [ ] firewall, [ ] networks, [ ] project page with its service menu, [ ] restore, [x] Stop and Start (approved at `822f1486`; from now on only accessibility fixes and real faults change it).
+- 2026-12-30: still to be shown with demo data before the pull request, each as soon as it is merged into `feat/phase-3a`: [x] firewall, [x] networks, [x] project page with its service menu, [x] restore (all four approved on 2026-12-31, with the memory line and the link "Go to its last output" on "Why it failed", and the Overview's links to a crashed app's output), [x] Stop and Start (approved at `822f1486`; from now on only accessibility fixes and real faults change it).
 - 2026-12-30: the scope of v0.3.0 is closed. Project page, networks and restore first. Missed pushes only shown in v0.3.0; by itself in v0.4.0. "Is this blocked?" for AI clients only when an administrator allows it for that token.
 
 - Every server command becomes a button. Only the first install and a lost login stay commands.

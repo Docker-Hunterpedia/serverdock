@@ -249,7 +249,7 @@ func (r *Runner) Convert(ctx context.Context, dd deploy.DataDeploy) (err error) 
 	if err != nil {
 		return err
 	}
-	oldSpec.SizeCmd = nil
+	oldSpec.SizeCmd, oldSpec.LockCmd = nil, nil
 	newP := p
 	newP.env = newEnv
 	newSpec, err := dumpSpec(newP, true)
