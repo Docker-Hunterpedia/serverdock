@@ -48,9 +48,11 @@ type AppStatus struct {
 	Packages     int    `json:"packages,omitempty"`
 	LeftOut      int    `json:"left_out" doc:"packages that were not checked"`
 	AskedAt      string `json:"asked_at,omitempty"`
-	// NeverSend are the beginnings of names that are never sent.
+	// NeverSend are the beginnings of names that are never sent. They name private
+	// packages, so only a signed-in administrator is told them.
 	NeverSend []string `json:"never_send,omitempty"`
-	Counts    *Counts  `json:"counts,omitempty" doc:"only when there are results"`
+	never     []string
+	Counts    *Counts `json:"counts,omitempty" doc:"only when there are results"`
 }
 
 // Finding is one known problem of one package.
@@ -188,7 +190,7 @@ func (d *Deps) status(ctx context.Context, a app) (AppStatus, []Finding, error) 
 		return s, nil, err
 	}
 	s.On = on
-	s.NeverSend = strings.Fields(r.never)
+	s.never = strings.Fields(r.never)
 	switch {
 	case a.repo == "" && on && a.commit != "":
 		s.State, s.Reason = StateUnavailable, "The Git source of this app was removed, but the version built from it still runs. It is not checked any more; its alert stays until you deploy."

@@ -496,7 +496,7 @@ func TestNamesThatStayHereAreNeverSent(t *testing.T) {
 	if strings.Contains(strings.ToLower(sent), "acme/secret") || !strings.Contains(sent, "lodash") {
 		t.Fatal(sent)
 	}
-	if s := r.status(); s.Packages != 1 || s.LeftOut != 1 || len(s.NeverSend) != 1 {
+	if s := r.status(); s.Packages != 1 || s.LeftOut != 1 || len(s.never) != 1 {
 		t.Fatalf("%+v", s)
 	}
 	// "On" again without the list keeps it; a restore keeps it too.
@@ -504,7 +504,7 @@ func TestNamesThatStayHereAreNeverSent(t *testing.T) {
 	set(nil)
 	r.sent = nil
 	r.run(true)
-	if strings.Contains(strings.Join(r.sent, ""), "secret") || len(r.status().NeverSend) != 1 {
+	if strings.Contains(strings.Join(r.sent, ""), "secret") || len(r.status().never) != 1 {
 		t.Fatal(r.sent)
 	}
 	// Another list reads the file again before the next question.
@@ -520,6 +520,26 @@ func TestNamesThatStayHereAreNeverSent(t *testing.T) {
 	for _, bad := range [][]string{{""}, {"a b"}, {strings.Repeat("a", 101)}, make([]string, 21)} {
 		if err := (SetIn{Service: "shop/web", On: true, NeverSend: bad}).Validate(); err == nil {
 			t.Errorf("accepted %q", bad)
+		}
+	}
+}
+
+// The beginnings name private packages: only a signed-in administrator reads them back.
+func TestOnlyASignedInAdministratorIsToldWhatIsNeverSent(t *testing.T) {
+	s := AppStatus{never: []string{"@acme/"}}
+	soon := time.Now().Add(time.Hour)
+	for name, c := range map[string]struct {
+		actor actions.Actor
+		n     int
+	}{
+		"administrator": {actions.UserActor("1", actions.RoleAdmin, actions.ScopeAdmin, soon), 1},
+		"member":        {actions.UserActor("2", actions.RoleMember, actions.ScopeWrite, soon), 0},
+		"admin token":   {actions.TokenActor("3", actions.RoleAdmin, actions.ScopeAdmin), 0},
+		"AI":            {actions.MCPActor("4", actions.RoleAdmin), 0},
+		"nobody":        {actions.Actor{}, 0},
+	} {
+		if got := shown(actions.Call{Actor: c.actor}, s).NeverSend; len(got) != c.n {
+			t.Errorf("%s: %v", name, got)
 		}
 	}
 }

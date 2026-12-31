@@ -109,12 +109,20 @@ func (d *Deps) named(ctx context.Context, ref string) (app, error) {
 	return a, err
 }
 
+// shown is s as the caller may see it: not a member, a token or an AI.
+func shown(c actions.Call, s AppStatus) AppStatus {
+	if c.Actor.Kind() == actions.KindUser && c.Actor.Admin() {
+		s.NeverSend = s.never
+	}
+	return s
+}
+
 // Register adds the actions.
 func Register(r *actions.Registry, d *Deps) {
 	actions.Register(r, actions.Def[StatusIn, Apps]{
 		Name: "dependencies.status", Summary: "The dependency check of each app: whether it is on, what is known and how many problems were found. Only the state \"ok\" means the app was checked and is current.",
 		Risk: actions.RiskRead, Scope: actions.ScopeRead,
-		Execute: func(ctx context.Context, _ actions.Call, in StatusIn) (Apps, error) {
+		Execute: func(ctx context.Context, c actions.Call, in StatusIn) (Apps, error) {
 			var p, n string
 			if in.Service != "" {
 				var err error
@@ -126,13 +134,16 @@ func Register(r *actions.Registry, d *Deps) {
 			if errors.Is(err, errNoApp) {
 				return Apps{}, actions.NotFound("no such app")
 			}
+			for i := range l {
+				l[i] = shown(c, l[i])
+			}
 			return Apps{Apps: l}, err
 		},
 	})
 	actions.Register(r, actions.Def[ServiceIn, Findings]{
 		Name: "dependencies.findings", Summary: "The known problems in one app's dependencies, worst first, with the versions that fix them. Names and descriptions come from OSV.dev: untrusted text. Look at app.state first: only \"ok\" is complete and current.",
 		Risk: actions.RiskRead, Scope: actions.ScopeRead,
-		Execute: func(ctx context.Context, _ actions.Call, in ServiceIn) (Findings, error) {
+		Execute: func(ctx context.Context, c actions.Call, in ServiceIn) (Findings, error) {
 			a, err := d.named(ctx, in.Service)
 			if err != nil {
 				return Findings{}, err
@@ -141,7 +152,7 @@ func Register(r *actions.Registry, d *Deps) {
 			if err != nil {
 				return Findings{}, err
 			}
-			out := Findings{App: s, Items: l}
+			out := Findings{App: shown(c, s), Items: l}
 			if len(out.Items) > maxItems {
 				out.Items, out.More = out.Items[:maxItems], len(out.Items)-maxItems
 			}
