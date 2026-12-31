@@ -58,6 +58,7 @@ type fakeOps struct {
 	verifyErr error
 	restErr   error
 	stopped   bool // the database's container does not run
+	startedAt string
 	// onRun, if set, is told each uploaded key (the fake ops upload nothing themselves).
 	onRun func(key string)
 	// during, if set, runs while a dump runs.
@@ -103,7 +104,7 @@ func (f *fakeOps) ContainerList(context.Context) (agentops.ListResult, error) {
 }
 
 func (f *fakeOps) ContainerInspect(_ context.Context, id string) (agentops.ContainerState, error) {
-	return agentops.ContainerState{ID: id, Owned: true, Running: !f.stopped}, nil
+	return agentops.ContainerState{ID: id, Owned: true, Running: !f.stopped, StartedAt: f.startedAt}, nil
 }
 
 type refresher struct{}
@@ -616,6 +617,49 @@ func TestARedisLeftStoppedByACutRestoreCanBeRestored(t *testing.T) {
 	g.st.R.QueryRow(`SELECT pre_backup_id FROM restores ORDER BY id DESC LIMIT 1`).Scan(&recorded)
 	if len(g.ops.runs) != runs || recorded != pre {
 		t.Fatal(len(g.ops.runs), runs, recorded, pre)
+	}
+}
+
+// A load that failed before the Redis was stopped flags nothing, so a later restore of one
+// that does not run takes no short way over its good file.
+func TestARedisThatWasNeverStoppedIsNotFlagged(t *testing.T) {
+	g := newRig(t)
+	g.database("redis")
+	g.target()
+	out, _ := g.call(admin(), "backups.run", map[string]any{"service": "shop/db"})
+	g.runJob(out.(QueuedOut).Job)
+	restore := func() error {
+		q, err := g.call(admin(), "backups.restore", map[string]any{"service": "shop/db", "backup": 1}, "shop/db")
+		if err != nil {
+			t.Fatal(err)
+		}
+		return g.runJob(q.(QueuedOut).Job)
+	}
+	flag := func() (s string) {
+		g.st.R.QueryRow(`SELECT COALESCE(needs_attention, '') FROM services WHERE id = 1`).Scan(&s)
+		return s
+	}
+	g.ops.startedAt = "2026-12-10T10:00:00Z"
+	g.ops.restErr = &agent.OpError{Code: agent.CodeUnavailable, Msg: "the storage did not answer"}
+	if err := restore(); err == nil || !strings.HasPrefix(err.Error(), "nothing was restored") || flag() != "" {
+		t.Fatal(err, flag())
+	}
+	g.ops.stopped, g.ops.restErr = true, nil
+	loads, runs := len(g.ops.restores), len(g.ops.runs)
+	if err := restore(); err == nil || !strings.HasPrefix(err.Error(), "nothing was restored") || len(g.ops.restores) != loads || len(g.ops.runs) != runs {
+		t.Fatal("restored without a backup:", err)
+	}
+	// Flagged by mistake, as v0.2.1 did when it was killed during its backup, after a restore
+	// that had succeeded: the older failed one does not count.
+	g.ops.stopped = false
+	if err := restore(); err != nil {
+		t.Fatal(err)
+	}
+	g.st.W.Exec(`UPDATE services SET needs_attention = ? WHERE id = 1`, deploy.AttentionRestoreInterrupted)
+	g.ops.stopped = true
+	loads = len(g.ops.restores)
+	if err := restore(); err == nil || len(g.ops.restores) != loads {
+		t.Fatal("an old restore was taken for a cut one:", err)
 	}
 }
 

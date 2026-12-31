@@ -20,7 +20,7 @@ type ScheduledPayload struct {
 }
 
 // BackupJobTimeoutS bounds a backup job: the agent op's own bound (6 h)
-// twice (a restore runs a pre-restore backup first), plus a margin.
+// twice (an upload and its read-back), plus a margin.
 const BackupJobTimeoutS = 13 * 3600
 
 // RestoreJobTimeoutS bounds a restore in place: it has four long steps (the check of the copy,

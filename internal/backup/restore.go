@@ -152,6 +152,20 @@ func (r *Runner) runRestore(ctx context.Context, job int64) (runOut, error) {
 	}
 	args := agentops.BackupArgs{Service: p.Service, Target: from.Args, Key: b.key,
 		DataKey: base64.StdEncoding.EncodeToString(dataKey), Dump: agentops.DumpSpec{Engine: spec.Engine}, DumpBytes: b.dump, DumpSHA256: b.sha, RawBytes: b.raw}
+	// A database that does not run is refused before the download, not after it. A Redis that
+	// a cut restore left stopped is the exception.
+	cut := false
+	if pp.info.Engine == databases.Redis {
+		_, left := r.leftByACutRestore(ctx, p.Service, live.Deploy)
+		cut = left != 0
+	}
+	if !cut {
+		if _, err := r.liveContainer(ctx, p.Service, live.Deploy); err != nil {
+			msg := "nothing was restored: " + err.Error()
+			finish("failed", msg)
+			return runOut{Restore: rid, State: "failed"}, errors.New(msg)
+		}
+	}
 	// 2. The whole copy is read, decrypted and compared before the database is touched: the restore
 	// below loads it as it arrives, so damage near its end would be met with the old data gone.
 	if _, err := d.Ops.BackupVerify(ctx, args); err != nil {
@@ -205,8 +219,26 @@ func (r *Runner) runRestore(ctx context.Context, job int64) (runOut, error) {
 			return runOut{Restore: rid, State: "failed"}, errors.New(msg)
 		}
 	}
+	// Cancelled between the passes: nothing was touched yet.
+	if ctx.Err() != nil {
+		msg := "nothing was restored: it was stopped before the load"
+		finish("failed", msg)
+		return runOut{Restore: rid, State: "failed"}, errors.New(msg)
+	}
+	// When a Redis started, to tell afterwards whether the load got as far as stopping it.
+	var started string
+	if pp.info.Engine == databases.Redis {
+		if st, err := d.Ops.ContainerInspect(ctx, pp.container); err == nil {
+			started = st.StartedAt
+		}
+	}
 	_, err = d.Ops.BackupRestore(ctx, args)
 	if err != nil {
+		if r.neverStopped(ctx, pp.container, started, err) {
+			msg := "nothing was restored: " + r.clean(pp, err)
+			finish("failed", msg)
+			return runOut{Restore: rid, State: "failed"}, errors.New(msg)
+		}
 		msg := fmt.Sprintf("the restore failed and the database may be partly restored; backup %d (%s) can bring it back: %s", pre, before, r.clean(pp, err))
 		finish("failed", msg)
 		_, _ = d.DB.W.ExecContext(context.WithoutCancel(ctx), `UPDATE services SET needs_attention = ? WHERE id = ? AND (needs_attention IS NULL OR needs_attention = ?)`,
@@ -216,6 +248,22 @@ func (r *Runner) runRestore(ctx context.Context, job int64) (runOut, error) {
 	finish("succeeded", "")
 	_, _ = d.DB.W.ExecContext(ctx, `UPDATE services SET needs_attention = NULL WHERE id = ? AND needs_attention = ?`, p.Service, deploy.AttentionRestoreInterrupted)
 	return runOut{Restore: rid, State: "succeeded"}, nil
+}
+
+// neverStopped says that a failed load of a Redis touched nothing: the agent answered with
+// an error and the container still runs since the same start. The agent stops a Redis before
+// it writes, so one that was not stopped holds what it held. In doubt it says false, and the
+// service is flagged: a flag on a Redis that was never touched would later let a restore skip
+// its backup.
+func (r *Runner) neverStopped(ctx context.Context, container, started string, failed error) bool {
+	var oe *agent.OpError
+	if started == "" || !errors.As(failed, &oe) {
+		return false
+	}
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
+	defer cancel()
+	st, err := r.d.Ops.ContainerInspect(ctx, container)
+	return err == nil && st.Running && !st.Restarting && st.StartedAt == started
 }
 
 // leftByACutRestore is the way back for a Redis whose restore was cut while the file was
@@ -229,8 +277,11 @@ func (r *Runner) leftByACutRestore(ctx context.Context, service, deployID int64)
 		return "", 0
 	}
 	var pre int64
-	if err := r.d.DB.R.QueryRowContext(ctx, `SELECT x.pre_backup_id FROM restores x JOIN backups b ON b.id = x.pre_backup_id JOIN services s ON s.id = x.service_id
-		WHERE x.service_id = ? AND s.needs_attention = ? AND b.state = 'verified' ORDER BY x.id DESC LIMIT 1`, service, deploy.AttentionRestoreInterrupted).Scan(&pre); err != nil {
+	// The newest restore that got as far as its backup, and only one that failed: after one
+	// that succeeded the file is whole, whatever the flag says.
+	if err := r.d.DB.R.QueryRowContext(ctx, `SELECT x.pre_backup_id FROM (SELECT service_id, state, pre_backup_id FROM restores WHERE service_id = ? AND pre_backup_id IS NOT NULL ORDER BY id DESC LIMIT 1) x
+		JOIN backups b ON b.id = x.pre_backup_id JOIN services s ON s.id = x.service_id
+		WHERE x.state = 'failed' AND s.needs_attention = ? AND b.state = 'verified'`, service, deploy.AttentionRestoreInterrupted).Scan(&pre); err != nil {
 		return "", 0
 	}
 	id, err := r.stoppedContainer(ctx, service, deployID)
