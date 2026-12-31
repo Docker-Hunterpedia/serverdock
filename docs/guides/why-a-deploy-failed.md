@@ -84,7 +84,7 @@ On an older server with cgroup v1, the memory the kernel uses for file names can
 
 No warning does not mean the limit is enough: an app can need more tomorrow. An app that already runs into its limit is measured below it, so the number cannot say how much it would like to have.
 
-When a deploy failed because the app reached its limit, the card **Why it failed** also says how much the app used in the last 7 days.
+When a deploy failed because the app reached its limit, the card **Why it failed** also says the most that was measured in the last 7 days. It can be far below the limit: the container that was stopped may never have been measured.
 
 ## Ask your AI
 

@@ -31,6 +31,9 @@
 	let offer = $state(false);
 	let alerts: Alerts | undefined = $state();
 
+	// Not while a save waits or after one failed: the old warning would be read out again with the region (plan 0067).
+	const used = $derived((busy && !status) || summary ? undefined : memoryWarnings(ctx.service)[0]);
+
 	const hostMB = $derived(docker?.available || docker?.mem_total_mb ? docker?.mem_total_mb : undefined);
 	const hostCpus = $derived(docker?.ncpu);
 	const memHint = $derived(`Empty means no limit. ${hostMB ? `This server has ${hostMB.toLocaleString('en-US')} MB in total. ` : ''}At least 32 MB.`);
@@ -112,12 +115,12 @@
 	<h2 id="h-resources" tabindex="-1">Resources</h2>
 	<p class="note">Changes are saved now and used by the next deploy.</p>
 	<p><GuideLink href={docUrl('guides/why-a-deploy-failed/#a-limit-below-what-the-app-used')} about="a limit below what the app used" /></p>
-	<Alerts error={summary} {links} {status} warning={memoryWarnings(ctx.service)[0]} bind:this={alerts} />
+	<Alerts error={summary} {links} {status} warning={used} warningId="r-used" bind:this={alerts} />
 	{#if offer}
 		{#if !ctx.noStart}<p class="deploy-now"><button type="button" class="primary" onclick={deployNow} aria-disabled={ctx.busy ? 'true' : undefined}>Deploy now</button></p>{/if}
 	{/if}
 	<form novalidate onsubmit={save} oninput={clear}>
-		<Field id="r-mem" label="Memory limit (MB)" bind:value={mem} inputmode="numeric" error={errors.mem} hint={memHint + from('app.memory')} describedby={mem.trim() === '' ? 'r-nomem' : undefined} />
+		<Field id="r-mem" label="Memory limit (MB)" bind:value={mem} inputmode="numeric" error={errors.mem} hint={memHint + from('app.memory')} describedby={mem.trim() === '' ? 'r-nomem' : used ? 'r-used' : undefined} />
 		<Field id="r-cpu" label="CPU limit (CPUs)" bind:value={cpu} inputmode="decimal" error={errors.cpu} hint={cpuHint + from('app.cpus')} />
 		{#if mem.trim() === ''}
 			<p id="r-nomem" class="hint warn-line">

@@ -293,7 +293,7 @@ export function whyFailed(i: DeployInput): Why {
 				link(`/servers/${encodeURIComponent(server)}`, "Open the server's page");
 				break;
 			}
-			if (i.service?.recent_memory_mb) out.used = `In the last 7 days it used up to ${mb(i.service.recent_memory_mb)}.`;
+			if (i.service?.recent_memory_mb) out.used = `The most measured in the last 7 days was ${mb(i.service.recent_memory_mb)}.`;
 			if (!i.admin) {
 				out.note = 'An administrator can raise the limit.';
 				break;

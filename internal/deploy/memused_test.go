@@ -160,3 +160,16 @@ func TestDeployBelowRecentUseRunsAndSaysSo(t *testing.T) {
 		t.Errorf("get: %q", memWarnings(got))
 	}
 }
+
+// The numbers are written as the form and the card write them.
+func TestMegabytesAsThePanelWritesThem(t *testing.T) {
+	for n, want := range map[int]string{32: "32 MB", 999: "999 MB", 1000: "1,000 MB", 1412: "1,412 MB", 1048576: "1,048,576 MB"} {
+		if got := megabytes(n); got != want {
+			t.Errorf("%d: %q, want %q", n, got, want)
+		}
+	}
+	u := memoryUse{mb: 2048, day: time.Date(2026, 12, 28, 0, 0, 0, 0, time.UTC)}
+	if got := u.short(1024); got != "limit 1,024 MB, used up to 2,048 MB on 28 December" {
+		t.Error(got)
+	}
+}

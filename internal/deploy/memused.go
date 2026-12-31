@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"fmt"
+	"strconv"
 	"time"
 )
 
@@ -49,14 +50,23 @@ func (u memoryUse) below(limitMB int) bool { return limitMB > 0 && limitMB < u.m
 
 func (u memoryUse) dayText() string { return u.day.Format("2 January") }
 
+// megabytes writes a number of MB as the panel does: 1,412 MB.
+func megabytes(n int) string {
+	s := strconv.Itoa(n)
+	for i := len(s) - 3; i > 0; i -= 3 {
+		s = s[:i] + "," + s[i:]
+	}
+	return s + " MB"
+}
+
 // warning is the full sentence (D8).
 func (u memoryUse) warning(limitMB int) string {
-	return fmt.Sprintf("The limit is %d MB, and this app used up to %d MB on %s. With this limit it may be stopped for using too much memory.", limitMB, u.mb, u.dayText())
+	return fmt.Sprintf("The limit is %s, and this app used up to %s on %s. With this limit it may be stopped for using too much memory.", megabytes(limitMB), megabytes(u.mb), u.dayText())
 }
 
 // short is the line of the check stage's detail, which is cut at 256 bytes (D11).
 func (u memoryUse) short(limitMB int) string {
-	return fmt.Sprintf("limit %d MB, used up to %d MB on %s", limitMB, u.mb, u.dayText())
+	return fmt.Sprintf("limit %s, used up to %s on %s", megabytes(limitMB), megabytes(u.mb), u.dayText())
 }
 
 // fillMemoryUse adds what services.get and services.set_resources say about memory: the

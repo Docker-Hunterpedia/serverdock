@@ -47,6 +47,9 @@ test('Resources: saving works, the warning is read with "Saved" above Deploy now
 	const status = page.getByRole('status').filter({ hasText: 'Saved. The limits apply at the next deploy: memory 256 MB' });
 	await expect(status).toContainText(WARNING);
 	await expect(status).toBeFocused();
+	// Someone who tabs to the field hears it, also on a later visit, and it is no error.
+	await expect(page.getByLabel('Memory limit (MB)')).toHaveAccessibleDescription(/used up to 412 MB/);
+	await expect(page.getByLabel('Memory limit (MB)')).not.toHaveAttribute('aria-invalid', 'true');
 	await expect(page.getByLabel('Memory limit (MB)')).toHaveValue('256');
 	await expectNoAxeViolations(page, 'resources with the memory warning');
 	await noScroll(page);

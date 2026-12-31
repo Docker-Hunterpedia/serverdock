@@ -238,9 +238,9 @@ test('a person who may not start the stopped app is offered nothing that deploys
 
 test('an app that ran out of its limit says how much it used lately, and only when that is known', () => {
 	const with_ = { ...service, recent_memory_mb: 1412 };
-	assert.equal(whyFailed(input('oom', { service: with_ })).used, 'In the last 7 days it used up to 1,412 MB.');
+	assert.equal(whyFailed(input('oom', { service: with_ })).used, 'The most measured in the last 7 days was 1,412 MB.');
 	// A member reads it too; the question is the same with and without it.
-	assert.equal(whyFailed(input('oom', { service: with_, admin: false })).used, 'In the last 7 days it used up to 1,412 MB.');
+	assert.equal(whyFailed(input('oom', { service: with_, admin: false })).used, 'The most measured in the last 7 days was 1,412 MB.');
 	assert.equal(whyFailed(input('oom', { service: with_ })).question, whyFailed(input('oom')).question);
 	// The button stays as it was.
 	assert.equal(whyFailed(input('oom', { service: with_ })).toMB, 1024);
