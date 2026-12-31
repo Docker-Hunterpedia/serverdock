@@ -7,6 +7,9 @@ All notable changes are listed here. Each release has an honest **Breaking chang
 ### Added
 - **Stop and start a service.** A stopped service keeps its settings, data and domains, answers 503 "This service is stopped", and nothing starts it by itself. An administrator's Stop needs an administrator to start it, and an API token has to say `start: true` to deploy a stopped service. [Guide](https://serverdock.oday-bakkour.com/docs/guides/stop-and-start/).
 
+### Deploy started notifications
+- A notification channel can also be told when a deploy or rollback of its apps starts and how it ends. Off for every channel until you tick it under Settings > Notifications. [Guide](https://serverdock.oday-bakkour.com/docs/guides/notifications/).
+
 ### Alerts for failed deploys
 - A second failed deploy of an app within an hour is now sent too. It was held back as a repeat. One app sends at most five such messages in an hour; the fifth says that the rest are only in the panel.
 - A deploy that hit an internal error, or that a stop or update of ServerDock ended, is now alerted (the latter at the next start).

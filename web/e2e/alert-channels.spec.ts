@@ -134,3 +134,42 @@ test('alert channels: an app deleted while the form is open is unticked and name
 	await expect(dlg).toBeHidden();
 	expect(sets[1]).toEqual({ name: 'api', kind: 'discord', disabled: false, projects: [], keep_secret: true });
 });
+
+test('alert channels: the deploy messages are off for a new channel and kept on edit, by keyboard', async ({ page, server, admin }) => {
+	const sets: Record<string, unknown>[] = [];
+	await mockAction(page, 'notify.list', { channels: [{ ...CH, projects: undefined, deploys: true }] });
+	await mockAction(page, 'alerts.recent', { alerts: [] });
+	await mockAction(page, 'projects.list', { projects: [] });
+	await mockAction(page, 'services.list', { services: [] });
+	await page.route('**/api/v1/actions/notify.set', (r) => {
+		sets.push(r.request().postDataJSON());
+		return r.fulfill({ contentType: 'application/json', body: JSON.stringify({ data: { channel: CH } }) });
+	});
+	await signIn(page, server, admin);
+	await page.goto(`${server.baseURL}/settings/notifications`);
+	const list = page.getByTestId('channels');
+	await expect(list.getByText('Also when a deploy starts and ends').filter({ visible: true }).first()).toBeVisible();
+	await expect(list.getByRole('link', { name: 'Guide to notifications (opens in a new tab)' })).toHaveAttribute('href', /guides\/notifications\/$/);
+
+	const name = 'Also tell this channel when a deploy starts and how it ends';
+	await list.getByRole('button', { name: 'Add channel' }).click();
+	const added = page.getByRole('dialog', { name: 'Add a channel' });
+	await expect(added.getByRole('checkbox', { name })).not.toBeChecked();
+	await added.getByRole('button', { name: 'Cancel' }).click();
+
+	await list.getByRole('button', { name: `Edit ${CH.name}` }).filter({ visible: true }).first().click();
+	const dlg = page.getByRole('dialog', { name: `Edit ${CH.name}` });
+	const box = dlg.getByRole('checkbox', { name });
+	await expect(box).toBeChecked();
+	await dlg.getByRole('button', { name: 'Save changes' }).click();
+	await expect.poll(() => sets.length).toBe(1);
+	expect(sets[0]).toMatchObject({ deploys: true });
+
+	await list.getByRole('button', { name: `Edit ${CH.name}` }).filter({ visible: true }).first().click();
+	await box.focus();
+	await page.keyboard.press('Space');
+	await expect(box).not.toBeChecked();
+	await dlg.getByRole('button', { name: 'Save changes' }).click();
+	await expect.poll(() => sets.length).toBe(2);
+	expect(sets[1]).not.toHaveProperty('deploys'); // left out means off
+});
