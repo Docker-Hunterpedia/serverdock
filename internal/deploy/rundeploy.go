@@ -211,6 +211,7 @@ type run struct {
 	cands      []*member
 	failedOne  *member // the container a failure is about, nil: none in particular
 	memoryNote string  // memoryWarning, for the check stage's detail
+	usedNote   string  // the limit is below what the app used (memused.go), for the same detail
 	archNote   string  // that the image runs here only through emulation, for the same detail
 	started    bool
 	failedDB   bool // a database write failed (logged once)
@@ -1375,6 +1376,9 @@ func (rn *run) check(ctx context.Context) *failure {
 	if rn.archNote != "" {
 		detail += "; " + rn.archNote
 	}
+	if rn.usedNote != "" {
+		detail = rn.usedNote + "; " + detail // first: the detail is cut at its end
+	}
 	return rn.leave(ctx, StageCheck, detail)
 }
 
@@ -1463,6 +1467,14 @@ func (rn *run) checkHostLimits(ctx context.Context) *failure {
 	if w := memoryWarning(rn.snap.Replicas, rn.snap.MemoryMB, rn.snap.Processes, rn.snap.Strategy, f.MemTotal); w != "" {
 		rn.warn(w)
 		rn.memoryNote = w
+	}
+	// The limit this deploy froze against what the app used lately (plan 0067 D11): a line,
+	// never a stop.
+	if limit := rn.snap.MemoryMB; limit > 0 {
+		if u, ok := recentMemory(ctx, rn.r.cfg.DB.R, rn.svc.id, rn.r.cfg.Now()); ok && u.below(limit) {
+			rn.warn(u.warning(limit))
+			rn.usedNote = u.short(limit)
+		}
 	}
 	return nil
 }
@@ -1578,9 +1590,24 @@ func (rn *run) panelEnv(ctx context.Context) ([]policy.EnvVar, *failure) {
 	if err != nil {
 		return nil, &failure{code: CodeEnvUnreadable, msg: "the variables cannot be read right now (the master key or the stored version)"}
 	}
+	if hasRefs(doc.Vars) {
+		_, preview, err := currentSharedIDs(ctx, rn.r.cfg.DB.R, rn.svc.id)
+		if err != nil {
+			return nil, rn.dbFailure(ctx, err)
+		}
+		if doc.Vars, err = resolveShared(ctx, rn.r.cfg.DB.R, rn.r.cfg.Box, doc.Vars, preview, rn.snap.sharedIDs()); err != nil {
+			var ue *actions.UserError
+			if !errors.As(err, &ue) {
+				return nil, rn.dbFailure(ctx, err)
+			}
+			return nil, &failure{code: CodeEnvGone, msg: agent.CleanText(ue.Msg, 240)}
+		}
+	}
 	env := make([]policy.EnvVar, len(doc.Vars))
 	for i, v := range doc.Vars {
-		env[i] = policy.EnvVar{Name: v.Name, Value: v.Value, Secret: v.Secret}
+		// A short shared value is allowed and is not searched for (ADR 0065): the rule that a
+		// secret has 8 bytes is for what env_set takes.
+		env[i] = policy.EnvVar{Name: v.Name, Value: v.Value, Secret: v.Secret && !(v.Ref && len(v.Value) < policy.MinSecretLen)}
 	}
 	return env, nil
 }

@@ -99,8 +99,9 @@ func pkt(b *bytes.Buffer, line string) {
 
 // Refs asks for the newest commit of each branch of repo. user and token are the fetch
 // credential, both empty for none. A branch that the answer does not name exists no
-// longer. The address is repo.FetchURL(); a host that does not know that form is asked
-// once more under the saved one.
+// longer. The address is repo.FetchURL(); a host that does not know that form, or
+// redirects it, is asked once more under the saved one, and that answer counts. ErrMoved
+// means that the FetchURL() form was redirected and the saved one did not answer.
 func Refs(ctx context.Context, hc *http.Client, repo build.Repo, user, token string, branches []string) (map[string]string, error) {
 	fetch, saved := repo.FetchURL(), strings.TrimSuffix(repo.URL, "/")
 	out, err := lsRefs(ctx, hc, fetch, user, token, branches)

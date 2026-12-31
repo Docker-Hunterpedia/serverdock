@@ -20,15 +20,17 @@ import (
 
 // EnvironmentCreateIn is the input of environments.create.
 type EnvironmentCreateIn struct {
-	Project     string `json:"project" doc:"the production project"`
-	Name        string `json:"name" doc:"the new environment's name, such as staging: 1 to 20 characters"`
-	ProjectName string `json:"project_name,omitempty" doc:"the name of the new project (default <project>-<name>)"`
-	Secrets     string `json:"secrets" doc:"copy: the secret variables and files too; names: leave them out and list them"`
-	From        string `json:"from,omitempty" doc:"the name of the environment to copy (default production)"`
+	Project      string   `json:"project" doc:"the production project"`
+	Name         string   `json:"name" doc:"the new environment's name, such as staging: 1 to 20 characters"`
+	ProjectName  string   `json:"project_name,omitempty" doc:"the name of the new project (default <project>-<name>)"`
+	Secrets      string   `json:"secrets,omitempty" doc:"copy: the secret variables and files too; names: leave them out and list them"`
+	From         string   `json:"from,omitempty" doc:"the name of the environment to copy (default production)"`
+	AcceptShared []string `json:"accept_shared,omitempty" doc:"project variables that hold a database password of the copied project and may be used by the new environment all the same"`
+	Empty        bool     `json:"empty,omitempty" doc:"an environment with no services, on production's server: then secrets, from and accept_shared are not given"`
 }
 
 func (in EnvironmentCreateIn) opts() EnvironmentOpts {
-	o := EnvironmentOpts{Of: in.Project, Name: in.Name, Project: in.ProjectName, Secrets: in.Secrets, From: in.From}
+	o := EnvironmentOpts{Of: in.Project, Name: in.Name, Project: in.ProjectName, Secrets: in.Secrets, From: in.From, AcceptShared: in.AcceptShared}
 	if o.Project == "" {
 		o.Project = in.Project + "-" + in.Name
 	}
@@ -54,6 +56,12 @@ func (in EnvironmentCreateIn) Validate() error {
 		if err := policy.ValidateEnvironmentName(in.From); err != nil {
 			return fmt.Errorf("from: %w", err)
 		}
+	}
+	if in.Empty {
+		if in.Secrets != "" || in.From != "" || len(in.AcceptShared) > 0 {
+			return errors.New("an empty environment copies nothing: leave out secrets, from and accept_shared")
+		}
+		return nil
 	}
 	if in.Secrets != CloneCopySecrets && in.Secrets != CloneSecretNames {
 		return errors.New("secrets must be copy or names")
@@ -87,6 +95,8 @@ type EnvironmentOpts struct {
 	Project string // the new project
 	Secrets string // CloneCopySecrets or CloneSecretNames
 	From    string // the environment to copy; empty: production
+	// AcceptShared names project variables that may hold a source database's password.
+	AcceptShared []string
 }
 
 // createEnvironment copies an environment of o.Of to the new project o.Project and makes it
@@ -100,20 +110,60 @@ func (d *svcDeps) createEnvironment(ctx context.Context, tx *sql.Tx, c actions.C
 	if err != nil {
 		return CloneOut{}, err
 	}
-	out, err := d.cloneProject(ctx, tx, c, CloneIn{From: from, To: o.Project, Secrets: o.Secrets})
+	out, err := d.cloneProject(ctx, tx, c, CloneIn{From: from, To: o.Project, Secrets: o.Secrets, environment: true, acceptShared: o.AcceptShared})
 	if err != nil {
 		return out, err
 	}
 	if _, err := tx.ExecContext(ctx, `UPDATE projects SET environment = ?, environment_of = (SELECT name FROM projects WHERE name = ?) WHERE name = ?`, o.Name, o.Of, o.Project); err != nil {
 		return out, err
 	}
+	return out, coverEnvironment(ctx, tx, o, &out)
+}
+
+// environmentCreateEmpty writes the environment's row with production's server, which a
+// project keeps for good, and gives it production's alert channels.
+func (d *svcDeps) environmentCreateEmpty(ctx context.Context, o EnvironmentOpts) (EnvironmentCreateOut, error) {
+	server, err := serverOfProject(ctx, d.DB.R, o.Of)
+	if err != nil {
+		return EnvironmentCreateOut{}, err
+	}
+	if err := d.environmentGate(ctx, server); err != nil {
+		return EnvironmentCreateOut{}, err
+	}
+	var out CloneOut
+	err = d.DB.WriteTx(ctx, func(tx *sql.Tx) error {
+		out = CloneOut{Services: []string{}, Notes: []CloneNote{}}
+		if err := checkParent(ctx, tx, o.Of, o.Name, o.Project); err != nil {
+			return err
+		}
+		var taken bool
+		if err := tx.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM projects WHERE name = ?)`, o.Project).Scan(&taken); err != nil {
+			return err
+		}
+		if taken {
+			return actions.Conflict("there is already a project %s", o.Project)
+		}
+		if _, err := tx.ExecContext(ctx, `INSERT INTO projects(name, created_at, server_name, environment, environment_of)
+			SELECT ?, ?, server_name, ?, name FROM projects WHERE name = ?`, o.Project, d.stamp(), o.Name, o.Of); err != nil {
+			return err
+		}
+		return coverEnvironment(ctx, tx, o, &out)
+	})
+	if err != nil {
+		return EnvironmentCreateOut{}, err
+	}
+	return EnvironmentCreateOut{Project: o.Project, Environment: o.Name, EnvironmentOf: o.Of, Services: out.Services, Notes: out.Notes}, nil
+}
+
+// coverEnvironment gives a new environment the alert channels of its production.
+func coverEnvironment(ctx context.Context, tx *sql.Tx, o EnvironmentOpts, out *CloneOut) error {
 	var production, added int64
 	if err := tx.QueryRowContext(ctx, `SELECT (SELECT id FROM projects WHERE name = ?), (SELECT id FROM projects WHERE name = ?)`, o.Of, o.Project).Scan(&production, &added); err != nil {
-		return out, err
+		return err
 	}
 	covered, off, full, err := notify.AlsoCover(ctx, tx, production, added)
 	if err != nil {
-		return out, err
+		return err
 	}
 	for _, name := range covered {
 		out.Notes = append(out.Notes, CloneNote{Service: o.Project, Text: "alert channel " + name + " also gets this environment's alerts"})
@@ -125,9 +175,9 @@ func (d *svcDeps) createEnvironment(ctx context.Context, tx *sql.Tx, c actions.C
 		out.Notes = append(out.Notes, CloneNote{Service: o.Project, Text: "alert channel " + name + " is full and does not get this environment's alerts"})
 	}
 	if len(covered) == 0 {
-		return out, noteNoAlerts(ctx, tx, &out)
+		return noteNoAlerts(ctx, tx, out)
 	}
-	return out, nil
+	return nil
 }
 
 // CreateEnvironment is what previews use of createEnvironment (plan 0045): the same copy, in
@@ -241,10 +291,13 @@ func serverOfProject(ctx context.Context, q rowQuerier, name string) (string, er
 }
 
 func (d *svcDeps) environmentCreate(ctx context.Context, c actions.Call, in EnvironmentCreateIn) (EnvironmentCreateOut, error) {
+	o := in.opts()
+	if in.Empty {
+		return d.environmentCreateEmpty(ctx, o)
+	}
 	if d.Box == nil {
 		return EnvironmentCreateOut{}, errEnvUnreadable()
 	}
-	o := in.opts()
 	// The server of the copy is the server of what is copied. A missing one is for the
 	// transaction to say.
 	source, err := environmentProject(ctx, d.DB.R, o.Of, o.From)
@@ -308,7 +361,7 @@ type EnvironmentSetOut struct {
 	Notice        string   `json:"notice"`
 }
 
-func (d *svcDeps) environmentSet(ctx context.Context, in EnvironmentSetIn) (EnvironmentSetOut, error) {
+func (d *svcDeps) environmentSet(ctx context.Context, c actions.Call, in EnvironmentSetIn) (EnvironmentSetOut, error) {
 	out := EnvironmentSetOut{Project: in.Project, Environment: policy.EnvProduction, EnvironmentOf: in.Of, Services: []string{}}
 	var server string
 	if in.Of != "" {
@@ -335,6 +388,35 @@ func (d *svcDeps) environmentSet(ctx context.Context, in EnvironmentSetIn) (Envi
 			if err := checkParent(ctx, tx, in.Of, in.Name, in.Project); err != nil {
 				return err
 			}
+			var own bool
+			if err := tx.QueryRowContext(ctx, `SELECT COALESCE((SELECT names_json <> '[]' FROM shared_env_versions WHERE project_id = ? AND scope = 'project' ORDER BY id DESC LIMIT 1), 0)`, id).Scan(&own); err != nil {
+				return err
+			}
+			if own {
+				return actions.Conflict("%s has project variables of its own: remove them before it becomes an environment", in.Project)
+			}
+		}
+		// Attaching gives the references of this project another production's values (plan
+		// 0051): that is adding a reference, which only a signed-in administrator does.
+		var parent string
+		if err := tx.QueryRowContext(ctx, `SELECT ifnull(environment_of, '') FROM projects WHERE id = ?`, id).Scan(&parent); err != nil {
+			return err
+		}
+		if in.Of != "" && in.Of != parent && !signedInAdmin(c.Actor) {
+			refs, unread, err := d.projectReferences(ctx, tx, id)
+			if err != nil {
+				return err
+			}
+			if len(refs) > 0 || unread {
+				return &actions.DeniedError{Reason: "its apps refer to project variables, which would then come from " + in.Of + ": this needs a signed-in administrator"}
+			}
+		}
+		var lost []string
+		if in.Of == "" {
+			// Detached, it has no production to take project variables from.
+			if lost, err = d.usesProjectVariables(ctx, tx, id); err != nil {
+				return err
+			}
 		}
 		if _, err := tx.ExecContext(ctx, `UPDATE projects SET environment = ?, environment_of = (SELECT name FROM projects WHERE name = ?) WHERE id = ?`, out.Environment, in.Of, id); err != nil {
 			return err
@@ -356,6 +438,9 @@ func (d *svcDeps) environmentSet(ctx context.Context, in EnvironmentSetIn) (Envi
 		// may still run with the old value.
 		if len(out.Services) > 0 {
 			out.Notice = "SD_ENV is now " + out.Environment + ". A scheduled job or one-off command sees it at its next run, an app at its next deploy: redeploy the apps so both agree."
+		}
+		if len(lost) > 0 {
+			out.Notice = strings.TrimSpace(out.Notice + " These services refer to project variables that will be missing now, so their next deploy fails until you change them: " + strings.Join(lost, ", ") + ".")
 		}
 		return rows.Err()
 	})
@@ -398,8 +483,8 @@ func registerEnvironmentActions(r *actions.Registry, d *svcDeps) {
 	actions.Register(r, actions.Def[EnvironmentSetIn, EnvironmentSetOut]{
 		Name: "environments.set", Summary: "Make an existing project an environment of another one, or (with an empty of) let it stand alone again. Its apps see the new SD_ENV at their next deploy.",
 		Risk: actions.RiskMutate, Scope: actions.ScopeAdmin, Target: func(in EnvironmentSetIn) string { return in.Project },
-		Execute: func(ctx context.Context, _ actions.Call, in EnvironmentSetIn) (EnvironmentSetOut, error) {
-			return d.environmentSet(ctx, in)
+		Execute: func(ctx context.Context, c actions.Call, in EnvironmentSetIn) (EnvironmentSetOut, error) {
+			return d.environmentSet(ctx, c, in)
 		},
 	})
 }

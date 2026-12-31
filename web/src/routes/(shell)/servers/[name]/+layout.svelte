@@ -27,6 +27,7 @@
 		['', 'Overview'],
 		['/services', 'Services'],
 		['/logs', 'Logs'],
+		['/firewall', 'Firewall'],
 		['/updates', 'Updates'],
 		['/disk', 'Disk'],
 		['/terminal', 'Terminal'],
@@ -116,7 +117,7 @@
 			</div>
 			<div class="actions">
 				{#if local}<ServerMenus />{/if}
-				<GuideLink href={docUrl('guides/your-server/')} about="this page" />
+				<GuideLink href={sub === '/firewall' ? docUrl('guides/firewall/') : docUrl('guides/your-server/')} about="this page" />
 			</div>
 		</div>
 		<nav aria-label="{label} pages" class="tabstrip" bind:this={strip}>

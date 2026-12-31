@@ -72,7 +72,7 @@ The check asks for it when there is a new commit or a warning stands: for GitHub
 | No id known yet (no push since the update to v0.3.0) | "ServerDock could not check that this is still the same repository: it learns that with the next push. Look at the commit at your Git host first." | Yes |
 | The host did not show the id (a private repository, a token that may only fetch) | The same, with "your Git host did not say" | Yes |
 | **Another id or path**, or the id question is answered with a redirect | Warning: "The repository at this address is not the one that pushed before. Its name may belong to somebody else now. Check the source on the Builds tab before you deploy." | **No**, and no commit, on the page and in `services.get` |
-| **`ls-refs` is answered with a redirect** (other than one that only adds `.git` to the same path on the same host) | Warning: "The repository has moved. Check the source on the Builds tab before you deploy." It is not "no answer" | **No**, as above |
+| **`ls-refs` of the address with `.git` is answered with a redirect** and the saved address does not answer either (where a redirect goes is not looked at) | Warning: "The repository has moved. Check the source on the Builds tab before you deploy." It is not "no answer" | **No**, as above |
 
 **The warning is kept apart from the commit line** (`repo_warning`, `repo_warning_at`). It survives a restart, a build, and a later "no answer", "did not say" or "not reached": a stranger's host could else clear it by staying silent. It goes only when the repository's address is changed, a verified push of this repository arrives, or a later check finds the right id.
 

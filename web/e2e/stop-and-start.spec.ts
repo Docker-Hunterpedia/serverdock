@@ -69,7 +69,7 @@ test('A Stop that failed gives the reason and can be retried', async ({ page, se
 	await page.goto(`${server.baseURL}/services/shop/api`);
 	await expect(page.locator('h1')).toContainText('Failed to stop');
 	await expect(page.getByTestId('stopped')).toContainText('a container could not be stopped');
-	await expect(page.getByRole('button', { name: 'Retry stop' })).toBeVisible();
+	await expect(page.getByRole('button', { name: 'Retry stop', exact: true })).toBeVisible();
 	await sound(page, 'a Stop that failed');
 });
 

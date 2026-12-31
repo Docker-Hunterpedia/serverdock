@@ -48,6 +48,9 @@ func (k *PreviewKit) Copy(ctx context.Context, tx *sql.Tx, actor actions.Actor, 
 type PreviewVar struct {
 	Name, Value string
 	Secret      bool
+	// Ref is carried from the service it is copied from; a preview never resolves it, so
+	// its deploy fails and says so (plan 0051 D7). A preview's own variables have none.
+	Ref bool
 }
 
 // Env is the saved variables of a service.
@@ -65,7 +68,7 @@ func (k *PreviewKit) Env(ctx context.Context, tx *sql.Tx, service int64) ([]Prev
 	}
 	out := make([]PreviewVar, len(doc.Vars))
 	for i, v := range doc.Vars {
-		out[i] = PreviewVar{Name: v.Name, Value: v.Value, Secret: v.Secret}
+		out[i] = PreviewVar{Name: v.Name, Value: v.Value, Secret: v.Secret, Ref: v.Ref}
 	}
 	return out, nil
 }
@@ -109,7 +112,7 @@ func (k *PreviewKit) SetEnv(ctx context.Context, tx *sql.Tx, actor actions.Actor
 	}
 	doc := make([]envDocVar, len(vars))
 	for i, v := range vars {
-		doc[i] = envDocVar{Name: v.Name, Value: v.Value, Secret: v.Secret}
+		doc[i] = envDocVar{Name: v.Name, Value: v.Value, Secret: v.Secret, Ref: v.Ref}
 	}
 	var version int
 	if err := tx.QueryRowContext(ctx, `SELECT COALESCE(MAX(version), 0) + 1 FROM service_env_versions WHERE service_id = ?`, service).Scan(&version); err != nil {

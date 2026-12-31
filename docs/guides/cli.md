@@ -66,10 +66,10 @@ An app that an administrator stopped needs an admin token. A token that may only
 | 130 | It was stopped |
 
 - There is no shell and no terminal. For `&&`, `|` or `$NAME` use `-- /bin/sh -c 'your line'`.
-- An app that uses folders of the server (a bind mount) refuses `run`: such a command needs a signed-in administrator, so run it under the app's **Settings > Jobs and commands**.
+- An app that uses folders of the server (a bind mount) refuses `run`: such a command needs a signed-in administrator, so run it on the app's page, under **Jobs**.
 - On such an app, a variable that can run code (`PATH`, `LD_PRELOAD`, `NODE_OPTIONS` and the like, or one a command uses as `$(NAME)`) cannot be added or changed with a token, also not with `serverdock app call services.env_set` in a CI job, nor by rolling back to a version with another value. A person has to do it in the panel.
 - Ctrl-C stops the command. A second Ctrl-C leaves it running and says so. If your connection drops, it goes on.
-- Revoking a token does not stop a command it started: stop that one under the service's **Settings > Jobs and commands**.
+- Revoking a token does not stop a command it started: stop that one on the service's page, under **Jobs**.
 - One command at a time per app, and two on the whole installation. Another one is refused, not queued.
 - The audit log keeps the program's name and the number of arguments, not the arguments.
 

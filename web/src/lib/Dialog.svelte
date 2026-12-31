@@ -8,8 +8,9 @@
 	type Props = { title: string; onclose?: () => void; children: Snippet; wide?: boolean; /** false: Escape does not close it (recovery codes that are not saved yet); the page closes it. */ dismissable?: boolean;
 		/** The id of the lead paragraph, read after the title when the dialog opens. */ describedby?: string;
 		/** For a dialog that is not dismissable: called when Escape or the browser tried to close it and it stayed open (say why). */ onrefuse?: () => void;
-		/** For a dialog that is read before it is used: focus goes to its heading, not to the first field. */ headingFirst?: boolean };
-	let { title, onclose, children, wide, dismissable = true, describedby, onrefuse, headingFirst }: Props = $props();
+		/** For a dialog that is read before it is used: focus goes to its heading, not to the first field. */ headingFirst?: boolean;
+		/** Most of the window, for a whole page's form or output (plan 0051 D14). */ large?: boolean };
+	let { title, onclose, children, wide, dismissable = true, describedby, onrefuse, headingFirst, large }: Props = $props();
 	let finishing = false;
 	let dialog: HTMLDialogElement | undefined = $state();
 	let isOpen = $state(false);
@@ -47,7 +48,8 @@
 	}
 	/** With closedby="none" Chromium sends no cancel event, so Escape itself is caught here to say why nothing happened. */
 	function refuseEscape(e: KeyboardEvent) {
-		if (e.key !== 'Escape' || dismissable) return;
+		// A question asked over this dialog answers its own Escape.
+		if (e.key !== 'Escape' || dismissable || (e.target as Element).closest('dialog') !== dialog) return;
 		e.preventDefault();
 		onrefuse?.();
 	}
@@ -67,7 +69,7 @@
 	}
 </script>
 
-<dialog bind:this={dialog} class={['formdlg', { wide }]} aria-labelledby="dlg-{uid}" aria-describedby={describedby} closedby={dismissable ? undefined : 'none'} onclose={closed} oncancel={(e) => !dismissable && (e.preventDefault(), onrefuse?.())} onkeydown={refuseEscape}>
+<dialog bind:this={dialog} class={['formdlg', { wide, large }]} aria-labelledby="dlg-{uid}" aria-describedby={describedby} closedby={dismissable ? undefined : 'none'} onclose={closed} oncancel={(e) => !dismissable && (e.preventDefault(), onrefuse?.())} onkeydown={refuseEscape}>
 	{#if isOpen}
 		<h2 id="dlg-{uid}" tabindex="-1">{title}</h2>
 		{@render children()}
@@ -90,6 +92,10 @@
 	dialog.wide {
 		width: min(44rem, calc(100vw - 2rem));
 	}
+	dialog.large {
+		width: min(60rem, calc(100vw - 2rem));
+		height: 85dvh;
+	}
 	dialog::backdrop {
 		background: var(--qr-fg);
 		opacity: 0.5;
@@ -107,9 +113,9 @@
 	}
 	@media (max-width: 56.1875rem) {
 		dialog {
-			width: 100vw;
+			width: 100vw !important;
 			max-width: none;
-			height: 100dvh;
+			height: 100dvh !important;
 			max-height: none;
 			margin: 0;
 			border-radius: 0;

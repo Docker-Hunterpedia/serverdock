@@ -16,7 +16,7 @@ Open **Services** and choose **Environments** under a project. The page shows wh
 
 ## Add an environment
 
-Choose **Add an environment…** (or **New environment** in the switcher), give it a name (1 to 20 lowercase letters, digits or `-`; `production`, `preview` and `pr-<number>` are reserved) and choose whether to copy the secret values or only list their names.
+Choose **Add an environment…** (**New environment** in the switcher leads to the project's settings, with **Copy production into a new environment**), give it a name (1 to 20 lowercase letters, digits or `-`; `production`, `preview` and `pr-<number>` are reserved) and choose whether to copy the secret values or only list their names.
 
 - The new project is `<project>-<name>`. If that is over 30 characters, you are asked for a name.
 - **Nothing is deployed.** Set what is missing, then deploy each service.

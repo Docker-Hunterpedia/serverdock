@@ -1157,7 +1157,7 @@ func runServer(ctx context.Context, cfg serverConfig, log *slog.Logger, ready fu
 	// text a deploy records. All of them decrypt per call and cache nothing.
 	secrets := &deploy.Secrets{DB: st, Box: box}
 	registries := &deploy.RegistryResolver{DB: st, Box: box, AllowLoopback: cfg.AllowLoopbackRegistry}
-	deploy.RegisterEnvActions(reg, deploy.EnvDeps{DB: st, Box: box, Log: log})
+	deploy.RegisterEnvActions(reg, deploy.EnvDeps{DB: st, Box: box, Log: log, Codes: authStore})
 	deploy.RegisterRegistryActions(reg, deploy.RegistryDeps{Resolver: registries, Log: log, Servers: serverReg})
 	// Notifications and alerts (plan 0011 step 2): channels sealed with the master key,
 	// sends dialled through netpolicy, alerts raised where the facts arrive (no timer).
@@ -1193,7 +1193,12 @@ func runServer(ctx context.Context, cfg serverConfig, log *slog.Logger, ready fu
 	// the end of an update trial, with the scheduler below: no Docker action in a trial.
 	github.RegisterActions(reg, builds.github)
 	// ShieldDock (plan 0015 Phase 1): host checks, the panel IP allowlist, alert episodes.
-	shieldDeps := newShield(ctx, &cfg, st, auditLog, log, shieldNotifier(alertEngine))
+	shieldDeps := newShield(ctx, &cfg, st, auditLog, log, shieldNotifier(alertEngine), func() string {
+		if hostJobs == nil {
+			return ""
+		}
+		return hostJobs.FirewallState()
+	})
 	var guardSync atomic.Pointer[deploy.GuardDeps] // plan 0040, set below
 	shieldDeps.AppProtection = func(ctx context.Context) string {
 		if g := guardSync.Load(); g != nil {
@@ -1378,6 +1383,8 @@ func runServer(ctx context.Context, cfg serverConfig, log *slog.Logger, ready fu
 		DiskFree: func() (uint64, error) { _, free, err := statfs(cfg.Data); return free, err },
 		Codes:    authStore, Alert: alertEngine.ServerAccess, FolderInUse: folderInUse(st), FolderProblem: folderProblem(dirs), Own: ownChecks(cfg.Data)}
 	wireHostAccess(hostJobs)
+	hostJobs.FirewallAlert, hostJobs.PortApps = alertEngine.Firewall, firewallPortApps(st)
+	hostJobs.FirewallPortsAlert = alertEngine.FirewallPorts
 	hostUpd.EnableOutcome = hostJobs.EnableOutcome
 	hostpanel.Register(reg, hostJobs)
 	if n := hostJobs.SettleInterrupted(ctx, jobStore, sched.BootID()); n > 0 {
@@ -1410,6 +1417,10 @@ func runServer(ctx context.Context, cfg serverConfig, log *slog.Logger, ready fu
 		}
 	}
 	routes.ProjectPool = pool // plan 0040
+	// Plan 0050: the firewall follows the public ports, once they were sent.
+	routes.PortsSent = hostJobs.PortsSent
+	hostJobs.StartFirewall(ctx)
+	defer hostJobs.StopFirewall()
 	// Plan 0043: ports that need a person, and no retry once the server stops.
 	portAlerts(ctx, routes, alertEngine, log)
 	sendAdoptionAlerts(ctx, alertEngine, log) // of a state restore, or a stop before they went out
@@ -1526,7 +1537,7 @@ func runServer(ctx context.Context, cfg serverConfig, log *slog.Logger, ready fu
 			return hostupdate.SafeHostname(hostName)
 		},
 		Storage: maint.restoreStorage, UseCode: authStore.UseCode, Alert: restoreAlert(alertEngine), Enqueue: sched.EnqueueStateRestore,
-		Jobs: jobStore, Sched: sched, Gate: gate, Audit: auditLog, Exit: stopForUpdate, Outside: runner.OutsideApps, SystemUpdate: hostUpd.RunUnderWay,
+		Jobs: jobStore, Sched: sched, Gate: gate, Audit: auditLog, Exit: stopForUpdate, Outside: runner.OutsideApps, SystemUpdate: hostUpd.RunUnderWay, FirewallWaits: hostJobs.FirewallWaiting,
 		StillAllowed: stillAdmin(authStore, st)})
 	restore.Register(reg, webRestore)
 	if err := webRestore.Settle(ctx); err != nil {

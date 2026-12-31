@@ -1,4 +1,4 @@
--- 0036: tell a channel that a deploy started (docs/plans/0067 Part 3). Never edited once merged.
+-- 0038: tell a channel that a deploy started (docs/plans/0067 Part 3). Never edited once merged.
 
 -- Plan 0067 Part 3: a channel may ask to hear when a deploy starts and how it ends. Off
 -- for every channel until an administrator turns it on.

@@ -25,7 +25,7 @@
 <div class={['pc', { bad: p.bad > 0 }]} data-project={p.name}>
 	<div class="top">
 		<span class="sq" aria-hidden="true">{p.name.replace(/[^a-z0-9]/gi, '').slice(0, 2).toUpperCase()}</span>
-		<h2><a href={projectPath(p.name)}>{p.name}</a></h2>
+		<h2><a href={projectPath(p.name)}>{p.title || p.name}</a>{#if p.title}<span class="addr">{p.name}</span>{/if}</h2>
 		{#if p.bad}<span class="flag"><StatusIcon name="warn" /> {p.bad} {p.bad === 1 ? 'needs' : 'need'} attention</span>{:else if p.deploying}<span class="flag">Deploying</span>{/if}
 		<MoreMenu label="More for {p.name}" items={more} />
 	</div>
@@ -54,6 +54,12 @@
 		border: 1px solid var(--line);
 		border-radius: 0.625rem;
 		background: var(--surface);
+	}
+	.addr {
+		display: block;
+		color: var(--faint);
+		font-size: 0.8125rem;
+		font-weight: 400;
 	}
 	.pc:hover {
 		border-color: var(--field);

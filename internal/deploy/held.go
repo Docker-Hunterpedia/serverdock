@@ -35,6 +35,11 @@ var heldRules = map[string]heldRef{
 	"environments.delete": heldProject,
 	"environments.set":    heldProject,
 	"projects.clone":      heldFrom,
+	"projects.layout_set": heldNone,    // layout only
+	"projects.about_set":  heldNone,    // labels only
+	"projects.delete":     heldProject, // it deletes every service
+	// Plan 0051: it changes what a next deploy gets, and a held app is not deployed by it.
+	"projects.variables_set": heldNone,
 
 	"domains.dns_fix":         heldDomain,
 	"domains.dns_set":         heldDomain,
@@ -103,6 +108,7 @@ var heldRules = map[string]heldRef{
 	"host.swap_remove": heldNone, "host.timezone_set": heldNone, "host.updates_set": heldNone,
 	"host.ssh_key_add": heldNone, "host.ssh_key_remove": heldNone, "host.terminal_on": heldNone, "host.terminal_off": heldNone,
 	"host.folder_allow": heldNone, "host.folder_remove": heldNone, "host.repair_serverdock": heldNone, "host.repair_packages": heldNone,
+	"host.firewall_set": heldNone, "host.firewall_keep": heldNone, "host.firewall_back": heldNone, "host.firewall_recorded": heldNone,
 	"host.update_recorded": heldNone, "host.updates_check": heldNone, "host.updates_upgrade": heldNone,
 	"housekeeping.run_now": heldNone, "housekeeping.set": heldNone, "housekeeping.set_task": heldNone,
 	"members.invite": heldNone, "members.invite_cancel": heldNone, "members.remove": heldNone,
@@ -236,5 +242,5 @@ func (d *svcDeps) heldGuard(ctx context.Context, name string, in any) error {
 // deletesReturned: what stays possible for an app that was given back, the only way out of
 // that adoption. The job of a delete runs through the registry too.
 func deletesReturned(action string) bool {
-	return action == "services.delete" || action == "jobs.run_service_delete" || action == "environments.delete"
+	return action == "services.delete" || action == "jobs.run_service_delete" || action == "environments.delete" || action == "projects.delete"
 }

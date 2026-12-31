@@ -554,6 +554,11 @@ func (d *svcDeps) rollback(ctx context.Context, c actions.Call, in RollbackIn) (
 	// admin has replaced since). All are "what runs / where it is exposed" decisions:
 	// administrators only.
 	tokenRules := func(q queryer, imageRef string, publicPort, containerPort sql.NullInt64, now frozen) error {
+		if !signedInAdmin(c.Actor) {
+			if err := d.rollbackSharedGate(ctx, q, r.id, snap, now); err != nil {
+				return err
+			}
+		}
 		if isAdmin(c.Actor) {
 			return nil
 		}

@@ -239,8 +239,11 @@ func (c Config) panelRoutes() []m {
 	// ends what runs in it. 61 minutes is just over the longest terminal. The control plane
 	// still closes its own end at once, on sign-out, End or a stop.
 	cp := reverseProxy(c.Upstream, m{"stream_close_delay": "61m"})
+	// The connection's age, for Keep of a firewall change.
+	registerConnHandler()
+	conn := m{"handler": connHandlerName}
 	if len(c.TLS.Domains) == 0 && c.TLS.PanelDomain == "" {
-		return []m{{"handle": []m{cp}}}
+		return []m{{"handle": []m{conn, cp}}}
 	}
 	registerAppHandler()
 	registerDomainModules()
@@ -256,7 +259,7 @@ func (c Config) panelRoutes() []m {
 	}
 	routes := []m{
 		{"handle": []m{h}},
-		{"match": []m{{"vars": m{panelVar: []string{"1"}}}}, "handle": []m{cp}, "terminal": true},
+		{"match": []m{{"vars": m{panelVar: []string{"1"}}}}, "handle": []m{conn, cp}, "terminal": true},
 	}
 	if len(c.TLS.Domains) > 0 {
 		app := reverseProxy(upstreamDial, m{"transport": m{"protocol": "http", "network_proxy": m{"from": "none"}}})

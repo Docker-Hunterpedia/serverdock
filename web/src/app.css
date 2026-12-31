@@ -707,6 +707,13 @@ dialog {
 	border-radius: 0.625rem;
 	background: var(--surface);
 }
+.alerts .status-warning {
+	margin: 0.25rem 0 0;
+	font-weight: 600;
+}
+.alerts .status-warning:first-child {
+	margin-top: 0;
+}
 .actions {
 	display: flex;
 	flex-wrap: wrap;
