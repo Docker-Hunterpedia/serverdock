@@ -16,6 +16,7 @@ import (
 
 	"github.com/Docker-Hunterpedia/serverdock/internal/checks"
 	"github.com/Docker-Hunterpedia/serverdock/internal/hostjob"
+	"github.com/Docker-Hunterpedia/serverdock/internal/hostssh"
 )
 
 // SSH keys (plan 0049 D8). Root reads sshd's settings and the account files, checks the key
@@ -35,17 +36,20 @@ const (
 )
 
 // cappedBuffer takes at most max bytes of a child's output; more is an error.
+// The buffer is a field and not embedded: io.Copy would use its ReadFrom and pass the limit.
 type cappedBuffer struct {
-	bytes.Buffer
+	b   bytes.Buffer
 	max int
 }
 
 func (c *cappedBuffer) Write(p []byte) (int, error) {
-	if c.Len()+len(p) > c.max {
+	if c.b.Len()+len(p) > c.max {
 		return 0, errors.New("too much output")
 	}
-	return c.Buffer.Write(p)
+	return c.b.Write(p)
 }
+
+func (c *cappedBuffer) Bytes() []byte { return c.b.Bytes() }
 
 // childReasons are what a child may give as the reason of a failure.
 var childReasons = []string{"", hostjob.ReasonBadValue, hostjob.ReasonKeyFile, hostjob.ReasonKeyModes, hostjob.ReasonKeyThere,
@@ -73,7 +77,7 @@ func decodeKeysAnswer(b []byte) (keysAnswer, error) {
 			if !hostjob.ValidFingerprint(k.Fingerprint) {
 				return keysAnswer{}, bad
 			}
-			k.Type, k.Name = hostjob.Clean(k.Type, 64), hostjob.KeyName(k.Name)
+			k.Type, k.Name = hostjob.Clean(k.Type, 64), hostssh.KeyName(k.Name)
 		}
 	}
 	return a, nil
@@ -655,7 +659,7 @@ func sameKeyFile(a, b []keysFile) bool {
 // holdsOther says a key without options is left in the files once this one is gone.
 func holdsOther(files []keysFile, fingerprint string) bool {
 	return slices.ContainsFunc(files, func(f keysFile) bool {
-		return !f.Unreadable && !f.Unsafe && slices.ContainsFunc(f.Keys, func(k hostjob.KeyLine) bool {
+		return !f.Unreadable && !f.Unsafe && slices.ContainsFunc(f.Keys, func(k hostssh.KeyLine) bool {
 			return !k.Restricted && k.Fingerprint != fingerprint
 		})
 	})
@@ -664,7 +668,7 @@ func holdsOther(files []keysFile, fingerprint string) bool {
 // holds says the files hold the key on a line without options.
 func holds(files []keysFile, fingerprint string) bool {
 	for _, f := range files {
-		if slices.ContainsFunc(f.Keys, func(k hostjob.KeyLine) bool { return k.Fingerprint == fingerprint && !k.Restricted }) {
+		if slices.ContainsFunc(f.Keys, func(k hostssh.KeyLine) bool { return k.Fingerprint == fingerprint && !k.Restricted }) {
 			return true
 		}
 	}
@@ -672,7 +676,7 @@ func holds(files []keysFile, fingerprint string) bool {
 }
 
 func runKeyAdd(ctx context.Context, h *hostJobEnv, v map[string]string, step func(string), _ *hostjob.Output) string {
-	key, err := hostjob.ParseNewKey(v["key"])
+	key, err := hostssh.ParseNewKey(v["key"])
 	if err != nil {
 		return hostjob.ReasonBadValue
 	}
@@ -768,7 +772,7 @@ func runKeyRemove(ctx context.Context, h *hostJobEnv, v map[string]string, step 
 		return ans.Reason
 	}
 	for _, f := range h.readKeys(ctx, s, a) {
-		if f.Unreadable || slices.ContainsFunc(f.Keys, func(k hostjob.KeyLine) bool { return k.Fingerprint == fp }) {
+		if f.Unreadable || slices.ContainsFunc(f.Keys, func(k hostssh.KeyLine) bool { return k.Fingerprint == fp }) {
 			return hostjob.ReasonNotAsAsked
 		}
 	}

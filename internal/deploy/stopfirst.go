@@ -287,7 +287,11 @@ func (rn *run) restoreOld(f *failure) *failure {
 	partly := ""
 
 	reason, unverified, deleting := "", false, false
+	// Plan 0052: a stopped service was not serving before this deploy, and stays stopped.
+	// A look that fails leaves it to startOldOne, which looks again for each container.
+	stopped, _ := keptDown(ctx, rn.r.cfg.DB.R, rn.svc.id)
 	switch {
+	case stopped:
 	case rn.stopSent && rn.deleteRequested():
 		// A delete is queued: the service is going away, so do not wait behind a full
 		// restore. The page comes down; the delete removes everything.
@@ -305,6 +309,9 @@ func (rn *run) restoreOld(f *failure) *failure {
 		rn.r.cfg.Log.Warn("the routes could not be put back after a stop-first failure", "deploy", rn.deploy, "err", err.Error())
 	}
 	switch {
+	case stopped:
+		f.appSafe = AppSafeNo
+		f.msg += "; " + deployFailedStopped
 	case deleting:
 		f.appSafe = AppSafeNo
 		rn.setAttention(AttentionPreviousDown) // honest if the delete then fails: the previous version is down
@@ -468,6 +475,11 @@ func (rn *run) partlyServing(ctx context.Context, all, started *oldVersion) stri
 // Docker said, for the caller to record.
 func (rn *run) startOldOne(ctx context.Context, id string) (why string, err error) {
 	ops := rn.r.cfg.Ops
+	if down, serr := keptDown(ctx, rn.r.cfg.DB.R, rn.svc.id); serr != nil {
+		return "the service could not be read", serr
+	} else if down {
+		return stoppedMessage, nil // plan 0052: it stays down
+	}
 	st, err := ops.ContainerInspect(ctx, id)
 	switch {
 	case agentops.IsCode(err, agent.CodeNotFound):

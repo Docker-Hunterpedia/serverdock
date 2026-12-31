@@ -1080,13 +1080,3 @@ func (g sshGuard) protection(ctx context.Context, s sshState, accounts []sshAcco
 func runSSHSet(ctx context.Context, h *hostJobEnv, v map[string]string, step func(string), _ *hostjob.Output) string {
 	return h.sshGuard().apply(ctx, h.requestID, v["session"], v["seen"], hostjob.SSHSettings{Password: v["password"], Root: v["root"]}, step)
 }
-
-// quickRuns are the quick changes: under the SSH lock only, so that Keep is not held up.
-var quickRuns = map[string]func(context.Context, *hostJobEnv, map[string]string) string{
-	hostjob.QuickSSHKeep: func(ctx context.Context, h *hostJobEnv, v map[string]string) string {
-		return h.sshGuard().keep(ctx, v["id"], v["session"])
-	},
-	hostjob.QuickSSHBack: func(ctx context.Context, h *hostJobEnv, v map[string]string) string {
-		return h.sshGuard().back(ctx, v["id"])
-	},
-}

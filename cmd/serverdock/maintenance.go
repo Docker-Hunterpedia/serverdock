@@ -10,6 +10,7 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync/atomic"
 	"time"
 
@@ -18,11 +19,12 @@ import (
 	"github.com/Docker-Hunterpedia/serverdock/internal/backup/targets"
 	"github.com/Docker-Hunterpedia/serverdock/internal/checks"
 	"github.com/Docker-Hunterpedia/serverdock/internal/deploy"
-	"github.com/Docker-Hunterpedia/serverdock/internal/hostjob"
+	"github.com/Docker-Hunterpedia/serverdock/internal/hostpanel"
 	"github.com/Docker-Hunterpedia/serverdock/internal/housekeeping"
 	"github.com/Docker-Hunterpedia/serverdock/internal/jobs"
 	"github.com/Docker-Hunterpedia/serverdock/internal/policy"
 	"github.com/Docker-Hunterpedia/serverdock/internal/release"
+	"github.com/Docker-Hunterpedia/serverdock/internal/restore"
 	"github.com/Docker-Hunterpedia/serverdock/internal/secretbox"
 	"github.com/Docker-Hunterpedia/serverdock/internal/sources/webhook"
 	"github.com/Docker-Hunterpedia/serverdock/internal/statebackup"
@@ -57,17 +59,22 @@ type maintenance struct {
 	backupRoots []targets.UnusableRoot
 	// portProblems are the public ports that need a person (plan 0043).
 	portProblems func() []deploy.PortProblem
-	bindRoots    []policy.UnusableRoot // the same for --bind-root
-	data         string
-	version      string
-	st           *store.Store
-	jobs         *jobs.Store
-	sched        *jobs.Scheduler
-	upd          *updater
-	log          *slog.Logger
-	now          func() time.Time
+	// missed counts what the look for missed pushes found after this start (plan 0066).
+	missed    func(context.Context) (newer, failed int, err error)
+	started   time.Time
+	bindRoots []policy.UnusableRoot // the same for --bind-root
+	data      string
+	version   string
+	st        *store.Store
+	jobs      *jobs.Store
+	sched     *jobs.Scheduler
+	upd       *updater
+	log       *slog.Logger
+	now       func() time.Time
 	// boot is what update.Boot decided at this start (stale files are shown).
 	boot update.Decision
+	// markDone replaces update.MarkDone (tests).
+	markDone func(string, *update.State) error
 	// daily is M8's housekeeping (plan 0011): its daily tasks join this job's list.
 	daily *deploy.Housekeeping
 	// shieldDigest is ShieldDock's daily task (plan 0018 N-2): sweep an expired trial and
@@ -191,6 +198,11 @@ func (m *maintenance) runHousekeeping(ctx context.Context) error {
 		m.log.Info("expired webhook delivery ids pruned", "rows", n)
 	}
 	m.pruneAccess(ctx) // plan 0047
+	m.finishLeftover(ctx)
+	// Plan 0054: the states that a restore replaced go after 7 days, whatever tasks are on.
+	if err := restore.Expire(ctx, m.data, m.now()); err != nil {
+		m.log.Warn("an old state from before a restore could not be deleted", "err", err.Error())
+	}
 	err := housekeeping.Run(ctx, housekeeping.DB{R: m.st.R, W: m.st.W}, m.tasks(), m.now, m.log)
 	if _, qerr := m.jobs.EnsureRecurring(context.WithoutCancel(ctx), jobs.KindHousekeeping, m.now().Add(housekeeping.Interval)); qerr != nil {
 		m.log.Warn("the next housekeeping run could not be queued; it is queued again at the next start", "err", qerr.Error())
@@ -201,11 +213,30 @@ func (m *maintenance) runHousekeeping(ctx context.Context) error {
 	return err
 }
 
+// finishLeftover records an update that passed and could not be recorded then (a full disk),
+// so that it does not stay "under way" until the next restart.
+func (m *maintenance) finishLeftover(ctx context.Context) {
+	if m.data == "" {
+		return
+	}
+	s, err := update.Read(m.data)
+	if err != nil || s == nil || s.To != m.version {
+		return
+	}
+	if s.Phase == update.PhaseDone || (s.Phase == update.PhaseTrial && update.SnapshotGone(m.data, s)) {
+		if err := m.finish(ctx, s); err != nil {
+			m.log.Warn("update: could not record a passed update", "err", err.Error())
+		}
+	}
+}
+
 // availableUpdate is meta update_available.
 type availableUpdate struct {
 	Version   string    `json:"version"`
 	Newer     bool      `json:"newer"`
 	CheckedAt time.Time `json:"checked_at"`
+	// News is what is new in Version, from its signed news file (plan 0054 D10).
+	News []string `json:"news,omitempty"`
 }
 
 func (m *maintenance) taskUpdateCheck(ctx context.Context) (string, error) {
@@ -246,12 +277,46 @@ func (m *maintenance) checkUpdate(ctx context.Context) (availableUpdate, error) 
 	a := availableUpdate{Version: man.Version, CheckedAt: m.now().UTC()}
 	if c, err := release.CompareVersions(man.Version, m.version); err == nil && c > 0 {
 		a.Newer = true
+		// One short limit for both news files: a host that stalls them holds up nothing for long.
+		nctx, cancel := context.WithTimeout(ctx, newsLimit)
+		a.News = m.fetchNews(nctx, base, man.Version, keys)
+		cancel()
 	}
 	b, _ := json.Marshal(a)
-	if err := m.setMeta(ctx, metaUpdateAvail, string(b)); err != nil {
+	// What was found is kept even when the request that asked has ended meanwhile.
+	if err := m.setMeta(context.WithoutCancel(ctx), metaUpdateAvail, string(b)); err != nil {
 		return a, err
 	}
 	return a, nil
+}
+
+// newsLimit bounds the download of the news file and its signature together.
+const newsLimit = 10 * time.Second
+
+// fetchNews reads the release's news file (plan 0054 D10). The update does not depend on it: a
+// release without one, or with one that is too large, badly signed, signed by a key that is retired
+// or unknown on this host, of another version or not plain text, shows no list.
+func (m *maintenance) fetchNews(ctx context.Context, base, ver string, keys *release.KeySet) []string {
+	nb, err := fetchCapped(ctx, m.upd.HTTP, downloadURL(base, ver, release.NewsName), release.MaxNewsSize)
+	if err != nil {
+		m.log.Debug("update: no news for this release", "err", err.Error())
+		return nil
+	}
+	sb, err := fetchCapped(ctx, m.upd.HTTP, downloadURL(base, ver, release.NewsSigName), release.MaxSignatureSize)
+	if err != nil {
+		m.log.Debug("update: no signature for this release's news", "err", err.Error())
+		return nil
+	}
+	got, lines, keyID, err := release.CheckNews(nb, sb, keys)
+	if err == nil {
+		// As for the program itself: a key retired on this host signs nothing that is shown.
+		err = rootTrusts(m.upd.RootKeys, keyID)
+	}
+	if err != nil || got != ver {
+		m.log.Warn("update: the release's news file was not used: it could not be verified or is for another version", "version", ver)
+		return nil
+	}
+	return lines
 }
 
 func (m *maintenance) taskStateBackup(ctx context.Context) (string, error) {
@@ -296,22 +361,35 @@ func (m *maintenance) afterOpen(ctx context.Context, inv *actions.SystemInvoker)
 	case update.RecordRollback:
 		m.recordRollback(ctx, inv, m.boot.State)
 	case update.Finish:
-		m.finish(ctx, m.boot.State)
+		if err := m.finish(ctx, m.boot.State); err != nil {
+			m.log.Error("update: could not finish; the next start tries again", "err", err.Error())
+		}
 	}
 	m.settleOrphanUpdates(ctx)
 }
 
 // finish is the end of a good update: done (idempotent), the job succeeded, the old
-// manifest pair removed, the deferral cleared, the file archived.
-func (m *maintenance) finish(ctx context.Context, s *update.State) {
-	if err := update.MarkDone(m.data, s); err != nil {
-		m.log.Error("update: could not mark the update done", "err", err.Error())
-		return
+// manifest pair removed, the deferral cleared, the file archived. It returns an error
+// only when "done" is not on disk: a trial must then not open (plan 0054, systems review).
+func (m *maintenance) finish(ctx context.Context, s *update.State) error {
+	mark := update.MarkDone
+	if m.markDone != nil {
+		mark = m.markDone
+	}
+	was, ended := s.Phase, s.EndedAt
+	if err := mark(m.data, s); err != nil {
+		on, rerr := update.Read(m.data)
+		if (rerr != nil || on == nil || on.Phase != update.PhaseDone) && !update.SnapshotGone(m.data, s) {
+			s.Phase, s.EndedAt = was, ended
+			return fmt.Errorf("the update could not be recorded as done (if the disk is full, free space, then run: sudo systemctl reset-failed serverdock && sudo systemctl restart serverdock): %w", err)
+		}
+		// Done is on disk, or the snapshot is gone, which the next start reads as done.
+		m.log.Warn("update: the update passed, but it could not be completely recorded; free disk space, then run: sudo systemctl reset-failed serverdock && sudo systemctl restart serverdock", "err", err.Error())
 	}
 	if s.JobID > 0 {
 		if _, err := m.jobs.SettleRunning(ctx, s.JobID, jobs.StateSucceeded, ""); err != nil {
 			m.log.Error("update: could not settle the update job; update.json is kept until it is", "err", err.Error())
-			return
+			return nil
 		}
 	}
 	_ = m.delMeta(ctx, metaUpdateDeferred)
@@ -322,6 +400,7 @@ func (m *maintenance) finish(ctx context.Context, s *update.State) {
 		m.log.Warn("update: could not archive update.json", "err", err.Error())
 	}
 	m.log.Info("update: finished", "from", s.From, "to", s.To)
+	return nil
 }
 
 // recordRollback is plan 0002 M7b step 7: one system audit row for the discarded
@@ -374,11 +453,19 @@ func (m *maintenance) settleOrphanUpdates(ctx context.Context) {
 	}
 	rows.Close()
 	for _, id := range ids {
-		if s := m.boot.State; s != nil && s.JobID == id && !s.Terminal() {
+		s := m.boot.State
+		if s != nil && s.JobID == id && !s.Terminal() {
 			continue
 		}
 		state, msg := jobs.StateFailed, "interrupted by restart"
-		if s, err := update.FindArchived(m.data, id); err == nil && s != nil {
+		// What this start read knows the result even when it could not be recorded and archived.
+		if s == nil || s.JobID != id {
+			var err error
+			if s, err = update.FindArchived(m.data, id); err != nil {
+				s = nil
+			}
+		}
+		if s != nil {
 			if st, mm, ok := update.Outcome(s); ok {
 				state, msg = st, mm
 			}
@@ -426,6 +513,14 @@ func (m *maintenance) status(ctx context.Context, who actions.Actor) (housekeepi
 	// Ports are for admins, as their actions are.
 	if m.portProblems != nil && who.Role() == actions.RoleAdmin && who.Scope() == actions.ScopeAdmin {
 		out.Attention = append(out.Attention, portAttention(m.portProblems())...)
+	}
+	// Plan 0066: what the look for missed pushes found is for admins too.
+	if m.missed != nil && who.Role() == actions.RoleAdmin {
+		newer, failed, err := m.missed(ctx)
+		if err != nil {
+			m.log.Warn("the newer commits could not be counted", "err", err.Error())
+		}
+		out.Attention = append(out.Attention, missedAttention(m.started, newer, failed)...)
 	}
 	if set := m.dismissedSet(ctx); len(set) > 0 {
 		kept := out.Attention[:0:0]
@@ -482,7 +577,7 @@ func (m *maintenance) statusRaw(ctx context.Context) (housekeeping.MaintenanceOu
 		if json.Unmarshal([]byte(v), &a) == nil {
 			u.Latest = a.Version
 			if c, err := release.CompareVersions(a.Version, m.version); err == nil && c > 0 {
-				u.Newer = true
+				u.Newer, u.News = true, a.News
 			}
 			t := a.CheckedAt
 			u.CheckedAt = &t
@@ -494,6 +589,12 @@ func (m *maintenance) statusRaw(ctx context.Context) (housekeeping.MaintenanceOu
 		var fin sql.NullString
 		_ = m.st.R.QueryRowContext(ctx, `SELECT error, finished_at FROM jobs WHERE id = ?`, j.ID).Scan(&e, &fin)
 		jo.Error = e.String
+		if m.upd != nil {
+			jo.Step = m.upd.stepOf(j.ID)
+		}
+		if s := m.boot.State; m.boot.Mode == update.Trial && s != nil && s.JobID == j.ID && j.State == jobs.StateRunning {
+			jo.Step = stepChecking
+		}
 		if t, err := jobs.ParseTime(fin.String); err == nil && fin.Valid {
 			jo.Finished = &t
 		}
@@ -528,6 +629,29 @@ func (m *maintenance) statusRaw(ctx context.Context) (housekeeping.MaintenanceOu
 	out.Attention = append(out.Attention, bindRootAttention(m.bindRoots)...)
 	out.Attention = append(out.Attention, backupRootAttention(m.backupRoots)...)
 	return out, nil
+}
+
+// missedAttention is the notice after a start: numbers only. Its key names the start, so
+// closing it does not hide the next one.
+func missedAttention(started time.Time, newer, failed int) []housekeeping.AttentionOut {
+	var parts []string
+	switch {
+	case newer == 1:
+		parts = append(parts, "1 app has a newer commit that was not built here.")
+	case newer > 1:
+		parts = append(parts, fmt.Sprintf("%d apps have a newer commit that was not built here.", newer))
+	}
+	switch {
+	case failed == 1:
+		parts = append(parts, "1 app could not be checked for newer commits.")
+	case failed > 1:
+		parts = append(parts, fmt.Sprintf("%d apps could not be checked for newer commits.", failed))
+	}
+	if parts == nil {
+		return nil
+	}
+	return []housekeeping.AttentionOut{{Code: "missed_pushes", Severity: "info", Link: "/services",
+		DismissKey: "missed_pushes:" + started.UTC().Format(time.RFC3339), Text: strings.Join(parts, " ")}}
 }
 
 // deferredNote is meta update_deferred.
@@ -666,11 +790,15 @@ func (m *maintenance) startUpdate(ctx context.Context, ver string) (int64, error
 	if s, _ := update.Read(m.data); s != nil && !s.Terminal() {
 		return 0, actions.Conflict("an update is already under way (update.json says %s)", s.Phase)
 	}
+	// Plan 0054: not on top of the starts a restore or an update has just cost.
+	if err := restore.TooSoon(m.data, time.Now()); err != nil {
+		return 0, actions.Conflict("%s", err.Error())
+	}
 	if j, ok, err := m.jobs.LatestOfKind(ctx, jobs.KindUpdate); err == nil && ok && (j.State == jobs.StateQueued || j.State == jobs.StateRunning) {
 		return 0, actions.Conflict("an update job is already %s (job %d)", j.State, j.ID)
 	}
 	if checks.HostChangeArmed(checks.OSFS{}) {
-		return 0, actions.Conflict("%s", hostjob.TextDeadman)
+		return 0, actions.Conflict("%s", hostpanel.DeadmanText(checks.OSFS{}))
 	}
 	if _, err := os.Stat(filepath.Join(m.data, update.BinDir, update.Binary)); err != nil {
 		return 0, actions.Conflict("this install cannot update itself: its program is not in %s/%s (an install made with install.sh is)", m.data, update.BinDir)

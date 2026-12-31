@@ -1,54 +1,92 @@
-# Restore ServerDock from an off-site state backup
+# Restore ServerDock from a backup
 
-ServerDock copies each daily state archive to your S3 target (the one database backups use), unless you switched that off in Settings > Backups. This guide rebuilds a server from such a copy. It restores ServerDock's own data: accounts, settings, secrets, certificates and the audit log. Databases are restored afterwards from their own backups.
+ServerDock backs up its own data every day: accounts, settings, secrets, certificates and the activity log. This guide brings ServerDock back from one of those backups. Your apps' files and databases are not in it. Database backups are restored afterwards, from their own tab.
 
-![The backup targets: an S3 target that takes the state archives and a folder on this server.](images/restore-from-s3-targets.webp)
+![The restore page: where the backup is, which one, and the practice run.](images/restore-from-s3-page.webp)
 
-You need:
+You need the **backup passphrase** that was set when the backup was made. ServerDock does not keep it, and without it the backup cannot be opened.
 
-- the **backup passphrase** that was set when the archive was made (the archive cannot be opened without it; ServerDock does not keep it);
-- read access to the bucket (any S3 tool: `aws s3 cp`, `mc cp`, or the provider's console);
-- a server with ServerDock installed but **not set up**.
+## Restore from the dashboard
 
-Each copy in the bucket holds the master key and every secret, encrypted with that passphrase. Treat the bucket and the passphrase as the keys to the server: use a long random passphrase kept off the server, and turn on bucket versioning or object lock and a lifecycle rule.
+1. Open **Settings › Backups** and choose **Restore ServerDock**.
+2. Say where the backup is:
+   - **Storage**: the copies in your S3 storage, SFTP server or folder that this ServerDock recorded.
+   - **This server**: the newest seven on the server's disk.
+   - **Upload a file**: a backup file from your computer, at most 512 MiB. On a new server, download the file from your storage and upload it here.
+3. Choose the backup, type the passphrase, and press **Try it first**. The practice run changes nothing. It shows what would change: who can sign in, apps that are not in the backup, apps deployed after it, and apps that would be open to more people.
+4. Read the result. Then press **Restore**, type the name of the dashboard, and enter a new code from your authenticator.
 
-## Steps
+ServerDock waits for running jobs, prepares the restored data and restarts. It is away for usually under a minute, and everyone signs in again. If anything fails before the restart, nothing is changed. If ServerDock cannot start on the restored data twice, it goes back by itself.
 
-1. Install ServerDock on the new server as usual, do **not** complete setup, and stop it:
+Restore only a backup that you made yourself: whoever made it decides who can sign in afterwards. ServerDock refuses a backup whose database has parts it did not make itself.
+
+While ServerDock restarts, keep the page open. If the page says that ServerDock does not answer, the restore may still be running: wait, or look on the server with `sudo systemctl status serverdock`.
+
+A restore does not start while an app is being moved or adopted, data is being loaded, or an update is not finished. After a restore or an update that was taken back, wait the time the message names.
+
+## After the restore
+
+Sign in with the account as it was when the backup was made. Then open **Check your apps** from the notice.
+
+- Containers keep running and their data is not changed.
+- An app **deployed after** the backup is not reachable until you deploy it again. If it has a volume, ServerDock stops the old container first, so two versions never write to the same data.
+- An app **added after** the backup runs on outside ServerDock. **Remove** takes its containers away; its volumes stay.
+- Apps deleted after the backup come back, stopped.
+- An app that was stopped when the backup was made: if it runs now, it keeps running and its page offers **Start** and a new **Stop**; if it does not run, it stays stopped. Confirming that a held app may run again also starts one that the backup calls stopped.
+- Public ports wait until you confirm them, and database access from outside is closed.
+- API tokens stop working: make them again. Previews are removed.
+- Some apps from templates go into maintenance, because their first account may be unclaimed. For each: add a site login, deploy, end maintenance, check your account, then remove the login.
+- People removed after the backup can sign in again. Remove them again.
+- A server added or renewed after the backup has to be connected again.
+- Apps made with `serverdock up` have to be sent again on a new machine: the backup holds no images and no uploaded folders.
+
+## Go back
+
+For 7 days the restore page offers **go back** to how ServerDock was before the restore. It shows what will change, and asks for the name and a new code. It is not exact: everyone signs in again, API tokens stay ended, and what you changed since the restore is lost.
+
+If you cannot sign in after a restore (an old password, or an old dashboard address), run these on the server:
+
+```
+sudo systemctl stop serverdock
+sudo -u serverdock serverdock state back
+sudo systemctl start serverdock
+```
+
+The second command asks you to type `back`.
+
+## Restore on the console
+
+Use this when the dashboard cannot restore: ServerDock is not started by systemd, or the backup needs more memory than the running server may use.
+
+1. On a new server, install ServerDock, do **not** complete setup, and stop it:
 
    ```
    sudo systemctl stop serverdock
    ```
 
-2. Download an archive. Copies are under `<prefix>serverdock-state/` in the bucket and are named `state-<time>.sdstate`. Settings > Backups lists them with each one's size, SHA-256 and **key fingerprint**. Choose one whose fingerprint matches the passphrase you have, and check its date and SHA-256 against that list: a bucket writer could have swapped in an older genuine archive.
+2. Get the file. In the bucket the copies are under `<prefix>serverdock-state/` and are named `state-<time>.sdstate`. Settings › Backups lists each one's size, SHA-256 and key fingerprint: check them, so that nobody swapped in an older copy.
 
    ```
    aws s3 cp s3://BUCKET/PREFIXserverdock-state/state-20261211T031500.000Z.sdstate .
    sha256sum state-20261211T031500.000Z.sdstate
    ```
 
-3. Check it without changing anything, then restore it. Both ask for the passphrase.
+3. Try it, then restore it. Both ask for the passphrase.
 
    ```
-   sudo serverdock state restore --rehearse state-20261211T031500.000Z.sdstate
-   sudo serverdock state restore state-20261211T031500.000Z.sdstate
+   sudo -u serverdock serverdock state restore --rehearse state-20261211T031500.000Z.sdstate
+   sudo -u serverdock serverdock state restore state-20261211T031500.000Z.sdstate
    ```
 
-   The rehearsal checks the passphrase, the authentication tag and the whole archive. A restored older state makes ServerDock remove containers that the older database does not know, and the command says so before it writes.
-
-4. Start ServerDock and sign in with the old account:
+4. Start ServerDock:
 
    ```
    sudo systemctl start serverdock
    ```
 
-5. Restore databases from their own backups (Databases > the database > Backups).
-
 ## Things to know
 
-- **Apps from templates count as not claimed again.** The archive holds no volumes, so such an app can start empty, with its first account open to whoever comes first. This is so for every app whose first account was claimed; those that stood in public (a domain or a public port, no site login) are in maintenance too. The restore says how many there are of each. For each, in this order: add a site login, deploy, end maintenance on the service's page (ServerDock refuses that without the login), make or check your account, claim it on the project's page, and then remove the login.
-- **Apps made with `serverdock up` have to be sent again.** The archive holds no images and no uploaded folders: on a new machine, run `serverdock up` again from each app's original folder.
-- **The list of off-site copies comes back from the archive.** It shows the copies known when that archive was made, not the archive's own upload or later ones. ServerDock only deletes copies it has recorded, so nothing is lost; copies it no longer tracks can be removed by hand.
-- **A passphrase change does not change old copies.** Copies made before the change still need the passphrase they were made with; the key fingerprint tells you which.
-- **Weak or unverified passphrases are not uploaded.** If Settings says "Off-site copies wait for a stronger backup passphrase", set the passphrase again there.
-- **Very slow links:** the archive and its upload share one 10-minute limit. A timed-out upload is reported as failed and tried again the next day; the copy on the server is kept.
+- A copy holds the master key and every secret, encrypted with the passphrase. Treat the storage and the passphrase as the keys to the server.
+- A new passphrase does not change old copies. They need the passphrase they were made with.
+- On a new server nothing is recorded, so the storage list is empty: download the file and upload it.
+- After five wrong passphrases in 15 minutes, ServerDock waits before it takes another.

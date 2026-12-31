@@ -201,7 +201,7 @@ func ReadSSHLast(fsys checks.FS) SSHLast {
 
 // ReadBootID is this boot's id, "" when it cannot be read.
 func ReadBootID(fsys checks.FS) string {
-	b, err := fsys.ReadFile(bootIDPath, 64)
+	b, err := fsys.ReadFile("/proc/sys/kernel/random/boot_id", 64)
 	if err != nil {
 		return ""
 	}
@@ -282,12 +282,6 @@ func sshSetValues(v map[string]json.RawMessage) (map[string]string, bool) {
 
 // ValidSSHSeen says s is a digest of settings.
 func ValidSSHSeen(s string) bool { return ValidID(s) }
-
-func validSession(s string) bool {
-	return s != "" && len(s) <= 64 && !strings.ContainsFunc(s, func(r rune) bool {
-		return !(r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' || r >= '0' && r <= '9' || r == '-' || r == '_')
-	})
-}
 
 func sshKeepValues(v map[string]json.RawMessage) (map[string]string, bool) {
 	out, ok := strs(v, "id", "session", "proof")

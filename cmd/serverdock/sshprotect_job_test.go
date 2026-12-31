@@ -475,3 +475,20 @@ func TestSSHOverdue(t *testing.T) {
 	}
 	r.open("past its time")
 }
+
+// While a change of SSH waits no job runs, the firewall's neither (one gate for the two).
+func TestFirewallSetWaitsForSSH(t *testing.T) {
+	r := newSSHRig(t)
+	if got := r.set("off", "own"); got != "" {
+		t.Fatal(got)
+	}
+	for _, job := range []string{hostjob.JobFirewallSet, hostjob.JobSSHSet} {
+		values := map[string]string{"state": "off", "ssh": "everybody", "session": sshSession}
+		if job == hostjob.JobSSHSet {
+			values = map[string]string{"password": "own", "root": "off", "seen": jobID, "session": sshSession}
+		}
+		if got := r.job(job, values); got != hostjob.ReasonChangeWaiting {
+			t.Errorf("%s: %q", job, got)
+		}
+	}
+}

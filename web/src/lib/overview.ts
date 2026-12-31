@@ -274,8 +274,8 @@ export function factsOf(i: FactInput): Fact[] {
 	const others = new Map<string, number>();
 	for (const s of list) {
 		if (s.state === 'running') continue;
-		const several = severalMark(s.instances);
-		const word = several && several.word !== 'Stopped' ? 'partly running' : stateInfo(s.state).word.toLowerCase();
+		const several = severalMark(s.instances, false, s.state);
+		const word = several && several.word !== 'Exited' ? 'partly running' : stateInfo(s.state).word.toLowerCase();
 		others.set(word, (others.get(word) ?? 0) + 1);
 	}
 	out.push({ key: 'services', label: 'Services', href: '/services', text: apps ? `${running} of ${apps} running` : published ? `${published} published` : list.length ? `${list.length} moved` : 'None yet', sub: [[...others].map(([w, n]) => `${n} ${w}`).join(', ')].filter(Boolean) });

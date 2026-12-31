@@ -45,7 +45,7 @@ Choose the way back on the same page. The old version starts on the old volume a
 
 **What was written since the upgrade does not come along.** It stays in the volume of the new version, which is kept, and you can go forward again the same way. No backup is made first. Users and rights that you removed since the upgrade come back too, with the passwords they had; the app's own user gets the present password.
 
-ServerDock never deletes a kept volume by itself. When you are sure, delete the old one in the service's **Settings > Storage and backups**: after that there is no way back.
+ServerDock never deletes a kept volume by itself. When you are sure, delete the old one on the service's page, under **Volumes and backups**: after that there is no way back.
 
 ## Afterwards
 

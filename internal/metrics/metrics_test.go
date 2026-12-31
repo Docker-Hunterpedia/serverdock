@@ -225,3 +225,16 @@ func BenchmarkTickTenContainers(b *testing.B) {
 		c.Tick(context.Background())
 	}
 }
+
+// Plan 0067: the 10-minute hook also settles owed deploy messages, so it must run on a
+// server with no app running.
+func TestTheRollupHookRunsWithNothingToMeasure(t *testing.T) {
+	rolled := 0
+	c := New(Config{Root: t.TempDir(), OnRollup: func(context.Context, []Average) { rolled++ }})
+	for range 2 * RollupEvery {
+		c.Tick(context.Background())
+	}
+	if rolled != 2 {
+		t.Fatalf("%d rollups after %d ticks", rolled, 2*RollupEvery)
+	}
+}

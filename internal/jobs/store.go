@@ -64,7 +64,7 @@ func (n NewJob) validate() error {
 		if n.LockKey != AdoptLockKey {
 			return invalid("the lock key of an adoption must be " + AdoptLockKey)
 		}
-	case KindDeploy, KindRestart, KindServiceDelete, KindBuild, KindBackup, KindRestore, KindVolumeBackup, KindVolumeRestore:
+	case KindDeploy, KindRestart, KindServiceDelete, KindServiceStop, KindServiceStart, KindBuild, KindBackup, KindRestore, KindVolumeBackup, KindVolumeRestore:
 		if !lockKeyRe().MatchString(n.LockKey) {
 			return invalid("lock key must be service:<id>")
 		}
@@ -232,6 +232,12 @@ func (s *Store) Enqueue(ctx context.Context, n NewJob) (int64, error) {
 	err := s.st.WriteTx(ctx, func(tx *sql.Tx) error {
 		if err := refusePending(ctx, tx, n.Kind, n.LockKey); err != nil {
 			return err
+		}
+		// Plan 0052: a restore needs the service running.
+		if n.Kind == KindRestore || n.Kind == KindVolumeRestore {
+			if err := refuseStoppedLock(ctx, tx, n.LockKey); err != nil {
+				return err
+			}
 		}
 		if err := pruneFinished(ctx, tx, now); err != nil {
 			return err
@@ -737,6 +743,9 @@ func (s *Store) finish(ctx context.Context, id int64, state, errText string, den
 // run it (the job failed "denied").
 const DeniedReason = "the user or token that queued this deploy can no longer run it"
 
+// CodeJobFailed is the reason_code of a deploy or build that ended only because its job did.
+const CodeJobFailed = "job_failed"
+
 // endDeployTx is the backstop of the queue: when a deploy job reaches a failed or
 // cancelled end, the same transaction ends its deploy row if the runner has not.
 // A deploy left queued or running after its job is over would hold its static
@@ -753,7 +762,7 @@ func endDeployTx(ctx context.Context, tx *sql.Tx, job int64, state, errText stri
 		return err
 	}
 	ts := FormatTime(now)
-	status, code, reason := "failed", "job_failed", clip(errText, 512)
+	status, code, reason := "failed", CodeJobFailed, clip(errText, 512)
 	switch {
 	case state == StateCancelled && errText == "superseded":
 		status, code, reason = "superseded", "superseded", "superseded by a newer deploy"
@@ -800,7 +809,7 @@ func endDeployTx(ctx context.Context, tx *sql.Tx, job int64, state, errText stri
 // or cancelled end, the same transaction ends its build row if the runner has not,
 // so a build never shows "running" after its job is over.
 func endBuildTx(ctx context.Context, tx *sql.Tx, job int64, state, errText string, denied bool, now time.Time) error {
-	status, code, reason := "failed", "job_failed", clip(errText, 512)
+	status, code, reason := "failed", CodeJobFailed, clip(errText, 512)
 	switch {
 	case state == StateCancelled && errText == "superseded":
 		status, code, reason = "superseded", "superseded", "superseded by a newer build"

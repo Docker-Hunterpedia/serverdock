@@ -1,6 +1,6 @@
 # Releasing ServerDock
 
-This is the maintainer's runbook for a release (plan 0009, decisions D3 and D21, ADR 0017). Only the maintainer follows it. **No agent creates, sees or handles a signing key, a token or a GitHub setting.** Everything below that touches a key, a tag or a setting is yours to do by hand.
+This is the maintainer's runbook for a release (plan 0009, decisions D3 and D21, ADR 0017). Only the maintainer follows it. **No agent creates, sees or handles a signing key, a token or a GitHub setting.** Everything below that touches a key, a tag or a setting is yours to do by hand, or through [the one command](#the-one-command), which you run yourself.
 
 The idea in one paragraph: CI builds a **draft** from a tag you signed and holds no key. You rebuild the same tag **on your own machine from your own clone**, compare your manifest with CI's byte for byte, and sign **your** manifest with your own key. A compromised GitHub account or Action can change the draft, but it cannot get an unreviewed build signed, because you sign only what you rebuilt from the commit you reviewed.
 
@@ -20,6 +20,14 @@ The key is made inside the Secure Enclave and can never be copied out. `build/se
 swiftc -O build/sesign/sesign.swift -o bin/sesign
 mkdir -p ~/.serverdock-release && chmod 700 ~/.serverdock-release
 bin/sesign generate --key ~/.serverdock-release/current.sekey --pub internal/release/keys/current.pem
+```
+
+`bin/sesign` is not rebuilt by itself. After a change of `build/sesign/sesign.swift` (such as the one that lets the Touch ID window name the news file), build it again, check that it still opens your key, and record the new commit in `docs/release-keys/current.txt`:
+
+```sh
+swiftc -O build/sesign/sesign.swift -o bin/sesign
+bin/sesign pub --key ~/.serverdock-release/current.sekey --pub /tmp/sesign-check.pem   # a new file: it never overwrites
+cmp /tmp/sesign-check.pem internal/release/keys/current.pem && echo "same key"
 ```
 
 - `current.sekey` is a **handle**, not the key: only this Mac's Secure Enclave can use it, so a copy is worthless elsewhere. Keep it outside the repository (it is never committed) and do not rely on a backup of it: a new Mac, a wiped Mac, or adding or removing a fingerprint ends this key, and you rotate to `next`.
@@ -61,7 +69,7 @@ There is no YubiKey (the maintainer's choice, 2026-12-11). `next` is a software 
 
 ## Before every release
 
-1. `CHANGELOG.md` has a `## vX.Y.Z — date` section (plan 0009 D23). **The release body is that section.** `release.yml` fails when it is missing or empty.
+1. `CHANGELOG.md` has a `## vX.Y.Z — date` section (plan 0009 D23). **The release body is that section.** `release.yml` fails when it is missing or empty. **Before you tag**, check the text of the update dialog and read its lines: `go run ./internal/release/reltool news --version X.Y.Z --changelog CHANGELOG.md --out /tmp/serverdock-news-check.txt`. It fails when the **What you get.** part does not fit; `make release` (before the version is typed) and a dry run of `release.yml` run it too. No line may start like a line of a manifest (`version `, `floor `, `file `), and no two lines may be equal. A tag cannot be changed, so do this first.
 2. `build/FLOOR` is the security floor and **must not be above the version**. A release candidate (`0.1.0-rc.N`) therefore needs `build/FLOOR` at `0.0.0` in the commit you tag; the commit for `v0.1.0` raises it to `0.1.0`. `make release-build` refuses a floor above the version and says so. The floor only ever goes up between final releases; a floor raise is also how a key compromise is closed (see "Rotation" below).
 3. The release gates of `CONTRIBUTING.md` are green or noted. **The commit you tag has a full green `ci` run.** A pull request and a push to `main` run only a short part of the tests: the full run is the one of a push to `release/**`, the nightly run when it ran on that commit, or "Run workflow" on that commit's branch.
 4. The bump of the build image, if any, was its own reviewed pull request ("Bumping the build image").
@@ -72,6 +80,29 @@ There is no YubiKey (the maintainer's choice, 2026-12-11). `next` is a software 
 8. **The `templates` workflow is green for the commit you tag** (plan 0044, E): it runs nightly, on `release/**` branches and by "Run workflow", on amd64 and arm64. A red run means a template of the catalog does not install or update as it was tested, or that a registry rebuilt a tag (common for `postgres`, `mysql` and `wordpress`): then check the new digest and update `templates/images.lock`. When a digest in `templates/images.lock` changes, raise that template's `version` (a whole number): the list announces updates by the version only.
 
 ## Releasing
+
+### The one command
+
+```sh
+make release VERSION=X.Y.Z CHECK=1   # only look: the gates and what would be released; no tag, no workflow
+make release VERSION=X.Y.Z           # the release, in your normal terminal
+```
+
+It does steps 1 to 6 below. It checks that your local `main` is `origin/main`, that `CHANGELOG.md` and `build/FLOOR` fit, and that the commit has a full green `ci` run and a green `templates` run (it offers to start a missing one). It shows what is released, signs the tag and pushes it, rebuilds in a clean clone of your repository (`~/.cache/serverdock-release/vX.Y.Z`, so an old `dist/` does not matter), runs `make release-verify`, signs and uploads both manifests and, when the build wrote one, the news file (it shows you its lines first), runs the preflight, checks that the draft still holds the verified bytes, publishes and waits for `release-check.yml`. When every failed job of the preflight or of `release-check.yml` only met a port 80 or 443 held by GitHub's own machine, it asks and re-runs those jobs, at most 3 times.
+
+Yours, and nothing does them for you:
+
+- read the changes, then type the version;
+- the passphrase of your tag key;
+- the approval on GitHub, in the browser, after checking tag and commit;
+- Touch ID for each signature: the two manifests, and the news file when there is one (read its lines before you touch);
+- the final `publish X.Y.Z`. It cannot be undone.
+
+The command itself runs from your working copy, so it stops unless `HEAD` is your local `main` (or the tag's commit), no tracked file is changed, and nothing untracked lies under `build/`, `internal/`, `cmd/`, `vendor/` or at the top where `make` or `go` would read it; other untracked files are fine. The previous release, up to which you read the changes, is the newest lower version whose tag is the same as on `origin` and signed by a key listed in `tag-signers` both at that tag and now (so after removing a key from the list, the tags it signed no longer count). The draft's text must stay the `CHANGELOG.md` section until it is published.
+
+It needs `bin/sesign` and `~/.serverdock-release/current.sekey`, `gh` signed in, Docker running, `jq`, `go`, `openssl` and `gpg`. When it stops, it says why and what to do; **run the same command again to continue**. It looks at git, GitHub and the files each time, so it does not tag, sign or upload twice. "Before every release" still applies, `bench.txt` is still yours to upload before the final word, and step 7 comes after.
+
+The steps below are the way when the command cannot be used (the `next` key, for example: the command signs with `current` only).
 
 Work in your normal clone, with `main` up to date and clean. **Never** build the release from a fresh clone of GitHub: the rebuild must come from the commit you reviewed.
 
@@ -92,7 +123,7 @@ The tag is on a commit in your local `main` that you have reviewed (SEC C1). A l
 
 ### 2. Approve the workflow; CI builds the draft
 
-`release.yml` waits for your approval of the `release` environment **twice**: at the `attest` job and again at the `draft` job (each job that uses the environment asks). Before approving, check that the run is for your tag. It then:
+`release.yml` waits for your approval of the `release` environment **once**, at the `attest` job; the `draft` job follows it without asking again. Before approving, check that the run is for your tag and your commit. It then:
 
 - checks the version is SemVer and the floor fits (`reltool check-version`), takes the notes from `CHANGELOG.md`;
 - builds both binaries in the pinned image (`make release-build`) and writes the manifest (`make release-manifest`);
@@ -110,19 +141,20 @@ In the same local clone, at the tag:
 ```sh
 git switch --detach vX.Y.Z                         # HEAD is the tag's commit, tree clean
 make release-build VERSION=X.Y.Z                   # in the pinned image (needs Docker); writes dist/
-make release-manifest VERSION=X.Y.Z                # stamps install.sh, writes dist/serverdock-release.txt
+make release-manifest VERSION=X.Y.Z                # stamps install.sh, writes the two manifests and, if any, the news file
 make release-verify VERSION=X.Y.Z                  # the check below
 ```
 
-`make release-verify` downloads the draft's `serverdock-release.txt` and `source-commit.txt` (it needs `gh`, signed in as you) and says **OK only when all of these hold**:
+`make release-verify` downloads the draft's manifests, `source-commit.txt` and, if the draft has one, `serverdock-news.txt` (it needs `gh`, signed in as you) and says **OK only when all of these hold**:
 
 1. the tag is an annotated tag whose own name inside it is `vX.Y.Z`, and `git verify-tag --raw` reports one good gpg signature by a key listed in `docs/release-keys/tag-signers` (its output names the signer and the fingerprint, read it);
 2. the draft was built from the commit the tag points at, your clone is at that commit, that commit is an ancestor of your local `main`, and the tree has **no change to a tracked file and no untracked file** (Go records untracked files in the binary as `vcs.modified` and compiles stray `.go` files; ignored files are fine);
-3. both manifests parse, name version X.Y.Z, and are **equal byte for byte**. On a difference it names the first differing line and stops.
+3. both manifests parse, name version X.Y.Z, and are **equal byte for byte**. On a difference it names the first differing line and stops;
+4. the news file (`serverdock-news.txt`) is equal byte for byte on the draft and in your `dist/`, or absent from both.
 
 If it does not say OK, **do not sign and do not publish.** Find out why first: a difference means the two builds are not the same, which is either a reproducibility bug or something worse. Delete the draft, keep the tag (it is immutable once pushed; the next attempt is a new tag), and open a security advisory if you suspect tampering.
 
-### 4. Sign your manifest
+### 4. Sign your manifests and the news file
 
 Sign **your** `dist/serverdock-release.txt`, never a downloaded file. The output must be a DER ECDSA signature over SHA-256 of the exact manifest bytes, at most 80 bytes, like `openssl dgst -sha256 -sign` writes.
 
@@ -158,10 +190,23 @@ bin/sesign sign --key ~/.serverdock-release/current.sekey \
 
 (With the `next` key use the same `openssl dgst -sha256 -sign` form on that file.) The main manifest's format is unchanged, so older hubs keep verifying it.
 
+**What is new, for the update dialog** (plan 0054): when the version's `CHANGELOG.md` section has a **What you get.** part, `make release-manifest` also writes `dist/serverdock-news.txt` (at most 6 lines of 200 plain characters: the list under that line, or else its sentences; it fails when they do not fit; each line starts with `- ` in the file) and `make release-verify` compares it with the draft's copy. People read these lines before they update: read them, then sign the file in the same session, with the same key:
+
+```sh
+cat dist/serverdock-news.txt
+bin/sesign sign --key ~/.serverdock-release/current.sekey \
+  --in dist/serverdock-news.txt --out dist/serverdock-news.txt.sig
+openssl dgst -sha256 -verify internal/release/keys/current.pem \
+  -signature dist/serverdock-news.txt.sig dist/serverdock-news.txt   # next.pem when the next key signed it
+```
+
+(With the `next` key sign with the same `openssl dgst -sha256 -sign` form.) `make release-manifest` removes an older `dist/serverdock-news.txt.sig`. The preflight refuses a draft that has the news file without its signature. No update depends on the news: a release without the file only shows no list in the dialog, only the link to the release notes.
+
 Upload the signatures and, for the record, the bench figures:
 
 ```sh
 gh release upload vX.Y.Z dist/serverdock-release.txt.sig dist/serverdock-agent-release.txt.sig
+gh release upload vX.Y.Z dist/serverdock-news.txt.sig   # only when there is a news file
 gh release upload vX.Y.Z bench.txt     # the `serverdock bench` output from the VPS run (plan 0009 step 16); not trusted, for people
 ```
 
@@ -169,7 +214,7 @@ gh release upload vX.Y.Z bench.txt     # the `serverdock bench` output from the 
 
 **Checklist line: a security fix to `host-update run` or to the root wrapper raises the manifest floor** (`build/FLOOR`), so installs refuse the older build (plan 0030, ADR 0028).
 
-**Checklist line: measure the release binary** (linux/amd64 `-tags spa,nobadger,nomysql,nopgx`, `gzip -9`, in the pinned release container) and check it is at most **28 MB gzip** ([ADR 0051](docs/decisions/0051-community-templates.md)). CI checks it (`.github/scripts/binary-size.sh`, plan 0031 step 1); the pinned container figure is still the one that counts.
+**Checklist line: measure the release binary** (linux/amd64 `-tags spa,nobadger,nomysql,nopgx`, `gzip -9`, in the pinned release container) and check it is at most **40 MB gzip** ([ADR 0064](docs/decisions/0064-program-size-40-mb.md)). CI checks it (`.github/scripts/binary-size.sh`, plan 0031 step 1); the pinned container figure is still the one that counts.
 
 ### 5. The preflight, before publishing
 
@@ -228,10 +273,11 @@ A published release is immutable. If it does not install, or is unsafe:
 
 | Check | Where |
 |---|---|
-| tag signed by a pinned gpg key, draft and clone at one commit on main, clean tree, manifests equal | `make release-verify` (you, locally) |
+| tag signed by a pinned gpg key, draft and clone at one commit on main, clean tree, manifests equal, news file equal or absent from both | `make release-verify` (you, locally) |
 | version is SemVer, floor fits, notes exist | `release.yml`, `make release-build` |
 | both binaries start to READY; SEC12 | `release.yml`, `smoke` |
 | `go.mod`, `go.sum`, `go mod graph` unchanged by the SBOM step | `release.yml`, `sbom` |
+| a draft with the news file also has its signature | `release-preflight.yml` (the signature itself is checked where it is made: `make release`, or your `openssl` line) |
 | fresh install and upgrade from the previous release, both architectures | `release-preflight.yml` (before publishing) |
 | fresh install from the published release | `release-check.yml` (after publishing) |
 | worker and edge agent, fresh and upgraded from the previous release, with the crash and hub-timeout rollbacks, both architectures (8 jobs); a skipped upgrade leg proves nothing | `release-preflight.yml` (draft's files) and `release-check.yml` (published files), `.github/scripts/agent-legs.sh` |

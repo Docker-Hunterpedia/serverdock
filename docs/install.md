@@ -96,7 +96,7 @@ sudo -u serverdock serverdock state restore --rehearse /path/to/state-<time>.sds
 
 It decrypts into `DATA/tmp/`, checks the database (`integrity_check`), the audit chain and its head against the archive's record, migrates a scratch copy, reports, and removes what it wrote.
 
-**Restore** (from the console only, with the service stopped):
+**Restore** in the dashboard under Settings › Backups, or on the console with the service stopped:
 
 ```sh
 sudo systemctl stop serverdock
@@ -104,10 +104,14 @@ sudo -u serverdock serverdock state restore /path/to/state-<time>.sdstate
 sudo systemctl start serverdock
 ```
 
-The passphrase is read from the terminal (or the first line of standard input). The restore refuses while the server runs, refuses an archive made by a newer ServerDock, and moves what it replaces to `DATA/backups/pre-restore-<time>/` (delete that once you are sure: it holds the old master key). It records the restore in the restored database's audit log. A restore also signs everyone out, revokes every API token, cancels queued jobs and deletes open invitations, then lists who can sign in and which servers are enrolled (with when and from where each enrolled): create the API tokens again. A server removed, revoked or enrolled again since the backup would be accepted with its old certificate. Where the database that is replaced can still be read, the restore revokes such a server (also one that renewed its certificate since) and names it; a machine that is still yours has to be enrolled again. Where it cannot (a fresh install, another machine, or sometimes after the server was stopped by force), the restore says so and names the servers: revoke those you do not want before you start it. If you restored the wrong archive first, the state from before is in the first `pre-restore-` folder. Passwords, two-factor setups and roles are those of the backup's date. People removed after this backup was made can sign in again with their old password and authenticator. Remove them again as soon as the server starts. On a fresh install, install first, then restore the same way. If a restore is interrupted, run it again before you start the server, and keep every `pre-restore-` folder until that worked: the first one holds the old master key.
+The passphrase is read from the terminal (or the first line of standard input). The restore refuses while the server runs, refuses an archive made by a newer ServerDock, and moves what it replaces to `DATA/backups/pre-restore-<time>/` (delete that once you are sure: it holds the old master key). It records the restore in the restored database's audit log, with the head of the log it replaces. A restore also signs everyone out, revokes every API token, cancels queued jobs and deletes open invitations, then lists who can sign in and which servers are enrolled (with when and from where each enrolled): create the API tokens again. A server removed, revoked or enrolled again since the backup would be accepted with its old certificate. Where the database that is replaced can still be read, the restore revokes such a server (also one that renewed its certificate since) and names it; a machine that is still yours has to be enrolled again. Where it cannot (a fresh install, another machine, or sometimes after the server was stopped by force), the restore says so and names the servers: revoke those you do not want before you start it. If you restored the wrong archive first, the state from before is in the first `pre-restore-` folder. Passwords, two-factor setups and roles are those of the backup's date. People removed after this backup was made can sign in again with their old password and authenticator. Remove them again as soon as the server starts. On a fresh install, install first, then restore the same way. The restore is written down step by step: if it is interrupted, the next start of ServerDock finishes it, and returns the earlier state by itself if ServerDock does not start on the restored one twice. Keep the `pre-restore-` folders until you are sure.
+
+An update that is not over yet must end first: both commands refuse until ServerDock was started and the update ended or rolled back.
+
+To go back to a state that a restore replaced, stop ServerDock and run `sudo -u serverdock serverdock state back`. It lists the kept states, takes the newest one unless you name another, and keeps what it replaces too.
 
 > [!WARNING]
-> Restoring an older state makes the reconciler remove the containers of apps the older database does not know (architecture.md, Failure-handling rules). Apps deployed after the archive was made are removed and must be deployed again.
+> Restoring an older state removes no app container. Apps added or deployed after the archive was made keep running outside ServerDock: deploy them again (an app the archive does not know must be added again). Until then their domains do not reach them.
 
 ## Update
 
@@ -160,9 +164,9 @@ What it protects: a copy of the old key file taken **without** the database no l
 
 ## Lost password or authenticator
 
-On the server: `sudo systemctl stop serverdock`, then `sudo -u serverdock serverdock admin reset`, then start the service. A new setup token is written to `/var/lib/serverdock/setup-token`.
+First use a recovery code or ask an administrator. Otherwise, on the server: `sudo -u serverdock serverdock admin reset-login <name>`. It gives that person a code for a new password and authenticator; nobody else is touched and nothing needs to stop. See [Lost login](guides/lost-login.md).
 
-`admin reset` removes **every** account, members included. It names them before it asks, and you invite them again afterwards. If only one person lost their authenticator, do not reset: see [People](guides/people.md#lost-access).
+Last resort: `sudo systemctl stop serverdock`, then `sudo -u serverdock serverdock admin reset`, then start the service. `admin reset` removes **every** account, members included. It names them before it asks, and you invite them again afterwards. A new setup token is written to `/var/lib/serverdock/setup-token`.
 
 ## Uninstall
 

@@ -37,7 +37,7 @@ func (e *InUseError) Error() string {
 // inTheWay is every kind of thing that must be gone first. Each query selects the names of what
 // points to the server (?1).
 var inTheWay = []struct{ what, do, query string }{
-	{"Projects", "move or delete their apps; an app on a revoked server cannot be moved, only deleted",
+	{"Projects", "move or delete their apps; an app on a revoked server cannot be moved, only deleted. A project or environment with no apps is deleted in its settings",
 		`SELECT name FROM projects WHERE server_name = ?1 ORDER BY name`},
 	{"DNS records", "delete them first: a name may point to an address that a stranger gets next",
 		// Not the TXT records of a certificate check: nobody can delete one by hand, and the

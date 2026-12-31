@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"math/rand/v2"
 	"net"
 	"net/http"
 	"net/netip"
@@ -47,7 +48,7 @@ import (
 	"github.com/Docker-Hunterpedia/serverdock/internal/dockerview"
 	"github.com/Docker-Hunterpedia/serverdock/internal/domainstore"
 	"github.com/Docker-Hunterpedia/serverdock/internal/guardops"
-	"github.com/Docker-Hunterpedia/serverdock/internal/hostjob"
+	"github.com/Docker-Hunterpedia/serverdock/internal/hostpanel"
 	"github.com/Docker-Hunterpedia/serverdock/internal/hostupdate"
 	"github.com/Docker-Hunterpedia/serverdock/internal/housekeeping"
 	"github.com/Docker-Hunterpedia/serverdock/internal/hub"
@@ -62,6 +63,7 @@ import (
 	"github.com/Docker-Hunterpedia/serverdock/internal/registry"
 	"github.com/Docker-Hunterpedia/serverdock/internal/release"
 	"github.com/Docker-Hunterpedia/serverdock/internal/reqlog"
+	"github.com/Docker-Hunterpedia/serverdock/internal/restore"
 	"github.com/Docker-Hunterpedia/serverdock/internal/sdnotify"
 	"github.com/Docker-Hunterpedia/serverdock/internal/secretbox"
 	"github.com/Docker-Hunterpedia/serverdock/internal/servers"
@@ -155,9 +157,11 @@ type serverConfig struct {
 	// supervised is worked out once at start from NOTIFY_SOCKET and INVOCATION_ID (the values are never kept);
 	// system.checks reports it.
 	supervised bool
-	tune       startTuning
-	hooks      startHooks
-	storeOpts  store.Options
+	// restorePassed marks the start of a restore's trial as passed.
+	restorePassed func(bool)
+	tune          startTuning
+	hooks         startHooks
+	storeOpts     store.Options
 	// update replaces parts of the self-update's world in tests (HTTP client, keys,
 	// the root key directory, the self-check).
 	update updateHooks
@@ -450,6 +454,46 @@ func capMessage(limit time.Duration, mc *store.MigrationCanceled) string {
 	return b.String()
 }
 
+// diskFullAction is what a person does about a full disk. reset-failed comes first: after
+// the start limit was reached, a restart alone is refused.
+const diskFullAction = "the disk is full: free disk space, then run: sudo systemctl reset-failed serverdock && sudo systemctl restart serverdock"
+
+// errStillFull is the step of a wait for space.
+var errStillFull = fmt.Errorf("less than %d bytes free: %w", diskFull, syscall.ENOSPC)
+
+// retryFullDisk runs step again while the disk is full, for tune.DiskRetry: space may come back,
+// and quick exits would reach the unit's start limit, which leaves ServerDock down for good.
+// Starts that each wait this long never reach it.
+func retryFullDisk(ctx context.Context, tune startTuning, notify *sdnotify.Notifier, log *slog.Logger, step func() error) error {
+	status, extend := notify.Status, notify.ExtendTimeout
+	end := time.Now().Add(tune.DiskRetry)
+	for said := false; ; said = true {
+		err := step()
+		if !errors.Is(err, syscall.ENOSPC) || time.Now().After(end) {
+			return err
+		}
+		_ = status(diskFullAction)
+		_ = extend(tune.Window)
+		if !said { // once: the status line stays, and a journal on a full disk needs no more
+			log.Error("start: "+diskFullAction+" (ServerDock also tries again by itself)", "err", err.Error())
+		}
+		select {
+		case <-ctx.Done():
+			return err
+		case <-time.After(tune.DiskPause):
+		}
+	}
+}
+
+// keyFilesError: key files that do not match are a refusal; an I/O error, and an error of the
+// database while the key id is read, may pass.
+func keyFilesError(err error) error {
+	if errors.Is(err, errKeyIDRead) {
+		return err
+	}
+	return refuseUnlessIO(err)
+}
+
 func plural(n int, one, many string) string {
 	if n == 1 {
 		return one
@@ -480,8 +524,11 @@ func runServer(ctx context.Context, cfg serverConfig, log *slog.Logger, ready fu
 	// the server answers a health request. Without NOTIFY_SOCKET none of it sends.
 	notify := cfg.notify
 	_ = notify.Status("starting")
-	hb := sdnotify.StartHeartbeat(sdnotify.HeartbeatConfig{N: notify, Interval: tune.Interval, Window: tune.Window, Cap: tune.MigrationCap, Tail: tune.Tail, AfterRunner: tune.Window + tune.HealthDeadline})
-	defer hb.Stop()
+	beat := func() *sdnotify.Heartbeat {
+		return sdnotify.StartHeartbeat(sdnotify.HeartbeatConfig{N: notify, Interval: tune.Interval, Window: tune.Window, Cap: tune.MigrationCap, Tail: tune.Tail, AfterRunner: tune.Window + tune.HealthDeadline})
+	}
+	hb := beat()
+	defer func() { hb.Stop() }()
 	// Startup order (plan 0003): Prepare, then the data-directory lock inside
 	// store.Open, then keys, certificates and the agent token, then every
 	// listener. Nothing writes under DATA before the lock, so a second server on
@@ -493,21 +540,98 @@ func runServer(ctx context.Context, cfg serverConfig, log *slog.Logger, ready fu
 	// update.json; when it is addressed to this binary, count the attempt, roll back at
 	// attempt 3, or finish an interrupted rollback (those exit so systemd starts the
 	// old binary).
-	upd, err := update.Boot(cfg.Data, version)
+	var upd update.Decision
+	boots := 0
+	err := retryFullDisk(ctx, tune, notify, log, func() (err error) {
+		boots++
+		upd, err = update.Boot(cfg.Data, version)
+		return err
+	})
 	if err != nil {
-		return refuse(fmt.Errorf("%s could not be used, so it is not known whether an update is under way (look at it, and see docs/install.md): %w", update.Path(cfg.Data), err))
+		if ctx.Err() != nil {
+			return nil
+		}
+		// A full disk or another I/O error is not a refusal: exit 78 would keep ServerDock down.
+		return refuseUnlessIO(fmt.Errorf("%s could not be used, so it is not known whether an update is under way (look at it, and see docs/install.md; after a full disk, free space, then run: sudo systemctl reset-failed serverdock && sudo systemctl restart serverdock): %w", update.Path(cfg.Data), err))
 	}
 	if upd.Mode == update.Exit {
 		log.Warn("update: the trial failed; the previous version was put back and starts next", "from", upd.State.From, "to", upd.State.To, "attempts", upd.State.Attempts)
 		return errRestartForRollback
 	}
 	trial := upd.Mode == update.Trial
+	// The cap on the migration counts from here, not through a wait for space.
+	if boots > 1 {
+		hb.Stop()
+		hb = beat()
+	}
+	// A start that fails with the disk full waits for space before it exits, wherever it
+	// failed (opening the database, or anything after it): quick exits would reach the
+	// unit's start limit. Deferred before the store opens, so it runs after all is closed.
+	// A start that works on a nearly full disk is not delayed.
+	parent := ctx
+	// Plan 0054: not while a restore is on trial. The next start counts the try and, after
+	// the second, returns the old state by renames alone; waiting would only keep it away.
+	var restoreTrial bool
+	var restorePassed atomic.Bool
+	defer func() {
+		var refusal *startRefusal
+		if retErr == nil || parent.Err() != nil || errors.Is(retErr, errRestartForRollback) || errors.As(retErr, &refusal) || store.IsRefusal(retErr) || restoreTrial && !restorePassed.Load() {
+			return
+		}
+		free := cfg.update.FreeSpace
+		if free == nil {
+			free = store.FreeSpace
+		}
+		cause := retErr
+		_ = retryFullDisk(parent, tune, notify, log, func() error {
+			if n, err := free(cfg.Data); err != nil || n >= diskFull {
+				return nil
+			}
+			return fmt.Errorf("%w (the start failed: %v)", errStillFull, cause)
+		})
+		if parent.Err() != nil {
+			retErr = nil // asked to stop while waiting: a stop, not a failure
+		}
+	}()
 	if upd.Stale {
 		log.Warn("update: update.json is addressed to another version and is ignored", "from", upd.State.From, "to", upd.State.To, "phase", upd.State.Phase)
 	}
 	if trial {
 		log.Info("update: starting as the candidate (trial: no Docker actions until it passes)", "from", upd.State.From, "to", upd.State.To, "attempt", upd.State.Attempts)
 		_ = notify.Status("update trial")
+	}
+	// Plan 0054: a restore that was asked for is finished before the database is opened; the
+	// restored state is then on trial. Under the data-directory lock, which store.Open takes
+	// again below.
+	unlock, err := store.Lock(cfg.Data)
+	if err != nil {
+		return err
+	}
+	restored, err := restore.Boot(ctx, cfg.Data, time.Now(), log)
+	unlock()
+	switch {
+	case errors.Is(err, statebackup.ErrJournal), errors.Is(err, restore.ErrStuck):
+		return refuse(err) // it is not known what is in DATA
+	case err != nil:
+		return refuseUnlessIO(err) // a full disk may pass
+	}
+	restoreTrial = restored.Mode == restore.Trial
+	if restoreTrial {
+		log.Info("restore: starting on the restored state (trial: no Docker actions until it passes)", "attempt", restored.Journal.Attempts)
+		_ = notify.Status("restore trial")
+		// A start that would be refused is not repeated by the service manager, so the old
+		// state would never return: give up now and ask to be started again (exit 75).
+		cfg.restorePassed = restorePassed.Store
+		defer func() {
+			if !restorePassed.Load() && serverExitCode(retErr) == exitConfig {
+				if err := restore.GiveUp(cfg.Data, restored.Journal, agent.CleanText(retErr.Error(), 200)); err != nil {
+					// The next start still counts this try: ask to be started again.
+					log.Error("restore: the old state could not be asked for", "err", err.Error())
+				}
+				log.Error("restore: ServerDock does not start on the restored state; the old one is returned", "err", retErr.Error())
+				retErr = errRestartForRollback
+			}
+		}()
 	}
 	// The process stops itself after the update's swap (exit 0; systemd restarts it).
 	ctx, stopForUpdate := context.WithCancel(ctx)
@@ -519,7 +643,7 @@ func runServer(ctx context.Context, cfg serverConfig, log *slog.Logger, ready fu
 	storeOpts := cfg.storeOpts
 	storeOpts.Status = func(s string) { _ = notify.Status(s) }
 	// The trial's rollback snapshot replaces the pre-migrate backup (plan 0002 M7b step 8).
-	storeOpts.SkipPreMigrateBackup = update.SkipPreMigrateBackup(upd.State, version)
+	storeOpts.SkipPreMigrateBackup = restoreTrial || update.SkipPreMigrateBackup(upd.State, version)
 	migCtx, migCancel := context.WithTimeout(ctx, tune.MigrationCap)
 	st, err := store.OpenWith(migCtx, cfg.Data, storeOpts)
 	migCancel()
@@ -536,8 +660,8 @@ func runServer(ctx context.Context, cfg serverConfig, log *slog.Logger, ready fu
 			// its trial: roll back now, as a failed trial does, and restart into the
 			// previous version (exit 75).
 			log.Error("update: the candidate's database step was refused; rolling back to the previous version", "err", err.Error())
-			if rerr := update.Rollback(cfg.Data, upd.State); rerr != nil {
-				return refuse(fmt.Errorf("update: the candidate's database step was refused (%v) and the rollback failed: %w", err, rerr))
+			if rerr := retryFullDisk(ctx, tune, notify, log, func() error { return update.Rollback(cfg.Data, upd.State) }); rerr != nil {
+				return refuseUnlessIO(fmt.Errorf("update: the candidate's database step was refused (%v) and the rollback failed: %w", err, rerr))
 			}
 			return errRestartForRollback
 		case errors.As(err, &mc) && errors.Is(err, context.DeadlineExceeded):
@@ -564,7 +688,7 @@ func runServer(ctx context.Context, cfg serverConfig, log *slog.Logger, ready fu
 	// it) belongs to this point of the startup order.
 	// Plan 0033 D7: finish or undo an interrupted re-key before the key is read.
 	if rec, rerr := recoverKeyFiles(ctx, st, cfg.Data, true, log); rerr != nil {
-		return refuseUnlessIO(rerr) // key files that do not match are a refusal; an I/O error may pass
+		return keyFilesError(rerr)
 	} else if rec.Row == 5 {
 		return refuse(errors.New(rec.Note))
 	}
@@ -728,7 +852,7 @@ func runServer(ctx context.Context, cfg serverConfig, log *slog.Logger, ready fu
 	// trialDone is closed when no update trial is pending (at once outside a trial): nothing acts
 	// on Docker or on an enrolled server until then. A sync waits for it before it takes a slot.
 	trialDone := make(chan struct{})
-	if !trial { // a trial closes it when it passes (below)
+	if !trial && !restoreTrial { // a trial closes it when it passes (below)
 		close(trialDone)
 	}
 	hubOpts = append(hubOpts, hub.WithHooks(hub.Hooks{
@@ -789,7 +913,7 @@ func runServer(ctx context.Context, cfg serverConfig, log *slog.Logger, ready fu
 	var maint *maintenance                // set below, before the scheduler runs
 	var restartWatch *deploy.RestartWatch // set below, before the scheduler runs (plan 0023)
 	var hostUpd *hostupdate.Deps          // set below, before the scheduler runs (plan 0030)
-	var hostJobs *hostjob.Deps            // set below, before the scheduler runs (plan 0049)
+	var hostJobs *hostpanel.Deps          // set below, before the scheduler runs (plan 0049)
 	gate := &writeGate{}
 	// Builds (plan 0007): the builder, the GitHub App and the webhook verifier.
 	builds := newBuildWiring(st, box, docker, installID, log)
@@ -820,6 +944,7 @@ func runServer(ctx context.Context, cfg serverConfig, log *slog.Logger, ready fu
 			bg.Go(func() { ss.AfterJob(context.Background(), server, service) })
 		}
 	}
+	var webRestore *restore.Web      // made with the actions; the jobs run only after that
 	var moveSched deploy.MoveCleaner // the scheduler, for the delete of a failed move's new app
 	sched, err := jobs.NewScheduler(jobs.Config{Store: jobStore, Log: log, Run: func(ctx context.Context, j jobs.Job) error {
 		switch j.Kind {
@@ -827,6 +952,8 @@ func runServer(ctx context.Context, cfg serverConfig, log *slog.Logger, ready fu
 			return maint.runHousekeeping(ctx)
 		case jobs.KindUpdate:
 			return maint.upd.run(ctx, j)
+		case jobs.KindStateRestore:
+			return webRestore.Run(ctx, j)
 		case jobs.KindRestartCheck:
 			return restartWatch.RunJob(ctx, j)
 		case jobs.KindHostUpdate:
@@ -911,7 +1038,8 @@ func runServer(ctx context.Context, cfg serverConfig, log *slog.Logger, ready fu
 				if ss := serverSync.Load(); ss != nil {
 					askAfterDelete(context.Background(), jobStore, ss, j.ID, srv.Name)
 				}
-			case j.Kind == jobs.KindVolumeBackup || j.Kind == jobs.KindVolumeBackupScheduled || j.Kind == jobs.KindVolumeRestore:
+			case settledAfterJob(j.Kind):
+				// Plan 0052: a Stop or Start that never reached its run is settled by the server's resync.
 				// Plan 0042 B7. Only now: while the job's row says running, a resync starts nothing
 				// of its service. Deploys do this at their own end.
 				if ss := serverSync.Load(); ss != nil {
@@ -1004,7 +1132,7 @@ func runServer(ctx context.Context, cfg serverConfig, log *slog.Logger, ready fu
 	}
 	// M7b: state backups, the housekeeping job and the self-update (plan 0010).
 	reg.SetWriteGate(gate.Closed)
-	maint = &maintenance{data: cfg.Data, version: version, st: st, jobs: jobStore, sched: sched, log: log, now: time.Now, boot: upd, box: box, backupRoots: dirs.Unusable, bindRoots: binds.Unusable(), portProblems: routes.PortProblems}
+	maint = &maintenance{data: cfg.Data, version: version, st: st, jobs: jobStore, sched: sched, log: log, now: time.Now, boot: upd, markDone: cfg.hooks.MarkDone, box: box, backupRoots: dirs.Unusable, bindRoots: binds.Unusable(), portProblems: routes.PortProblems, missed: builds.engine.MissedNotice, started: processStart}
 	maint.upd = &updater{Data: cfg.Data, Version: version, Floor: floor, BaseURL: cfg.ReleaseBaseURL, HTTP: cfg.update.HTTP, Keys: cfg.update.Keys,
 		RootKeys: cfg.update.RootKeys, DB: st, Jobs: jobStore, Sched: sched, Gate: gate, Exit: stopForUpdate, Log: log,
 		SelfCheck: cfg.update.SelfCheck, Wait: cfg.update.Wait, Poll: cfg.update.Poll, OnDeferred: maint.noteDeferred,
@@ -1029,7 +1157,7 @@ func runServer(ctx context.Context, cfg serverConfig, log *slog.Logger, ready fu
 	// text a deploy records. All of them decrypt per call and cache nothing.
 	secrets := &deploy.Secrets{DB: st, Box: box}
 	registries := &deploy.RegistryResolver{DB: st, Box: box, AllowLoopback: cfg.AllowLoopbackRegistry}
-	deploy.RegisterEnvActions(reg, deploy.EnvDeps{DB: st, Box: box, Log: log})
+	deploy.RegisterEnvActions(reg, deploy.EnvDeps{DB: st, Box: box, Log: log, Codes: authStore})
 	deploy.RegisterRegistryActions(reg, deploy.RegistryDeps{Resolver: registries, Log: log, Servers: serverReg})
 	// Notifications and alerts (plan 0011 step 2): channels sealed with the master key,
 	// sends dialled through netpolicy, alerts raised where the facts arrive (no timer).
@@ -1065,7 +1193,12 @@ func runServer(ctx context.Context, cfg serverConfig, log *slog.Logger, ready fu
 	// the end of an update trial, with the scheduler below: no Docker action in a trial.
 	github.RegisterActions(reg, builds.github)
 	// ShieldDock (plan 0015 Phase 1): host checks, the panel IP allowlist, alert episodes.
-	shieldDeps := newShield(ctx, &cfg, st, auditLog, log, shieldNotifier(alertEngine))
+	shieldDeps := newShield(ctx, &cfg, st, auditLog, log, shieldNotifier(alertEngine), func() string {
+		if hostJobs == nil {
+			return ""
+		}
+		return hostJobs.FirewallState()
+	})
 	var guardSync atomic.Pointer[deploy.GuardDeps] // plan 0040, set below
 	shieldDeps.AppProtection = func(ctx context.Context) string {
 		if g := guardSync.Load(); g != nil {
@@ -1117,6 +1250,8 @@ func runServer(ctx context.Context, cfg serverConfig, log *slog.Logger, ready fu
 	})
 	// "serverdock up" (plan 0044): the archives wait in DATA/uploads for their builds.
 	ups := uploads.New(uploads.Config{Dir: filepath.Join(cfg.Data, "uploads"), Free: uploads.LowestFree(agentupgrade.FreeBytes, docker.DataRoot), InUse: deploy.UploadsInUse(st), Log: log})
+	deploy.RegisterMissedPushes(reg, builds.engine) // plan 0066
+	builds.engine.Started = processStart
 	builds.engine.Uploads = ups
 	builds.engine.RegisterUploads(reg, ups)
 	builds.engine.RegisterImageHooks(reg, func(a alerts.Alert) { // plan 0045: CI deploys
@@ -1242,7 +1377,7 @@ func runServer(ctx context.Context, cfg serverConfig, log *slog.Logger, ready fu
 	}
 	// The server buttons (plan 0049): the actions and the job's dependencies. A restart of
 	// ServerDock ends here: its job is queued again and follows what root records.
-	hostJobs = &hostjob.Deps{FS: checks.OSFS{}, GID: uint32(os.Getegid()), Queue: sched, Hold: sched, Jobs: jobStore, Paused: sched.Paused,
+	hostJobs = &hostpanel.Deps{FS: checks.OSFS{}, GID: uint32(os.Getegid()), Queue: sched, Hold: sched, Jobs: jobStore, Paused: sched.Paused,
 		SelfUpdating: maint.selfUpdating, BootID: sched.BootID, Alive: hostupdate.RunnerAlive(checks.HostJobAlivePath),
 		EnableUpdates: hostUpd.EnableServerButtons, Act: inv, Log: log, Hide: journalHider(st.R, secrets, cfg.Data),
 		DiskFree: func() (uint64, error) { _, free, err := statfs(cfg.Data); return free, err },
@@ -1251,15 +1386,17 @@ func runServer(ctx context.Context, cfg serverConfig, log *slog.Logger, ready fu
 	hostJobs.SSHAlerts = alertEngine
 	hostUpd.EndOverdue = hostJobs.EndOverdue
 	go hostJobs.CheckSSHWayBack(ctx) // once: a way back may have failed while ServerDock was down
+	hostJobs.FirewallAlert, hostJobs.PortApps = alertEngine.Firewall, firewallPortApps(st)
+	hostJobs.FirewallPortsAlert = alertEngine.FirewallPorts
 	hostUpd.EnableOutcome = hostJobs.EnableOutcome
-	hostjob.Register(reg, hostJobs)
+	hostpanel.Register(reg, hostJobs)
 	if n := hostJobs.SettleInterrupted(ctx, jobStore, sched.BootID()); n > 0 {
 		log.Warn("server jobs interrupted by the last stop were looked after", "jobs", n)
 	}
 	// A trial closes writes until it has passed (plan 0010 D7): the API stays readable,
 	// but no action, webhook or MCP call changes anything that a rollback would throw
 	// away. The start-up steps above (lifecycle rows, the update bookkeeping) ran first.
-	if trial {
+	if trial || restoreTrial {
 		gate.Close()
 	}
 	locks := &deploy.ServiceLocks{}
@@ -1283,6 +1420,10 @@ func runServer(ctx context.Context, cfg serverConfig, log *slog.Logger, ready fu
 		}
 	}
 	routes.ProjectPool = pool // plan 0040
+	// Plan 0050: the firewall follows the public ports, once they were sent.
+	routes.PortsSent = hostJobs.PortsSent
+	hostJobs.StartFirewall(ctx)
+	defer hostJobs.StopFirewall()
 	// Plan 0043: ports that need a person, and no retry once the server stops.
 	portAlerts(ctx, routes, alertEngine, log)
 	sendAdoptionAlerts(ctx, alertEngine, log) // of a state restore, or a stop before they went out
@@ -1303,7 +1444,7 @@ func runServer(ctx context.Context, cfg serverConfig, log *slog.Logger, ready fu
 	rec = deploy.NewReconciler(deploy.ReconcilerConfig{DB: st, Ops: opsClient, Routes: routes, Locks: locks, Act: inv, Proxy: cfg.Proxy,
 		OpenGate: sync.OnceFunc(func() { sched.OpenGate(); close(gateOpen) }), PanelUp: panelUp, Since: processStart, Audit: auditLog, KeepLog: logs.Keep, SweepLogs: logs.Sweep,
 		ServiceSecrets: secrets.ForService, Box: box, Projects: projects, ProjectLocks: projectLocks, OOM: oom, Engine: engine,
-		OnContainer: alertEngine.ContainerChanged, OnConnected: restartWatch.OnConnected, Log: log, Instance: installID, Hooks: tr.Hooks, Late: lateLooks})
+		OnContainer: alertEngine.ContainerChanged, OnStopped: alertEngine.Stopped, OnConnected: restartWatch.OnConnected, Log: log, Instance: installID, Hooks: tr.Hooks, Late: lateLooks})
 	deploy.RegisterReconcilerActions(reg, rec)
 	var caPEM func() []byte
 	if mgr != nil {
@@ -1319,7 +1460,7 @@ func runServer(ctx context.Context, cfg serverConfig, log *slog.Logger, ready fu
 		}
 	}
 	ss := deploy.NewServerSync(deploy.SyncConfig{DNS: dnsSide, DB: st, Servers: serverReg, Resolver: resolver, Locks: locks, Audit: auditLog,
-		Logs: logs, Registries: registries, ServiceSecrets: secrets.ForService, Instance: installID, Hooks: tr.Hooks,
+		Logs: logs, Registries: registries, ServiceSecrets: secrets.ForService, Instance: installID, Hooks: tr.Hooks, OnStopped: alertEngine.Stopped,
 		Domains: domStore, DNS01: dnsSide, ACME: domainACME(st, cfg), PanelHosts: func() []string { return cfg.PanelHosts }, Slot: h.SyncSlot, Raise: alertEngine.Raise, Resolve: alertEngine.Resolve,
 		Renew: serverReg, Disconnect: h.CloseSession, CAPEM: caPEM,
 		QueueOffline: func(ctx context.Context, server string) error {
@@ -1369,7 +1510,10 @@ func runServer(ctx context.Context, cfg serverConfig, log *slog.Logger, ready fu
 				previewHooks.Deployed(service, status)
 			}
 		},
-		AutoUpdate: autoHub, AfterAutoUpdate: func(ctx context.Context) { afterAutoUpdate(ctx) }, Servers: ss, OnTask: taskEnded, HoldTasks: cronJobs.Hold, HoldNewTasks: cronJobs.HoldNew, Hooks: tr.Hooks,
+		AutoUpdate: autoHub, AfterAutoUpdate: func(ctx context.Context) { afterAutoUpdate(ctx) }, Servers: ss, OnTask: taskEnded, OnStop: func(service int64, ok bool, by string) {
+			kind, id, _ := strings.Cut(by, ":")
+			alertEngine.StopEnded(service, ok, kind, id)
+		}, OnStarted: alertEngine.Stopped, OnDeployStarted: alertEngine.DeployStarted, HoldTasks: cronJobs.Hold, HoldNewTasks: cronJobs.HoldNew, Hooks: tr.Hooks,
 		Preview: previewHooks})
 	cronJobs.SetRunner(runner)
 	deploy.WireMoveRunner(tr.Hooks, runner)
@@ -1386,6 +1530,22 @@ func runServer(ctx context.Context, cfg serverConfig, log *slog.Logger, ready fu
 	}
 	adoptRun.SetApps(adopt.Deploys{Queue: deploy.AdoptDeploys{DB: st, Queue: sched, Box: box, Hooks: tr.Hooks}, Runner: runner, Kick: rec.ResyncService})
 	deploy.RegisterJobActions(reg, runner)
+	deploy.RegisterOutsideActions(reg, runner)
+	// Plan 0054: the restore from the dashboard. Nothing here runs until somebody asks.
+	webRestore = restore.NewWeb(restore.Config{Data: cfg.Data, DB: st, Log: log, KnownSchema: store.KnownSchema(), Supervised: cfg.supervised, Base: ctx,
+		Name: func(context.Context) string {
+			if d := routes.PanelDomain(); d != "" {
+				return d
+			}
+			return hostupdate.SafeHostname(hostName)
+		},
+		Storage: maint.restoreStorage, UseCode: authStore.UseCode, Alert: restoreAlert(alertEngine), Enqueue: sched.EnqueueStateRestore,
+		Jobs: jobStore, Sched: sched, Gate: gate, Audit: auditLog, Exit: stopForUpdate, Outside: runner.OutsideApps, SystemUpdate: hostUpd.RunUnderWay, FirewallWaits: hostJobs.FirewallWaiting, SSHWaits: hostJobs.SSHWaiting,
+		StillAllowed: stillAdmin(authStore, st)})
+	restore.Register(reg, webRestore)
+	if err := webRestore.Settle(ctx); err != nil {
+		log.Warn("what the last restore left could not be settled; the next start tries again", "err", err.Error())
+	}
 	deploy.RegisterDeployReadActions(reg, deploy.DeployReadDeps{DB: st, Progress: runner.Progress, Logs: logs, Box: box})
 	// Metrics (plan 0011): one 15 s ticker in the server process (never in agent mode).
 	// Housekeeping (plan 0011 steps 3 and 4): disk cleanup and the image update check,
@@ -1485,12 +1645,19 @@ func runServer(ctx context.Context, cfg serverConfig, log *slog.Logger, ready fu
 	guardSync.Store(guardDeps)
 	dailyHK.Guard = guardDeps
 	deploy.RegisterGuardActions(reg, guardDeps)
+	// Plan 0055: `admin reset-login` beside a running server. Console only, run by the one
+	// applier: at a reset attempt, in the 10-minute look and at start. No timer of its own.
+	auth.RegisterLoginReset(reg, authStore, auth.LoginResetHooks{Jobs: sched, Record: recordLoginReset(time.Now),
+		After: func(r auth.LoginResetResult, asked int64) {
+			alertEngine.Raise(alerts.LoginReset(r.UserID, r.Username, asked))
+		}})
+	resets := newLoginApplier(cfg.Data, authStore, inv, gate.Closed, log)
 	deploy.RegisterRequestActions(reg, guardDeps)
 	deploy.RegisterNetdataActions(reg, guardDeps)
 	cfanalytics.Register(reg, cfanalytics.Deps{DB: st, Box: box, Log: log,
 		HidePath: func(p string) string { return reqlog.HidePath(p, nil, false) }})
 	collector = metrics.New(metrics.Config{Targets: routes.RunningTargets, DB: st.R, Exec: st.WriteTx, Log: log,
-		OnRollup: withGuardRead(rollupHook(alertEngine, engine, cfg.Data), guardDeps)})
+		OnRollup: withLoginResets(withGuardRead(rollupHook(alertEngine, engine, cfg.Data), guardDeps), resets)})
 	deploy.RegisterMetricsActions(reg, deploy.MetricsDeps{DB: st, Collector: collector})
 	deploy.RegisterRuntimeActions(reg, deploy.RuntimeDeps{DB: st, Routes: routes, Collector: collector, Inspect: opsClient.ContainerInspect, Servers: ss})
 	// The base config of the proxy (plan 0006 D4): uploaded certificates first, the
@@ -1546,16 +1713,21 @@ func runServer(ctx context.Context, cfg serverConfig, log *slog.Logger, ready fu
 	changes.Register(reg, asked)
 	mcpConfig := mcp.Config{Actions: reg, Audit: auditLog, Version: version, Log: log, Changes: asked, LogCalls: auditLog.Recent}
 	tr.MCP(&mcpConfig)
+	// Reset requests left while no server ran, then every reset alert that a stop left unsent.
+	resets.Apply(ctx)
+	if err := alertEngine.SendRecorded(ctx, alerts.KindLoginReset); err != nil {
+		log.Warn("alerts: a recorded alert could not be sent", "err", err.Error())
+	}
 	srv := api.New(api.Config{
 		SPA: web.FS(), Sessions: authStore, Actions: reg, Tokens: api.NewTokenVerifier(authStore), PanelHosts: cfg.PanelHosts, Panel: routes,
-		Auth:       api.NewAuthHandlers(api.AuthDeps{Auth: authStore, Hasher: hasher, Audit: auditLog, Limits: lim, Log: log, SignInFailed: shieldDeps.SignInFailed, PanelDomain: routes.PanelDomain, Joined: joinedAlert(alertEngine)}),
+		Auth:       api.NewAuthHandlers(api.AuthDeps{Auth: authStore, Hasher: hasher, Audit: auditLog, Limits: lim, Log: log, SignInFailed: shieldDeps.SignInFailed, PanelDomain: routes.PanelDomain, Joined: joinedAlert(alertEngine), Reset: loginResetDeps(resets, alertEngine)}),
 		Access:     shieldDeps.Access,
 		DebugExtra: []func(*http.ServeMux){h.DebugRoutes}, Log: log, WritesClosed: gate.Closed, Hooks: builds.hooks,
 		RefusedPush: func(ctx context.Context, service, commit string) error {
 			return deploy.NoteRefusedPush(ctx, st, service, commit, time.Now())
 		},
 		MCP:      mcp.New(mcpConfig),
-		LiveLogs: liveLogs, Uploads: ups, TerminalAttach: tr.TerminalAttach,
+		LiveLogs: liveLogs, Uploads: ups, StateUploads: webRestore, TerminalAttach: tr.TerminalAttach,
 		TemplateLogo: func(id string) ([]byte, bool, error) { return templates.Logo(catalogfiles.FS, id) },
 	})
 	started = true
@@ -1622,6 +1794,7 @@ func runServer(ctx context.Context, cfg serverConfig, log *slog.Logger, ready fu
 			defer cancel()
 			backupDeps.SettleInterrupted(bctx, processStart)
 			deploy.AlertInterrupted(bctx, st, processStart, alertEngine.DeployFinished)
+			alertEngine.SettleDeploys() // plan 0067: after the interrupted deploys were ended
 			tr.VolumeSettle(bctx, processStart)
 			// The container of a restore test that was cut off is found by its label, once the
 			// agent answers.
@@ -1636,6 +1809,11 @@ func runServer(ctx context.Context, cfg serverConfig, log *slog.Logger, ready fu
 		// none is, so a restart never moves the daily run.
 		if _, err := jobStore.EnsureRecurring(schedCtx, jobs.KindHousekeeping, time.Now().Add(housekeeping.FirstDelay)); err != nil {
 			log.Warn("the daily housekeeping job could not be queued", "err", err.Error())
+		}
+		// Plan 0066: two to three minutes after each start, one look for pushes that were
+		// missed. Set before the scheduler runs, or an overdue row would be picked first.
+		if err := jobStore.QueueAt(schedCtx, jobs.KindMissedPushes, time.Now().Add(2*time.Minute+rand.N(time.Minute))); err != nil {
+			log.Warn("the look for missed pushes could not be queued", "err", err.Error())
 		}
 		sched.Run(schedCtx)
 	}()
@@ -1757,6 +1935,16 @@ func runServer(ctx context.Context, cfg serverConfig, log *slog.Logger, ready fu
 			}
 			healthClose()
 			hb.Stop() // nothing runs in the background after READY
+			// A restore's trial is over only once the journal says so: if that cannot be
+			// written, nothing opens and this start counts as a failed try.
+			if restoreTrial {
+				testDieOnRestoreTrial()
+				if err := restore.Done(cfg.Data, restored.Journal, time.Now()); err != nil {
+					startFail <- fmt.Errorf("the end of the restore could not be written: %w", err)
+					return
+				}
+				cfg.restorePassed(true)
+			}
 			// From here on this database says which server certificates are current. Not
 			// sooner: after a start that failed, a second restore must still warn.
 			if _, err := st.W.ExecContext(agentCtx, `DELETE FROM meta WHERE key = ?`, statebackup.ServersUncheckedKey); err != nil {
@@ -1766,7 +1954,14 @@ func runServer(ctx context.Context, cfg serverConfig, log *slog.Logger, ready fu
 				// The trial passed: done, the snapshot deleted, the job settled, the file
 				// archived; only then the scheduler, the reconciler and the boot run start.
 				cfg.hooks.trial("trial-ready")
-				maint.finish(context.WithoutCancel(agentCtx), upd.State)
+				if err := maint.finish(context.WithoutCancel(agentCtx), upd.State); err != nil {
+					// Still in its trial: nothing opens, and this start is a failed try. A
+					// later start would else count against an update that people work in.
+					startFail <- err
+					return
+				}
+			}
+			if trial || restoreTrial {
 				gate.Open()
 				close(trialDone)
 			}
@@ -1888,4 +2083,14 @@ func startMoveSettle(ctx context.Context, bg *sync.WaitGroup, settle func(contex
 	if settle != nil {
 		bg.Go(func() { settle(ctx) })
 	}
+}
+
+// settledAfterJob is true of the jobs after which a service on another server is settled by
+// that server's resync.
+func settledAfterJob(kind string) bool {
+	switch kind {
+	case jobs.KindVolumeBackup, jobs.KindVolumeBackupScheduled, jobs.KindVolumeRestore, jobs.KindServiceStop, jobs.KindServiceStart:
+		return true
+	}
+	return false
 }

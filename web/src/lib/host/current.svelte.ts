@@ -23,6 +23,12 @@ export function forget(name: string) {
 	Object.assign(srv, { name, s: undefined, gone: false, host: undefined, hostAt: 0, jobs: undefined, jobsError: '', updates: undefined });
 }
 
+/**
+ * A change can end after its page, or all pages of the server, were left: what a page would only read for itself is then
+ * not read.
+ */
+export const onServerPages = () => /^\/servers\/local(\/|$)/.test(location.pathname);
+
 /** Reads what only this server has. Each figure that cannot be read is simply not shown. */
 export async function readOwn(signal?: AbortSignal) {
 	const soft = <T,>(p: Promise<T>) => p.catch(() => undefined);

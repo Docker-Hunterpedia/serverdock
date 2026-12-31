@@ -8,7 +8,7 @@ import { mockHost } from './seed';
 test.use({ storageState: { cookies: [], origins: [] } });
 
 const CHANGE = { id: '0123456789abcdef0123456789abcdef', password: 'off', root: 'off', seconds_left: 180 };
-type State = { waiting: boolean; kept: boolean; proof: boolean; sent: { name: string; body: Record<string, unknown> }[] };
+type State = { waiting: boolean; unfinished?: boolean; kept: boolean; proof: boolean; sent: { name: string; body: Record<string, unknown> }[] };
 
 async function fake(page: Page): Promise<State> {
 	const s: State = { waiting: false, kept: false, proof: false, sent: [] };
@@ -17,7 +17,7 @@ async function fake(page: Page): Promise<State> {
 		...SERVER_READS,
 		'host.jobs_status': () => ({ state: 'on', can_enable: false, job: s.sent.some((x) => x.name === 'host.ssh_set') ? { id: 41, job: 'ssh.set', state: 'succeeded', outcome: 'succeeded' } : undefined }),
 		'host.ssh_set': () => ((s.waiting = true), { job: 41, status: 'queued' }),
-		'host.ssh_wait': () => ({ mine: true, last_id: s.kept || !s.waiting ? CHANGE.id : '', last_kept: s.kept, password: 'off', root: 'keys', console_off: false, ...(s.waiting ? { change: CHANGE } : {}) }),
+		'host.ssh_wait': () => ({ mine: true, last_id: s.kept || !s.waiting ? CHANGE.id : '', last_kept: s.kept, password: 'off', root: 'keys', console_off: false, ...(s.waiting ? { change: { ...CHANGE, unfinished: s.unfinished } } : {}) }),
 		'host.ssh_signins': () => ({
 			known: true, since: Math.floor(Date.now() / 1000) - 86_400, failed: 214, more: false, judged: true, top: [{ address: '203.0.113.77', count: 96 }], guessed: [], keys: [], password_accounts: [], password_since: Math.floor(Date.now() / 1000) - 30 * 86_400,
 			...(s.proof ? { proof: { at: Date.now() * 1000, mono: 1, boot: 'b', pid: 2, account: 'deploy', address: '198.51.100.7', fingerprint: 'SHA256:x' } } : {})
@@ -49,7 +49,7 @@ async function turnRootOff(page: Page) {
 	await dlg.getByRole('button', { name: 'Turn root sign-in off' }).click();
 	// The question closes by itself, and the bar has the focus.
 	await expect(dlg).toBeHidden();
-	await expect(page.getByTestId('ssh-keep')).toBeFocused();
+	await expect(page.getByTestId('keep-bar').getByRole('button', { name: 'Keep' })).toBeFocused();
 }
 
 test.describe('SSH protection', () => {
@@ -71,13 +71,13 @@ test.describe('SSH protection', () => {
 		await page.goto(`${server.baseURL}/shield/ssh`);
 		await turnRootOff(page);
 		expect(bodies(s, 'host.ssh_set')).toEqual([{ password: 'off', root: 'off', seen: 'demo' }]);
-		const bar = page.getByTestId('ssh-keep');
+		const bar = page.getByTestId('keep-bar');
 		await expect(bar).toContainText('root sign-in off');
 		await expect(bar).toContainText('Keep this change?');
 		await expect(bar).toContainText('new terminal window on your computer (not a browser window)');
 		await expect(bar).toContainText('ssh deploy@<server address>');
 		await expect(bar.getByRole('button', { name: 'Keep' })).toHaveAccessibleDescription(/after a new sign-in is seen/);
-		await expect(page.getByTestId('ssh-countdown-said')).toContainText('goes back by itself in 3:00');
+		await expect(page.getByText('Keep this change? It goes back by itself in 180 seconds.')).toBeAttached();
 		await noScroll(page);
 		await expectNoAxeViolations(page, 'a change that waits');
 		const keep = bar.getByRole('button', { name: 'Keep' });
@@ -98,9 +98,9 @@ test.describe('SSH protection', () => {
 		await signIn(page, server, admin);
 		await page.goto(`${server.baseURL}/shield/ssh`);
 		await turnRootOff(page);
-		const bar = page.getByTestId('ssh-keep');
+		const bar = page.getByTestId('keep-bar');
 		await expect(bar).toContainText('account deploy, from 198.51.100.7. Was that you? If it was not you, press Go back.');
-		await expect(page.getByTestId('ssh-countdown-said')).toContainText('A new sign-in was seen: account deploy');
+		await expect(page.getByTestId('ssh-signin-said')).toContainText('A new sign-in was seen: account deploy');
 		await expect(bar.getByRole('button', { name: 'Keep' })).not.toHaveAttribute('aria-disabled', 'true');
 		await bar.getByRole('button', { name: 'Go back' }).click();
 		await expect(bar).toBeHidden();
@@ -114,9 +114,23 @@ test.describe('SSH protection', () => {
 		await page.goto(`${server.baseURL}/shield/ssh`);
 		await turnRootOff(page);
 		await page.route(/\/api\/v1\/actions\/host\.ssh_wait/, (route) => route.abort());
-		const bar = page.getByTestId('ssh-keep');
+		const bar = page.getByTestId('keep-bar');
 		await expect(bar).toContainText('ServerDock is not answering. Whether the change was kept is not known.');
 		await expect(page.getByText(/old settings are back|change is kept/)).toBeHidden();
 		expect(s.waiting).toBe(true);
+	});
+
+	test('a change that SSH was not seen to load has only Go back, and says why', async ({ page, server, admin }) => {
+		const s = await fake(page);
+		s.unfinished = true;
+		await signIn(page, server, admin);
+		await page.goto(`${server.baseURL}/shield/ssh`);
+		s.waiting = true;
+		const bar = page.getByTestId('keep-bar');
+		await expect(bar).toContainText('A change of SSH is not finished.', { timeout: 15_000 });
+		await expect(bar).toContainText('It is not finished, so it cannot be kept. You can press Go back.');
+		await expect(bar).not.toContainText('Another session');
+		await expect(bar.getByRole('button', { name: 'Keep' })).toHaveCount(0);
+		await expect(bar.getByRole('button', { name: 'Go back' })).toBeVisible();
 	});
 });

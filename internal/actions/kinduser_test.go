@@ -34,6 +34,7 @@ func TestEveryKindUserComparisonIsKnown(t *testing.T) {
 	want := map[string]int{
 		"internal/actions/jobactor.go":         1, // the two-factor time travels only with a user
 		"internal/actions/policy.go":           5, // Admin, WithCode, session-only, the own-account list, the two-factor gates
+		"internal/api/uploads.go":              1, // the state backup upload: asks the admin role too
 		"internal/auth/authactions.go":         1, // own-account actions act on the person's own rows
 		"internal/deploy/accessgate.go":        1, // while a database is open: asks Admin too
 		"internal/deploy/deployactions.go":     1, // cancel of a data deploy: asks Admin too
@@ -48,6 +49,8 @@ func TestEveryKindUserComparisonIsKnown(t *testing.T) {
 		"internal/deploy/deployreads.go":       2, // names only for a signed-in session, a member\'s too
 		"internal/deploy/portactions.go":       1, // ports.set: a notice when a token opens a port; the action is admin-only
 		"internal/deploy/requests.go":          1, // visitor addresses: asks for the admin role too
+		"internal/deploy/sharedresolve.go":     1, // signedInAdmin: asks Admin and a session too
+		"internal/deploy/stopped.go":           1, // mayStart: asks Admin too (an administrator's Stop is for an administrator)
 		"internal/deploy/services.go":          1, // KeepVersions: asks for admin scope too
 		"internal/deploy/tunnelvia.go":         1, // viaGate: domains.add and set_via are not in the member list
 		"internal/deploy/volumes.go":           2, // bindPerson and bindBuild: both ask Admin too

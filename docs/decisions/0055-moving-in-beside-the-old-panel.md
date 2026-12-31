@@ -26,3 +26,7 @@
 - The reader has to follow new versions of the old panels.
 - Sending a domain to a container that ServerDock did not make is new. Dokploy's applications are Swarm services on an overlay network, which the proxy on the host may not reach. If the test (plan 0048, B0) fails, the Finish page says that this domain will stop, before anything is changed.
 - An app that runs outside depends on Docker's Swarm mode staying on. Removing the old panel must not leave the Swarm while one is left.
+
+## Change (2026-12-29, plan 0056)
+
+The old panel's API key is not used. Data and records of an old server are read by our own agent there, switched on by root on that server for moving out only, with an end time. The security and systems reviews of plan 0056 found this safer: no long-lived key of another panel is stored. What is worse: while it is on, whoever took over the ServerDock panel can read everything on the old server and stop its apps.

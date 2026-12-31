@@ -21,7 +21,7 @@ func TestTheActionsThatAskForARecentCode(t *testing.T) {
 	want := []string{
 		"auth.passkey_register", "auth.passkey_register_begin", "auth.passkey_remove", "auth.password_change",
 		"auth.recovery_regenerate", "auth.totp_reenrol_dismiss", "auth.totp_reenroll_begin", "auth.totp_reenroll_confirm",
-		"host.autoupdates_set", "host.disk_clean_logs", "host.folder_allow", "host.folder_remove", "host.jobs_enable", "host.reboot", "host.repair_packages", "host.repair_serverdock",
+		"host.autoupdates_set", "host.disk_clean_logs", "host.firewall_set", "host.folder_allow", "host.folder_remove", "host.jobs_enable", "host.reboot", "host.repair_packages", "host.repair_serverdock",
 		"host.service_control_important", "host.ssh_key_remove", "host.ssh_set", "host.swap_make", "host.swap_remove", "host.terminal_off", "host.updates_set", "host.updates_upgrade", "members.set_role", "panel.set_domain", "state.set_passphrase",
 	}
 	// Packages this fixture may leave out register these.

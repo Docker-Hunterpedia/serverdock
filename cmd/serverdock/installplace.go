@@ -220,9 +220,9 @@ func runInstall(ctx context.Context, e *installEnv, o installOpts) int {
 		return ref.Exit
 	}
 	defer unlock()
-	// Under the lock: a change may have been asked for while the release was downloaded.
-	if e.changeArmed() {
-		e.say("serverdock: %s", textChangeWaits)
+	// Looked at again under the lock: a change may have begun during a download.
+	if _, text := e.waitingChange(ctx, e.sshGuard()); text != "" {
+		e.say("serverdock install: %s", text)
 		return 1
 	}
 

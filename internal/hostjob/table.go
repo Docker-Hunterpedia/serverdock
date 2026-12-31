@@ -36,6 +36,14 @@ const (
 	// is no job: nothing is recorded and nothing changes.
 	RootReadKeys = "sshkeys.list"
 
+	// The firewall (plan 0050 D7). firewall.set is a job; firewall.read is a read of the
+	// job socket; keep, back and sync are quick changes of it, under the firewall lock only.
+	JobFirewallSet   = "firewall.set"
+	RootReadFirewall = "firewall.read"
+	QuickKeep        = "firewall.keep"
+	QuickBack        = "firewall.back"
+	QuickSync        = "firewall.sync"
+
 	// SSH protection (plan 0060 D6). ssh.set is a job; keep and back are quick changes of
 	// the job socket, under the SSH lock only, so that Keep is not held up.
 	JobSSHSet    = "ssh.set"
@@ -103,10 +111,15 @@ var jobTable = []Job{
 	{Name: JobRepair, Timeout: 30 * time.Minute, values: noValues},
 	// Long: stopping dpkg half way is worse than waiting.
 	{Name: JobPackages, Timeout: 90 * time.Minute, values: noValues},
+	// It may install the package nftables.
+	{Name: JobFirewallSet, Timeout: 10 * time.Minute, values: firewallValues},
 	{Name: JobSSHSet, Timeout: 3 * time.Minute, values: sshSetValues},
 }
 
 var quickTable = []Job{
+	{Name: QuickKeep, Timeout: 40 * time.Second, values: keepValues},
+	{Name: QuickBack, Timeout: 40 * time.Second, values: backValues},
+	{Name: QuickSync, Timeout: 40 * time.Second, values: noValues},
 	{Name: QuickSSHKeep, Timeout: 40 * time.Second, values: sshKeepValues},
 	{Name: QuickSSHBack, Timeout: 40 * time.Second, values: sshBackValues},
 }
@@ -114,6 +127,7 @@ var quickTable = []Job{
 var rootReadTable = []Job{
 	{Name: RootReadKeys, Timeout: 8 * time.Second, values: noValues},
 	{Name: RootReadCheck, Timeout: 8 * time.Second, values: noValues},
+	{Name: RootReadFirewall, Timeout: 8 * time.Second, values: noValues},
 }
 
 var readTable = []Job{
@@ -186,12 +200,19 @@ func autoValues(v map[string]json.RawMessage) (map[string]string, bool) {
 	return nil, false
 }
 
+// newKey says a text is a key that may be added. internal/hostssh sets it; a program without
+// it (serverdock-host, the agent) cannot add keys.
+var newKey func(string) bool
+
+// SetNewKeyCheck is called once, by internal/hostssh when it is linked.
+func SetNewKeyCheck(f func(string) bool) { newKey = f }
+
 func keyAddValues(v map[string]json.RawMessage) (map[string]string, bool) {
 	out, ok := strs(v, "account", "key")
 	if !ok || !ValidAccount(out["account"]) {
 		return nil, false
 	}
-	if _, err := ParseNewKey(out["key"]); err != nil {
+	if newKey == nil || !newKey(out["key"]) {
 		return nil, false
 	}
 	return out, true

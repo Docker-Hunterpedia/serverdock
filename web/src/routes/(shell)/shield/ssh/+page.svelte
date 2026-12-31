@@ -2,13 +2,15 @@
 	// ShieldDock > SSH protection (plan 0060): who can sign in to this server over SSH. A change is a job on the server, and
 	// goes back by itself unless it is kept within 3 minutes. What shows is what the server says.
 	import { goto } from '$app/navigation';
-	import { onDestroy, onMount, tick } from 'svelte';
+	import { onDestroy, onMount } from 'svelte';
 	import { ApiError, actionCall, giveUpAfter, runAction, signedOutReason, type ActionInput, type ActionName } from '../../../../lib/api';
 	import Badge from '../../../../lib/Badge.svelte';
 	import Card from '../../../../lib/Card.svelte';
 	import GuideLink from '../../../../lib/GuideLink.svelte';
 	import CopyCommand from '../../../../lib/host/CopyCommand.svelte';
 	import HostRun from '../../../../lib/host/HostRun.svelte';
+	import KeepBar from '../../../../lib/host/KeepBar.svelte';
+	import { KEPT, NOT_KNOWN_BACK, NOT_KNOWN_KEPT, WAIT_OVER, WENT_BACK, limited } from '../../../../lib/host/keep';
 	import JobsGate from '../../../../lib/host/JobsGate.svelte';
 	import { readJobs, srv } from '../../../../lib/host/current.svelte';
 	import { readKeys, type HostKeys } from '../../../../lib/host/jobs';
@@ -24,8 +26,6 @@
 
 	const RESET = 'sudo serverdock ssh reset';
 	const BY_HAND = 'sudo rm /etc/ssh/sshd_config.d/00-serverdock.conf && sudo systemctl try-reload-or-restart ssh';
-	const NO_ANSWER = 'ServerDock is not answering. Whether the change was kept is not known. If it was not, it goes back by itself.';
-	const TIME_OVER = 'The time is over. Waiting for the server to say what happened.';
 	const READ_MS = 5000;
 	const ACT_MS = 10_000;
 
@@ -34,22 +34,18 @@
 	let signIns: SignIns | undefined = $state();
 	let keysError = $state('');
 	let signInsFailed = $state(false);
-	let error = $state('');
+	// What Keep or Go back said when it did not work; a later read does not wipe it.
+	let actionError = $state('');
 	let said = $state('');
 	let announced = $state('');
 	let ticked = $state(false);
 	let busy = $state(false);
 	let run: HostRun | undefined = $state();
-	let barEl: HTMLElement | undefined = $state();
+	let bar: KeepBar | undefined = $state();
 	let ctrl: AbortController | undefined;
 	let timer: ReturnType<typeof setTimeout> | undefined;
 	let gone = false;
-	/** When the seconds that are left were read, by this browser's clock. */
-	let readAt = 0;
-	let left = $state(0);
 	let signInsAt = 0;
-	/** The last read of the change that waits had no answer. */
-	let lost = $state(false);
 	/** Until then a change is expected: the job that made it just ended. */
 	let expectUntil = 0;
 	/** The sign-in that was announced. */
@@ -81,27 +77,25 @@
 			signInsFailed = true;
 		}
 	}
-	const clockWords = (s: number) => `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
-	const remaining = (w: Wait) => Math.max(0, (w.change?.seconds_left ?? 0) - Math.floor((Date.now() - readAt) / 1000));
-
-	/** Reads the change that waits, from files on the server; root is not asked. */
-	async function loadWait() {
+	// One read at a time: a second asker waits for the first one's answer.
+	let running: Promise<boolean> | undefined;
+	/** Reads the change that waits, from files on the server; false when there was no answer. */
+	function loadWait(): Promise<boolean> {
+		running ??= readWait().finally(() => (running = undefined));
+		return running;
+	}
+	async function readWait(): Promise<boolean> {
 		let w: Wait;
 		try {
 			w = await runAction<Wait>('host.ssh_wait', {}, giveUpAfter(READ_MS));
 		} catch {
-			lost = true; // the countdown goes on; the next look may work
-			return;
+			return false; // the countdown goes on; the next look may work
 		}
-		lost = false;
 		const before = wait?.change;
 		wait = w;
-		readAt = Date.now();
 		if (w.change && w.change.id !== before?.id) {
 			ticked = false;
-			said = error = '';
-			left = remaining(w);
-			announced = `A change of SSH waits. It goes back by itself in ${clockWords(left)} unless you keep it.`;
+			said = actionError = announced = '';
 			// A sign-in from before this change says nothing about it.
 			if (signIns) signIns.proof = signIns.other = undefined;
 			void loadSignIns();
@@ -110,13 +104,10 @@
 			announced = '';
 			await Promise.all([loadKeys(), loadSignIns()]);
 			// "The old settings are back" only when the files say so and nothing is noticed.
-			said =
-				w.last_id === before.id && w.last_kept
-					? 'The change is kept.'
-					: (w.password !== before.password || w.root !== before.root) && !keys?.protection.notice
-						? 'The change was not kept. The old settings are back.'
-						: 'The wait is over. See the settings below.';
+			said = w.last_id === before.id && w.last_kept ? KEPT : (w.password !== before.password || w.root !== before.root) && !keys?.protection.notice ? WENT_BACK : WAIT_OVER;
+			if (said === KEPT) actionError = '';
 		}
+		return true;
 	}
 	async function poll() {
 		if (gone) return;
@@ -126,17 +117,6 @@
 		}
 		if (!gone) timer = setTimeout(poll, wait?.change || Date.now() < expectUntil ? 2000 : 10_000);
 	}
-	// The countdown is shown every second and announced when it passes a mark.
-	const clock = setInterval(() => {
-		if (!wait?.change) return;
-		const s = remaining(wait);
-		if (s === left) return;
-		const mark = [10, 30, 60].find((m) => left > m && s <= m);
-		if (s === 0) announced = TIME_OVER;
-		else if (mark) announced = `${s} seconds left to keep the change.`;
-		left = s;
-	}, 500);
-
 	const on = $derived(srv.jobs?.state === 'on');
 	let first = true;
 	$effect(() => {
@@ -152,11 +132,12 @@
 		gone = true;
 		ctrl?.abort();
 		clearTimeout(timer);
-		clearInterval(clock);
 	});
 
 	const p = $derived(keys?.protection);
 	const change = $derived(wait?.change ?? undefined);
+	// For the Keep bar: a new object for every answer. A change that SSH was not seen to load has only Go back.
+	const barState = $derived(wait ? { waiting: !!wait.change, seconds: wait.change?.seconds_left ?? 0, canKeep: !!wait.mine && !wait.change?.unfinished } : undefined);
 	const passwordLogin = $derived(keys?.ssh.accepts_passwords);
 	const stateProblem = $derived(
 		p?.state === 'foreign'
@@ -205,7 +186,7 @@
 	/** Asks for one change; the job then applies it and the Keep bar follows. */
 	async function ask(to: { password: 'off' | 'own'; root: 'keys' | 'off' | 'own' }, title: string, happens: string, confirm: string, lines: string[] = []) {
 		if (!p) return;
-		said = error = '';
+		said = actionError = '';
 		const stricter = (to.password === 'off' && p.password !== 'off') || (to.root === 'off' && p.root !== 'off') || (to.root === 'keys' && p.root === 'own');
 		const seen = p.seen;
 		await run?.ask({
@@ -227,8 +208,7 @@
 				if (wait?.change) {
 					// The bar is behind the open question, and its button may be gone.
 					run?.close();
-					await tick();
-					requestAnimationFrame(() => barEl?.focus());
+					await bar?.focus();
 				}
 			}
 		});
@@ -236,24 +216,26 @@
 
 	async function answer(what: 'keep' | 'back') {
 		if (!change || busy) return;
-		error = said = '';
+		actionError = said = '';
 		busy = true;
 		const id = change.id;
 		try {
 			await (what === 'keep'
-				? runAction(...actionCall('host.ssh_keep', { id, proof: signIns?.proof ? 'signin' : 'tick' }, giveUpAfter(ACT_MS)))
-				: runAction(...actionCall('host.ssh_back', { id }, giveUpAfter(ACT_MS))));
+				? runAction(...actionCall('host.ssh_keep', { id, proof: signIns?.proof ? 'signin' : 'tick' }, limited(new AbortController().signal, ACT_MS)))
+				: runAction(...actionCall('host.ssh_back', { id }, limited(new AbortController().signal, ACT_MS))));
 		} catch (e) {
 			if (!(e instanceof ApiError)) throw e;
 			if (e.status === 401) return void (await goto(`/signed-out?reason=${signedOutReason(e.code)}`));
-			error = e.code === 'network' ? `No answer, so it is not known whether the change ${what === 'keep' ? 'was kept' : 'went back'}.` : mutationMessage(e);
+			actionError = e.code !== 'network' ? mutationMessage(e) : what === 'keep' ? NOT_KNOWN_KEPT : NOT_KNOWN_BACK;
 		} finally {
+			// A read that started before this is not the answer to it.
+			await running;
+			await loadWait();
 			busy = false;
 		}
-		await loadWait();
 	}
 	/** Why Keep is not possible yet; "" when it is. */
-	const whyNotKeep = $derived(left === 0 ? TIME_OVER : !signIns?.proof && !ticked ? 'Keep works after a new sign-in is seen, or after you tick the box.' : '');
+	const whyNotKeep = $derived(!signIns?.proof && !ticked ? 'Keep works after a new sign-in is seen, or after you tick the box.' : '');
 </script>
 
 <svelte:head><title>SSH protection · ShieldDock · ServerDock</title></svelte:head>
@@ -270,46 +252,41 @@
 
 <HostRun bind:this={run} />
 <JobsGate>
-	<div class="sr" role="status" data-testid="ssh-countdown-said">{announced}</div>
+	<KeepBar
+		bind:this={bar}
+		state={barState}
+		read={loadWait}
+		change={change ? `${change.unfinished ? 'A change of SSH is not finished. ' : ''}${waitWords(change)}` : ''}
+		blocked={whyNotKeep}
+		backOnly={change?.unfinished ? 'It is not finished, so it cannot be kept. You can press Go back.' : ''}
+		error={actionError}
+		{busy}
+		returnTo="pw-title"
+		onkeep={() => answer('keep')}
+		onback={() => answer('back')}
+	>
+		<p>Your browser cannot prove that SSH still works. Test it first:</p>
+		<ol>
+			<li>Keep your open terminal open.</li>
+			<li>
+				Open a new terminal window on your computer (not a browser window) and connect. Put your server’s address in place of <code>&lt;server address&gt;</code>.
+				{#each testers as t (t.account)}<CopyCommand say={`Connect as ${t.account}:`} text={`ssh ${t.account}@<server address>`} />{:else}<CopyCommand say="Connect with your account:" text={'ssh <account>@<server address>'} />{/each}
+			</li>
+			<li>If you get in without a password, come back here and press Keep. If not, press Go back.</li>
+		</ol>
+		{#if signIns?.proof}
+			<p><StatusIcon name="info" /> A sign-in with a key was seen at {when(signIns.proof.at / 1000)}, account {signIns.proof.account}, from {signIns.proof.address}. Was that you? If it was not you, press Go back.</p>
+		{:else}
+			<p class="note">No new sign-in with a key has been seen yet.</p>
+			{#if signIns?.other}<p class="note">A sign-in of {signIns.other.account} from {signIns.other.address} was seen. It does not count: {signIns.other_from_here ? 'it came from this server or one of its containers, not from your computer.' : 'that account cannot act as root with a key that was checked.'}</p>{/if}
+			<label class="chk"><input type="checkbox" bind:checked={ticked} /> Keep without testing: I did not test SSH. If it does not work, I can get in through my provider’s console (the screen your provider gives to reach the server without SSH).</label>
+		{/if}
+	</KeepBar>
+	<div class="sr" role="status" data-testid="ssh-signin-said">{announced}</div>
 	<p class="said" role="status">{#if said}<StatusIcon name="info" /> {said}{/if}</p>
 	<div role="alert">
-		{#if error}<p><StatusIcon name="error" /> {error}</p>{/if}
 		{#if keysError}<p><StatusIcon name="error" /> {keysError} <button type="button" onclick={loadKeys}>Try again</button></p>{/if}
 	</div>
-
-	{#if change}
-		<div class="keep" role="group" aria-labelledby="keep-title" tabindex="-1" bind:this={barEl} data-testid="ssh-keep">
-			<p><StatusIcon name="warn" /> <b id="keep-title">{change.unfinished ? 'A change of SSH is not finished.' : 'Keep this change?'}</b> {waitWords(change)} It goes back by itself in <span class="clock">{clockWords(left)}</span>.</p>
-			{#if lost}<p role="alert"><StatusIcon name="error" /> {NO_ANSWER}</p>{/if}
-			{#if change.unfinished}
-				<p>If it does not finish, it goes back by itself.</p>
-			{:else if !wait?.mine}
-				<p>Another session made this change. Only it can keep it. You can press Go back.</p>
-			{:else}
-				<p>Your browser cannot prove that SSH still works. Test it first:</p>
-				<ol>
-					<li>Keep your open terminal open.</li>
-					<li>
-						Open a new terminal window on your computer (not a browser window) and connect. Put your server’s address in place of <code>&lt;server address&gt;</code>.
-						{#each testers as t (t.account)}<CopyCommand say={`Connect as ${t.account}:`} text={`ssh ${t.account}@<server address>`} />{:else}<CopyCommand say="Connect with your account:" text={'ssh <account>@<server address>'} />{/each}
-					</li>
-					<li>If you get in without a password, come back here and press Keep. If not, press Go back.</li>
-				</ol>
-				{#if signIns?.proof}
-					<p><StatusIcon name="info" /> A sign-in with a key was seen at {when(signIns.proof.at / 1000)}, account {signIns.proof.account}, from {signIns.proof.address}. Was that you? If it was not you, press Go back.</p>
-				{:else}
-					<p class="note">No new sign-in with a key has been seen yet.</p>
-					{#if signIns?.other}<p class="note">A sign-in of {signIns.other.account} from {signIns.other.address} was seen. It does not count: {signIns.other_from_here ? 'it came from this server or one of its containers, not from your computer.' : 'that account cannot act as root with a key that was checked.'}</p>{/if}
-					<label class="chk"><input type="checkbox" bind:checked={ticked} /> Keep without testing: I did not test SSH. If it does not work, I can get in through my provider’s console (the screen your provider gives to reach the server without SSH).</label>
-				{/if}
-				{#if whyNotKeep}<p class="hint" id="keep-why">{whyNotKeep}</p>{/if}
-			{/if}
-			<div class="actions">
-				{#if !change.unfinished && wait?.mine}<button type="button" class={whyNotKeep ? '' : 'primary'} aria-disabled={whyNotKeep || busy ? 'true' : undefined} aria-describedby={whyNotKeep ? 'keep-why' : undefined} onclick={() => !whyNotKeep && answer('keep')}>Keep</button>{/if}
-				<button type="button" aria-disabled={busy ? 'true' : undefined} onclick={() => answer('back')}>Go back</button>
-			</div>
-		</div>
-	{/if}
 
 	{#if p && keys}
 		{#if p.notice}
@@ -397,22 +374,7 @@
 </JobsGate>
 
 <style>
-	.keep {
-		margin: 0 0 1.125rem;
-		padding: 0.75rem 1rem;
-		border: 2px solid var(--amber);
-		border-radius: 0.75rem;
-		background: var(--surface);
-	}
-	.keep p {
-		margin: 0 0 0.5rem;
-	}
-	.clock {
-		font-weight: 700;
-		font-variant-numeric: tabular-nums;
-	}
-	.btns,
-	.keep .actions {
+	.btns {
 		display: flex;
 		flex-wrap: wrap;
 		gap: 0.5rem;

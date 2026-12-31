@@ -9,6 +9,8 @@ import (
 	"errors"
 	"fmt"
 	"time"
+
+	"github.com/Docker-Hunterpedia/serverdock/internal/actions"
 )
 
 // ReenrollTTL is how long a pending re-enrolment lasts; ReenrollTries how many
@@ -43,6 +45,19 @@ func (s *Store) revokeAllTx(ctx context.Context, tx *sql.Tx, userID int64, keepT
 	return sessions, tokens, nil
 }
 
+// sessionLivesTx refuses a change whose session ended while the request was running: a
+// sign-out, or a reset of the login on the server (plan 0055), must not be undone by it.
+func sessionLivesTx(ctx context.Context, tx *sql.Tx, userID int64, publicID string) error {
+	var live bool
+	if err := tx.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM sessions WHERE public_id = ? AND user_id = ?)`, publicID, userID).Scan(&live); err != nil {
+		return err
+	}
+	if !live {
+		return &actions.DeniedError{Reason: "needs a session that is still signed in"}
+	}
+	return nil
+}
+
 // PasswordHash returns the user's stored PHC string ("" when there is none).
 func (s *Store) PasswordHash(ctx context.Context, userID int64) (string, error) {
 	var h sql.NullString
@@ -52,10 +67,11 @@ func (s *Store) PasswordHash(ctx context.Context, userID int64) (string, error) 
 
 // ChangePassword stores a new password hash and, in the same transaction, revokes
 // every session (the current one too) and pending sign-in and, unless keepTokens,
-// every API token.
-func (s *Store) ChangePassword(ctx context.Context, userID int64, newPHC string, keepTokens bool) (sessions, tokens int64, err error) {
+// every API token. verifiedPHC is the hash the current password was checked against: a
+// password that changed meanwhile is not overwritten.
+func (s *Store) ChangePassword(ctx context.Context, userID int64, verifiedPHC, newPHC string, keepTokens bool) (sessions, tokens int64, err error) {
 	err = s.write(ctx, func(tx *sql.Tx) error {
-		res, err := tx.ExecContext(ctx, `UPDATE users SET password_hash = ?, password_changed_at = ? WHERE id = ? AND password_hash IS NOT NULL`, newPHC, s.now().Unix(), userID)
+		res, err := tx.ExecContext(ctx, `UPDATE users SET password_hash = ?, password_changed_at = ? WHERE id = ? AND password_hash = ?`, newPHC, s.now().Unix(), userID, verifiedPHC)
 		if err != nil {
 			return err
 		}
@@ -74,7 +90,7 @@ func (s *Store) ChangePassword(ctx context.Context, userID int64, newPHC string,
 // ReenrollBegin creates a pending TOTP seed for the signed-in user (sealed, AAD
 // users/<id>/totp_pending_seed, valid 10 minutes, 5 confirm tries), replacing an
 // earlier pending enrolment. The current seed keeps working until confirmed.
-func (s *Store) ReenrollBegin(ctx context.Context, userID int64, label string) (EnrollResult, error) {
+func (s *Store) ReenrollBegin(ctx context.Context, userID int64, publicID, label string) (EnrollResult, error) {
 	seed, err := NewTOTPSeed()
 	if err != nil {
 		return EnrollResult{}, err
@@ -89,6 +105,9 @@ func (s *Store) ReenrollBegin(ctx context.Context, userID int64, label string) (
 	}
 	id := base64.RawURLEncoding.EncodeToString(idRaw[:])
 	err = s.write(ctx, func(tx *sql.Tx) error {
+		if err := sessionLivesTx(ctx, tx, userID, publicID); err != nil {
+			return err
+		}
 		res, err := tx.ExecContext(ctx, `UPDATE users SET totp_pending_seed = ?, totp_pending_expires_at = ?, totp_pending_enrollment_hash = ?, totp_pending_tries = ? WHERE id = ?`,
 			ct, s.now().Add(ReenrollTTL).Unix(), hashSecret(id), ReenrollTries, userID)
 		if err != nil {
@@ -120,7 +139,7 @@ func (e *ReenrollError) Unwrap() error { return e.Err }
 // (sealed under users/<id>/totp_seed), records the code's counter, records how the
 // panel was reached, and revokes every session and, unless keepTokens, every API
 // token. The caller clears the session cookie.
-func (s *Store) ReenrollConfirm(ctx context.Context, userID int64, enrollmentID, code, hostKind string, keepTokens bool) (sessions, tokens int64, err error) {
+func (s *Store) ReenrollConfirm(ctx context.Context, userID int64, publicID, enrollmentID, code, hostKind string, keepTokens bool) (sessions, tokens int64, err error) {
 	switch hostKind {
 	case "ip", "localhost", "name":
 	default:
@@ -133,6 +152,9 @@ func (s *Store) ReenrollConfirm(ctx context.Context, userID int64, enrollmentID,
 	var pending, enrollHash []byte
 	var tries int
 	err = s.write(ctx, func(tx *sql.Tx) error {
+		if err := sessionLivesTx(ctx, tx, userID, publicID); err != nil {
+			return err
+		}
 		var expires sql.NullInt64
 		if err := tx.QueryRowContext(ctx, `SELECT totp_pending_seed, totp_pending_enrollment_hash, totp_pending_expires_at, totp_pending_tries FROM users WHERE id = ?`, userID).
 			Scan(&pending, &enrollHash, &expires, &tries); err != nil {
@@ -184,6 +206,9 @@ func (s *Store) ReenrollConfirm(ctx context.Context, userID int64, enrollmentID,
 		return 0, 0, err
 	}
 	err = s.write(ctx, func(tx *sql.Tx) error {
+		if err := sessionLivesTx(ctx, tx, userID, publicID); err != nil {
+			return err
+		}
 		res, err := tx.ExecContext(ctx, `UPDATE users SET totp_seed = ?, totp_last_counter = ?, totp_enrolled_host = COALESCE(NULLIF(?, ''), totp_enrolled_host), totp_confirmed_at = ?,
 			totp_pending_seed = NULL, totp_pending_expires_at = NULL, totp_pending_enrollment_hash = NULL, totp_pending_tries = 0
 			WHERE id = ? AND totp_pending_enrollment_hash = ? AND password_hash IS NOT NULL`, sealed, counter, hostKind, now, userID, enrollHash)
@@ -204,12 +229,15 @@ func (s *Store) ReenrollConfirm(ctx context.Context, userID int64, enrollmentID,
 
 // RegenerateRecoveryCodes replaces all ten recovery codes and returns the new ones
 // (shown once).
-func (s *Store) RegenerateRecoveryCodes(ctx context.Context, userID int64) ([]string, error) {
+func (s *Store) RegenerateRecoveryCodes(ctx context.Context, userID int64, publicID string) ([]string, error) {
 	codes, hashes, err := NewRecoveryCodes()
 	if err != nil {
 		return nil, err
 	}
 	err = s.write(ctx, func(tx *sql.Tx) error {
+		if err := sessionLivesTx(ctx, tx, userID, publicID); err != nil {
+			return err
+		}
 		if _, err := tx.ExecContext(ctx, `DELETE FROM recovery_codes WHERE user_id = ?`, userID); err != nil {
 			return err
 		}
@@ -220,7 +248,10 @@ func (s *Store) RegenerateRecoveryCodes(ctx context.Context, userID int64) ([]st
 		}
 		return nil
 	})
-	return codes, err
+	if err != nil {
+		return nil, err
+	}
+	return codes, nil
 }
 
 // ---- sessions of one user -----------------------------------------------------

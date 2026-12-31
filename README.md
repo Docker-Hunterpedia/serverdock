@@ -4,7 +4,7 @@
   </a>
   <br><br>
 
-  <a href="https://github.com/Docker-Hunterpedia/serverdock/releases/latest"><img src="https://img.shields.io/badge/release-v0.2.0-fafafa?labelColor=18181b" alt="Latest release: v0.2.0"></a> <a href="LICENSE"><img src="https://img.shields.io/badge/license-AGPL--3.0-fafafa?labelColor=18181b" alt="License: AGPL-3.0"></a> <img src="https://img.shields.io/badge/Debian%20%C2%B7%20Ubuntu-amd64%20%C2%B7%20arm64-fafafa?labelColor=18181b" alt="Debian and Ubuntu, amd64 and arm64">
+  <a href="https://github.com/Docker-Hunterpedia/serverdock/releases/latest"><img src="https://img.shields.io/badge/release-v0.2.1-fafafa?labelColor=18181b" alt="Latest release: v0.2.1"></a> <a href="LICENSE"><img src="https://img.shields.io/badge/license-AGPL--3.0-fafafa?labelColor=18181b" alt="License: AGPL-3.0"></a> <img src="https://img.shields.io/badge/Debian%20%C2%B7%20Ubuntu-amd64%20%C2%B7%20arm64-fafafa?labelColor=18181b" alt="Debian and Ubuntu, amd64 and arm64">
 
   <p>
     <a href="https://serverdock.oday-bakkour.com"><b>Website</b></a> ·
@@ -30,7 +30,7 @@ curl -fsSL --proto '=https' https://serverdock.oday-bakkour.com/install.sh | sud
 Open the address it prints, enter the setup token, and deploy your first app. The [first deploy guide](docs/guides/first-deploy.md) goes through it step by step. If you prefer to check the installer before you run it, follow [Verify first](docs/install.md#verify-first-recommended).
 
 > [!NOTE]
-> ServerDock is young: the latest release is v0.2.0. Use it for apps whose data is also backed up elsewhere.
+> ServerDock is young: the latest release is v0.2.1. Use it for apps whose data is also backed up elsewhere.
 
 ## ✨ Features
 

@@ -5,10 +5,12 @@ package actions
 // refuses another one. Since plan 0047 it also pins who may call at all, and the actions that
 // change something are pinned as well. None of them is in member.go, so members are refused all.
 var pinnedReads = map[string]pinned{
-	"backups.targets":         {scope: ScopeAdmin}, // shows addresses
-	"databases.upgrade_check": {scope: ScopeAdmin}, // signs in to the live database and lists its users
-	"volumes.list":            {scope: ScopeRead},  // no addresses, no raw error text
-	"volumes.backups":         {scope: ScopeRead},
+	// Plan 0051: the values of shared variables, for a signed-in admin with a one-time code.
+	"projects.variables_reveal": {scope: ScopeAdmin, sensitive: true, sessionOnly: true, auditRead: true, ownCode: true},
+	"backups.targets":           {scope: ScopeAdmin}, // shows addresses
+	"databases.upgrade_check":   {scope: ScopeAdmin}, // signs in to the live database and lists its users
+	"volumes.list":              {scope: ScopeRead},  // no addresses, no raw error text
+	"volumes.backups":           {scope: ScopeRead},
 	// Plan 0047, all for a signed-in person only: who had a shell; a database's tables; and
 	// its rows and keys, which are secrets and other people's data, so they are
 	// Sensitive too. What is read of a database is in the audit log.
@@ -27,14 +29,28 @@ var pinnedReads = map[string]pinned{
 	"host.server_settings": {scope: ScopeAdmin, sessionOnly: true},
 	"host.ssh_keys":        {scope: ScopeAdmin, sessionOnly: true},
 	// Plan 0060: the change that waits, and the sign-ins with their addresses.
-	"host.ssh_wait":    {scope: ScopeAdmin, sessionOnly: true},
-	"host.ssh_signins": {scope: ScopeAdmin, sessionOnly: true},
-	"host.check":       {scope: ScopeAdmin, sessionOnly: true},
+	"host.ssh_wait":         {scope: ScopeAdmin, sessionOnly: true},
+	"host.ssh_signins":      {scope: ScopeAdmin, sessionOnly: true},
+	"host.check":            {scope: ScopeAdmin, sessionOnly: true},
+	"state.restore_sources": {scope: ScopeAdmin, sessionOnly: true},
+	"state.restore_status":  {scope: ScopeAdmin, sessionOnly: true},
+	// Plan 0050: the server's firewall.
+	"host.firewall": {scope: ScopeAdmin, sessionOnly: true},
 }
 
 // pinnedChanges is the same for the actions of plan 0047 that change something.
 var pinnedChanges = map[string]pinned{
-	"terminal.open": {risk: RiskMutate, scope: ScopeAdmin, sensitive: true, sessionOnly: true},
+	// Plan 0051: one write changes what many services run.
+	"projects.variables_set": {risk: RiskMutate, scope: ScopeAdmin, sensitive: true, sessionOnly: true},
+	// Plan 0054: removes containers that nothing else describes. The name is typed.
+	"state.outside_remove": {risk: RiskDestructive, scope: ScopeAdmin, sensitive: true, sessionOnly: true},
+	// Plan 0054: the restore of ServerDock's own state. The restore and going back take a code
+	// of their own each time: they outlive the session.
+	"state.upload_begin": {risk: RiskMutate, scope: ScopeAdmin, sensitive: true, sessionOnly: true},
+	"state.restore_try":  {risk: RiskMutate, scope: ScopeAdmin, sensitive: true, sessionOnly: true},
+	"state.restore":      {risk: RiskDestructive, scope: ScopeAdmin, sessionOnly: true, ownCode: true},
+	"state.restore_back": {risk: RiskDestructive, scope: ScopeAdmin, sessionOnly: true, ownCode: true},
+	"terminal.open":      {risk: RiskMutate, scope: ScopeAdmin, sensitive: true, sessionOnly: true},
 	// Not Sensitive: it takes a code of its own as a secret input and uses it up (track B).
 	"terminal.open_host": {risk: RiskDestructive, scope: ScopeAdmin, sessionOnly: true, ownCode: true},
 	"terminal.end":       {risk: RiskMutate, scope: ScopeAdmin, sessionOnly: true},
@@ -50,6 +66,15 @@ var pinnedChanges = map[string]pinned{
 	// An SSH key and the terminal outlive the session: a code of their own each time (D4).
 	"host.ssh_key_add": {risk: RiskMutate, scope: ScopeAdmin, sensitive: true, sessionOnly: true, ownCode: true},
 	"host.terminal_on": {risk: RiskMutate, scope: ScopeAdmin, sensitive: true, sessionOnly: true, ownCode: true},
+	// Plan 0050: Keep and Go back take no code: they follow the change that asked for one.
+	"host.firewall_keep": {risk: RiskMutate, scope: ScopeAdmin, sensitive: true, sessionOnly: true},
+	"host.firewall_back": {risk: RiskMutate, scope: ScopeAdmin, sensitive: true, sessionOnly: true},
+}
+
+// pinnedMerged are the changes whose repeats share one audit row (MergeAudit). Members and
+// tokens may make them: they change layout only (plan 0051 D12).
+var pinnedMerged = map[string]pinned{
+	"projects.layout_set": {risk: RiskMutate, scope: ScopeWrite, mergeAudit: true},
 }
 
 type pinned struct {
@@ -60,6 +85,7 @@ type pinned struct {
 	auditRead   bool
 	ownCode     bool
 	recentCode  bool
+	mergeAudit  bool
 }
 
 // pinnedRecentCode are the actions that change how a person signs in, who administers, or who
@@ -92,6 +118,7 @@ var pinnedRecentCode = map[string]pinned{
 	"host.terminal_off":              handOver,
 	"host.folder_allow":              handOver,
 	"host.folder_remove":             handOver,
+	"host.firewall_set":              handOver,
 	"host.repair_serverdock":         handOver,
 	"host.repair_packages":           handOver,
 	// Restarting the server and installing updates (plan 0049 D4, amends ADR 0052).
@@ -118,6 +145,9 @@ func pinnedOf(name string) (pinned, bool) {
 		return p, true
 	}
 	if p, ok := pinnedChanges[name]; ok {
+		return p, true
+	}
+	if p, ok := pinnedMerged[name]; ok {
 		return p, true
 	}
 	p, ok := pinnedRecentCode[name]

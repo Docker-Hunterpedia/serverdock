@@ -63,7 +63,7 @@ func newBuildWiring(st *store.Store, box *secretbox.Box, docker *dockerapi.Clien
 	gh := &github.App{DB: st, Box: box, Cache: cache, Policy: pol, Log: log}
 	w := &buildWiring{
 		builder: b, github: gh,
-		engine: &deploy.BuildEngine{DB: st, Box: box, Builder: b, GitHub: gh, Log: log, Statuses: &commitstatus.Client{Policy: pol}},
+		engine: &deploy.BuildEngine{DB: st, Box: box, Builder: b, GitHub: gh, Log: log, Policy: pol, Statuses: &commitstatus.Client{Policy: pol}},
 		hooks: serverHooks{generic: &webhook.Resolver{DB: st, Box: box, Cache: cache, ImageHook: webhook.ImageHook(st, box, cache, nil),
 			Pulls: webhook.PreviewHooks{DB: st, Box: box}.Lookup}, gh: gh},
 	}

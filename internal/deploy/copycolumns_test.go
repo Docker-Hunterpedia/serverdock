@@ -29,7 +29,10 @@ var copyColumns = map[string]map[string]string{
 		"database_open": reset,
 		"run_json":      copied,
 		// Plan 0046: only a state restore holds an app, and a push refused was refused on the original.
-		"restore_hold": reset, "refused_push_at": reset, "refused_push_commit": reset, "refused_push_reason": reset,
+		"restore_hold": reset, "refused_push_stopped": reset,
+		// Plan 0052: a copy was never stopped.
+		"stopped_at": reset, "stop_job_id": reset, "stopped_by_kind": reset, "stopped_by_id": reset, "stopped_by_admin": reset,
+		"refused_push_at": reset, "refused_push_commit": reset, "refused_push_reason": reset,
 	},
 	"git_sources": {
 		"service_id": reset, "kind": copied, "repo_url": copied, "branch": copied, "dockerfile": copied, "context_dir": copied,
@@ -37,6 +40,8 @@ var copyColumns = map[string]map[string]string{
 		"updated_at": reset, "static_folder": copied, "status_provider": noted, "status_credential_id": noted, "config_path": copied,
 		// Plan 0045: pinned_ref is written by ServerDock on a preview's service only.
 		"method": copied, "pinned_ref": reset,
+		// Plan 0066: learned about this app's source; the copy learns its own.
+		"repo_id": reset, "check_at": reset, "check_commit": reset, "check_result": reset, "repo_warning": reset, "repo_warning_at": reset,
 	},
 	"databases": {
 		"service_id": reset, "engine": copied, "db_name": copied, "db_user": copied, "schedule_cron": noted, "schedule_tz": reset,
@@ -80,6 +85,7 @@ var copyTables = map[string]string{
 	"image_hooks": noted,
 	// Plan 0047: a terminal belongs to the containers it ran in, and the copy's new database has no reader account.
 	"terminal_sessions": reset, "database_readers": reset,
+	"service_positions": reset, // plan 0051: the copy's cards are placed afresh
 }
 
 func TestEveryColumnAndTableIsDecidedByACopy(t *testing.T) {

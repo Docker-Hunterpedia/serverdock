@@ -525,6 +525,21 @@ button:disabled:hover {
 	margin: 0.25rem 0 0;
 	text-align: center;
 }
+.auth details.help pre {
+	margin: 0.25rem 0 0;
+	padding: 0.5rem 0.625rem;
+	border-radius: 0.375rem;
+	background: var(--code-bg);
+	color: var(--code-text);
+	white-space: pre-wrap;
+}
+/* A link on a line of its own is a target of its own. */
+.auth a.standalone {
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	min-height: var(--target);
+}
 .auth .foot {
 	display: flex;
 	flex-wrap: wrap;
@@ -691,6 +706,13 @@ dialog {
 	border: 1px solid var(--field);
 	border-radius: 0.625rem;
 	background: var(--surface);
+}
+.alerts .status-warning {
+	margin: 0.25rem 0 0;
+	font-weight: 600;
+}
+.alerts .status-warning:first-child {
+	margin-top: 0;
 }
 .actions {
 	display: flex;

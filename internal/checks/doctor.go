@@ -30,7 +30,7 @@ import (
 func unitWanted() [][2]string {
 	return [][2]string{
 		{"Type", "notify"}, {"NotifyAccess", "main"}, {"User", "serverdock"}, {"Group", "serverdock"},
-		{"StartLimitBurst", "5"},
+		{"StartLimitBurst", "10"},
 		{"Restart", "always"}, {"RestartPreventExitStatus", "78"},
 		{"NoNewPrivileges", "yes"}, {"ProtectSystem", "strict"}, {"ProtectHome", "read-only"},
 		{"PrivateTmp", "yes"}, {"PrivateDevices", "yes"}, {"PrivateIPC", "yes"}, {"RemoveIPC", "yes"},
@@ -42,6 +42,8 @@ func unitWanted() [][2]string {
 		{"LockPersonality", "yes"}, {"MemoryDenyWriteExecute", "yes"},
 		{"SystemCallArchitectures", "native"}, {"SystemCallErrorNumber", "1"}, {"UMask", "0077"},
 		{"MemoryHigh", "268435456"}, {"MemoryMax", "402653184"}, {"OOMScoreAdjust", "-500"},
+		// A helper process killed for memory must not take the panel, and every site, with it.
+		{"OOMPolicy", "continue"},
 		{"AmbientCapabilities", "cap_net_bind_service"}, {"CapabilityBoundingSet", "cap_net_bind_service"},
 		{"RestrictAddressFamilies", "AF_INET AF_INET6 AF_NETLINK AF_UNIX"},
 	}

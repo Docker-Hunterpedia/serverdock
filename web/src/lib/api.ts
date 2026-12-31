@@ -80,6 +80,19 @@ export function signedOutReason(code: string | undefined): string {
 
 let csrf = '';
 
+// Who is signed in changes in this file only: the token is one per session. What was started for one session listens
+// here and forgets it.
+const sessionEnds: ((signedOutHere: boolean) => void)[] = [];
+export const onSessionEnd = (fn: (signedOutHere: boolean) => void) => void sessionEnds.push(fn);
+const sessionEnded = (signedOutHere = false) => sessionEnds.forEach((fn) => fn(signedOutHere));
+function setCsrf(next: string) {
+	const another = csrf !== '' && next !== csrf;
+	csrf = next;
+	if (another) sessionEnded();
+}
+
+export const hasSession = () => csrf !== '';
+
 /** What a request refused for want of a code had sent. */
 type Sent = { to: string; body?: string; confirm?: string };
 /** Set while withStepUp asks again: that request then sends this, not what the form shows by now. */
@@ -100,6 +113,7 @@ async function call<T>(method: string, path: string, opts: Options = {}): Promis
 		if (opts.dryRun) headers['SD-Dry-Run'] = '1';
 	}
 	let res: Response;
+	const mine = csrf; // whose request this is
 	try {
 		res = await fetch(path, {
 			method,
@@ -112,6 +126,8 @@ async function call<T>(method: string, path: string, opts: Options = {}): Promis
 		throw lostAnswer(e, opts.signal);
 	}
 	if (!res.ok) {
+		// A late 401 of a session that is over says nothing about the one there is now.
+		if (res.status === 401 && csrf === mine) setCsrf('');
 		let code = 'error';
 		let message = res.statusText;
 		let triesLeft: number | undefined;
@@ -153,7 +169,7 @@ function lostAnswer(e: unknown, signal?: AbortSignal) {
 /** The signed-in session; also learns the CSRF token. Throws ApiError (401 = signed out). */
 export async function getSession(): Promise<Session> {
 	const s = await call<Session>('GET', '/api/v1/auth/session');
-	csrf = s.csrf;
+	setCsrf(s.csrf);
 	return s;
 }
 
@@ -188,6 +204,39 @@ export async function planAction(...[name, input = {}, signal]: ActionCall): Pro
 	return (await call<{ plan: { summary: string; steps?: string[] | null } }>('POST', `/api/v1/actions/${encodeURIComponent(name)}`, { body: input, signal, dryRun: true })).plan;
 }
 
+/** Sends a state backup to the id state.upload_begin gave (plan 0054): the body is the file, so it is not an action. XHR, because
+ *  fetch does not say how much of a body has gone. */
+export function putStateArchive(id: string, file: File, signal: AbortSignal, onprogress: (sent: number) => void): Promise<void> {
+	return new Promise((resolve, reject) => {
+		const xhr = new XMLHttpRequest();
+		const cancelled = () => reject(new DOMException('cancelled', 'AbortError'));
+		if (signal.aborted) return cancelled();
+		signal.addEventListener('abort', () => xhr.abort());
+		xhr.upload.onprogress = (e) => onprogress(e.loaded);
+		xhr.onabort = cancelled;
+		xhr.onerror = () => reject(new ApiError(0, 'network', NETWORK_MESSAGE));
+		xhr.onload = () => {
+			let env: { id?: string; error?: { code?: string; message?: string } } = {};
+			try {
+				env = JSON.parse(xhr.responseText) as typeof env;
+			} catch {
+				/* not JSON: keep the status text */
+			}
+			if (xhr.status >= 200 && xhr.status < 300) {
+				// Only ServerDock's own answer counts: a page from something in between is not the file arriving.
+				if (env.id === id) return resolve();
+				return reject(new ApiError(xhr.status, 'error', 'the file did not arrive: the answer was not from ServerDock. Upload it again'));
+			}
+			// Something in between answered: its status text is empty over HTTP/2.
+			reject(new ApiError(xhr.status, env.error?.code ?? 'error', env.error?.message ?? `the upload failed (HTTP ${xhr.status}). Try again`));
+		};
+		xhr.open('PUT', `/api/v1/state-archive/${encodeURIComponent(id)}`);
+		xhr.setRequestHeader('Accept', 'application/json');
+		xhr.setRequestHeader('X-SD-CSRF', csrf);
+		xhr.send(file);
+	});
+}
+
 export const systemInfo = (signal?: AbortSignal) => runAction<SystemInfo>('system.info', {}, signal);
 
 // ---- first run and sign-in (public routes) ------------------------------------
@@ -211,7 +260,7 @@ export const setupEnroll = (token: string, username: string) =>
 
 export async function setupComplete(body: { token: string; enrollment_id: string; username: string; password: string; code: string }) {
 	const r = await call<SignedIn>('POST', '/api/v1/setup/complete', { body });
-	csrf = r.csrf;
+	setCsrf(r.csrf);
 	return r;
 }
 
@@ -220,7 +269,7 @@ export const login = (username: string, password: string) =>
 
 export async function twoFactor(body: { code: string } | { recovery_code: string } | { passkey: import('./passkey').PasskeyAssertion }) {
 	const r = await call<SignedIn>('POST', '/api/v1/auth/2fa', { body });
-	csrf = r.csrf;
+	setCsrf(r.csrf);
 	return r;
 }
 
@@ -230,7 +279,16 @@ export const joinBegin = (token: string) => call<Enrollment & { username: string
 
 export async function joinComplete(body: { token: string; enrollment_id: string; password: string; code: string }) {
 	const r = await call<SignedIn>('POST', '/api/v1/join/complete', { body });
-	csrf = r.csrf;
+	setCsrf(r.csrf);
+	return r;
+}
+
+// A new login with a reset code (plan 0055): the same two steps.
+export const resetBegin = (token: string) => call<Enrollment & { username: string }>('POST', '/api/v1/reset/begin', { body: { token } });
+
+export async function resetComplete(body: { token: string; enrollment_id: string; password: string; code: string }) {
+	const r = await call<SignedIn>('POST', '/api/v1/reset/complete', { body });
+	setCsrf(r.csrf);
 	return r;
 }
 
@@ -240,7 +298,7 @@ export const passkeyBegin = () => call<import('./passkey').PasskeyRequest>('POST
 export const twoFactorPasskeyBegin = () => call<import('./passkey').PasskeyRequest>('POST', '/api/v1/auth/2fa/passkey/begin', { body: {} });
 export async function passkeyLogin(assertion: import('./passkey').PasskeyAssertion) {
 	const r = await call<SignedIn>('POST', '/api/v1/auth/passkey/login', { body: { assertion } });
-	csrf = r.csrf;
+	setCsrf(r.csrf);
 	return r;
 }
 
@@ -290,13 +348,28 @@ export async function withStepUp<T>(fn: () => Promise<T>): Promise<T> {
 /** Step-up: a TOTP code extends the fresh-2FA window by 5 minutes. */
 export const reauth = (code: string) => call<{ mfa_fresh_until?: string }>('POST', '/api/v1/auth/reauth', { body: { code } });
 
-/** Signs out (always runs) and forgets the CSRF token. */
+/** Signs out and forgets the CSRF token. It throws when the server did not confirm it: the session may then live on. */
 export async function logout() {
+	sessionEnded(true); // before the request: nothing is sent for this session from now on
+	const end = () => call<unknown>('POST', '/api/v1/auth/logout');
+	const mine = csrf;
 	try {
-		await call<unknown>('POST', '/api/v1/auth/logout');
-	} finally {
-		csrf = '';
+		try {
+			await end();
+		} catch (e) {
+			if (!(e instanceof ApiError && e.code === 'csrf')) throw e;
+			// The cookie is that of a newer sign-in: its token is read, and that session is the one to end.
+			await getSession();
+			await end();
+		}
+	} catch (e) {
+		if (!(e instanceof ApiError && e.status === 401)) {
+			csrf = mine; // the page is still that of this person: nothing it sends may run in the newer session
+			throw e;
+		}
+		// 401: there is no session any more
 	}
+	csrf = '';
 }
 
 export type SessionInfo = {

@@ -9,7 +9,6 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/Docker-Hunterpedia/serverdock/internal/checks"
 	"github.com/Docker-Hunterpedia/serverdock/internal/hostjob"
 )
 
@@ -271,14 +270,6 @@ func (e *installEnv) removeSSH(ctx context.Context) error {
 	}
 	_, err = g.run(ctx, "systemctl", "daemon-reload")
 	return err
-}
-
-// changeArmed says a change of the server's protection waits for Keep: upgrade and uninstall
-// do not start then. One that is past its time goes back first, so that "it goes back by
-// itself" is true.
-func (e *installEnv) changeArmed() bool {
-	e.sshGuard().overdue(context.Background())
-	return checks.HostChangeArmed(checks.OSFS{Root: e.Root})
 }
 
 const textChangeWaits = "A change of the server's protection waits for Keep in the dashboard. It goes back by itself within a few minutes; run this again then. Nothing was changed."

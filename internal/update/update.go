@@ -21,6 +21,7 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+	"syscall"
 	"time"
 
 	"github.com/Docker-Hunterpedia/serverdock/internal/audit"
@@ -46,7 +47,7 @@ const (
 	New    = "serverdock.new"
 	Prev   = "serverdock.prev"
 	// MaxAttempts is the attempt at which the candidate rolls back instead of starting.
-	// The unit's StartLimitBurst (5) is at least MaxAttempts + 2 (plan 0009 hand-off).
+	// The unit's StartLimitBurst is at least 2*(MaxAttempts+1)+2 (TestStartLimitLeavesRoomForRollbacks).
 	MaxAttempts = 3
 	maxFile     = 16 << 10
 	archTime    = "20060102T150405.000Z"
@@ -96,6 +97,55 @@ func (s *State) check() error {
 	return nil
 }
 
+// ReserveName is DATA/update.reserve: see Reserve. It is given up reserveStep at a time, so that
+// what one write does not use is still there for the next, when other programs fill the disk.
+const (
+	ReserveName = "update.reserve"
+	reserveSize = 4 << 20
+	reserveStep = 256 << 10
+)
+
+// WriteFile writes update.json (tests replace it to fail a write).
+var WriteFile = datadir.WriteAtomic
+
+// Reserve sets disk space aside for as long as an update runs, for the writes of update.json
+// on the way back. The bytes are written, not only sized. It helps when the disk is just full;
+// not when also the part a file system keeps for root (ext4: 5%) is used up, by processes that
+// run as root. Then only free space helps, and the start waits for it.
+func Reserve(dir string) error {
+	return datadir.WriteAtomic(filepath.Join(dir, ReserveName), make([]byte, reserveSize), 0o600)
+}
+
+// Release removes what Reserve set aside.
+func Release(dir string) {
+	_ = os.Remove(filepath.Join(dir, ReserveName))
+	// What a process killed while it wrote the reserve left behind.
+	tmp, _ := filepath.Glob(filepath.Join(dir, ReserveName+".tmp*"))
+	for _, p := range tmp {
+		_ = os.Remove(p)
+	}
+}
+
+// releaseStep gives up a part of the reserve; false when nothing is left.
+func releaseStep(dir string) bool {
+	p := filepath.Join(dir, ReserveName)
+	st, err := os.Lstat(p)
+	if err != nil || !st.Mode().IsRegular() || st.Size() == 0 {
+		return false
+	}
+	f, err := os.OpenFile(p, os.O_WRONLY, 0o600)
+	if err != nil {
+		return false
+	}
+	defer f.Close()
+	if f.Truncate(max(st.Size()-reserveStep, 0)) != nil {
+		return false
+	}
+	// A copy-on-write file system gives the space back only after a commit.
+	_ = f.Sync()
+	return true
+}
+
 // Path is DATA/update.json.
 func Path(dir string) string { return filepath.Join(dir, FileName) }
 
@@ -136,7 +186,8 @@ func parse(b []byte) (*State, error) {
 	return &s, nil
 }
 
-// Write writes DATA/update.json atomically (mode 0600).
+// Write writes DATA/update.json atomically (mode 0600). On a full disk it takes room from
+// the reserve.
 func Write(dir string, s *State) error {
 	if err := s.check(); err != nil {
 		return err
@@ -145,7 +196,13 @@ func Write(dir string, s *State) error {
 	if err != nil {
 		return err
 	}
-	return datadir.WriteAtomic(Path(dir), append(b, '\n'), 0o600)
+	b = append(b, '\n')
+	for {
+		err := WriteFile(Path(dir), b, 0o600)
+		if !errors.Is(err, syscall.ENOSPC) || !releaseStep(dir) {
+			return err
+		}
+	}
 }
 
 // SkipPreMigrateBackup says whether the migration runner may skip its own backup:
@@ -198,6 +255,18 @@ func Boot(dir, self string) (Decision, error) {
 	}
 	switch {
 	case s.Phase == PhaseTrial && s.To == self:
+		// Only MarkDone removes the snapshot of a trial (a rollback renames it after
+		// rolling_back is written): without it the trial has passed, and there is no way back.
+		if SnapshotGone(dir, s) {
+			s.Phase = PhaseDone
+			return Decision{Mode: Finish, State: s}, nil
+		}
+		// A version that set nothing aside started this update; without room the start goes on.
+		if s.Attempts == 0 {
+			if _, err := os.Lstat(filepath.Join(dir, ReserveName)); errors.Is(err, os.ErrNotExist) {
+				_ = Reserve(dir)
+			}
+		}
 		s.Attempts++
 		if s.Attempts >= MaxAttempts {
 			return Decision{Mode: Exit, State: s}, Rollback(dir, s)
@@ -225,6 +294,17 @@ func Rollback(dir string, s *State) error {
 	unlock, err := store.Lock(dir)
 	if err != nil {
 		return err
+	}
+	// A second try: the database may be the snapshot again, so the audit head read the first
+	// time stays. rolling_back is written again before anything else is touched.
+	if s.Phase != PhaseTrial {
+		s.Phase = PhaseRollingBack
+		err := Write(dir, s)
+		unlock()
+		if err != nil {
+			return err
+		}
+		return continueRollback(dir, s)
 	}
 	// The trial's last audit head, before its writes are discarded (best effort: a
 	// crashed trial can leave a log that cannot be read without the server).
@@ -274,6 +354,8 @@ func swapBack(dir string) error {
 	if err != nil && !errors.Is(err, os.ErrNotExist) {
 		return fmt.Errorf("update: swapping the previous binary back: %w", err)
 	}
+	// The previous version needs the room to start.
+	Release(dir)
 	return store.SyncDir(bin)
 }
 
@@ -294,21 +376,44 @@ func Swap(dir string) error {
 }
 
 // MarkDone writes phase done with the time it ended (the candidate, after READY) and
-// deletes the rollback snapshot: only the newest snapshot is ever kept.
+// deletes the rollback snapshot: only the newest snapshot is ever kept. On a full disk the
+// snapshot goes first: a passed trial does not need it, and it frees the size of the database.
+// Boot reads a trial without its snapshot as passed, so this holds when the write fails again.
 func MarkDone(dir string, s *State) error {
 	s.Phase = PhaseDone
 	if s.EndedAt.IsZero() {
 		s.EndedAt = time.Now().UTC()
 	}
-	if err := Write(dir, s); err != nil {
+	err := Write(dir, s)
+	if err != nil && (!errors.Is(err, syscall.ENOSPC) || s.Snapshot == "") {
 		return err
 	}
+	full := err != nil
 	if s.Snapshot != "" {
-		if err := os.Remove(filepath.Join(dir, "backups", s.Snapshot)); err != nil && !errors.Is(err, os.ErrNotExist) {
-			return err
+		bdir := filepath.Join(dir, "backups")
+		if rerr := os.Remove(filepath.Join(bdir, s.Snapshot)); rerr != nil && !errors.Is(rerr, os.ErrNotExist) {
+			return errors.Join(err, rerr)
+		}
+		if full {
+			if serr := store.SyncDir(bdir); serr != nil {
+				return errors.Join(err, serr)
+			}
+			err = Write(dir, s)
 		}
 	}
-	return nil
+	if err == nil {
+		Release(dir)
+	}
+	return err
+}
+
+// SnapshotGone says that the rollback snapshot of s was removed: the trial has passed.
+func SnapshotGone(dir string, s *State) bool {
+	if s.Snapshot == "" {
+		return false
+	}
+	_, err := os.Lstat(filepath.Join(dir, "backups", s.Snapshot))
+	return errors.Is(err, os.ErrNotExist)
 }
 
 // Outcome is the update job's result for a terminal file: done -> succeeded;
@@ -354,6 +459,7 @@ func Archive(dir string, s *State) error {
 	if err := os.Remove(Path(dir)); err != nil && !errors.Is(err, os.ErrNotExist) {
 		return err
 	}
+	Release(dir)
 	return store.SyncDir(dir)
 }
 

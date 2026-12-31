@@ -17,6 +17,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/Docker-Hunterpedia/serverdock/internal/checks"
+	"github.com/Docker-Hunterpedia/serverdock/internal/hostfw"
 )
 
 // The limits of one request and one answer (D2).
@@ -37,9 +38,10 @@ const (
 	StepChecking   = "checking"
 	StepRestarting = "restarting"
 	StepWorking    = "working"
-	StepSaving     = "saving"
-	StepApplying   = "applying"
-	StepVerifying  = "verifying"
+	// The firewall's and SSH protection's.
+	StepSaving    = "saving"
+	StepApplying  = "applying"
+	StepVerifying = "verifying"
 )
 
 var steps = []string{StepChecking, StepRestarting, StepWorking, StepSaving, StepApplying, StepVerifying}
@@ -170,7 +172,9 @@ var reasons = []string{"", ReasonBadRequest, ReasonTooLarge, ReasonTimeout, Reas
 	ReasonDownload, ReasonUnfinished, ReasonStillDiffers, ReasonPackagesBroken, ReasonNoCompare,
 	ReasonSSHUnsure, ReasonSSHUnloaded, ReasonSSHNoAnswer, ReasonSSHNoInclude, ReasonSSHNoKey, ReasonSSHRootOnly, ReasonSSHMethods,
 	ReasonSSHLoosens, ReasonSSHChanged, ReasonSSHConsole, ReasonChangeWaiting, ReasonSSHDied, ReasonSSHGone, ReasonSSHSession,
-	ReasonSSHBackFailed, ReasonSSHNotRestored, ReasonSSHWasKept}
+	ReasonSSHBackFailed, ReasonSSHNotRestored, ReasonSSHWasKept,
+	hostfw.ReasonConsoleOff, hostfw.ReasonOther, hostfw.ReasonPending, hostfw.ReasonIface, hostfw.ReasonGone, hostfw.ReasonNft,
+	hostfw.ReasonUFWChanged, hostfw.ReasonUFWDocker, hostfw.ReasonUFWUnread, hostfw.ReasonUFWStillOn, hostfw.ReasonUFWForward, hostfw.ReasonScan, hostfw.ReasonSession}
 
 // Request is the one JSON object a caller sends.
 type Request struct {

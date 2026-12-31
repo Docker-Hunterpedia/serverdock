@@ -33,13 +33,25 @@ func (e *env) enrolPasskey(k *webauthntest.Key) PasskeyInfo {
 	if err != nil {
 		e.t.Fatal(err)
 	}
-	info, err := e.s.RegisterPasskey(ctx, 1, pkRP, pkOrigin, "laptop", reg(k.Register(opts.Challenge, webauthntest.Opts{Origin: pkOrigin, RPID: pkRP})))
+	info, err := e.s.RegisterPasskey(ctx, 1, e.sessionOf(1), pkRP, pkOrigin, "laptop", reg(k.Register(opts.Challenge, webauthntest.Opts{Origin: pkOrigin, RPID: pkRP})))
 	if err != nil {
 		e.t.Fatal(err)
 	}
-	h, _ := e.s.userHandle(ctx, 1)
-	k.UserHandle = h
+	if _, err := e.st.W.Exec(`DELETE FROM sessions WHERE public_id LIKE 'test-session-%'`); err != nil {
+		e.t.Fatal(err)
+	}
+	keep(k, opts)
 	return info
+}
+
+// keep gives the key the user handle the browser was sent, as a real authenticator does:
+// it never sees what the server stores.
+func keep(k *webauthntest.Key, opts PasskeyCreation) {
+	h, err := b64(opts.UserHandle, maxUserHandle)
+	if err != nil || len(h) == 0 {
+		panic("no user handle in the options")
+	}
+	k.UserHandle = h
 }
 
 func (e *env) loginChallenge() string {
@@ -210,7 +222,7 @@ func TestPasskeyChallengeCap(t *testing.T) {
 	if _, err := e.s.PasskeyBeginLogin(pkRP, "10.1.1.1"); !errors.Is(err, ErrPasskeyBusy) {
 		t.Fatalf("over the sign-in cap: %v", err)
 	}
-	if _, err := e.s.passkeyChallenges.issue(e.s.now(), PurposeRegister, 1, pkRP, ""); err != nil {
+	if _, err := e.s.passkeyChallenges.issue(e.s.now(), PurposeRegister, 1, pkRP, "", nil); err != nil {
 		t.Fatalf("a full sign-in room blocked a registration: %v", err)
 	}
 	e.clk.Add(PasskeyChallengeTTL)
@@ -260,7 +272,7 @@ func TestPasskeyRegistrationRefusals(t *testing.T) {
 			t.Fatal(err)
 		}
 		k := webauthntest.NewES256()
-		_, err = e.s.RegisterPasskey(ctx, 1, pkRP, pkOrigin, "key", reg(mut(k, opts.Challenge)))
+		_, err = e.s.RegisterPasskey(ctx, 1, e.sessionOf(1), pkRP, pkOrigin, "key", reg(mut(k, opts.Challenge)))
 		return err
 	}
 	good := webauthntest.Opts{Origin: pkOrigin, RPID: pkRP}
@@ -301,7 +313,7 @@ func TestPasskeyRegistrationRefusals(t *testing.T) {
 	// A challenge issued for user 1 cannot register for user 2.
 	e.user(2)
 	opts, _ := e.s.PasskeyBeginRegister(ctx, 1, pkRP)
-	if _, err := e.s.RegisterPasskey(ctx, 2, pkRP, pkOrigin, "key", reg(webauthntest.NewES256().Register(opts.Challenge, good))); !errors.Is(err, ErrPasskeyChallenge) {
+	if _, err := e.s.RegisterPasskey(ctx, 2, e.sessionOf(2), pkRP, pkOrigin, "key", reg(webauthntest.NewES256().Register(opts.Challenge, good))); !errors.Is(err, ErrPasskeyChallenge) {
 		t.Errorf("cross-user challenge: %v", err)
 	}
 	// The same credential twice.
@@ -311,7 +323,7 @@ func TestPasskeyRegistrationRefusals(t *testing.T) {
 	if len(opts.Exclude) != 1 {
 		t.Errorf("exclude list %v", opts.Exclude)
 	}
-	if _, err := e.s.RegisterPasskey(ctx, 1, pkRP, pkOrigin, "again", reg(k.Register(opts.Challenge, good))); !errors.Is(err, ErrPasskeyDuplicate) {
+	if _, err := e.s.RegisterPasskey(ctx, 1, e.sessionOf(1), pkRP, pkOrigin, "again", reg(k.Register(opts.Challenge, good))); !errors.Is(err, ErrPasskeyDuplicate) {
 		t.Errorf("duplicate: %v", err)
 	}
 	if err := ValidatePasskeyName(strings.Repeat("x", 65)); err == nil {
@@ -487,25 +499,25 @@ func TestPasskeyRegisterFromAttestationObjectOnly(t *testing.T) {
 			t.Fatal(err)
 		}
 		good := webauthntest.Opts{Origin: pkOrigin, RPID: pkRP}
-		info, err := e.s.RegisterPasskey(ctx, 1, pkRP, pkOrigin, "bitwarden", reg(k.RegisterAttestationOnly(opts.Challenge, good)))
+		info, err := e.s.RegisterPasskey(ctx, 1, e.sessionOf(1), pkRP, pkOrigin, "bitwarden", reg(k.RegisterAttestationOnly(opts.Challenge, good)))
 		if err != nil {
 			t.Fatalf("alg %d: %v", k.Alg, err)
 		}
 		if !info.BackupEligible {
 			t.Error("backup eligible flag lost")
 		}
-		k.UserHandle, _ = e.s.userHandle(ctx, 1)
+		keep(k, opts)
 		if _, err := e.s.PasskeyLogin(ctx, asr(k.Assert(e.loginChallenge(), good)), pkRP, pkOrigin, "", "1.2.3.4", "ua"); err != nil {
 			t.Errorf("alg %d sign-in: %v", k.Alg, err)
 		}
 		// The checks still apply to this path.
 		opts, _ = e.s.PasskeyBeginRegister(ctx, 1, pkRP)
 		nk := webauthntest.NewES256()
-		if _, err := e.s.RegisterPasskey(ctx, 1, pkRP, pkOrigin, "x", reg(nk.RegisterAttestationOnly(opts.Challenge, webauthntest.Opts{Origin: pkOrigin, RPID: "example.com"}))); !errors.Is(err, ErrPasskeyInvalid) {
+		if _, err := e.s.RegisterPasskey(ctx, 1, e.sessionOf(1), pkRP, pkOrigin, "x", reg(nk.RegisterAttestationOnly(opts.Challenge, webauthntest.Opts{Origin: pkOrigin, RPID: "example.com"}))); !errors.Is(err, ErrPasskeyInvalid) {
 			t.Errorf("wrong RP ID: %v", err)
 		}
 		opts, _ = e.s.PasskeyBeginRegister(ctx, 1, pkRP)
-		if _, err := e.s.RegisterPasskey(ctx, 1, pkRP, pkOrigin, "x", reg(nk.RegisterAttestationOnly(opts.Challenge, webauthntest.Opts{Origin: pkOrigin, RPID: pkRP, Flags: webauthntest.UP | webauthntest.AT}))); !errors.Is(err, ErrPasskeyInvalid) {
+		if _, err := e.s.RegisterPasskey(ctx, 1, e.sessionOf(1), pkRP, pkOrigin, "x", reg(nk.RegisterAttestationOnly(opts.Challenge, webauthntest.Opts{Origin: pkOrigin, RPID: pkRP, Flags: webauthntest.UP | webauthntest.AT}))); !errors.Is(err, ErrPasskeyInvalid) {
 			t.Errorf("no UV: %v", err)
 		}
 	}

@@ -98,10 +98,12 @@ func (s *Server) hookHandler(github bool) http.Handler {
 		out := struct {
 			Accepted int          `json:"accepted"`
 			Ignored  string       `json:"ignored,omitempty"`
+			LeftOut  int          `json:"apps_left_out,omitempty"` // over the limit of one push
 			Results  []hookResult `json:"results"`
 		}{Ignored: string(ignored), Results: []hookResult{}}
 		status := http.StatusAccepted
 		for _, c := range calls {
+			out.LeftOut += c.LeftOut
 			actor := actions.WebhookActor(c.ActorID, c.Target)
 			if peer, ok := limits.PeerAddr(r); ok {
 				actor = actor.WithPeer(peer) // recorded as sender_ip in the audit row

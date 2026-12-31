@@ -306,9 +306,11 @@ test.describe('Server (Linux) updates', () => {
 		await expect(card.getByRole('log', { name: 'Update output' })).toBeVisible();
 		await noScroll(page);
 		if ((page.viewportSize()?.width ?? 1280) <= 480) {
-			const w = await card.getByRole('button', { name: 'Check for updates' }).evaluate((b) => b.getBoundingClientRect().width);
-			const cw = await card.getByRole('button', { name: 'Check for updates' }).locator('xpath=..').evaluate((b) => b.getBoundingClientRect().width);
-			expect(w).toBeGreaterThanOrEqual(cw - 1);
+			// One button takes the whole row; two share it.
+			const free = await card.getByRole('button', { name: 'Check for updates' }).locator('xpath=..').evaluate((row) => {
+				return row.getBoundingClientRect().right - Math.max(...[...row.children].map((b) => b.getBoundingClientRect().right));
+			});
+			expect(free).toBeLessThanOrEqual(1);
 		}
 		await card.getByRole('log', { name: 'Update output' }).focus();
 		await expectNoAxeViolations(page, 'Settings Updates, a failed run, log focused');
@@ -350,5 +352,43 @@ test.describe('Server (Linux) updates', () => {
 		cur.s = base({ list_sha256: 'ef'.repeat(32), pending: 14 });
 		await card.getByRole('button', { name: 'Refresh server updates' }).click();
 		await expect(card.getByRole('alert').filter({ hasText: 'The list could not be read.' })).toBeVisible();
+	});
+
+	test('E8: "Restart server" in the menu asks also when the Updates tab is open already, every time; focus comes back', async ({ page, server, admin }) => {
+		const cur = { s: base() as St, calls: {} as Record<string, number> };
+		await serve(page, cur);
+		const card = await open(page, server, admin, server);
+		await expect(card.getByTestId('host-pending')).toBeVisible();
+		const menu = page.getByRole('button', { name: 'Server', exact: true });
+		const pick = async () => {
+			await menu.click();
+			await page.getByRole('button', { name: 'Restart server', exact: true }).click();
+		};
+		const dlg = page.getByRole('dialog', { name: 'Restart vps-1?' });
+		for (let i = 0; i < 2; i++) {
+			await pick();
+			await expect(dlg).toBeVisible();
+			await expect(page).toHaveURL(/\/updates$/);
+			await page.keyboard.press('Escape');
+			await expect(menu).toBeFocused();
+		}
+		// Updates turned off since: the status says why nothing is asked.
+		cur.s = base({ state: 'off' });
+		await card.getByRole('button', { name: 'Refresh server updates' }).click();
+		await expect(card.getByTestId('host-off')).toBeVisible();
+		await pick();
+		await expect(said(card)).toContainText('The restart was not asked for. Turned off on this server');
+		await expect(dlg).toHaveCount(0);
+		expect(cur.calls['host.reboot']).toBeUndefined();
+	});
+
+	test('E8b: the restart asked for by its address says in the status that the state could not be read; focus stays', async ({ page, server, admin }) => {
+		const cur = { s: base() as St, calls: {} as Record<string, number> };
+		await serve(page, cur);
+		await signIn(page, server, admin);
+		await page.route('**/api/v1/actions/host.updates_status', (r) => r.abort());
+		await page.goto(`${server.baseURL}/servers/local/updates?restart`);
+		await expect(said(page.locator('[data-updates]'))).toContainText('The restart was not asked for. The state of the server updates could not be read.');
+		await expect(page.getByRole('dialog')).toHaveCount(0);
 	});
 });

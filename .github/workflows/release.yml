@@ -6,7 +6,7 @@
 #
 # Dry run: Actions -> release -> Run workflow, with a version such as 0.1.0-rc.1. It builds both binaries
 # and runs the smoke tests, SEC12 and the SBOM, and then STOPS: the attest and draft jobs run only for a
-# pushed tag, and the `release` environment only accepts tags v*. A dry run does not build the manifest
+# pushed tag, and the `release` environment, which the attest job uses, only accepts tags v*. A dry run does not build the manifest
 # (it needs the real public keys, internal/release/keys) and attests nothing; it says so in the log. A
 # pushed tag always builds the manifest, and `make release-manifest` refuses while the keys are
 # placeholders, so a tag fails closed.
@@ -69,6 +69,9 @@ jobs:
           set -eu
           mkdir -p "$RUNNER_TEMP/out"
           go run ./internal/release/reltool notes --version "$VERSION" --changelog CHANGELOG.md --out "$RUNNER_TEMP/out/notes.md"
+          # The news of the update dialog too (plan 0054): a text that does not fit fails here, in a dry run,
+          # and not after the tag is pushed. The file that is released is written by make release-manifest.
+          go run ./internal/release/reltool news --version "$VERSION" --changelog CHANGELOG.md --out "$RUNNER_TEMP/out/news-check.txt"
       - name: build both binaries in the pinned image
         env:
           VERSION: ${{ steps.ver.outputs.version }}
@@ -86,8 +89,11 @@ jobs:
         run: |
           set -eu
           cd dist
+          # The news file is made only when the changelog has a "What you get." part (plan 0054 D10).
+          news=""
+          if [ -f serverdock-news.txt ]; then news=serverdock-news.txt; fi
           if [ "$EVENT" = push ]; then
-            sha256sum serverdock-linux-amd64 serverdock-linux-arm64 serverdock-agent-linux-amd64 serverdock-agent-linux-arm64 install.sh docker.asc serverdock-release.txt serverdock-agent-release.txt >SHA256SUMS
+            sha256sum serverdock-linux-amd64 serverdock-linux-arm64 serverdock-agent-linux-amd64 serverdock-agent-linux-arm64 install.sh docker.asc serverdock-release.txt serverdock-agent-release.txt $news >SHA256SUMS
           else
             sha256sum serverdock-linux-amd64 serverdock-linux-arm64 serverdock-agent-linux-amd64 serverdock-agent-linux-arm64 >SHA256SUMS
             echo "dry run: manifest not built (it needs the real keys)"
@@ -269,6 +275,7 @@ jobs:
             dist/docker.asc
             dist/serverdock-release.txt
             dist/serverdock-agent-release.txt
+            dist/serverdock-news.txt
       - name: the CycloneDX SBOM, attested for both binaries
         uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
         with:
@@ -280,12 +287,13 @@ jobs:
   # Only for a pushed tag. The only job with contents: write. It creates a DRAFT: nothing is public until
   # the maintainer has rebuilt, verified, signed and run the preflight (RELEASING.md). There is no step
   # here that publishes, signs or uploads a signature.
+  # It has no environment of its own, so a release asks for one approval: it needs attest, which the
+  # maintainer approves, and it never runs when that job did not succeed (ADR 0058).
   draft:
     if: github.event_name == 'push' && github.ref_type == 'tag'
     needs: [build, attest]
     runs-on: ubuntu-24.04
     timeout-minutes: 10
-    environment: release
     permissions:
       contents: write
     steps:
@@ -307,8 +315,11 @@ jobs:
           set -eu
           set -- --draft --verify-tag
           case $VERSION in *-*) set -- "$@" --prerelease ;; esac
+          # The news file is made only when the changelog has a "What you get." part (plan 0054 D10).
+          news=""
+          if [ -f dist/serverdock-news.txt ]; then news=dist/serverdock-news.txt; fi
           gh release create "$TAG" "$@" \
             --title "ServerDock $VERSION" --notes-file dist/notes.md \
             dist/serverdock-linux-amd64 dist/serverdock-linux-arm64 dist/install.sh dist/docker.asc \
             dist/serverdock-agent-linux-amd64 dist/serverdock-agent-linux-arm64 dist/serverdock-agent-release.txt \
-            dist/serverdock-release.txt dist/SHA256SUMS dist/source-commit.txt dist/NOTICE sbom/sbom.cdx.json
+            dist/serverdock-release.txt dist/SHA256SUMS dist/source-commit.txt dist/NOTICE sbom/sbom.cdx.json $news

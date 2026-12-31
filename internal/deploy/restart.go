@@ -70,6 +70,11 @@ func (d *svcDeps) restart(ctx context.Context, c actions.Call, in ServiceRefIn) 
 	if err := mayRun(ctx, d.DB.R, d.Hooks, r.id, 0, &c.Actor); err != nil {
 		return RestartOut{}, err
 	}
+	if stopped, err := loadStop(ctx, d.DB.R, r.id); err != nil {
+		return RestartOut{}, err
+	} else if stopped.stopped {
+		return RestartOut{}, actions.Conflict("%s is stopped: use Start", in.Service)
+	}
 	if !r.activeDeploy.Valid {
 		return RestartOut{}, actions.Conflict("%s has no live version to restart; deploy it first", in.Service)
 	}
@@ -175,6 +180,9 @@ func (r *Runner) runRestart(ctx context.Context, c actions.Call, jobID int64) (R
 	if err := mayRun(ctx, r.cfg.DB.R, r.cfg.Hooks, p.Service, j.ID, nil); err != nil {
 		return RunRestartOut{}, errors.New(refusal(err) + ", so nothing was restarted")
 	}
+	if err := refuseStopped(ctx, r.cfg.DB.R, p.Service); err != nil {
+		return RunRestartOut{}, errors.New(refusal(err) + ", so nothing was restarted")
+	}
 	kept, err := serviceVersionsKept(ctx, r.cfg.DB.R, p.Service)
 	if err != nil {
 		// Fail closed: the flag cannot be ruled out, so nothing is touched.
@@ -184,6 +192,14 @@ func (r *Runner) runRestart(ctx context.Context, c actions.Call, jobID int64) (R
 		// Queued before a stop-first deploy left two versions: starting the stopped
 		// container now would run both. Nothing is touched.
 		return RunRestartOut{}, errors.New(versionsKeptMessage)
+	}
+	// Plan 0054: restarting the restored version would start it beside the newer one.
+	cs, err := serviceContainers(ctx, r.cfg.Ops, r.cfg.DB.R, p.Service)
+	if err != nil {
+		return RunRestartOut{}, errors.New("Docker could not look for the app's containers, so nothing was restarted")
+	}
+	if slices.ContainsFunc(cs, func(c serviceContainer) bool { return c.outside }) {
+		return RunRestartOut{}, errors.New(outsideMessage)
 	}
 
 	var (

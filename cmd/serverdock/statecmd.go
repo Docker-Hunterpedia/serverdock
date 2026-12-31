@@ -4,7 +4,6 @@ import (
 	"bufio"
 	"context"
 	"database/sql"
-	"encoding/json"
 	"errors"
 	"flag"
 	"fmt"
@@ -13,18 +12,18 @@ import (
 	"os"
 	"os/user"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"syscall"
 	"time"
 
-	"github.com/Docker-Hunterpedia/serverdock/internal/actions"
 	"github.com/Docker-Hunterpedia/serverdock/internal/adopt"
-	"github.com/Docker-Hunterpedia/serverdock/internal/audit"
 	"github.com/Docker-Hunterpedia/serverdock/internal/datadir"
 	"github.com/Docker-Hunterpedia/serverdock/internal/secretbox"
 	"github.com/Docker-Hunterpedia/serverdock/internal/statebackup"
 	"github.com/Docker-Hunterpedia/serverdock/internal/store"
+	"github.com/Docker-Hunterpedia/serverdock/internal/update"
 	"golang.org/x/term"
 )
 
@@ -34,33 +33,20 @@ import (
 // the data-directory lock, so it refuses while the server runs; a rehearsal does not
 // take it and never touches the live data.
 
-const stateUsage = "usage: serverdock state restore [--data DIR] [--rehearse] [--yes] ARCHIVE"
+const stateUsage = "usage: serverdock state restore [--data DIR] [--rehearse] [--yes] ARCHIVE\n" +
+	"       serverdock state back [--data DIR] [--yes] [NAME]"
 
-// actStateRestored is the console-only action that records a restore in the restored
-// database's audit log.
-const actStateRestored = "state.restore_recorded"
+// actStateRestored is the audit row of a restore, written into the restored database while
+// it is prepared.
+const actStateRestored = statebackup.ActionRecorded
 
 func stateMain(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	restrictUmask()
+	if len(args) > 0 && args[0] == "back" {
+		return stateBack(args[1:], stdin, stdinIsTerminal(), os.Geteuid(), stdout, stderr)
+	}
 	return stateRestore(args, stdin, stdinIsTerminal(), os.Geteuid(), stdout, stderr)
 }
-
-type restoreIn struct {
-	Archive   string    `json:"archive"`
-	Created   time.Time `json:"created"`
-	Version   string    `json:"version"`
-	Schema    int       `json:"schema"`
-	AuditHead string    `json:"audit_head"`
-	AuditRows int64     `json:"audit_rows"`
-	Kept      string    `json:"kept,omitempty"`
-
-	Ended statebackup.Ended `json:"ended"`
-	// Why servers are revoked afterwards, or why none was.
-	ServersChecked bool     `json:"server_certs_checked"`
-	ServersRevoked []string `json:"servers_revoked,omitempty"`
-}
-
-func (restoreIn) Validate() error { return nil }
 
 func stateRestore(args []string, stdin io.Reader, tty bool, euid int, stdout, stderr io.Writer) int {
 	if len(args) == 0 || args[0] != "restore" {
@@ -109,6 +95,9 @@ func stateRestore(args []string, stdin io.Reader, tty bool, euid int, stdout, st
 		fmt.Fprintln(stderr, "serverdock state restore:", err)
 		return 1
 	}
+	if !*rehearse && updateUnderWay("state restore", *data, stderr) {
+		return 1
+	}
 	if fi, err := os.Stat(archive); err != nil || !fi.Mode().IsRegular() {
 		fmt.Fprintf(stderr, "serverdock state restore: %s is not a readable archive file\n", archive)
 		return 1
@@ -151,6 +140,14 @@ func stateRestore(args []string, stdin io.Reader, tty bool, euid int, stdout, st
 			return 1
 		}
 	}
+	// An unfinished restore is returned first, so that what follows is asked about the state
+	// that is really there. One that cannot be returned is set aside, and DATA is kept as it is.
+	if err := statebackup.Abandon(*data, time.Now()); err != nil {
+		if !setJournalAside(ctx, *data, err, stderr) {
+			unlock()
+			return 1
+		}
+	}
 	// Plan 0040: the older database may not know which apps are restricted. --yes does not
 	// answer this one.
 	ask := func(question string) (string, bool) {
@@ -172,6 +169,12 @@ func stateRestore(args []string, stdin io.Reader, tty bool, euid int, stdout, st
 		}
 		return 1
 	}
+	return afterRestore(ctx, *data, archive, res, stdout, stderr)
+}
+
+// afterRestore says what a restore or a go-back did, and records it in the database that is
+// now in place.
+func afterRestore(ctx context.Context, data, archive string, res statebackup.Restored, stdout, stderr io.Writer) int {
 	// Said at once: it has happened, and what follows can fail.
 	fmt.Fprintln(stdout, "Everyone was signed out, queued jobs were cancelled and open invitations deleted. Every API token was revoked: make new ones. Unused server enrolment tokens were cleared.")
 	fmt.Fprintf(stdout, "Everyone has the password, authenticator, passkeys and recovery codes of %s. Changes and removals since then are undone: make them again. Do the same for webhook secrets, site logins, and git and registry credentials.\n",
@@ -186,77 +189,40 @@ func stateRestore(args []string, stdin io.Reader, tty bool, euid int, stdout, st
 	if res.Ended.Unclaimed > 0 {
 		fmt.Fprintf(stdout, "Apps from templates whose first account was claimed: %d. All count as not claimed again: the archive has no volumes, so such an app can start empty, with its first account open to whoever comes first. In maintenance now, because they stood in public: %d. For each: add a site login, deploy, end maintenance, make or check your account, claim it on the project's page, and only then remove the login.\n", res.Ended.Unclaimed, res.Ended.Maintenance)
 	}
-	// Open the restored database the way a start would (migrations with their backup),
-	// then record the restore in its audit log.
-	log := slog.New(slog.NewTextHandler(stderr, &slog.HandlerOptions{Level: slog.LevelWarn}))
-	stor, err := store.Open(ctx, *data)
+	// What was restored is complete and recorded; only reading is left.
+	ro, err := store.OpenReadOnly(data, readOnlyOptions(data))
 	if err != nil {
-		fmt.Fprintln(stderr, "serverdock state restore: the archive was restored, but the database could not be opened:", err)
+		fmt.Fprintln(stderr, "serverdock state: the state was restored, but the database could not be read:", err)
 		return 1
 	}
-	defer stor.Close()
-	if err := res.RaiseNewIDs(ctx, stor.W); err != nil {
-		fmt.Fprintln(stderr, "serverdock state restore: the archive was restored, but the id counters of new tables could not be raised; run the restore again before you start the server:", err)
-		return 1
+	defer func() { _ = ro.Close() }()
+	if err := printPeople(ctx, ro.DB, stdout); err != nil {
+		fmt.Fprintln(stderr, "serverdock state: the state was restored, but the list of people could not be read:", err)
 	}
-	if err := printPeople(ctx, stor.R, stdout); err != nil {
-		fmt.Fprintln(stderr, "serverdock state restore: the archive was restored, but the list of people could not be read:", err)
+	if err := printEnrolled(ctx, ro.DB, data, stdout); err != nil {
+		fmt.Fprintln(stderr, "serverdock state: the state was restored, but the list of servers could not be read:", err)
 	}
-	if err := printEnrolled(ctx, stor.R, *data, stdout); err != nil {
-		fmt.Fprintln(stderr, "serverdock state restore: the archive was restored, but the list of servers could not be read:", err)
+	if res.Facts.Version == "" {
+		_, _ = fmt.Fprintf(stdout, "Went back to the state of %s. Audit row %d.\n", res.Facts.Created.UTC().Format("2006-01-02 15:04 UTC"), res.AuditID)
+	} else {
+		_, _ = fmt.Fprintf(stdout, "Restored the state archive from %s (ServerDock %s, schema %d, %d audit rows). Audit row %d.\n",
+			res.Facts.Created.UTC().Format("2006-01-02 15:04 UTC"), res.Facts.Version, res.Facts.Schema, res.Facts.AuditRows, res.AuditID)
 	}
-	auditLog, err := audit.New(stor, log)
-	if err != nil {
-		fmt.Fprintln(stderr, "serverdock state restore: the archive was restored, but its audit log could not be opened:", err)
-		return 1
-	}
-	defer func() { _ = auditLog.Flush(context.WithoutCancel(ctx)) }()
-	reg := actions.New(auditLog, log)
-	actions.Register(reg, actions.Def[restoreIn, recordedOut]{
-		Name: actStateRestored, Summary: "Record that the console restored this database from a state archive.",
-		Risk: actions.RiskMutate, Scope: actions.ScopeAdmin, ConsoleOnly: true,
-		System: "the console records a state restore in the restored database (plan 0002 M7b)",
-		Target: func(in restoreIn) string { return "state archive " + in.Archive },
-		Execute: func(context.Context, actions.Call, restoreIn) (recordedOut, error) {
-			return recordedOut{Recorded: true}, nil
-		},
-	})
-	name := archive
-	if i := strings.LastIndex(name, "/"); i >= 0 {
-		name = name[i+1:]
-	}
-	var revokedNames []string
-	for _, s := range res.Revoked {
-		revokedNames = append(revokedNames, s.Name)
-	}
-	raw, _ := json.Marshal(restoreIn{Archive: name, Created: res.Facts.Created, Version: res.Facts.Version, Schema: res.Facts.Schema,
-		AuditHead: res.Facts.AuditHead, AuditRows: res.Facts.AuditRows, Kept: res.Kept, Ended: res.Ended,
-		ServersChecked: res.ServersChecked, ServersRevoked: revokedNames})
-	out, err := reg.SystemInvoker().Invoke(ctx, actStateRestored, raw, actions.Options{})
-	if err != nil {
-		fmt.Fprintln(stderr, "serverdock state restore: the archive was restored, but the audit row could not be written:", err)
-		return 1
-	}
-	fmt.Fprintf(stdout, "Restored the state archive from %s (ServerDock %s, schema %d, %d audit rows). Audit row %d.\n",
-		res.Facts.Created.UTC().Format("2006-01-02 15:04 UTC"), res.Facts.Version, res.Facts.Schema, res.Facts.AuditRows, out.AuditIntentID)
 	if res.Kept != "" {
 		fmt.Fprintf(stdout, "What was replaced is in %s. It holds the old master key: delete it once you are sure.\n", res.Kept)
 	}
 	// An archive from before an adoption knows nothing of the old app that was stopped, and
 	// takes the new one for an orphan (plan 0044, D).
-	if err := adopt.PrintByHand(stdout, *data); err != nil {
+	if err := adopt.PrintByHand(stdout, data); err != nil {
 		fmt.Fprintln(stderr, "serverdock state restore: the commands of an adoption could not be read from DATA/adoptions:", err)
 	}
-	// The replaced master keys stay usable for S3 backups made with them (plan 0033 D8).
-	if res.Kept != "" {
-		if ids, err := secretbox.RetireReplacedKeys(*data, filepath.Join(res.Kept, "keys")); err != nil {
-			fmt.Fprintln(stderr, "serverdock state restore: the replaced master key could not be kept in DATA/keys/retired:", err)
-		} else if len(ids) > 0 {
-			fmt.Fprintf(stdout, "The replaced master key(s) %s were copied to DATA/keys/retired, so S3 backups made with them still open.\n", strings.Join(ids, ", "))
-		}
+	if res.RetireError != "" {
+		_, _ = fmt.Fprintln(stderr, "serverdock state: the replaced master key could not be kept in DATA/keys/retired:", res.RetireError)
+	} else if len(res.Retired) > 0 {
+		_, _ = fmt.Fprintf(stdout, "The replaced master key(s) %s were copied to DATA/keys/retired, so S3 backups made with them still open.\n", strings.Join(res.Retired, ", "))
 	}
 	// A database from before a master key re-key names a retired key (Recover row 5, plan 0033 D7).
-	rec, rerr := recoverKeyFiles(ctx, stor, *data, true, log)
+	rec, rerr := recoverRestoredKeys(ctx, data, stderr)
 	switch {
 	case rerr != nil:
 		fmt.Fprintln(stderr, "serverdock state restore:", rerr)
@@ -270,6 +236,57 @@ func stateRestore(args []string, stdin io.Reader, tty bool, euid int, stdout, st
 	fmt.Fprintln(stdout, "Servers whose certificates were renewed after this archive was made must be enrolled again (their new certificates are not in it); see docs/install.md#master-key-recovery.")
 	fmt.Fprintln(stdout, "Start the server: sudo systemctl start serverdock")
 	return 0
+}
+
+// recoverRestoredKeys opens the restored database to see whether its master key is the one in
+// DATA/keys.
+func recoverRestoredKeys(ctx context.Context, data string, stderr io.Writer) (secretbox.Recovery, error) {
+	st, err := store.Open(ctx, data)
+	if err != nil {
+		return secretbox.Recovery{}, err
+	}
+	defer func() { _ = st.Close() }()
+	return recoverKeyFiles(ctx, st, data, true, slog.New(slog.NewTextHandler(stderr, &slog.HandlerOptions{Level: slog.LevelWarn})))
+}
+
+// setJournalAside says that an unfinished restore cannot be returned, and where what it moved
+// is, and renames its journal so that the console can go on. Nothing in DATA/backups changes.
+func setJournalAside(ctx context.Context, data string, why error, stderr io.Writer) bool {
+	_, _ = fmt.Fprintln(stderr, "serverdock state: the unfinished restore cannot be undone:", why)
+	listIncomplete(data, stderr)
+	if err := statebackup.SetAsideJournal(data); err != nil {
+		_, _ = fmt.Fprintln(stderr, "serverdock state: its journal could not be set aside:", err)
+		return false
+	}
+	_, _ = fmt.Fprintln(stderr, "Its journal was renamed to "+filepath.Join(statebackup.RestoreDir(data), "journal.json.unreadable")+". What is in DATA now is kept in a new folder by this command.")
+	return true
+}
+
+// listIncomplete names the kept folders without a database: a restore that stopped while it
+// moved files leaves the keys of the state it was replacing in one.
+func listIncomplete(data string, w io.Writer) {
+	names, err := statebackup.ListIncomplete(data)
+	if err != nil {
+		_, _ = fmt.Fprintln(w, "serverdock state:", err)
+	}
+	for _, n := range names {
+		_, _ = fmt.Fprintf(w, "  %s is incomplete: it holds the keys of the state that was being replaced\n", filepath.Join(data, "backups", n))
+	}
+}
+
+// updateUnderWay refuses while an update is in its trial: its rollback would put the snapshot
+// from before the update over the restored database, beside the keys of the backup.
+func updateUnderWay(what, data string, stderr io.Writer) bool {
+	s, err := update.Read(data)
+	switch {
+	case err != nil:
+		_, _ = fmt.Fprintf(stderr, "serverdock %s: update.json cannot be read, so nothing was changed: %v\n", what, err)
+	case s != nil && !s.Terminal():
+		_, _ = fmt.Fprintf(stderr, "serverdock %s: an update to %s is not over (phase %s); nothing was changed. Start ServerDock, so that the update ends or rolls back, then run this again\n", what, s.To, s.Phase)
+	default:
+		return false
+	}
+	return true
 }
 
 // printPeople names everyone who can sign in to the restored database, with their
@@ -308,7 +325,7 @@ func printPeople(ctx context.Context, db *sql.DB, w io.Writer) error {
 // printRestoreWarning says what a restore changes and asks for the confirming word.
 func printRestoreWarning(data string, w io.Writer) {
 	fmt.Fprintf(w, "This replaces the database, DATA/keys and DATA/pki in %s with the archive's. What is replaced is kept in %s/backups/pre-restore-<time>/.\n", data, strings.TrimSuffix(data, "/"))
-	fmt.Fprintln(w, "If the archive is older than your apps, the next start removes the containers of apps the archive does not know.")
+	fmt.Fprintln(w, "Apps added or deployed after the archive was made keep running. ServerDock does not remove their containers: deploy them again, or for an app the archive does not know, add it again.")
 	fmt.Fprintln(w, "It signs everyone out, cancels queued jobs, deletes open invitations and revokes every API token: tokens have to be made again, and scripts that use one stop working until then.")
 	fmt.Fprintln(w, "People removed after this backup was made can sign in again with their old password and authenticator. Remove them again as soon as the server starts.")
 	fmt.Fprint(w, "Type restore to continue: ")
@@ -443,4 +460,143 @@ func printRehearsal(w io.Writer, archive string, r statebackup.Report) {
 	} else {
 		fmt.Fprintln(w, "The rehearsal found a problem. The live data was not touched.")
 	}
+}
+
+// stateBack puts the state from before a restore in place again (plan 0054 D5), with the
+// service stopped. An unfinished restore is undone by this: that is going back.
+func stateBack(args []string, stdin io.Reader, tty bool, euid int, stdout, stderr io.Writer) int {
+	fs := flag.NewFlagSet("state back", flag.ContinueOnError)
+	fs.SetOutput(stderr)
+	data := fs.String("data", "/var/lib/serverdock", "data directory")
+	yes := fs.Bool("yes", false, "do not ask for confirmation")
+	if err := fs.Parse(args); err != nil {
+		if errors.Is(err, flag.ErrHelp) {
+			return 0
+		}
+		return 2
+	}
+	if fs.NArg() > 1 {
+		_, _ = fmt.Fprintln(stderr, stateUsage)
+		return 2
+	}
+	if refusedInHostShell(stderr, ownProc, "state back") {
+		return 1
+	}
+	fail := func(err error) int {
+		_, _ = fmt.Fprintln(stderr, "serverdock state back:", err)
+		return 1
+	}
+	abs, err := filepath.Abs(*data)
+	if err != nil {
+		return fail(err)
+	}
+	*data = abs
+	if !*yes && !tty {
+		_, _ = fmt.Fprintln(stderr, "serverdock state back: this is not a terminal, so it cannot ask for confirmation; run it from a terminal, or pass --yes")
+		return 2
+	}
+	st, err := os.Stat(*data)
+	if err != nil {
+		return fail(fmt.Errorf("no data directory at %s: %w", *data, err))
+	}
+	if refuseRootOnForeignData("state back", *data, st, euid, stderr) {
+		return 1
+	}
+	if err := datadir.Prepare(*data); err != nil {
+		return fail(err)
+	}
+	unlock, err := store.Lock(*data)
+	if err != nil {
+		if errors.Is(err, store.ErrLocked) {
+			err = errors.New("ServerDock is running; stop it first: sudo systemctl stop serverdock")
+		}
+		return fail(err)
+	}
+	defer unlock()
+	if updateUnderWay("state back", *data, stderr) {
+		return 1
+	}
+	// A journal that cannot be read does not stop this command: a kept state is chosen by name.
+	journal, jerr := statebackup.ReadJournal(*data)
+	unfinished := jerr == nil && journal != nil && !journal.Finished()
+	kept, err := statebackup.ListKept(*data)
+	if err != nil {
+		return fail(err)
+	}
+	name := fs.Arg(0)
+	if unfinished && name != "" {
+		return fail(errors.New("a restore is not finished, and going back returns what was there before it; run this without a name (nothing was changed)"))
+	}
+	if jerr != nil {
+		_, _ = fmt.Fprintln(stdout, "The journal of the last restore cannot be read, so it is not known which state that restore replaced. Choose one by name.")
+		listIncomplete(*data, stdout)
+	}
+	if !unfinished {
+		if len(kept) == 0 {
+			return fail(errors.New("there is no earlier state to go back to in " + filepath.Join(*data, "backups")))
+		}
+		_, _ = fmt.Fprintln(stdout, "Earlier states, newest first:")
+		for _, k := range kept {
+			_, _ = fmt.Fprintf(stdout, "  %s (replaced %s)\n", k.Name, k.At.Format("2006-01-02 15:04 UTC"))
+		}
+		if name == "" {
+			if jerr != nil {
+				return fail(errors.New("name the state to go back to: serverdock state back NAME (nothing was changed)"))
+			}
+			name = kept[0].Name
+			if journal != nil && journal.Finished() {
+				if prefer := journal.BackTarget(); prefer != "" && slices.ContainsFunc(kept, func(k statebackup.Kept) bool { return k.Name == prefer }) {
+					name = prefer
+				}
+			}
+		}
+	}
+	in := bufio.NewReader(stdin)
+	if !*yes {
+		if unfinished {
+			_, _ = fmt.Fprintln(stdout, "A restore is not finished. This returns ServerDock to what it was before it.")
+		} else {
+			_, _ = fmt.Fprintf(stdout, "This replaces the database, DATA/keys and DATA/pki with %s. What is there now is kept too.\n"+
+				"It signs everyone out, cancels queued jobs, deletes open invitations and revokes every API token.\n"+
+				"People removed since then can sign in again with their old password and authenticator. Remove them again as soon as the server starts.\n", name)
+		}
+		_, _ = fmt.Fprint(stdout, "Type back to continue: ")
+		line, _ := in.ReadString('\n')
+		if strings.TrimSpace(line) != "back" {
+			return fail(errors.New("not confirmed; nothing was changed"))
+		}
+	}
+	ctx := context.Background()
+	if unfinished {
+		if err := statebackup.Abandon(*data, time.Now()); err != nil {
+			return fail(fmt.Errorf("%w. `serverdock state restore` with a backup sets the journal aside and goes on", err))
+		}
+		_, _ = fmt.Fprintln(stdout, "ServerDock is as it was before the restore. Start it: sudo systemctl start serverdock")
+		return 0
+	}
+	// The state gone back to does not have what was restricted since it was kept (plan 0040).
+	// --yes does not answer this one. --yes says nothing about removed people, so it is said.
+	if *yes {
+		_, _ = fmt.Fprintln(stdout, "People removed since then can sign in again with their old password and authenticator. Remove them again as soon as the server starts.")
+	}
+	ask := func(question string) (string, bool) {
+		_, _ = fmt.Fprint(stdout, question)
+		line, err := in.ReadString('\n')
+		return strings.TrimSpace(line), err == nil || line != ""
+	}
+	if !confirmRestricted(*data, ask, stdout) {
+		return fail(errors.New("not confirmed; nothing was changed"))
+	}
+	if jerr != nil {
+		// The console takes over: the unreadable journal is set aside, nothing is guessed from it.
+		if err := statebackup.SetAsideJournal(*data); err != nil {
+			return fail(err)
+		}
+	}
+	res, err := statebackup.Back(ctx, statebackup.RestoreConfig{Data: *data, KnownSchema: store.KnownSchema()}, name)
+	unlock()
+	if err != nil {
+		return fail(err)
+	}
+	return afterRestore(ctx, *data, name, res, stdout, stderr)
 }

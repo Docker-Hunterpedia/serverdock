@@ -225,7 +225,7 @@ func snapshotDiffers(a, b Snapshot) []string {
 	}{
 		{"image", a.ImageRef, b.ImageRef}, {"commit", a.Commit, b.Commit}, {"port", a.ContainerPort, b.ContainerPort}, {"health_check", a.Health, b.Health},
 		{"strategy", a.Strategy, b.Strategy}, {"timings", [2]int{a.DrainS, a.StopGraceS}, [2]int{b.DrainS, b.StopGraceS}},
-		{"environment", a.EnvVersionID, b.EnvVersionID}, {"files", a.FileVersionID, b.FileVersionID}, {"storage", append([]SnapMount{}, a.Mounts...), append([]SnapMount{}, b.Mounts...)},
+		{"environment", a.EnvVersionID, b.EnvVersionID}, {"shared_variables", a.sharedIDs(), b.sharedIDs()}, {"files", a.FileVersionID, b.FileVersionID}, {"storage", append([]SnapMount{}, a.Mounts...), append([]SnapMount{}, b.Mounts...)},
 		{"memory", a.MemoryMB, b.MemoryMB}, {"cpus", a.CPUsMilli, b.CPUsMilli}, {"no_new_privileges", a.NoNewPrivileges, b.NoNewPrivileges},
 		{"copies", max(a.Replicas, 1), max(b.Replicas, 1)}, {"processes", append([]Process{}, a.Processes...), append([]Process{}, b.Processes...)}, {"static", a.Static, b.Static},
 		{"run_options", a.Run, b.Run}, {"config_file", a.ConfigFileID, b.ConfigFileID},

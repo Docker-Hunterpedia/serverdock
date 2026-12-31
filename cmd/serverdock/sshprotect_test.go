@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"github.com/Docker-Hunterpedia/serverdock/internal/hostjob"
+	"github.com/Docker-Hunterpedia/serverdock/internal/hostssh"
 )
 
 // D2: what is refused, from sshd's settings and the keys that are there.
@@ -16,7 +17,7 @@ func TestSSHRefusal(t *testing.T) {
 	keys := func(names ...string) map[string][]keysFile {
 		out := map[string][]keysFile{}
 		for _, n := range names {
-			out[n] = []keysFile{{Keys: []hostjob.KeyLine{{Type: "ssh-ed25519", Fingerprint: fp}}}}
+			out[n] = []keysFile{{Keys: []hostssh.KeyLine{{Type: "ssh-ed25519", Fingerprint: fp}}}}
 		}
 		return out
 	}

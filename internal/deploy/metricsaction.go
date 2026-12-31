@@ -23,7 +23,7 @@ func (r *Routes) RunningTargets() []metrics.Target {
 	var out []metrics.Target
 	for _, c := range r.state.snapshot() {
 		if c.State == StateRunning || c.State == StateRestarting {
-			out = append(out, metrics.Target{ID: c.ID, Service: c.Service})
+			out = append(out, metrics.Target{ID: c.ID, Service: c.Service, Process: c.Process})
 		}
 	}
 	return out

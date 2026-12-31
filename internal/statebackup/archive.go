@@ -46,6 +46,8 @@ type Facts struct {
 	AuditHead string    `json:"audit_head"` // hex; "" for an empty log
 	AuditRows int64     `json:"audit_rows"`
 	Created   time.Time `json:"created"`
+	// kept marks a state a restore replaced: it has no facts of its own to compare with.
+	kept bool
 }
 
 // CreateConfig is what Create needs from the server.

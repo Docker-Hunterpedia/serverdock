@@ -6,6 +6,9 @@
 	import { useService } from '../../../../../../../lib/servicectx.svelte';
 
 	const ctx = useService();
+	let view: TerminalView | undefined = $state();
+	/** Asked by a dialog around this page before it closes. */
+	export const mayClose = () => view?.mayClose() ?? true;
 	const containers = $derived(ctx.service?.instances ?? []);
 	let instance = $state('');
 	// What can make PostgreSQL restart: said before opening, for as long as the terminal is open and where its end is
@@ -37,6 +40,7 @@
 		<p class="note">There is no running container: deploy the app first.</p>
 	{:else}
 		<TerminalView
+			bind:this={view}
 			ident={ctx.ref}
 			{start}
 			keep={postgres ? stopFirst : ''}

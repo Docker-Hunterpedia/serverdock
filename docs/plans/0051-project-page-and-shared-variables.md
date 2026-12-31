@@ -251,7 +251,7 @@ of variables in the code.
 | Action | Risk, scope | Member | Pin and notes |
 |---|---|---|---|
 | `projects.links` (changed) | read, write | yes | adds positions; only names leave |
-| `projects.layout_set` | mutate, write | yes | audited: project and count, repeats merged (below) |
+| `projects.layout_set` | mutate, write | yes | audited: project, repeats merged (below); arrange has a row of its own |
 | `projects.about_set` | mutate, admin | no | title (60) and description (500), plain text, no control or bidi characters |
 | `projects.variables` | read, write | yes | names, ids, used by, stale; **never a value** |
 | `projects.variables_set` | mutate, admin | no | sensitive, session only; `scope`, `base_version` (409), `set`, `remove`; values `sd:"secret"`; audit names |
@@ -294,11 +294,14 @@ by `projects.links` (write scope): it is in no MCP tool and no alert or notice.
   services, as on the screen; deleting one with its services stays on the environments page.
 - **Delete project**: one button, a dialog listing services, databases, domains, volumes and shared
   variables, with "also delete volumes" and "keep DNS records" as today, and the typed project name.
-  It says what is kept: volumes unless ticked, server folders, backups stored elsewhere. It runs
-  `services.delete` with `of_project` one at a time, apps before databases, waits for each, stops at
-  the first failure and says what is left. If the row remains, `projects.delete` removes it and says
-  if a detached environment's rollbacks will stop working. Refused, **by the server**, while it has
-  environments or previews are on or open.
+  It says what is kept: volumes unless ticked, server folders, backups stored elsewhere.
+  `projects.delete` queues the delete of every service at once, apps before databases, as
+  `environments.delete` does (changed after the systems review: no loop in the browser); the
+  project goes with its last service, and asking again queues what a restart cut off. It is
+  refused, **by the server**, while the project has environments, previews are on or open, or an
+  app of another project runs (or is about to run) with its shared variables. A project that
+  another one was deployed with stays, empty, and the next delete says that those versions cannot
+  be rolled back to.
 
 ### D14. Dialogs on the project page
 
@@ -324,7 +327,7 @@ only; it adds Stop and Start to both.
 
 | On the screen | Why | Change |
 |---|---|---|
-| Stop, Start | plan 0052 | arrive with it, before v0.3.0 |
+| Stop, Start | plan 0052 | built; Start stands at the top, Stop above Delete |
 | "Make default", "Default" hint | no behaviour would follow from it | removed |
 | Domain On/Off switch | a domain that is added is served | removed; edit or delete |
 | Volume size | not measured; measuring walks the disk | column removed |
@@ -334,6 +337,17 @@ only; it adds Stop and Start to both.
 | MariaDB 11 in the database list | not a supported engine | list what `databases.list` offers |
 | `role="application"` | hides the canvas from screen reader reading | labelled group |
 | Delete a used variable without asking | unsafe | confirm with the users |
+| A new service's page opens after create | the person asked from this page | stays here, the new card shown and focused |
+| Delete project names only the project | what goes must be seen before it is typed | lists the services |
+| Project name only | the address name cannot change | address name, plus a title |
+| One reveal for all variables | each scope is its own code and audit entry | reveal per card |
+| A value field or Change button on every row | secrets stay hidden until asked | a form in a dialog, from the row's menu |
+| Domains as fields in General | DNS check and certificates have their own page | a list with a link there |
+| No Guide link in the header | every page has its guide | header has Guide |
+| Fewer things in General | they exist and are used | overview cards first, header buttons, "Volumes and backups" together, Copy project, Compare and promote |
+| Section list follows the scrolling | not built: the list jumps, it does not track | none |
+| Narrower cards, no "Uses" line in Grid | long image names; lines need a text form | wider cards that wrap, "Uses" line |
+| A short variables dialog | pasting a whole file is the common case | the .env editor as well |
 
 Added: four Move entries, "Open full page", "as of" times, the warnings above. MariaDB as an engine
 would need its own plan (image, readiness, dump and restore, restore test, explorer, password,
@@ -363,8 +377,9 @@ from a list with room for a second layer.
 - Database: a few rows per project; a shared version is at most 24 KiB sealed.
 - Panel JavaScript (lazy; first load unchanged, under 50 KB): canvas and grid ≤ 14 KB; shell,
   dialogs, previews and settings ≤ 11 KB; variables ≤ 9 KB; service page ≤ 5 KB net. Total ≤ 39 KB,
-  a new track in `size-limits.mjs` with the reason "approved Phase 3 project page". Today 651.1 KB
-  of 800.
+  counted in the `newDashboard` track of `size-limits.mjs`, which already runs up to the 800 KB the
+  maintainer set, so there is no new track. Measured with S1, S2 and S10 to S12 built: 703.4 KB
+  of 800 (651.1 KB before).
 - Program: ≤ 120 KB gzip in the release, UI included. The server release had about 0.55 MB free on
   2026-12-26 (27.45 of 28 MB), so every step reports the size; past the budget, stop and report.
 
@@ -425,3 +440,21 @@ footprint (each group).
 ## Questions for the maintainer
 
 None.
+
+## Notes from the build
+
+- A **new** app of a Compose file is created with `services.create`, which stores values as
+  literal text, so the check refuses a reference in a new app's values instead of running its
+  text. The user adds the reference on the app's variables afterwards.
+- Shared variables are ADR 0065 and the migration is 0037 (0035 is Stop and Start's, 0036 the memory warning's).
+- **Differences from the steps above.** Variable values are revealed one card at a time, because one
+  two-factor code works once. "Deploy N services" leaves out stopped services and services built
+  from an upload, and says so. The project description is marked secret in the audit arguments.
+  `environments.delete` also takes an empty list, to delete an environment with no service. A value
+  under 8 characters works but is not hidden in logs, and the page says so. The JavaScript size is
+  counted in the `newDashboard` track.
+- **Service page.** Monitoring shows CPU and memory of all containers together, as the API has no
+  per-container figures. "Check DNS" is a link to the Domains page. The side menu does not follow
+  the scroll. Domains, Protection and Jobs stay pages of their own under General.
+- **Stop and Start** (plan 0052) are on the card menu of Canvas and Grid, on the service page and in
+  its Danger zone.

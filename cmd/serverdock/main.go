@@ -76,6 +76,8 @@ func run(args []string, stdout, stderr io.Writer) int {
 		return hostUpdatesMain(args[1:], stdout, stderr)
 	case "ssh":
 		return sshMain(args[1:], stdout, stderr)
+	case "firewall":
+		return firewallMain(args[1:], stdout, stderr)
 	case "host-jobs":
 		return hostJobsMain(args[1:], stdout, stderr)
 	case "host-job", "host-read":
@@ -97,5 +99,5 @@ func run(args []string, stdout, stderr io.Writer) int {
 }
 
 func usage(w io.Writer) {
-	fmt.Fprintln(w, "usage: serverdock <server|app|up|agent|audit|admin|access|shield|servers|state|install|upgrade|update|uninstall|host-updates|ssh|host-jobs|host-shell|doctor|status|start|stop|bench|verify-manifest|version> [flags]")
+	fmt.Fprintln(w, "usage: serverdock <server|app|up|agent|audit|admin|access|shield|servers|state|install|upgrade|update|uninstall|host-updates|host-jobs|host-shell|firewall|ssh|doctor|status|start|stop|bench|verify-manifest|version> [flags]")
 }

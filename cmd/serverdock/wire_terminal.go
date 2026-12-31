@@ -10,7 +10,7 @@ import (
 	"os"
 
 	"github.com/Docker-Hunterpedia/serverdock/internal/api"
-	"github.com/Docker-Hunterpedia/serverdock/internal/hostjob"
+	"github.com/Docker-Hunterpedia/serverdock/internal/hostpanel"
 	"github.com/Docker-Hunterpedia/serverdock/internal/hostupdate"
 	"github.com/Docker-Hunterpedia/serverdock/internal/hub"
 	"github.com/Docker-Hunterpedia/serverdock/internal/terminal"
@@ -58,7 +58,7 @@ var hostShell = func() *terminal.Host {
 
 // wireHostAccess gives the server's pages what they read of the terminal (plan 0049 D9):
 // the same name that is typed to open a shell, and root's permission file.
-func wireHostAccess(d *hostjob.Deps) {
+func wireHostAccess(d *hostpanel.Deps) {
 	h := hostShell()
 	d.Hostname = h.Name
 	d.Terminal = func() (string, bool) {

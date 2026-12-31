@@ -14,6 +14,8 @@ var memberApps = map[string]bool{
 	// See the apps.
 	"projects.list":        true,
 	"projects.links":       true,
+	"projects.layout_set":  true, // layout only (plan 0051 D1)
+	"projects.variables":   true, // names only
 	"environments.get":     true,
 	"environments.diff":    true,
 	"services.list":        true,
@@ -57,6 +59,8 @@ var memberApps = map[string]bool{
 	"services.redeploy":        true,
 	"services.rollback":        true,
 	"services.restart":         true,
+	"services.stop":            true,
+	"services.start":           true,
 	"services.promote":         true,
 	"services.set_maintenance": true,
 	"builds.start":             true,
@@ -70,6 +74,8 @@ var memberApps = map[string]bool{
 	// Their jobs.
 	"jobs.run_deploy":  true,
 	"jobs.run_restart": true,
+	"jobs.run_stop":    true,
+	"jobs.run_start":   true,
 	"jobs.run_build":   true,
 }
 

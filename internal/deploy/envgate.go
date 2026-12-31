@@ -184,6 +184,13 @@ func (d *svcDeps) rollbackEnvGate(ctx context.Context, q queryer, c actions.Call
 		return err
 	}
 	runs := Snapshot{EnvVersionID: cur.Int64}
+	if !live.Valid {
+		ids, _, err := currentSharedIDs(ctx, q, service)
+		if err != nil {
+			return err
+		}
+		runs.SharedProjectID, runs.SharedEnvironmentID = ids.project, ids.environment
+	}
 	if live.Valid {
 		// A live version that cannot be decoded holds nothing: all then counts as added.
 		var err error
@@ -198,6 +205,13 @@ func (d *svcDeps) rollbackEnvGate(ctx context.Context, q queryer, c actions.Call
 	next, err := d.effectiveEnv(ctx, q, service, snap, false)
 	if err != nil {
 		return err
+	}
+	// Compared as they are filled in, so that an old PATH behind a reference is seen. A side
+	// that cannot be filled in is not compared: then only a signed-in administrator may.
+	was, errWas := resolveShared(ctx, q, d.Box, was, false, runs.sharedIDs())
+	next, errNext := resolveShared(ctx, q, d.Box, next, false, snap.sharedIDs())
+	if errWas != nil || errNext != nil {
+		return d.bindPerson(c)
 	}
 	return envGate(ctx, q, c, service, was, next, d.bindPerson)
 }

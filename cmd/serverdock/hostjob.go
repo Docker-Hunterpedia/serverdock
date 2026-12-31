@@ -15,6 +15,7 @@ import (
 
 	"github.com/Docker-Hunterpedia/serverdock/internal/checks"
 	"github.com/Docker-Hunterpedia/serverdock/internal/hostjob"
+	"github.com/Docker-Hunterpedia/serverdock/internal/hostpanel"
 )
 
 // `serverdock host-job` and `serverdock host-read` (plan 0049 D1 to D3, ADR 0054): one
@@ -132,12 +133,33 @@ var jobRuns = map[string]jobFunc{
 	hostjob.JobRepair:      runRepair,
 	hostjob.JobPackages:    runRepairPackages,
 	hostjob.JobSSHSet:      runSSHSet,
+	hostjob.JobFirewallSet: runFirewallSet,
+}
+
+// quickRuns are the quick changes: under their own lock only, journal but no record.
+var quickRuns = map[string]func(context.Context, *hostJobEnv, map[string]string) (any, string){
+	hostjob.QuickKeep: func(ctx context.Context, h *hostJobEnv, v map[string]string) (any, string) {
+		return struct{}{}, h.Install.firewall().Keep(ctx, v["id"], v["session"])
+	},
+	hostjob.QuickBack: func(ctx context.Context, h *hostJobEnv, v map[string]string) (any, string) {
+		return struct{}{}, h.Install.firewall().Back(ctx, v["id"])
+	},
+	hostjob.QuickSync: func(ctx context.Context, h *hostJobEnv, _ map[string]string) (any, string) {
+		return h.Install.firewall().Sync(ctx)
+	},
+	hostjob.QuickSSHKeep: func(ctx context.Context, h *hostJobEnv, v map[string]string) (any, string) {
+		return struct{}{}, h.sshGuard().keep(ctx, v["id"], v["session"])
+	},
+	hostjob.QuickSSHBack: func(ctx context.Context, h *hostJobEnv, v map[string]string) (any, string) {
+		return struct{}{}, h.sshGuard().back(ctx, v["id"])
+	},
 }
 
 // rootReads is what each read of the job socket does; a test holds it to hostjob's table.
 var rootReads = map[string]func(context.Context, *hostJobEnv) (any, string){
-	hostjob.RootReadKeys:  sshKeys,
-	hostjob.RootReadCheck: rootCheck,
+	hostjob.RootReadKeys:     sshKeys,
+	hostjob.RootReadCheck:    rootCheck,
+	hostjob.RootReadFirewall: firewallRead,
 }
 
 // checkRootRequest decides about a request of the job socket: a job, or a read.
@@ -151,8 +173,8 @@ func checkRootRequest(r hostjob.Request) (hostjob.Job, map[string]string, error)
 	return hostjob.CheckJob(r)
 }
 
-// answerQuick does a quick change (plan 0060): the journal says it was asked and how it
-// ended; there is no record and no install lock, so that Keep is not held up.
+// answerQuick does a quick change (plans 0050 and 0060): the journal says it was asked and
+// how it ended; there is no record and no install lock, so that Keep is not held up.
 func (h *hostJobEnv) answerQuick(ctx context.Context, job hostjob.Job, id string, values map[string]string, answer *hostjob.Answer) int {
 	e := h.Install
 	ctx, cancel := context.WithTimeout(ctx, job.Timeout)
@@ -162,13 +184,17 @@ func (h *hostJobEnv) answerQuick(ctx context.Context, job hostjob.Job, id string
 		answer.Result(hostjob.Result{State: hostjob.StateRefused, Reason: hostjob.ReasonUnknownJob})
 		return 1
 	}
-	reason := run(ctx, h, values)
+	data, reason := run(ctx, h, values)
 	e.say("host-job: %s request %s: %s", job.Name, id, reason)
+	b, err := json.Marshal(data)
+	if err != nil && reason == "" {
+		reason = hostjob.ReasonCommand
+	}
 	if reason != "" {
 		answer.Result(hostjob.Result{State: hostjob.StateFailed, Reason: reason})
 		return 1
 	}
-	answer.Result(hostjob.Result{State: hostjob.StateSucceeded})
+	answer.Result(hostjob.Result{State: hostjob.StateSucceeded, Data: b})
 	return 0
 }
 
@@ -258,11 +284,10 @@ func runHostJob(ctx context.Context, h *hostJobEnv, conn net.Conn) int {
 	if e.hostJobsMarker() {
 		return refuse(hostjob.ReasonConsoleOff, nil)
 	}
-	// A change past its time with no timer left goes back first; while one waits, nothing
-	// else runs (plan 0060 D3).
-	h.sshGuard().overdue(context.WithoutCancel(ctx))
-	if job.Name != hostjob.JobSSHSet && checks.HostChangeArmed(checks.OSFS{Root: e.Root}) {
-		return refuse(hostjob.ReasonChangeWaiting, nil)
+	// A change past its time goes back first; while one waits, SSH's or the firewall's, no
+	// job runs (plan 0050 D5, plan 0060 D3).
+	if reason, _ := e.waitingChange(context.WithoutCancel(ctx), h.sshGuard()); reason != "" {
+		return refuse(reason, nil)
 	}
 	dropAlive, err := holdAlive(e.p(checks.HostJobAlivePath), e.RootUID, svc.GID)
 	if err != nil {
@@ -301,6 +326,7 @@ func runHostJob(ctx context.Context, h *hostJobEnv, conn net.Conn) int {
 		if err := e.refreshHostJobUnits(ctx); err != nil {
 			e.say("host-job: the units could not be written again: %v", err)
 		}
+		e.refreshFirewallUnits(ctx)
 		e.refreshSSHUnits(ctx)
 	}
 	h.requestID = req.ID
@@ -313,7 +339,7 @@ func runHostJob(ctx context.Context, h *hostJobEnv, conn net.Conn) int {
 	}
 
 	// A key to add is named by its fingerprint: its text and name stay out of the journal.
-	e.say("host-job: %s %s request %s: started", job.Name, valuesText(hostjob.Recorded(job.Name, values)), req.ID)
+	e.say("host-job: %s %s request %s: started", job.Name, valuesText(hostpanel.Recorded(job.Name, values)), req.ID)
 	answer.Step(hostjob.StepChecking)
 	var out hostjob.Output
 	jctx, cancel := context.WithTimeout(ctx, job.Timeout)

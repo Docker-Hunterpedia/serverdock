@@ -11,6 +11,7 @@ import (
 	"strings"
 
 	"github.com/Docker-Hunterpedia/serverdock/internal/checks"
+	"github.com/Docker-Hunterpedia/serverdock/internal/hostfw"
 	"github.com/Docker-Hunterpedia/serverdock/internal/hostjob"
 	"github.com/Docker-Hunterpedia/serverdock/internal/update"
 )
@@ -180,6 +181,7 @@ func (e *installEnv) placeHostJobUnits(ctx context.Context, o installOpts) error
 	if !e.hostSupported() {
 		return nil
 	}
+	e.refreshFirewallUnits(ctx)
 	e.refreshSSHUnits(ctx)
 	if o.NoHostJobs && !e.hostJobsMarker() {
 		if err := e.writeMarker(checks.HostJobsOffMarker, hostJobsOffText); err != nil {
@@ -390,6 +392,7 @@ func (e *installEnv) unitsOnComplete(ctx context.Context, o upgradeOpts) (change
 	if !e.hostSupported() {
 		return false, nil
 	}
+	e.refreshFirewallUnits(ctx)
 	e.refreshSSHUnits(ctx)
 	if o.NoHostUpdates && (!e.hostMarker() || e.hostMarkerByPanel()) {
 		if err := e.writeHostMarker(); err != nil {
@@ -576,6 +579,9 @@ func runHostJobsCmd(ctx context.Context, e *installEnv, action string) int {
 			return fail("the server buttons are NOT fully off: %v. The marker is written: ServerDock's helpers refuse every request.", err)
 		}
 		e.say("Server buttons are turned off. Turn them on with: sudo serverdock host-jobs enable")
+		if s, err := e.firewall().Sys.Stat(hostfw.Dir + "/" + hostfw.SettingsFile); err == nil && s {
+			e.say("The firewall keeps its rules, also after a restart of the server. To turn it off: sudo serverdock firewall off")
+		}
 		if s, ok := hostjob.ReadSSHSettings(checks.OSFS{Root: e.Root}); ok && (s.Password != hostjob.SSHOwn || s.Root != hostjob.SSHOwn) {
 			e.say("SSH stays as ServerDock set it. To undo it: sudo serverdock ssh reset")
 		}

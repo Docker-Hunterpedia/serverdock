@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -30,11 +31,17 @@ func (r *sshRig) killedAtSaved() hostjob.SSHChange {
 	return c
 }
 
+// armed is what upgrade, install and uninstall ask.
+func armed(r *sshRig) bool {
+	_, text := r.env.Install.waitingChange(context.Background(), r.env.Install.sshGuard())
+	return text != ""
+}
+
 // Upgrade, uninstall and every job end such a change themselves: nobody has to open a page.
 func TestSSHOverdueWithoutAPage(t *testing.T) {
 	for name, do := range map[string]func(r *sshRig){
 		"upgrade and uninstall": func(r *sshRig) {
-			if r.env.Install.changeArmed() {
+			if armed(r) {
 				r.t.Error("still refused")
 			}
 		},
@@ -47,7 +54,7 @@ func TestSSHOverdueWithoutAPage(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			r := newSSHRig(t)
 			c := r.killedAtSaved()
-			if !r.env.Install.changeArmed() {
+			if !armed(r) {
 				t.Fatal("a change that is not past its time was ended")
 			}
 			r.mono = c.Deadline + int64(sshOverdue) + 1
@@ -59,7 +66,7 @@ func TestSSHOverdueWithoutAPage(t *testing.T) {
 		r := newSSHRig(t)
 		r.killedAtSaved()
 		r.shell.file(hostjob.SSHChangeFile, "{", 0o640)
-		if r.env.Install.changeArmed() {
+		if armed(r) {
 			t.Error("still refused")
 		}
 		r.open("after it")
