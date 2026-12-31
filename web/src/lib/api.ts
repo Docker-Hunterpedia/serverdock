@@ -188,6 +188,39 @@ export async function planAction(...[name, input = {}, signal]: ActionCall): Pro
 	return (await call<{ plan: { summary: string; steps?: string[] | null } }>('POST', `/api/v1/actions/${encodeURIComponent(name)}`, { body: input, signal, dryRun: true })).plan;
 }
 
+/** Sends a state backup to the id state.upload_begin gave (plan 0054): the body is the file, so it is not an action. XHR, because
+ *  fetch does not say how much of a body has gone. */
+export function putStateArchive(id: string, file: File, signal: AbortSignal, onprogress: (sent: number) => void): Promise<void> {
+	return new Promise((resolve, reject) => {
+		const xhr = new XMLHttpRequest();
+		const cancelled = () => reject(new DOMException('cancelled', 'AbortError'));
+		if (signal.aborted) return cancelled();
+		signal.addEventListener('abort', () => xhr.abort());
+		xhr.upload.onprogress = (e) => onprogress(e.loaded);
+		xhr.onabort = cancelled;
+		xhr.onerror = () => reject(new ApiError(0, 'network', NETWORK_MESSAGE));
+		xhr.onload = () => {
+			let env: { id?: string; error?: { code?: string; message?: string } } = {};
+			try {
+				env = JSON.parse(xhr.responseText) as typeof env;
+			} catch {
+				/* not JSON: keep the status text */
+			}
+			if (xhr.status >= 200 && xhr.status < 300) {
+				// Only ServerDock's own answer counts: a page from something in between is not the file arriving.
+				if (env.id === id) return resolve();
+				return reject(new ApiError(xhr.status, 'error', 'the file did not arrive: the answer was not from ServerDock. Upload it again'));
+			}
+			// Something in between answered: its status text is empty over HTTP/2.
+			reject(new ApiError(xhr.status, env.error?.code ?? 'error', env.error?.message ?? `the upload failed (HTTP ${xhr.status}). Try again`));
+		};
+		xhr.open('PUT', `/api/v1/state-archive/${encodeURIComponent(id)}`);
+		xhr.setRequestHeader('Accept', 'application/json');
+		xhr.setRequestHeader('X-SD-CSRF', csrf);
+		xhr.send(file);
+	});
+}
+
 export const systemInfo = (signal?: AbortSignal) => runAction<SystemInfo>('system.info', {}, signal);
 
 // ---- first run and sign-in (public routes) ------------------------------------

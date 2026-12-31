@@ -22,6 +22,11 @@ All notable changes are listed here. Each release has an honest **Breaking chang
 ### Lost login
 - `serverdock admin reset-login <name>` gives one person a new password and authenticator, with a code that works once for one hour. Nobody else is touched and no app stops. It ends that person's sessions, passkeys and API tokens. New page `/reset`, and a guide: [Lost login](docs/guides/lost-login.md). `serverdock admin reset`, which removes every account, is now the last resort.
 
+### Restore ServerDock from the dashboard
+- **Settings › Backups › Restore ServerDock:** restore from storage, from this server or from an uploaded file. **Try it first** shows what would change and changes nothing. Then ServerDock restarts on the restored data, and goes back by itself if it cannot start on it.
+- **Go back** to how it was before the restore for 7 days, in the dashboard or with `sudo -u serverdock serverdock state back`.
+- A restore keeps apps added or deployed since the backup running. They are listed, and nothing of them is removed until you decide.
+
 ### Your server without SSH
 - **The page of a server has tabs:** Overview, Services, Logs, Updates, Disk, Terminal and Settings, with a **Server** and a **Free space** menu. Restart a service, read the system's logs, free space, set the time zone, make a swap file, set automatic security updates, allow a backup folder, and add or remove SSH keys with buttons. For the server ServerDock runs on; other servers follow.
 - **Check everything** looks at ServerDock, Docker, your apps, the network, security and the disk, and has a **Fix** button where a button helps. **Repair ServerDock** puts back its own files from the signed release; **Repair update** finishes an update that was interrupted.
@@ -67,6 +72,8 @@ The first passkey of an account can sign in, adding a first domain is easier, an
 - A service's page follows a restart or a deploy by itself.
 - Checkboxes line up with their labels.
 - Domains behind Cloudflare's proxy are described correctly.
+- **A restore that is interrupted no longer leaves a mix of old and new files.** The next start finishes it, or returns the earlier state by itself if ServerDock does not start on the restored one. New: `serverdock state back` returns to a state that a restore replaced.
+- **After a state restore, nothing is removed until you decide.** Apps added or deployed since the backup keep their containers: before, the first start removed them. **Deploy** replaces such an app and stops the old container only while the new one starts.
 - Warnings about pending updates, a needed restart and low disk space have a button to the page that fixes them, on ShieldDock and the Projects page. A command shows only when the button cannot be used, with the reason.
 - API: `shield.status` checks and `system.checks` give the command in a new `command` field; it is no longer part of `detail`.
 - Help links in the panel that opened a guide, the install page or the Compose page on GitHub now open the same page on https://serverdock.oday-bakkour.com.

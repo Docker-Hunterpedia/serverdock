@@ -647,6 +647,15 @@ func (r *Runner) moveTransfer(ctx context.Context, d DataDeploy, measured map[st
 	if err := r.cfg.DB.R.QueryRowContext(ctx, `SELECT stop_grace_s FROM services WHERE id = ?`, m.from).Scan(&grace); err != nil {
 		return release, err
 	}
+	// Plan 0054: a newer version that runs outside ServerDock since a restore would go on
+	// writing beside the copy.
+	cs, err := serviceContainers(bounded, src.cfg.Ops, r.cfg.DB.R, m.from)
+	if err != nil {
+		return release, err
+	}
+	if slices.ContainsFunc(cs, func(c serviceContainer) bool { return c.outside }) {
+		return release, actions.Conflict("%s", outsideMessage)
+	}
 	for _, c := range running {
 		if !c.Running {
 			continue

@@ -18,8 +18,9 @@
 	import Sidebar from '../../lib/Sidebar.svelte';
 	import { bar } from '../../lib/bar.svelte';
 	import Logo from '../../lib/Logo.svelte';
-	import { closed } from '../../lib/me.svelte';
+	import { closed, me } from '../../lib/me.svelte';
 	import NeedsAdmin from '../../lib/NeedsAdmin.svelte';
+	import RestoreNotice from '../../lib/RestoreNotice.svelte';
 	import { confirmThisBrowser, forgetConfirmation } from '../../lib/push';
 	import SelfStatus from '../../lib/SelfStatus.svelte';
 	import StateBadge from '../../lib/StateBadge.svelte';
@@ -30,6 +31,8 @@
 	// The shell is there right after a sign-in (plan 0047): a push subscription in this browser is tied to the new
 	// session, and another person's is deleted. A browser without one sends nothing.
 	onMount(() => void confirmThisBrowser().catch(() => {}));
+	// Signed in again: what the restore page left for the sign-in screen is done with.
+	onMount(() => sessionStorage.removeItem('sd-restore-help'));
 	onDestroy(forgetConfirmation);
 	let menuOpen = $state(false);
 	let menuButton: HTMLButtonElement | undefined = $state();
@@ -276,6 +279,7 @@
 					{#each here.items as it (it.href)}<a href={it.href} aria-current={currentItem(here.items, path) === it ? (path === it.href ? 'page' : 'true') : undefined}>{it.label}</a>{/each}
 				</nav>
 			{/if}
+			{#if me.role === 'admin'}<RestoreNotice />{/if}
 			<div class={['page', { infra: screen.wide && !sidebar.open && server }]}>
 				{#if screen.wide && !sidebar.open && server}<InfraServers {path} {server} />{/if}
 				<main id="main" tabindex="-1" bind:this={mainEl}>
