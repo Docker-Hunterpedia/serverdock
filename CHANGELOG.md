@@ -13,6 +13,9 @@ All notable changes are listed here. Each release has an honest **Breaking chang
 ### A limit below what the app used
 - A memory limit lower than what the app used in the last 7 days now gives a warning with both numbers: after saving, in the dialogs for Deploy, Build and deploy and Redeploy, and as a line in the deploy's Check step. Nothing is stopped. ServerDock needs an hour of measurements first, so it says nothing right after this update. [Guide](docs/guides/why-a-deploy-failed.md#a-limit-below-what-the-app-used).
 
+### Deploy started notifications
+- A notification channel can also be told when a deploy or rollback of its apps starts and how it ends. Off for every channel until you tick it under Settings > Notifications. [Guide](https://serverdock.oday-bakkour.com/docs/guides/notifications/).
+
 ### Alerts for failed deploys
 - A second failed deploy of an app within an hour is now sent too. It was held back as a repeat. One app sends at most five such messages in an hour; the fifth says that the rest are only in the panel.
 - A deploy that hit an internal error, or that a stop or update of ServerDock ended, is now alerted (the latter at the next start).
