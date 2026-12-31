@@ -57,6 +57,7 @@ type fakeOps struct {
 	runErr    error
 	verifyErr error
 	restErr   error
+	stopped   bool // the database's container does not run
 	// onRun, if set, is told each uploaded key (the fake ops upload nothing themselves).
 	onRun func(key string)
 	fakeTests
@@ -97,7 +98,7 @@ func (f *fakeOps) ContainerList(context.Context) (agentops.ListResult, error) {
 }
 
 func (f *fakeOps) ContainerInspect(_ context.Context, id string) (agentops.ContainerState, error) {
-	return agentops.ContainerState{ID: id, Owned: true, Running: true}, nil
+	return agentops.ContainerState{ID: id, Owned: true, Running: !f.stopped}, nil
 }
 
 type refresher struct{}
@@ -500,13 +501,30 @@ func TestACopyThatDoesNotCheckOutIsNotLoaded(t *testing.T) {
 	}
 	lo, _ := g.call(admin(), "backups.list", map[string]any{"service": "shop/db"})
 	l := lo.(ListOut)
+	// The check comes first: no backup of the database was taken for a copy that is not loaded.
+	if len(g.ops.runs) != 1 {
+		t.Fatalf("%d backups", len(g.ops.runs))
+	}
 	if len(g.ops.restores) != 0 || l.Attention != "" || l.Restores[0].State != "failed" || !strings.Contains(l.Restores[0].Error, "damaged") {
 		t.Fatalf("%d restores, %+v", len(g.ops.restores), l)
 	}
 }
 
-// The boot pass: a restore cut off by a restart is failed and flags its service.
+// The boot pass: a restore cut off by a restart is failed. It flags its service when the load
+// may have begun, which it cannot have before the pre-restore backup is recorded.
 func TestInterruptedRestoreIsFlaggedAtBoot(t *testing.T) {
+	for name, c := range map[string]struct {
+		pre             any
+		attention, says string
+	}{
+		"while loading":    {pre: 1, attention: deploy.AttentionRestoreInterrupted, says: "may be half-restored"},
+		"during the check": {pre: nil, says: "nothing was restored"},
+	} {
+		t.Run(name, func(t *testing.T) { interruptedRestore(t, c.pre, c.attention, c.says) })
+	}
+}
+
+func interruptedRestore(t *testing.T, pre any, attention, says string) {
 	g := newRig(t)
 	g.database("postgres")
 	g.target()
@@ -515,19 +533,107 @@ func TestInterruptedRestoreIsFlaggedAtBoot(t *testing.T) {
 	q, _ := g.call(admin(), "backups.restore", map[string]any{"service": "shop/db", "backup": 1}, "shop/db")
 	job := q.(QueuedOut).Job
 	g.st.W.Exec(`UPDATE jobs SET state = 'running', boot_id = 'old' WHERE id = ?`, job)
-	g.st.W.Exec(`INSERT INTO restores(service_id, backup_id, state, job_id, started_at) VALUES (1, 1, 'running', ?, 'x')`, job)
+	g.st.W.Exec(`INSERT INTO restores(service_id, backup_id, state, job_id, started_at, pre_backup_id) VALUES (1, 1, 'running', ?, 'x', ?)`, job, pre)
 	g.st.W.Exec(`INSERT INTO backups(service_id, service_ref, engine, kind, state, object_key, job_id, started_at) VALUES (1, 'shop/db', 'postgres', 'pre_restore', 'running', 'k-pre', ?, 'x')`, job)
 	n, err := deploy.ResolveInterrupted(context.Background(), g.st, "new", time.Now(), nil)
 	if err != nil || n != 1 {
 		t.Fatalf("%d %v", n, err)
 	}
-	var att, rstate, bstate, jerr string
-	g.st.R.QueryRow(`SELECT needs_attention FROM services WHERE id = 1`).Scan(&att)
-	g.st.R.QueryRow(`SELECT state FROM restores WHERE job_id = ?`, job).Scan(&rstate)
+	var att, rstate, bstate, jerr, why string
+	g.st.R.QueryRow(`SELECT COALESCE(needs_attention, '') FROM services WHERE id = 1`).Scan(&att)
+	g.st.R.QueryRow(`SELECT state, error FROM restores WHERE job_id = ?`, job).Scan(&rstate, &why)
 	g.st.R.QueryRow(`SELECT state FROM backups WHERE object_key = 'k-pre'`).Scan(&bstate)
 	g.st.R.QueryRow(`SELECT error FROM jobs WHERE id = ?`, job).Scan(&jerr)
-	if att != deploy.AttentionRestoreInterrupted || rstate != "failed" || bstate != "failed" || jerr != "interrupted by restart" {
-		t.Fatalf("%q %q %q %q", att, rstate, bstate, jerr)
+	if att != attention || !strings.Contains(why, says) || rstate != "failed" || bstate != "failed" || jerr != "interrupted by restart" {
+		t.Fatalf("%q %q %q %q %q", att, why, rstate, bstate, jerr)
+	}
+}
+
+// A restore has longer than a backup: check, backup, read-back and load.
+func TestARestoreJobHasADayToFinish(t *testing.T) {
+	g := newRig(t)
+	g.database("postgres")
+	g.target()
+	out, _ := g.call(admin(), "backups.run", map[string]any{"service": "shop/db"})
+	g.runJob(out.(QueuedOut).Job)
+	q, err := g.call(admin(), "backups.restore", map[string]any{"service": "shop/db", "backup": 1}, "shop/db")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var s int
+	if g.st.R.QueryRow(`SELECT timeout_s FROM jobs WHERE id = ?`, q.(QueuedOut).Job).Scan(&s); s != 86400 {
+		t.Fatal(s)
+	}
+}
+
+// A Redis that a cut restore left stopped takes the backup made before that restore: there is
+// only half a file to back up. One that runs, and any other state, is backed up first.
+func TestARedisLeftStoppedByACutRestoreCanBeRestored(t *testing.T) {
+	g := newRig(t)
+	g.database("redis")
+	g.target()
+	out, _ := g.call(admin(), "backups.run", map[string]any{"service": "shop/db"})
+	g.runJob(out.(QueuedOut).Job)
+	restore := func(backup int64) error {
+		q, err := g.call(admin(), "backups.restore", map[string]any{"service": "shop/db", "backup": backup}, "shop/db")
+		if err != nil {
+			t.Fatal(err)
+		}
+		return g.runJob(q.(QueuedOut).Job)
+	}
+	g.ops.restErr = &agent.OpError{Code: agent.CodeDocker, Msg: "the download broke off"}
+	if err := restore(1); err == nil {
+		t.Fatal("no error")
+	}
+	// Flagged and running: it may hold good data, so it is backed up.
+	runs := len(g.ops.runs)
+	if err := restore(2); err == nil || len(g.ops.runs) != runs+1 {
+		t.Fatal(err, len(g.ops.runs))
+	}
+	var pre int64
+	g.st.R.QueryRow(`SELECT pre_backup_id FROM restores ORDER BY id DESC LIMIT 1`).Scan(&pre)
+	g.ops.stopped, g.ops.restErr, runs = true, nil, len(g.ops.runs)
+	if err := restore(pre); err != nil {
+		t.Fatal(err)
+	}
+	var recorded int64
+	g.st.R.QueryRow(`SELECT pre_backup_id FROM restores ORDER BY id DESC LIMIT 1`).Scan(&recorded)
+	if len(g.ops.runs) != runs || recorded != pre {
+		t.Fatal(len(g.ops.runs), runs, recorded, pre)
+	}
+}
+
+// The backup that a flagged database is offered is kept, however old it is.
+func TestTheBackupBeforeARestoreStaysWhileFlagged(t *testing.T) {
+	g := newRig(t)
+	g.database("postgres")
+	g.bucketTarget()
+	run := func() {
+		out, err := g.call(admin(), "backups.run", map[string]any{"service": "shop/db"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := g.runJob(out.(QueuedOut).Job); err != nil {
+			t.Fatal(err)
+		}
+	}
+	run()
+	g.ops.restErr = &agent.OpError{Code: agent.CodeDocker, Msg: "the restore command failed"}
+	q, _ := g.call(admin(), "backups.restore", map[string]any{"service": "shop/db", "backup": 1}, "shop/db")
+	g.runJob(q.(QueuedOut).Job)
+	state := func() (s string) {
+		g.st.R.QueryRow(`SELECT state FROM backups WHERE kind = 'pre_restore'`).Scan(&s)
+		return s
+	}
+	g.now = g.now.Add(8 * 24 * time.Hour)
+	run()
+	if s := state(); s != "verified" {
+		t.Fatal("deleted while flagged:", s)
+	}
+	g.st.W.Exec(`UPDATE services SET needs_attention = NULL`)
+	run()
+	if s := state(); s != "deleted" {
+		t.Fatal("kept after the flag:", s)
 	}
 }
 

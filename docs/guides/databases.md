@@ -42,7 +42,7 @@ These files cannot be changed. After a lost master key, save the service's confi
 
 Before the database is touched, ServerDock downloads the whole backup, decrypts it and compares it with what it uploaded. A damaged, incomplete or unreadable backup is refused: the restore says **nothing was restored** and why. So a restore downloads the backup twice.
 
-If the download or the database fails after that, while the data is loading, the restore fails and the database can be partly restored. ServerDock says so and names the backup it took just before.
+If the download or the database fails after that, while the data is loading, the restore fails and the database can be partly restored. ServerDock says so and names the backup it took just before. That backup is kept while the database is marked this way. A Redis can be left stopped by this: restore the named backup, and it starts again.
 
 ## Restoring a Postgres backup
 
