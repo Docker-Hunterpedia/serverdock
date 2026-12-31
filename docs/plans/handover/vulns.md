@@ -2,6 +2,12 @@
 
 Branch `wip/vulns`, ready for reviews. It ships after v0.3.0 and is not merged into `feat/phase-3a`.
 
+## Stopped on 2026-12-31 at the maintainer's request (this section wins over older lines)
+
+Ships in **v0.4.0**. Commits for the seven systems points and for the fourth security review's points are written, `feat/phase-3a` at `0d44fe3a` is merged in, and everything builds. The reviews: [systems](reviews/vulns-systems.md), [security 4](reviews/vulns-security-4.md).
+
+**Next:** 1. compare the commits after `32b9c095` with both reviews, point by point, then a short confirmation by both; 2. run the unit and browser tests again on the last commit (the full run after the merge was not finished or not reported); 3. new pictures of the screens and the maintainer's yes (not asked yet).
+
 ## For the changelog of the release after v0.3.0
 
 Kept here so that they are not in v0.3.0's notes. Move them into `CHANGELOG.md` when this branch is merged; the links there start at the repository root.
