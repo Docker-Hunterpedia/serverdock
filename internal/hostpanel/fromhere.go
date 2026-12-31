@@ -32,8 +32,8 @@ func addressAmong(address string, nets []netip.Prefix) bool {
 
 // containerBridge says an interface is a bridge that only containers hang on: one with a
 // network card among its ports is a network of its own, and its machines are not this server.
-func containerBridge(name string) bool {
-	dir := "/sys/class/net/" + name
+func containerBridge(sys, name string) bool {
+	dir := sys + "/" + name
 	if _, err := os.Stat(dir + "/bridge"); err != nil {
 		return false
 	}
@@ -61,7 +61,7 @@ func ownNetworks() ([]netip.Prefix, error) {
 		if err != nil {
 			return nil, err
 		}
-		whole := containerBridge(i.Name)
+		whole := containerBridge("/sys/class/net", i.Name)
 		for _, a := range addrs {
 			p, err := netip.ParsePrefix(a.String())
 			if err != nil {

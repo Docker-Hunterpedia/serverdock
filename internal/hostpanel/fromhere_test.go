@@ -3,6 +3,8 @@ package hostpanel
 import (
 	. "github.com/Docker-Hunterpedia/serverdock/internal/hostjob"
 	"net/netip"
+	"os"
+	"path/filepath"
 	"testing"
 )
 
@@ -30,5 +32,22 @@ func TestSSHSignInFromThisServer(t *testing.T) {
 	}
 	if proof, _ := newSignIns(c, []KeySignIn{k(5, "198.51.100.7"), k(6, "172.17.0.3")}, here); proof == nil || proof.Address != "198.51.100.7" {
 		t.Errorf("the owner's sign-in: %v", proof)
+	}
+}
+
+// A bridge with a network card among its ports carries other machines, not this server's
+// containers: their sign-ins count.
+func TestContainerBridge(t *testing.T) {
+	sys := t.TempDir()
+	for _, d := range []string{"br-apps/bridge", "br-apps/brif/veth1a", "br-apps/brif/veth2b", "docker0/bridge", "docker0/brif",
+		"br0/bridge", "br0/brif/eth0", "br0/brif/veth9", "eth0"} {
+		if err := os.MkdirAll(filepath.Join(sys, d), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for name, want := range map[string]bool{"br-apps": true, "docker0": true, "br0": false, "eth0": false, "gone": false} {
+		if got := containerBridge(sys, name); got != want {
+			t.Errorf("%s: %v", name, got)
+		}
 	}
 }
