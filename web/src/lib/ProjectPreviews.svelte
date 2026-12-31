@@ -173,12 +173,15 @@
 		}
 	}
 
-	/** The address whose copy button was pressed last: it says so itself, the status line can be screens away. */
-	let copied = $state('');
+	/** The address whose copy button was pressed last: the row says how it went, the status line can be screens away. */
+	let copied: { address: string; ok: boolean } | undefined = $state();
 	async function copy(address: string) {
 		const ok = await copyText(`https://${address}`);
-		copied = ok ? address : '';
-		say(ok ? `Copied https://${address}.` : 'Could not copy. Select the address and copy it yourself.');
+		copied = { address, ok };
+		// An error on the page stays: copying does not answer it. Emptied first, or the same words are not said twice.
+		status = '';
+		await tick();
+		status = ok ? `Copied https://${address}.` : 'Could not copy. Select the address and copy it yourself.';
 	}
 	const name = (p: Preview) => `pull request ${p.number}`;
 	/** With its project, for what is confirmed. */
@@ -399,10 +402,12 @@
 						<code>{p.commit.slice(0, 7)}</code>
 					{:else if key === 'address'}
 						{#each p.addresses as a (a)}
+							{const done = $derived(copied?.address === a && copied.ok)}
 							<span class="address">
 								<a class="brk" href="https://{a}" target="_blank" rel="noopener noreferrer">{a}<span class="sr"> (opens the preview in a new tab)</span></a>
-								<button type="button" class="copy" title={copied === a ? 'Copied' : 'Copy the address'} onclick={() => void copy(a)}>{#if copied === a}<StatusIcon name="ok" />{:else}<Icon name="copy" />{/if}<span class="sr">Copy {a}</span></button>
+								<button type="button" class="copy" title={done ? 'Copied' : 'Copy the address'} onclick={() => void copy(a)}>{#if done}<StatusIcon name="ok" />{:else}<Icon name="copy" />{/if}<span class="sr">Copy {a}</span></button>
 							</span>
+							{#if copied?.address === a && !copied.ok}<span class="refused" aria-hidden="true"><StatusIcon name="warn" /> Not copied. Select the address and copy it yourself.</span>{/if}
 						{/each}
 						{#if p.addresses.length === 0}None{:else if p.behind_login}Behind a login{:else if p.login_pending}<strong>A changed login has not reached the proxy yet. Until then the old login applies. If there was none, anyone with the address can open the app.</strong>{:else}<strong>Open to everyone who knows the address</strong>{/if}
 					{:else if key === 'age'}
@@ -467,6 +472,9 @@
 	/* The other links of a table show their line under the pointer only; an address then reads as plain text. */
 	.address a {
 		text-decoration-color: currentColor;
+	}
+	.refused {
+		display: block;
 	}
 	.copy {
 		flex: none;

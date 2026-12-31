@@ -229,7 +229,8 @@ test('[mocked previews] a ready preview is opened with its first action, and its
 	await page.addInitScript(() => {
 		const w = window as unknown as { copied: string[] };
 		w.copied = [];
-		Object.defineProperty(navigator, 'clipboard', { value: { writeText: async (t: string) => void w.copied.push(t) } });
+		// The admin address (20) is refused, as a browser without the right to the clipboard does.
+		Object.defineProperty(navigator, 'clipboard', { value: { writeText: async (t: string) => { if (t.includes('admin')) throw new Error('refused'); w.copied.push(t); } } });
 	});
 	await goto(page, server);
 	const card = page.getByTestId('card-previews');
@@ -255,6 +256,10 @@ test('[mocked previews] a ready preview is opened with its first action, and its
 	await expect(page.getByRole('status').filter({ hasText: 'Copied https://pr-14-web-shop.preview.example.com.' })).toBeVisible();
 	expect(await page.evaluate(() => (window as unknown as { copied: string[] }).copied)).toEqual(['https://pr-14-web-shop.preview.example.com']);
 
+	await card.getByRole('button', { name: 'Copy pr-20-admin-shop.preview.example.com' }).click();
+	await expect(page.getByRole('status').filter({ hasText: 'Could not copy. Select the address and copy it yourself.' })).toBeVisible();
+	await expect(card.getByText('Not copied. Select the address and copy it yourself.').filter({ visible: true })).toHaveCount(1);
+
 	// Several addresses: a menu.
 	const menu = card.getByRole('button', { name: 'Open preview of pull request 20' });
 	await menu.focus();
@@ -267,6 +272,15 @@ test('[mocked previews] a ready preview is opened with its first action, and its
 	await noHScroll(page);
 	await expectNoAxeViolations(page, 'previews, the menu of the addresses');
 	await page.keyboard.press('Escape');
+	await expect(links).toHaveCount(0);
+	await expect(menu).toBeFocused();
+	// The page stays open behind the new tab, with the focus where it was.
+	await page.keyboard.press('Enter');
+	await links.last().focus();
+	const second = page.context().waitForEvent('page');
+	await page.keyboard.press('Enter');
+	await expect(await second).toHaveURL('https://pr-20-admin-shop.preview.example.com/');
+	await (await second).close();
 	await expect(links).toHaveCount(0);
 	await expect(menu).toBeFocused();
 });

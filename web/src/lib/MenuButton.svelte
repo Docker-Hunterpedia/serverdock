@@ -78,6 +78,11 @@
 		void items;
 		if (open) void tick().then(place);
 	});
+	/** A page opened in a new tab leaves this one as it is: focus must not go with the closed menu. */
+	function follow(external?: boolean) {
+		if (external) button?.focus();
+		open = false;
+	}
 	const controls = () => [...(list?.querySelectorAll<HTMLElement>('a, button:not(:disabled)') ?? [])];
 	function keydown(e: KeyboardEvent) {
 		if (!open) return;
@@ -122,7 +127,7 @@
 					{#if it === 'separator'}
 						<li class="sep" aria-hidden="true"></li>
 					{:else if it.href}
-						<li><a href={it.href} target={it.external ? '_blank' : undefined} rel={it.external ? 'noopener noreferrer' : undefined} class={{ danger: it.danger }} onclick={() => (open = false)}>{#if it.icon}<Icon name={it.icon} />{/if}<span class="l">{it.label}{#if it.external}<span class="sr"> (opens in a new tab)</span>{/if}</span>{#if it.hint}<span class="h">{it.hint}</span>{/if}</a></li>
+						<li><a href={it.href} target={it.external ? '_blank' : undefined} rel={it.external ? 'noopener noreferrer' : undefined} class={{ danger: it.danger }} onclick={() => follow(it.external)}>{#if it.icon}<Icon name={it.icon} />{/if}<span class="l">{it.label}{#if it.external}<span class="sr"> (opens in a new tab)</span>{/if}</span>{#if it.hint}<span class="h">{it.hint}</span>{/if}</a></li>
 					{:else}
 						<li><button type="button" class={{ danger: it.danger }} disabled={it.disabled && !it.why} aria-disabled={it.disabled && it.why ? 'true' : undefined} onclick={() => !it.disabled && pick(it.onpick)}>{#if it.icon}<Icon name={it.icon} />{/if}<span class="l">{it.label}{#if it.disabled && it.why}<span class="why">{it.why}</span>{/if}</span>{#if it.hint}<span class="h">{it.hint}</span>{/if}</button></li>
 					{/if}
