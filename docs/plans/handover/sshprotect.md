@@ -2,6 +2,12 @@
 
 Branch `wip/sshprotect`, based on `5ab17ab`. Plan: [0060](../0060-ssh-protection.md). Decision: [ADR 0060](../../decisions/0060-ssh-protection-by-button.md). ADR numbers in use beside it: 0057 passkeys, 0058 shared variables, 0059 firewall.
 
+## Stopped on 2026-12-31 at the maintainer's request (this section wins over older lines)
+
+Ships in **v0.4.0**. The firewall is merged in (`feat/phase-3a` at `cc51bae1`), and SSH protection uses its lock, timer, file write and Keep bar; both guide pictures are in; Ubuntu 22.04 was tried, with a fault found and fixed there (`20276ddb`). "Before merge" 1 to 3 and "Waits for the firewall" are written, not reviewed. Everything builds. The last commit (`be7a7589`, the start counter of SSH before each restart) has passing unit tests; its container test with several changes within seconds was being written and is not there.
+
+**Next:** 1. that container test; 2. merge `feat/phase-3a` again (networks and restore are missing) and check `serverdock ssh reset` beside the restore; 3. all tests; 4. security and systems reviews of everything since `cc51bae1`; 5. show the screens to the maintainer (not asked yet).
+
 ## State
 
 The feature is built, with its page, guide text, unit tests and container scenario. The security, systems and accessibility code reviews all said "approved with required changes". All their changes are made except those that wait for the firewall. **It is not ready to merge**: see "Before merge".
