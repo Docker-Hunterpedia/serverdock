@@ -1,6 +1,6 @@
 import AxeBuilder from '@axe-core/playwright';
 import { expect, test as base, type Locator, type Page } from '@playwright/test';
-import { isDockerServer, signInWithRecoveryCode, startServer, totp, type Admin, type TestServer } from './server';
+import { isDockerServer, signInWithRecoveryCode, binaryVersion, startServer, totp, type Admin, type TestServer } from './server';
 
 /** The panel's one phone breakpoint (plan 0016 D6, R10): below 900 CSS px the top bar and Menu replace the sidebar. */
 export const PHONE_BELOW = 900;
@@ -55,7 +55,8 @@ type Fixtures = { problems: string[]; server: TestServer; admin: Admin; allow5xx
 /** The M7b answer with nothing to say (passphrase set, an archive, no update): the default of every test. */
 export const QUIET_MAINTENANCE = {
 	backup: { passphrase_set: true, daily_on: true, local_only: true, directory: '/var/lib/serverdock/backups/state', archives: [], stale: false },
-	update: { current: 'test', check_on: true, newer: false, stale_file: false, releases_url: 'https://github.com/Docker-Hunterpedia/serverdock/releases', self_update: false },
+	// The running version, as the status in the footer says it: another one there means "read again" to the page.
+	update: { current: binaryVersion(), check_on: true, newer: false, stale_file: false, releases_url: 'https://github.com/Docker-Hunterpedia/serverdock/releases', self_update: false },
 	attention: []
 };
 /** The services.versions answer with nothing on the server (plan 0019): the default of every test, because a server without Docker answers 503. */
