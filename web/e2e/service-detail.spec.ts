@@ -1220,13 +1220,13 @@ test.describe('Service detail: a newer commit after a start', () => {
 		await signIn(page, server, admin);
 		await open(page, server.baseURL, 'shop/api');
 		const line = page.getByTestId('newer-commit');
-		await expect(line).toContainText('A newer commit is there: a1b2c3d on main. This ServerDock has no build of it. Checked 2026-12-30 10:02 UTC.');
+		await expect(line).toContainText('There is a newer commit on main: a1b2c3d. It was not built here. Checked 2026-12-30 10:02 UTC.');
 		await expect(line).toContainText('it learns that with the next push');
 		await expectNoAxeViolations(page, 'newer commit');
 		await line.getByRole('button', { name: 'Deploy the newer commit' }).click();
 		const ask = dialog(page, 'Build and deploy shop/api?');
 		await expect(ask).toContainText('This builds the newest commit of main: a1b2c3d, or a newer one if there is one.');
-		await expect(ask).toContainText('You went back to this version. Deploying replaces it.');
+		await expect(ask).toContainText('The version that runs now was rolled back to. Deploying replaces it.');
 		await expect(ask).toContainText('it learns that with the next push. Look at the commit at your Git host first. Checked 2026-12-30 10:02 UTC.');
 	});
 

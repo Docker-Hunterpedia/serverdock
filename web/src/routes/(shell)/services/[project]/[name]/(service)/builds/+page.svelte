@@ -32,6 +32,7 @@
 	import FormDialog from '../../../../../../../lib/FormDialog.svelte';
 	import GuideLink from '../../../../../../../lib/GuideLink.svelte';
 	import WhyCard from '../../../../../../../lib/WhyCard.svelte';
+	import { deployLines } from '../../../../../../../lib/pushcheck';
 	import { takeBuildQueued } from '../../../../../../../lib/flow.svelte';
 	import { closed } from '../../../../../../../lib/me.svelte';
 	import { docUrl } from '../../../../../../../lib/site';
@@ -239,6 +240,11 @@
 	async function startBuild() {
 		if (!git || !ctx.idle()) return;
 		const ref = ctx.ref;
+		const check = svc.push_check;
+		if (check?.warning) {
+			const ok = await confirmDialog?.ask({ title: `Build and deploy ${ref}?`, lines: deployLines(check), confirm: 'Build and deploy' });
+			if (!ok || ctx.ref !== ref) return;
+		}
 		const end = ctx.begin('Build request sent, waiting for the answer…');
 		if (!end) return;
 		try {

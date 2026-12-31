@@ -16193,7 +16193,7 @@ export interface components {
                     identity?: string;
                     /** @description the live version was not built from this branch: an image, a promoted version or an uploaded folder */
                     not_from_branch?: boolean;
-                    /** @description why the branch could not be checked: no_answer, refused, not_found, bad_answer, no_branch or not_reached */
+                    /** @description why the branch could not be checked: no_answer, busy, refused, not_found, bad_answer, no_branch or not_reached */
                     problem?: string;
                     /** @description the live version is one that was rolled back to */
                     rolled_back?: boolean;
@@ -16818,7 +16818,7 @@ export interface components {
                 identity?: string;
                 /** @description the live version was not built from this branch: an image, a promoted version or an uploaded folder */
                 not_from_branch?: boolean;
-                /** @description why the branch could not be checked: no_answer, refused, not_found, bad_answer, no_branch or not_reached */
+                /** @description why the branch could not be checked: no_answer, busy, refused, not_found, bad_answer, no_branch or not_reached */
                 problem?: string;
                 /** @description the live version is one that was rolled back to */
                 rolled_back?: boolean;
@@ -17266,7 +17266,7 @@ export interface components {
                     identity?: string;
                     /** @description the live version was not built from this branch: an image, a promoted version or an uploaded folder */
                     not_from_branch?: boolean;
-                    /** @description why the branch could not be checked: no_answer, refused, not_found, bad_answer, no_branch or not_reached */
+                    /** @description why the branch could not be checked: no_answer, busy, refused, not_found, bad_answer, no_branch or not_reached */
                     problem?: string;
                     /** @description the live version is one that was rolled back to */
                     rolled_back?: boolean;
@@ -17856,7 +17856,7 @@ export interface components {
                     identity?: string;
                     /** @description the live version was not built from this branch: an image, a promoted version or an uploaded folder */
                     not_from_branch?: boolean;
-                    /** @description why the branch could not be checked: no_answer, refused, not_found, bad_answer, no_branch or not_reached */
+                    /** @description why the branch could not be checked: no_answer, busy, refused, not_found, bad_answer, no_branch or not_reached */
                     problem?: string;
                     /** @description the live version is one that was rolled back to */
                     rolled_back?: boolean;
@@ -18430,7 +18430,7 @@ export interface components {
                     identity?: string;
                     /** @description the live version was not built from this branch: an image, a promoted version or an uploaded folder */
                     not_from_branch?: boolean;
-                    /** @description why the branch could not be checked: no_answer, refused, not_found, bad_answer, no_branch or not_reached */
+                    /** @description why the branch could not be checked: no_answer, busy, refused, not_found, bad_answer, no_branch or not_reached */
                     problem?: string;
                     /** @description the live version is one that was rolled back to */
                     rolled_back?: boolean;
@@ -18967,7 +18967,7 @@ export interface components {
                     identity?: string;
                     /** @description the live version was not built from this branch: an image, a promoted version or an uploaded folder */
                     not_from_branch?: boolean;
-                    /** @description why the branch could not be checked: no_answer, refused, not_found, bad_answer, no_branch or not_reached */
+                    /** @description why the branch could not be checked: no_answer, busy, refused, not_found, bad_answer, no_branch or not_reached */
                     problem?: string;
                     /** @description the live version is one that was rolled back to */
                     rolled_back?: boolean;
@@ -19467,7 +19467,7 @@ export interface components {
                     identity?: string;
                     /** @description the live version was not built from this branch: an image, a promoted version or an uploaded folder */
                     not_from_branch?: boolean;
-                    /** @description why the branch could not be checked: no_answer, refused, not_found, bad_answer, no_branch or not_reached */
+                    /** @description why the branch could not be checked: no_answer, busy, refused, not_found, bad_answer, no_branch or not_reached */
                     problem?: string;
                     /** @description the live version is one that was rolled back to */
                     rolled_back?: boolean;
@@ -20034,7 +20034,7 @@ export interface components {
                     identity?: string;
                     /** @description the live version was not built from this branch: an image, a promoted version or an uploaded folder */
                     not_from_branch?: boolean;
-                    /** @description why the branch could not be checked: no_answer, refused, not_found, bad_answer, no_branch or not_reached */
+                    /** @description why the branch could not be checked: no_answer, busy, refused, not_found, bad_answer, no_branch or not_reached */
                     problem?: string;
                     /** @description the live version is one that was rolled back to */
                     rolled_back?: boolean;
@@ -20516,7 +20516,7 @@ export interface components {
                     identity?: string;
                     /** @description the live version was not built from this branch: an image, a promoted version or an uploaded folder */
                     not_from_branch?: boolean;
-                    /** @description why the branch could not be checked: no_answer, refused, not_found, bad_answer, no_branch or not_reached */
+                    /** @description why the branch could not be checked: no_answer, busy, refused, not_found, bad_answer, no_branch or not_reached */
                     problem?: string;
                     /** @description the live version is one that was rolled back to */
                     rolled_back?: boolean;
@@ -21041,7 +21041,7 @@ export interface components {
                     identity?: string;
                     /** @description the live version was not built from this branch: an image, a promoted version or an uploaded folder */
                     not_from_branch?: boolean;
-                    /** @description why the branch could not be checked: no_answer, refused, not_found, bad_answer, no_branch or not_reached */
+                    /** @description why the branch could not be checked: no_answer, busy, refused, not_found, bad_answer, no_branch or not_reached */
                     problem?: string;
                     /** @description the live version is one that was rolled back to */
                     rolled_back?: boolean;
@@ -21547,7 +21547,7 @@ export interface components {
                     identity?: string;
                     /** @description the live version was not built from this branch: an image, a promoted version or an uploaded folder */
                     not_from_branch?: boolean;
-                    /** @description why the branch could not be checked: no_answer, refused, not_found, bad_answer, no_branch or not_reached */
+                    /** @description why the branch could not be checked: no_answer, busy, refused, not_found, bad_answer, no_branch or not_reached */
                     problem?: string;
                     /** @description the live version is one that was rolled back to */
                     rolled_back?: boolean;
@@ -22027,7 +22027,7 @@ export interface components {
                     identity?: string;
                     /** @description the live version was not built from this branch: an image, a promoted version or an uploaded folder */
                     not_from_branch?: boolean;
-                    /** @description why the branch could not be checked: no_answer, refused, not_found, bad_answer, no_branch or not_reached */
+                    /** @description why the branch could not be checked: no_answer, busy, refused, not_found, bad_answer, no_branch or not_reached */
                     problem?: string;
                     /** @description the live version is one that was rolled back to */
                     rolled_back?: boolean;
@@ -22509,7 +22509,7 @@ export interface components {
                     identity?: string;
                     /** @description the live version was not built from this branch: an image, a promoted version or an uploaded folder */
                     not_from_branch?: boolean;
-                    /** @description why the branch could not be checked: no_answer, refused, not_found, bad_answer, no_branch or not_reached */
+                    /** @description why the branch could not be checked: no_answer, busy, refused, not_found, bad_answer, no_branch or not_reached */
                     problem?: string;
                     /** @description the live version is one that was rolled back to */
                     rolled_back?: boolean;
@@ -22999,7 +22999,7 @@ export interface components {
                     identity?: string;
                     /** @description the live version was not built from this branch: an image, a promoted version or an uploaded folder */
                     not_from_branch?: boolean;
-                    /** @description why the branch could not be checked: no_answer, refused, not_found, bad_answer, no_branch or not_reached */
+                    /** @description why the branch could not be checked: no_answer, busy, refused, not_found, bad_answer, no_branch or not_reached */
                     problem?: string;
                     /** @description the live version is one that was rolled back to */
                     rolled_back?: boolean;
@@ -23548,7 +23548,7 @@ export interface components {
                     identity?: string;
                     /** @description the live version was not built from this branch: an image, a promoted version or an uploaded folder */
                     not_from_branch?: boolean;
-                    /** @description why the branch could not be checked: no_answer, refused, not_found, bad_answer, no_branch or not_reached */
+                    /** @description why the branch could not be checked: no_answer, busy, refused, not_found, bad_answer, no_branch or not_reached */
                     problem?: string;
                     /** @description the live version is one that was rolled back to */
                     rolled_back?: boolean;

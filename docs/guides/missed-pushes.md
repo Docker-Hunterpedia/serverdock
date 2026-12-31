@@ -6,9 +6,9 @@ A push that arrives while ServerDock is down, for example during its own update,
 
 Two to three minutes after a start, ServerDock asks each Git host for the newest commit of the branches it watches. When a branch has a commit that was never built here, the app's page says so:
 
-![A notice on the app's page: a newer commit is there on main, with a Deploy button.](images/missed-pushes-line.webp)
+![A notice on the app's page: there is a newer commit on main, with a Deploy button.](images/missed-pushes-line.webp)
 
-**Deploy** builds the newest commit of the branch and deploys it, like a push would. Its question says what runs now. If you went back to an earlier version, or set an image, deploying replaces it.
+**Deploy** builds the newest commit of the branch and deploys it, like a push would. Its question says what runs now. If the version that runs was rolled back to, or is an image you set, deploying replaces it. The Services list marks these apps with **Newer commit** or **Commits not checked**.
 
 Use **Deploy**, or send the delivery again from the webhook's page at the Git host, not both: an old delivery that is sent after a newer deploy puts the older commit live again.
 
@@ -31,8 +31,8 @@ A repository's name can pass to somebody else. ServerDock therefore keeps the re
 | The repository at this address is not the one that pushed before | The ID or the name changed. No Deploy button is offered | Check the **Source** on the Builds page |
 | The repository has moved | The host sends the address elsewhere. No Deploy button is offered | Set the new address as the **Source** |
 
-A warning stays until the address is changed, a verified push arrives, or a later check finds the right ID.
+A warning stays until the address is changed, a verified push arrives, or a later check finds the right ID, also while automatic builds are off. The dashboard shows it and asks before a build; a build started with an API token, the command line or an AI client is not stopped, and `services.get` shows them the warning.
 
 ## When the host could not be asked
 
-The page says so and why: no answer, the token was refused, the repository or the branch is not there. ServerDock does not try again by itself until its next start. Up to 100 repositories are asked, one after another, for at most four minutes in all.
+The page says so and why: no answer, the host is limiting requests, the token was refused, the repository or the branch is not there. ServerDock does not try again by itself until its next start. The repositories are asked one after another, for at most four minutes in all; what was not reached is asked first the next time.

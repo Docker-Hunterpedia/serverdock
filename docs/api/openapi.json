@@ -30392,7 +30392,7 @@
                     "type": "boolean"
                   },
                   "problem": {
-                    "description": "why the branch could not be checked: no_answer, refused, not_found, bad_answer, no_branch or not_reached",
+                    "description": "why the branch could not be checked: no_answer, busy, refused, not_found, bad_answer, no_branch or not_reached",
                     "type": "string"
                   },
                   "rolled_back": {
@@ -32233,7 +32233,7 @@
                 "type": "boolean"
               },
               "problem": {
-                "description": "why the branch could not be checked: no_answer, refused, not_found, bad_answer, no_branch or not_reached",
+                "description": "why the branch could not be checked: no_answer, busy, refused, not_found, bad_answer, no_branch or not_reached",
                 "type": "string"
               },
               "rolled_back": {
@@ -33519,7 +33519,7 @@
                       "type": "boolean"
                     },
                     "problem": {
-                      "description": "why the branch could not be checked: no_answer, refused, not_found, bad_answer, no_branch or not_reached",
+                      "description": "why the branch could not be checked: no_answer, busy, refused, not_found, bad_answer, no_branch or not_reached",
                       "type": "string"
                     },
                     "rolled_back": {
@@ -35248,7 +35248,7 @@
                     "type": "boolean"
                   },
                   "problem": {
-                    "description": "why the branch could not be checked: no_answer, refused, not_found, bad_answer, no_branch or not_reached",
+                    "description": "why the branch could not be checked: no_answer, busy, refused, not_found, bad_answer, no_branch or not_reached",
                     "type": "string"
                   },
                   "rolled_back": {
@@ -36904,7 +36904,7 @@
                     "type": "boolean"
                   },
                   "problem": {
-                    "description": "why the branch could not be checked: no_answer, refused, not_found, bad_answer, no_branch or not_reached",
+                    "description": "why the branch could not be checked: no_answer, busy, refused, not_found, bad_answer, no_branch or not_reached",
                     "type": "string"
                   },
                   "rolled_back": {
@@ -38470,7 +38470,7 @@
                     "type": "boolean"
                   },
                   "problem": {
-                    "description": "why the branch could not be checked: no_answer, refused, not_found, bad_answer, no_branch or not_reached",
+                    "description": "why the branch could not be checked: no_answer, busy, refused, not_found, bad_answer, no_branch or not_reached",
                     "type": "string"
                   },
                   "rolled_back": {
@@ -39906,7 +39906,7 @@
                     "type": "boolean"
                   },
                   "problem": {
-                    "description": "why the branch could not be checked: no_answer, refused, not_found, bad_answer, no_branch or not_reached",
+                    "description": "why the branch could not be checked: no_answer, busy, refused, not_found, bad_answer, no_branch or not_reached",
                     "type": "string"
                   },
                   "rolled_back": {
@@ -41578,7 +41578,7 @@
                     "type": "boolean"
                   },
                   "problem": {
-                    "description": "why the branch could not be checked: no_answer, refused, not_found, bad_answer, no_branch or not_reached",
+                    "description": "why the branch could not be checked: no_answer, busy, refused, not_found, bad_answer, no_branch or not_reached",
                     "type": "string"
                   },
                   "rolled_back": {
@@ -42968,7 +42968,7 @@
                     "type": "boolean"
                   },
                   "problem": {
-                    "description": "why the branch could not be checked: no_answer, refused, not_found, bad_answer, no_branch or not_reached",
+                    "description": "why the branch could not be checked: no_answer, busy, refused, not_found, bad_answer, no_branch or not_reached",
                     "type": "string"
                   },
                   "rolled_back": {
@@ -44498,7 +44498,7 @@
                     "type": "boolean"
                   },
                   "problem": {
-                    "description": "why the branch could not be checked: no_answer, refused, not_found, bad_answer, no_branch or not_reached",
+                    "description": "why the branch could not be checked: no_answer, busy, refused, not_found, bad_answer, no_branch or not_reached",
                     "type": "string"
                   },
                   "rolled_back": {
@@ -45945,7 +45945,7 @@
                     "type": "boolean"
                   },
                   "problem": {
-                    "description": "why the branch could not be checked: no_answer, refused, not_found, bad_answer, no_branch or not_reached",
+                    "description": "why the branch could not be checked: no_answer, busy, refused, not_found, bad_answer, no_branch or not_reached",
                     "type": "string"
                   },
                   "rolled_back": {
@@ -47329,7 +47329,7 @@
                     "type": "boolean"
                   },
                   "problem": {
-                    "description": "why the branch could not be checked: no_answer, refused, not_found, bad_answer, no_branch or not_reached",
+                    "description": "why the branch could not be checked: no_answer, busy, refused, not_found, bad_answer, no_branch or not_reached",
                     "type": "string"
                   },
                   "rolled_back": {
@@ -48722,7 +48722,7 @@
                     "type": "boolean"
                   },
                   "problem": {
-                    "description": "why the branch could not be checked: no_answer, refused, not_found, bad_answer, no_branch or not_reached",
+                    "description": "why the branch could not be checked: no_answer, busy, refused, not_found, bad_answer, no_branch or not_reached",
                     "type": "string"
                   },
                   "rolled_back": {
@@ -50135,7 +50135,7 @@
                     "type": "boolean"
                   },
                   "problem": {
-                    "description": "why the branch could not be checked: no_answer, refused, not_found, bad_answer, no_branch or not_reached",
+                    "description": "why the branch could not be checked: no_answer, busy, refused, not_found, bad_answer, no_branch or not_reached",
                     "type": "string"
                   },
                   "rolled_back": {
@@ -51750,7 +51750,7 @@
                     "type": "boolean"
                   },
                   "problem": {
-                    "description": "why the branch could not be checked: no_answer, refused, not_found, bad_answer, no_branch or not_reached",
+                    "description": "why the branch could not be checked: no_answer, busy, refused, not_found, bad_answer, no_branch or not_reached",
                     "type": "string"
                   },
                   "rolled_back": {

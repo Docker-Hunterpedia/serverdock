@@ -69,8 +69,8 @@ The check asks for it when there is a new commit or a warning stands: for GitHub
 | Same id | Nothing more | Yes |
 | No id known yet (no push since the update to v0.3.0) | "ServerDock could not check that this is still the same repository: it learns that with the next push. Look at the commit at your Git host first." | Yes |
 | The host did not show the id (a private repository, a token that may only fetch) | The same, with "your Git host did not say" | Yes |
-| **Another id or path**, or the id question is answered with a redirect | Warning: "The repository at this address is not the one that pushed before. Its name may belong to somebody else now. Check the source before you deploy." | **No**, and no commit, on the page and in `services.get` |
-| **`ls-refs` is answered with a redirect** (other than one that only adds `.git` to the same path on the same host) | Warning: "The repository has moved. Check the source before you deploy." It is not "no answer" | **No**, as above |
+| **Another id or path**, or the id question is answered with a redirect | Warning: "The repository at this address is not the one that pushed before. Its name may belong to somebody else now. Check the source on the Builds tab before you deploy." | **No**, and no commit, on the page and in `services.get` |
+| **`ls-refs` is answered with a redirect** (other than one that only adds `.git` to the same path on the same host) | Warning: "The repository has moved. Check the source on the Builds tab before you deploy." It is not "no answer" | **No**, as above |
 
 **The warning is kept apart from the commit line** (`repo_warning`, `repo_warning_at`). It survives a restart, a build, and a later "no answer", "did not say" or "not reached": a stranger's host could else clear it by staying silent. It goes only when the repository's address is changed, a verified push of this repository arrives, or a later check finds the right id.
 
@@ -89,12 +89,12 @@ Kept is only the result of the last check; each result replaces the whole earlie
 
 So the first start needs no rule: nothing has to be known from before. A failed build of that commit has its own line already. When a refused push of the same commit is shown, only that line is.
 
-- **Builds page and the service's header:** "A newer commit is there: `a1b2c3d` on `main`. This ServerDock has no build of it. Checked 30 December, 10:02." with **Deploy**. The small print says "Not built can also mean that the commit asks for no build, or that the branch was moved back": ServerDock did not look.
+- **Builds page and the service's header:** "There is a newer commit on `main`: `a1b2c3d`. It was not built here. Checked 30 December, 10:02." with **Deploy**. The small print says "Not built can also mean that the commit asks for no build, or that the branch was moved back": ServerDock did not look.
 - **The question before the deploy** always names both: what runs now, and what will run.
 
 | What runs now | Added to the question |
 |---|---|
-| A rollback | "You went back to this version. Deploying replaces it." |
+| A rollback | "The version that runs now was rolled back to: commit `…`. Deploying replaces it." |
 | An image, a promoted version, a sent folder | "The version that runs was not built from this branch. Deploying replaces it." |
 | A commit | Its short id. One that a person chose cannot be told from an ordinary one in Part 1, so the id is what helps |
 | Nothing: the service is **stopped** | Plan 0052's words: this also starts it. Who may do so is plan 0052's rule |
