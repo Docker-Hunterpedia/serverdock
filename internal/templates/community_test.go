@@ -34,34 +34,42 @@ func TestEveryCommunityTemplateInstalls(t *testing.T) {
 	if len(idx.Templates) < 300 || idx.Commit == "" {
 		t.Fatalf("%d templates of commit %q", len(idx.Templates), idx.Commit)
 	}
-	var g *rig
-	for i, e := range idx.Templates {
-		if i%25 == 0 { // a store that holds them all gets slow
-			g = newRig(t)
+	const each = 25 // a store that holds them all gets slow, and the stores can be filled side by side
+	for from := 0; from < len(idx.Templates); from += each {
+		t.Run(fmt.Sprintf("from %d", from), func(t *testing.T) {
+			t.Parallel()
+			g := newRig(t)
 			g.session()
-		}
-		project := fmt.Sprintf("p%d", i)
-		out, err := g.call("templates.install", m{"template": e.ID, "project": project, "domain": project + ".example.com",
-			"login_user": "owner", "login_password": login, "deploy": true})
-		if err != nil {
-			t.Errorf("%s: %v", e.ID, err)
-			continue
-		}
-		res := out.(InstallOut)
-		if res.Account != "unclaimed" {
-			t.Errorf("%s: account %q", e.ID, res.Account)
-		}
-		for _, s := range res.Services {
-			if s.Job == 0 {
-				t.Errorf("%s: %s has no deploy queued: %s", e.ID, s.Service, s.Note)
+			for i, e := range idx.Templates[from:min(from+each, len(idx.Templates))] {
+				installs(t, g, from+i, e)
 			}
+		})
+	}
+}
+
+func installs(t *testing.T, g *rig, i int, e Entry) {
+	t.Helper()
+	project := fmt.Sprintf("p%d", i)
+	out, err := g.call("templates.install", m{"template": e.ID, "project": project, "domain": project + ".example.com",
+		"login_user": "owner", "login_password": login, "deploy": true})
+	if err != nil {
+		t.Errorf("%s: %v", e.ID, err)
+		return
+	}
+	res := out.(InstallOut)
+	if res.Account != "unclaimed" {
+		t.Errorf("%s: account %q", e.ID, res.Account)
+	}
+	for _, s := range res.Services {
+		if s.Job == 0 {
+			t.Errorf("%s: %s has no deploy queued: %s", e.ID, s.Service, s.Note)
 		}
-		for _, db := range e.Databases {
-			var n int
-			if err := g.st.R.QueryRow(`SELECT COUNT(*) FROM databases d JOIN services s ON s.id = d.service_id JOIN projects p ON p.id = s.project_id WHERE p.name = ? AND s.name = ?`,
-				project, db.Service).Scan(&n); err != nil || n != 1 {
-				t.Errorf("%s: %s is not recorded as a database: %v", e.ID, db.Service, err)
-			}
+	}
+	for _, db := range e.Databases {
+		var n int
+		if err := g.st.R.QueryRow(`SELECT COUNT(*) FROM databases d JOIN services s ON s.id = d.service_id JOIN projects p ON p.id = s.project_id WHERE p.name = ? AND s.name = ?`,
+			project, db.Service).Scan(&n); err != nil || n != 1 {
+			t.Errorf("%s: %s is not recorded as a database: %v", e.ID, db.Service, err)
 		}
 	}
 }

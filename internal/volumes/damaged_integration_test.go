@@ -26,9 +26,13 @@ import (
 
 func itDocker(t *testing.T, args ...string) string {
 	t.Helper()
-	out, err := exec.Command("docker", args...).CombinedOutput()
+	// Only stdout: the first run of an image that is not here writes its pull to stderr.
+	var stderr strings.Builder
+	cmd := exec.Command("docker", args...)
+	cmd.Stderr = &stderr
+	out, err := cmd.Output()
 	if err != nil {
-		t.Fatalf("docker %s: %v: %s", args[0], err, out)
+		t.Fatalf("docker %s: %v: %s%s", args[0], err, out, stderr.String())
 	}
 	return strings.TrimSpace(string(out))
 }
