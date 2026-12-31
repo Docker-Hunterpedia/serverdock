@@ -86,6 +86,17 @@ EOF
 stub go <<'EOF'
 #!/usr/bin/env bash
 prev="" in="" out=""
+case " $* " in
+*" news "*)
+	# The news file, made from the file "news" of the test; "news-unfit": the text does not fit.
+	if [ -f "$W/news-unfit" ]; then echo "reltool: does not fit" >&2; exit 1; fi
+	for a in "$@"; do
+		[ "$prev" != --out ] || { [ ! -f "$W/news" ] || cp "$W/news" "$a"; }
+		prev=$a
+	done
+	exit 0
+	;;
+esac
 for a in "$@"; do
 	case $prev in
 	--changelog) in=$a ;;
@@ -923,6 +934,13 @@ ok
 calls "make release-build" 2
 calls "gh release edit" 1
 
+world "a news text that does not fit stops before the tag"
+touch "$W/news-unfit"
+release "$ALL"
+stops "does not fit the update dialog"
+calls "gpg sign" 0
+if remote_tag || local_tag; then fail "a tag was made"; fi
+
 world "a release with a news file"
 with_news
 release "$ALL"
@@ -930,6 +948,7 @@ ok
 calls "sesign" 3
 calls "gh release upload serverdock-news.txt.sig" 1
 says "A line of news."
+[ "$(grep -n -F -e 'The update dialog will say:' "$W/out" | head -1 | cut -d: -f1)" -lt "$(grep -n -F -e 'Typing the version' "$W/out" | head -1 | cut -d: -f1)" ] || fail "the news was not shown before the version is typed"
 [ "$(grep -n -F -e 'A line of news.' "$W/out" | head -1 | cut -d: -f1)" -lt "$(grep -n -F -e 'signing serverdock-release.txt' "$W/out" | cut -d: -f1)" ] || fail "the news was not shown before Touch ID"
 release ""
 ok
