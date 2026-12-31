@@ -716,7 +716,8 @@ test.describe('The pages of the server: a change that goes on belongs to who ask
 			await start(page);
 			await expect(page.getByTestId('run-steps')).toBeVisible();
 			await page.keyboard.press('Escape');
-			await tabs(page).getByRole('link', { name: 'Logs' }).click();
+			// The Disk tab reads none of the three, so a read after this is the left tab's own.
+			await tabs(page).getByRole('link', { name: 'Disk' }).click();
 			const reads = bodies(h, read).length;
 			h.job = DONE;
 			await expect(end(page)).toContainText('Done.', { timeout: 15_000 });
