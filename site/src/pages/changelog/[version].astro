@@ -12,7 +12,7 @@ const at = releases.findIndex((r) => r.id === Astro.params.version);
 const r = releases[at];
 const newer = releases[at - 1];
 const older = releases[at + 1];
-const toc = r.sections.length > 2 ? r.sections.map((s) => ({ href: `#${s.slug}`, label: s.text })) : [];
+const toc = r.sections.length > 2 ? r.sections.map((s) => ({ href: `#${s.slug}`, label: s.label })) : [];
 const description = docDescription(`# ${r.id}\n\n${r.summaryText}`) || `What is new in ServerDock ${r.id}.`;
 ---
 

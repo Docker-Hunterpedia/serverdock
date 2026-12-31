@@ -14,7 +14,7 @@
 - **One source.** The pages are made at build time from `CHANGELOG.md`. Nothing is typed twice, and a new release appears by itself.
 - **Only what can be installed.** A version is shown when it is a final version and not newer than `release.version` in `status.json`. "Unreleased" is never shown. Release candidates are left out, with one line that they are on GitHub.
 - **`/changelog/`**: a timeline, newest first. Each version has its date, its first paragraph (or, without one, the headings of its sections), its breaking changes, and links to its own page and its GitHub release.
-  - The newest version is a card: its whole introduction, its breaking changes in full, and links to its sections.
+  - The newest version stands out, with its whole introduction, its breaking changes in full, and links to its sections.
   - Older versions show the first sentence of each breaking change, and a link that says there is more. A version with none says so.
   - Links to the update guide and to the feed.
 - **`/changelog/v0.2.1/`**: the full text with anchors, a list of versions at the left, "On this page" at the right when there are three sections or more, previous and next version. On a phone both lists are closed `<details>`.
@@ -53,7 +53,9 @@
 
 ## Sizes
 
-Measured after the build, raw and gzip: see "Result". Limit: the overview under 10 KB gzip. The page of v0.1.0 is long because its text is (74 KB of Markdown).
+Measured on 2026-12-31, raw and gzip. The aim was an overview under 10 KB gzip. The page of v0.1.0 is long because its text is (74 KB of Markdown).
+
+Overview 11 KB (3.4 KB). v0.2.1 10 KB (3.4), v0.2.0 53 KB (16.8), v0.1.1 24 KB (7.7), v0.1.0 101 KB (32.1). Feed 1.9 KB (0.6).
 
 ## Risks
 

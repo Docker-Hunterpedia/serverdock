@@ -20,7 +20,8 @@ export interface ReleaseNotes {
 	bodyHtml: string;
 	/** Where the breaking changes stand on the version's own page. */
 	breakingHref: string;
-	sections: Heading[];
+	/** Its headings. `label` leaves plan numbers out, unless two would then read the same. */
+	sections: (Heading & { label: string })[];
 }
 
 /** The published versions, newest first. */
@@ -43,10 +44,13 @@ export async function getReleases(): Promise<ReleaseNotes[]> {
 			breakingShort: data.breakingShort,
 			bodyHtml: taskListRole(addScrollCue(focusablePre(rendered?.html ?? ''))),
 			breakingHref: headings.some((h) => h.slug === 'breaking-changes') ? `${href}#breaking-changes` : href,
-			sections: headings.filter((h) => h.depth === 2),
+			sections: labelled(headings.filter((h) => h.depth === 2)),
 		};
 	});
 }
 
-/** A heading without its plan numbers, "Terminal (plan 0047)" as "Terminal", for a list of what is new. */
-export const plainTitle = (text: string) => text.replace(/\s*\([^()]*\bplan \d{4}[^()]*\)/, '');
+/** "Terminal (plan 0047)" as "Terminal", for the lists of what is in a version. */
+function labelled(headings: Heading[]) {
+	const short = headings.map((h) => h.text.replace(/\s*\([^()]*\bplan \d{4}[^()]*\)/, ''));
+	return headings.map((h, i) => ({ ...h, label: short.filter((s) => s === short[i]).length > 1 ? h.text : short[i] }));
+}
