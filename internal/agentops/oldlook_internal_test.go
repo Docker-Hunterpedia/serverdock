@@ -222,7 +222,8 @@ func dokployDocker() *lookDocker {
 	task["Mounts"] = []any{map[string]any{"Type": "volume", "Name": "anon", "Destination": "/uploads", "RW": true}}
 	d.containers[adoptID('a')] = task
 	proxy := lookContainer("dokploy-traefik", "traefik:v3", nil, nil)
-	proxy["HostConfig"] = map[string]any{"PortBindings": map[string]any{"8080/tcp": []any{map[string]any{"HostIp": "127.0.0.1", "HostPort": "8080"}}}}
+	proxy["HostConfig"] = map[string]any{"PortBindings": map[string]any{"8080/tcp": []any{map[string]any{"HostIp": "127.0.0.1", "HostPort": "8080"}},
+		"443/tcp": []any{map[string]any{"HostIp": "0.0.0.0", "HostPort": "443"}}}}
 	d.containers[adoptID('b')] = proxy
 	cron := lookContainer("cron", "cron:1", map[string]any{"com.docker.compose.project": "tools"}, []any{"API=http://web-1a2b:3000/planted-url"})
 	cron["HostConfig"] = map[string]any{"Privileged": true, "Memory": 1048576, "PortBindings": map[string]any{"53/udp": []any{map[string]any{"HostPort": "5353"}}}}
@@ -263,7 +264,7 @@ func TestLookAtAnotherPanel(t *testing.T) {
 		t.Fatalf("%+v", r)
 	}
 	// The API is open and its port is published on this machine only; the files are root's.
-	if r.Readers != movein.ReadersApps {
+	if r.Readers != movein.ReadersApps || r.ProxyPort != 443 {
 		t.Errorf("readers %q", r.Readers)
 	}
 	web := app(t, r, "web-1a2b")
@@ -299,6 +300,9 @@ func TestLookAtAnotherPanel(t *testing.T) {
 
 func TestLookSaysWhatItCannotRead(t *testing.T) {
 	for name, change := range map[string]func(*lookDocker){
+		"the proxy on one address only": func(d *lookDocker) {
+			d.containers[adoptID('b')]["HostConfig"] = map[string]any{"PortBindings": map[string]any{"443/tcp": []any{map[string]any{"HostIp": "10.8.0.1", "HostPort": "443"}}}}
+		},
 		"a file that cannot be parsed": func(d *lookDocker) {
 			d.folder = append(d.folder, lookFile{name: "dynamic/x.yml", body: "a: [planted-password"})
 		},
@@ -334,7 +338,8 @@ func TestLookSaysWhoCanReadTheSettings(t *testing.T) {
 		want   string
 	}{
 		"a published API": {func(d *lookDocker) {
-			d.containers[adoptID('b')]["HostConfig"] = map[string]any{"PortBindings": map[string]any{"8080/tcp": []any{map[string]any{"HostIp": "", "HostPort": "8080"}}}}
+			d.containers[adoptID('b')]["HostConfig"] = map[string]any{"PortBindings": map[string]any{"8080/tcp": []any{map[string]any{"HostIp": "", "HostPort": "8080"}},
+				"443/tcp": []any{map[string]any{"HostIp": "", "HostPort": "443"}}}}
 		}, movein.ReadersPort},
 		"files for every user": {func(d *lookDocker) { d.folder[0].body, d.folder[3].mode = closed, 0o644 }, movein.ReadersUsers},
 		"closed":               {func(d *lookDocker) { d.folder[0].body = closed }, movein.ReadersClosed},

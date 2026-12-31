@@ -41,6 +41,7 @@ import (
 	"github.com/Docker-Hunterpedia/serverdock/internal/housekeeping"
 	"github.com/Docker-Hunterpedia/serverdock/internal/hub"
 	"github.com/Docker-Hunterpedia/serverdock/internal/jobs"
+	"github.com/Docker-Hunterpedia/serverdock/internal/moving"
 	"github.com/Docker-Hunterpedia/serverdock/internal/notify"
 	"github.com/Docker-Hunterpedia/serverdock/internal/previews"
 	"github.com/Docker-Hunterpedia/serverdock/internal/push"
@@ -246,6 +247,7 @@ func registerServiceActions(reg *actions.Registry, st *store.Store, now func() t
 	volumes.Register(reg, &volumes.Deps{DB: st, Now: now})
 	adopt.Register(reg, adopt.Deps{DB: st, Ops: noDocker{}})
 	adopt.RegisterStart(reg, adopt.Deps{DB: st})
+	moving.Register(reg, moving.Deps{DB: st})
 }
 
 // registerM8Actions adds the plan 0011 (M8) actions for the OpenAPI document: metrics,

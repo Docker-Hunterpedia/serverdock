@@ -523,6 +523,16 @@ func (st *lookState) proxy(ctx context.Context, rep *movein.Report, byName map[s
 		rules = movein.ReadRules(p)
 	}()
 	rep.ProxyRead = rules.Complete
+	bindings, _ := container.HostConfig["PortBindings"].(map[string]any)
+	// An entry point is public by the port inside the container. A proxy that publishes it
+	// on one address only (a VPN's, say) is not open to everybody, so nothing is read as open.
+	for _, b := range list(bindings["443/tcp"]) {
+		m, _ := b.(map[string]any)
+		if ip := str(m["HostIp"]); str(m["HostPort"]) == "443" && (ip == "" || ip == "0.0.0.0" || ip == "::") {
+			rep.ProxyPort = 443
+		}
+	}
+	rep.ProxyRead = rep.ProxyRead && rep.ProxyPort != 0
 	ids := map[string]string{}
 	for _, x := range apps {
 		if x.compose != "" {
@@ -550,7 +560,6 @@ func (st *lookState) proxy(ctx context.Context, rep *movein.Report, byName map[s
 		rep.Hosts = append(rep.Hosts, h)
 	}
 	published := false
-	bindings, _ := container.HostConfig["PortBindings"].(map[string]any)
 	for _, b := range list(bindings["8080/tcp"]) {
 		m, _ := b.(map[string]any)
 		published = published || !strings.HasPrefix(str(m["HostIp"]), "127.") && str(m["HostIp"]) != "::1"

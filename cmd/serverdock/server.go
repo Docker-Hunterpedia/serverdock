@@ -56,6 +56,7 @@ import (
 	"github.com/Docker-Hunterpedia/serverdock/internal/limits"
 	"github.com/Docker-Hunterpedia/serverdock/internal/mcp"
 	"github.com/Docker-Hunterpedia/serverdock/internal/metrics"
+	"github.com/Docker-Hunterpedia/serverdock/internal/moving"
 	notifych "github.com/Docker-Hunterpedia/serverdock/internal/notify"
 	"github.com/Docker-Hunterpedia/serverdock/internal/pki"
 	"github.com/Docker-Hunterpedia/serverdock/internal/policy"
@@ -1326,6 +1327,7 @@ func runServer(ctx context.Context, cfg serverConfig, log *slog.Logger, ready fu
 		Flagged: func() { sched.CancelFlagged(cpCtx) },
 		Resolve: alertEngine.Resolve}
 	adopt.Register(reg, adoptDeps)
+	moving.Register(reg, moving.Deps{DB: st, Look: opsClient}) // plan 0056
 	adoptRun = adopt.RegisterStart(reg, adoptDeps)
 	// One-click databases (plan 0008): services made from pinned templates, through the same actions.
 	databases.Register(reg, databases.Deps{DB: st, Registry: reg})

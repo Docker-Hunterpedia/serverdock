@@ -22701,6 +22701,714 @@
         ],
         "type": "object"
       },
+      "MoveinGetInput": {
+        "additionalProperties": false,
+        "properties": {},
+        "type": "object"
+      },
+      "MoveinGetOutput": {
+        "additionalProperties": false,
+        "properties": {
+          "apps": {
+            "items": {
+              "additionalProperties": false,
+              "properties": {
+                "id": {
+                  "type": "string"
+                },
+                "reasons": {
+                  "items": {
+                    "additionalProperties": false,
+                    "properties": {
+                      "code": {
+                        "type": "string"
+                      },
+                      "text": {
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "code",
+                      "text"
+                    ],
+                    "type": "object"
+                  },
+                  "type": "array"
+                },
+                "verdict": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "id",
+                "verdict"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "groups": {
+            "description": "the ids of the apps that move together",
+            "items": {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "type": "array"
+          },
+          "hosts": {
+            "items": {
+              "additionalProperties": false,
+              "properties": {
+                "apps": {
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": "array"
+                },
+                "forward_auth": {
+                  "type": "boolean"
+                },
+                "name": {
+                  "type": "string"
+                },
+                "sign_in": {
+                  "type": "string"
+                },
+                "unmatched": {
+                  "type": "boolean"
+                }
+              },
+              "required": [
+                "name",
+                "sign_in"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "id": {
+            "type": "integer"
+          },
+          "looked_at": {
+            "type": "string"
+          },
+          "open": {
+            "type": "boolean"
+          },
+          "report": {
+            "additionalProperties": false,
+            "properties": {
+              "apps": {
+                "items": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "cap_add": {
+                      "type": "boolean"
+                    },
+                    "copies": {
+                      "type": "integer"
+                    },
+                    "created": {
+                      "description": "when Docker made it (RFC 3339); a different time or id is a different app",
+                      "type": "string"
+                    },
+                    "devices": {
+                      "type": "boolean"
+                    },
+                    "docker_socket": {
+                      "type": "boolean"
+                    },
+                    "env_names": {
+                      "description": "names only",
+                      "items": {
+                        "type": "string"
+                      },
+                      "type": "array"
+                    },
+                    "from_registry": {
+                      "type": "string"
+                    },
+                    "host_network": {
+                      "type": "boolean"
+                    },
+                    "id": {
+                      "type": "string"
+                    },
+                    "image": {
+                      "type": "string"
+                    },
+                    "image_bytes": {
+                      "type": "integer"
+                    },
+                    "kind": {
+                      "description": "service or container",
+                      "type": "string"
+                    },
+                    "labels": {
+                      "additionalProperties": {
+                        "type": "string"
+                      },
+                      "description": "labels from a fixed list",
+                      "type": "object"
+                    },
+                    "memory_limit": {
+                      "type": "integer"
+                    },
+                    "memory_use": {
+                      "type": "integer"
+                    },
+                    "mounts": {
+                      "items": {
+                        "additionalProperties": false,
+                        "properties": {
+                          "bytes": {
+                            "description": "-1: not known yet",
+                            "type": "integer"
+                          },
+                          "read_only": {
+                            "type": "boolean"
+                          },
+                          "source": {
+                            "description": "the volume's name or the folder",
+                            "type": "string"
+                          },
+                          "target": {
+                            "type": "string"
+                          },
+                          "type": {
+                            "description": "volume or bind",
+                            "type": "string"
+                          }
+                        },
+                        "required": [
+                          "type",
+                          "source",
+                          "target",
+                          "bytes"
+                        ],
+                        "type": "object"
+                      },
+                      "type": "array"
+                    },
+                    "name": {
+                      "type": "string"
+                    },
+                    "networks": {
+                      "items": {
+                        "type": "string"
+                      },
+                      "type": "array"
+                    },
+                    "other_labels": {
+                      "type": "integer"
+                    },
+                    "placement": {
+                      "type": "boolean"
+                    },
+                    "ports": {
+                      "items": {
+                        "additionalProperties": false,
+                        "properties": {
+                          "proto": {
+                            "type": "string"
+                          },
+                          "published": {
+                            "type": "integer"
+                          },
+                          "target": {
+                            "type": "integer"
+                          }
+                        },
+                        "required": [
+                          "published",
+                          "target",
+                          "proto"
+                        ],
+                        "type": "object"
+                      },
+                      "type": "array"
+                    },
+                    "privileged": {
+                      "type": "boolean"
+                    },
+                    "project": {
+                      "description": "empty: not known",
+                      "type": "string"
+                    },
+                    "running": {
+                      "type": "integer"
+                    },
+                    "stack": {
+                      "description": "the Compose project or stack",
+                      "type": "string"
+                    },
+                    "uses": {
+                      "items": {
+                        "type": "string"
+                      },
+                      "type": "array"
+                    },
+                    "version": {
+                      "description": "a Swarm service's: it changes with every change of the service",
+                      "minimum": 0,
+                      "type": "integer"
+                    }
+                  },
+                  "required": [
+                    "kind",
+                    "id",
+                    "name",
+                    "created",
+                    "image",
+                    "from_registry",
+                    "copies",
+                    "running"
+                  ],
+                  "type": "object"
+                },
+                "type": "array"
+              },
+              "hosts": {
+                "items": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "app": {
+                      "description": "the id of the app it leads to; empty: not known",
+                      "type": "string"
+                    },
+                    "locks": {
+                      "items": {
+                        "type": "string"
+                      },
+                      "type": "array"
+                    },
+                    "name": {
+                      "type": "string"
+                    },
+                    "other_lock": {
+                      "type": "boolean"
+                    },
+                    "path": {
+                      "type": "string"
+                    },
+                    "source": {
+                      "description": "labels, files or records",
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "name",
+                    "source"
+                  ],
+                  "type": "object"
+                },
+                "type": "array"
+              },
+              "kind": {
+                "description": "dokploy, coolify or docker",
+                "type": "string"
+              },
+              "nodes": {
+                "type": "integer"
+              },
+              "old_version": {
+                "description": "the old panel's image tag; it decides nothing",
+                "type": "string"
+              },
+              "proxy_port": {
+                "type": "integer"
+              },
+              "proxy_read": {
+                "type": "boolean"
+              },
+              "readers": {
+                "description": "who can read the old proxy's settings: apps, port, users, closed or unknown",
+                "type": "string"
+              },
+              "swarm": {
+                "description": "the Swarm state Docker reports",
+                "type": "string"
+              },
+              "truncated": {
+                "description": "a bound was reached: there is more than is shown",
+                "type": "boolean"
+              }
+            },
+            "required": [
+              "kind",
+              "apps",
+              "hosts",
+              "proxy_read",
+              "readers"
+            ],
+            "type": "object"
+          }
+        },
+        "required": [
+          "open",
+          "report",
+          "apps",
+          "hosts",
+          "groups"
+        ],
+        "type": "object"
+      },
+      "MoveinLookInput": {
+        "additionalProperties": false,
+        "properties": {},
+        "type": "object"
+      },
+      "MoveinLookOutput": {
+        "additionalProperties": false,
+        "properties": {
+          "apps": {
+            "items": {
+              "additionalProperties": false,
+              "properties": {
+                "id": {
+                  "type": "string"
+                },
+                "reasons": {
+                  "items": {
+                    "additionalProperties": false,
+                    "properties": {
+                      "code": {
+                        "type": "string"
+                      },
+                      "text": {
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "code",
+                      "text"
+                    ],
+                    "type": "object"
+                  },
+                  "type": "array"
+                },
+                "verdict": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "id",
+                "verdict"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "groups": {
+            "description": "the ids of the apps that move together",
+            "items": {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "type": "array"
+          },
+          "hosts": {
+            "items": {
+              "additionalProperties": false,
+              "properties": {
+                "apps": {
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": "array"
+                },
+                "forward_auth": {
+                  "type": "boolean"
+                },
+                "name": {
+                  "type": "string"
+                },
+                "sign_in": {
+                  "type": "string"
+                },
+                "unmatched": {
+                  "type": "boolean"
+                }
+              },
+              "required": [
+                "name",
+                "sign_in"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "id": {
+            "type": "integer"
+          },
+          "looked_at": {
+            "type": "string"
+          },
+          "open": {
+            "type": "boolean"
+          },
+          "report": {
+            "additionalProperties": false,
+            "properties": {
+              "apps": {
+                "items": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "cap_add": {
+                      "type": "boolean"
+                    },
+                    "copies": {
+                      "type": "integer"
+                    },
+                    "created": {
+                      "description": "when Docker made it (RFC 3339); a different time or id is a different app",
+                      "type": "string"
+                    },
+                    "devices": {
+                      "type": "boolean"
+                    },
+                    "docker_socket": {
+                      "type": "boolean"
+                    },
+                    "env_names": {
+                      "description": "names only",
+                      "items": {
+                        "type": "string"
+                      },
+                      "type": "array"
+                    },
+                    "from_registry": {
+                      "type": "string"
+                    },
+                    "host_network": {
+                      "type": "boolean"
+                    },
+                    "id": {
+                      "type": "string"
+                    },
+                    "image": {
+                      "type": "string"
+                    },
+                    "image_bytes": {
+                      "type": "integer"
+                    },
+                    "kind": {
+                      "description": "service or container",
+                      "type": "string"
+                    },
+                    "labels": {
+                      "additionalProperties": {
+                        "type": "string"
+                      },
+                      "description": "labels from a fixed list",
+                      "type": "object"
+                    },
+                    "memory_limit": {
+                      "type": "integer"
+                    },
+                    "memory_use": {
+                      "type": "integer"
+                    },
+                    "mounts": {
+                      "items": {
+                        "additionalProperties": false,
+                        "properties": {
+                          "bytes": {
+                            "description": "-1: not known yet",
+                            "type": "integer"
+                          },
+                          "read_only": {
+                            "type": "boolean"
+                          },
+                          "source": {
+                            "description": "the volume's name or the folder",
+                            "type": "string"
+                          },
+                          "target": {
+                            "type": "string"
+                          },
+                          "type": {
+                            "description": "volume or bind",
+                            "type": "string"
+                          }
+                        },
+                        "required": [
+                          "type",
+                          "source",
+                          "target",
+                          "bytes"
+                        ],
+                        "type": "object"
+                      },
+                      "type": "array"
+                    },
+                    "name": {
+                      "type": "string"
+                    },
+                    "networks": {
+                      "items": {
+                        "type": "string"
+                      },
+                      "type": "array"
+                    },
+                    "other_labels": {
+                      "type": "integer"
+                    },
+                    "placement": {
+                      "type": "boolean"
+                    },
+                    "ports": {
+                      "items": {
+                        "additionalProperties": false,
+                        "properties": {
+                          "proto": {
+                            "type": "string"
+                          },
+                          "published": {
+                            "type": "integer"
+                          },
+                          "target": {
+                            "type": "integer"
+                          }
+                        },
+                        "required": [
+                          "published",
+                          "target",
+                          "proto"
+                        ],
+                        "type": "object"
+                      },
+                      "type": "array"
+                    },
+                    "privileged": {
+                      "type": "boolean"
+                    },
+                    "project": {
+                      "description": "empty: not known",
+                      "type": "string"
+                    },
+                    "running": {
+                      "type": "integer"
+                    },
+                    "stack": {
+                      "description": "the Compose project or stack",
+                      "type": "string"
+                    },
+                    "uses": {
+                      "items": {
+                        "type": "string"
+                      },
+                      "type": "array"
+                    },
+                    "version": {
+                      "description": "a Swarm service's: it changes with every change of the service",
+                      "minimum": 0,
+                      "type": "integer"
+                    }
+                  },
+                  "required": [
+                    "kind",
+                    "id",
+                    "name",
+                    "created",
+                    "image",
+                    "from_registry",
+                    "copies",
+                    "running"
+                  ],
+                  "type": "object"
+                },
+                "type": "array"
+              },
+              "hosts": {
+                "items": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "app": {
+                      "description": "the id of the app it leads to; empty: not known",
+                      "type": "string"
+                    },
+                    "locks": {
+                      "items": {
+                        "type": "string"
+                      },
+                      "type": "array"
+                    },
+                    "name": {
+                      "type": "string"
+                    },
+                    "other_lock": {
+                      "type": "boolean"
+                    },
+                    "path": {
+                      "type": "string"
+                    },
+                    "source": {
+                      "description": "labels, files or records",
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "name",
+                    "source"
+                  ],
+                  "type": "object"
+                },
+                "type": "array"
+              },
+              "kind": {
+                "description": "dokploy, coolify or docker",
+                "type": "string"
+              },
+              "nodes": {
+                "type": "integer"
+              },
+              "old_version": {
+                "description": "the old panel's image tag; it decides nothing",
+                "type": "string"
+              },
+              "proxy_port": {
+                "type": "integer"
+              },
+              "proxy_read": {
+                "type": "boolean"
+              },
+              "readers": {
+                "description": "who can read the old proxy's settings: apps, port, users, closed or unknown",
+                "type": "string"
+              },
+              "swarm": {
+                "description": "the Swarm state Docker reports",
+                "type": "string"
+              },
+              "truncated": {
+                "description": "a bound was reached: there is more than is shown",
+                "type": "boolean"
+              }
+            },
+            "required": [
+              "kind",
+              "apps",
+              "hosts",
+              "proxy_read",
+              "readers"
+            ],
+            "type": "object"
+          }
+        },
+        "required": [
+          "open",
+          "report",
+          "apps",
+          "hosts",
+          "groups"
+        ],
+        "type": "object"
+      },
       "MovesBackPlanInput": {
         "additionalProperties": false,
         "properties": {
@@ -96043,6 +96751,364 @@
         "x-sd-scope": "read",
         "x-sd-sensitive": false,
         "x-sd-session-only": false
+      }
+    },
+    "/api/v1/actions/movein.get": {
+      "post": {
+        "operationId": "movein.get",
+        "parameters": [
+          {
+            "description": "1: report what the action would do, run nothing (only for actions with a dry run)",
+            "in": "header",
+            "name": "SD-Dry-Run",
+            "required": false,
+            "schema": {
+              "enum": [
+                "1"
+              ],
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/MoveinGetInput"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "audit": {
+                      "enum": [
+                        "recorded",
+                        "unrecorded",
+                        "not_audited"
+                      ],
+                      "type": "string"
+                    },
+                    "data": {
+                      "$ref": "#/components/schemas/MoveinGetOutput"
+                    },
+                    "plan": {
+                      "properties": {
+                        "steps": {
+                          "items": {
+                            "type": "string"
+                          },
+                          "type": "array"
+                        },
+                        "summary": {
+                          "type": "string"
+                        }
+                      },
+                      "type": "object"
+                    },
+                    "request_id": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "request_id",
+                    "audit"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "The action ran (or, with SD-Dry-Run, its plan)."
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (invalid_input)."
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (unauthenticated, token_expired, idle_expired, absolute_expired or revoked)."
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (denied, mfa_required, confirm, csrf or origin)."
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (unknown_action or not_found)."
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (conflict or needs_ack)."
+          },
+          "421": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (misdirected)."
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (rate_limited)."
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (action_failed)."
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (audit_unavailable, busy or unavailable)."
+          }
+        },
+        "security": [
+          {
+            "cookieAuth": []
+          }
+        ],
+        "summary": "The saved look at another panel: its apps, what each needs to move, and its host names.",
+        "tags": [
+          "movein"
+        ],
+        "x-sd-removes-access": false,
+        "x-sd-risk": "read",
+        "x-sd-scope": "admin",
+        "x-sd-sensitive": false,
+        "x-sd-session-only": true
+      }
+    },
+    "/api/v1/actions/movein.look": {
+      "post": {
+        "operationId": "movein.look",
+        "parameters": [
+          {
+            "description": "1: report what the action would do, run nothing (only for actions with a dry run)",
+            "in": "header",
+            "name": "SD-Dry-Run",
+            "required": false,
+            "schema": {
+              "enum": [
+                "1"
+              ],
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/MoveinLookInput"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "audit": {
+                      "enum": [
+                        "recorded",
+                        "unrecorded",
+                        "not_audited"
+                      ],
+                      "type": "string"
+                    },
+                    "data": {
+                      "$ref": "#/components/schemas/MoveinLookOutput"
+                    },
+                    "plan": {
+                      "properties": {
+                        "steps": {
+                          "items": {
+                            "type": "string"
+                          },
+                          "type": "array"
+                        },
+                        "summary": {
+                          "type": "string"
+                        }
+                      },
+                      "type": "object"
+                    },
+                    "request_id": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "request_id",
+                    "audit"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "The action ran (or, with SD-Dry-Run, its plan)."
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (invalid_input)."
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (unauthenticated, token_expired, idle_expired, absolute_expired or revoked)."
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (denied, mfa_required, confirm, csrf or origin)."
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (unknown_action or not_found)."
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (conflict or needs_ack)."
+          },
+          "421": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (misdirected)."
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (rate_limited)."
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (action_failed)."
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (audit_unavailable, busy or unavailable)."
+          }
+        },
+        "security": [
+          {
+            "cookieAuth": []
+          }
+        ],
+        "summary": "Look at what another panel on this server runs, from Docker and its proxy's own files, and save the report without any value. Nothing of the other panel is changed.",
+        "tags": [
+          "movein"
+        ],
+        "x-sd-removes-access": false,
+        "x-sd-risk": "read",
+        "x-sd-scope": "admin",
+        "x-sd-sensitive": false,
+        "x-sd-session-only": true
       }
     },
     "/api/v1/actions/moves.back_plan": {

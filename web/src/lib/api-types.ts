@@ -3540,6 +3540,40 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/actions/movein.get": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** The saved look at another panel: its apps, what each needs to move, and its host names. */
+        post: operations["movein.get"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/actions/movein.look": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Look at what another panel on this server runs, from Docker and its proxy's own files, and save the report without any value. Nothing of the other panel is changed. */
+        post: operations["movein.look"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/actions/moves.back_plan": {
         parameters: {
             query?: never;
@@ -13863,6 +13897,204 @@ export interface components {
                 service: string;
             }[];
             note?: string;
+        };
+        MoveinGetInput: Record<string, never>;
+        MoveinGetOutput: {
+            apps: {
+                id: string;
+                reasons?: {
+                    code: string;
+                    text: string;
+                }[];
+                verdict: string;
+            }[];
+            /** @description the ids of the apps that move together */
+            groups: string[][];
+            hosts: {
+                apps?: string[];
+                forward_auth?: boolean;
+                name: string;
+                sign_in: string;
+                unmatched?: boolean;
+            }[];
+            id?: number;
+            looked_at?: string;
+            open: boolean;
+            report: {
+                apps: {
+                    cap_add?: boolean;
+                    copies: number;
+                    /** @description when Docker made it (RFC 3339); a different time or id is a different app */
+                    created: string;
+                    devices?: boolean;
+                    docker_socket?: boolean;
+                    /** @description names only */
+                    env_names?: string[];
+                    from_registry: string;
+                    host_network?: boolean;
+                    id: string;
+                    image: string;
+                    image_bytes?: number;
+                    /** @description service or container */
+                    kind: string;
+                    /** @description labels from a fixed list */
+                    labels?: {
+                        [key: string]: string;
+                    };
+                    memory_limit?: number;
+                    memory_use?: number;
+                    mounts?: {
+                        /** @description -1: not known yet */
+                        bytes: number;
+                        read_only?: boolean;
+                        /** @description the volume's name or the folder */
+                        source: string;
+                        target: string;
+                        /** @description volume or bind */
+                        type: string;
+                    }[];
+                    name: string;
+                    networks?: string[];
+                    other_labels?: number;
+                    placement?: boolean;
+                    ports?: {
+                        proto: string;
+                        published: number;
+                        target: number;
+                    }[];
+                    privileged?: boolean;
+                    /** @description empty: not known */
+                    project?: string;
+                    running: number;
+                    /** @description the Compose project or stack */
+                    stack?: string;
+                    uses?: string[];
+                    /** @description a Swarm service's: it changes with every change of the service */
+                    version?: number;
+                }[];
+                hosts: {
+                    /** @description the id of the app it leads to; empty: not known */
+                    app?: string;
+                    locks?: string[];
+                    name: string;
+                    other_lock?: boolean;
+                    path?: string;
+                    /** @description labels, files or records */
+                    source: string;
+                }[];
+                /** @description dokploy, coolify or docker */
+                kind: string;
+                nodes?: number;
+                /** @description the old panel's image tag; it decides nothing */
+                old_version?: string;
+                proxy_port?: number;
+                proxy_read: boolean;
+                /** @description who can read the old proxy's settings: apps, port, users, closed or unknown */
+                readers: string;
+                /** @description the Swarm state Docker reports */
+                swarm?: string;
+                /** @description a bound was reached: there is more than is shown */
+                truncated?: boolean;
+            };
+        };
+        MoveinLookInput: Record<string, never>;
+        MoveinLookOutput: {
+            apps: {
+                id: string;
+                reasons?: {
+                    code: string;
+                    text: string;
+                }[];
+                verdict: string;
+            }[];
+            /** @description the ids of the apps that move together */
+            groups: string[][];
+            hosts: {
+                apps?: string[];
+                forward_auth?: boolean;
+                name: string;
+                sign_in: string;
+                unmatched?: boolean;
+            }[];
+            id?: number;
+            looked_at?: string;
+            open: boolean;
+            report: {
+                apps: {
+                    cap_add?: boolean;
+                    copies: number;
+                    /** @description when Docker made it (RFC 3339); a different time or id is a different app */
+                    created: string;
+                    devices?: boolean;
+                    docker_socket?: boolean;
+                    /** @description names only */
+                    env_names?: string[];
+                    from_registry: string;
+                    host_network?: boolean;
+                    id: string;
+                    image: string;
+                    image_bytes?: number;
+                    /** @description service or container */
+                    kind: string;
+                    /** @description labels from a fixed list */
+                    labels?: {
+                        [key: string]: string;
+                    };
+                    memory_limit?: number;
+                    memory_use?: number;
+                    mounts?: {
+                        /** @description -1: not known yet */
+                        bytes: number;
+                        read_only?: boolean;
+                        /** @description the volume's name or the folder */
+                        source: string;
+                        target: string;
+                        /** @description volume or bind */
+                        type: string;
+                    }[];
+                    name: string;
+                    networks?: string[];
+                    other_labels?: number;
+                    placement?: boolean;
+                    ports?: {
+                        proto: string;
+                        published: number;
+                        target: number;
+                    }[];
+                    privileged?: boolean;
+                    /** @description empty: not known */
+                    project?: string;
+                    running: number;
+                    /** @description the Compose project or stack */
+                    stack?: string;
+                    uses?: string[];
+                    /** @description a Swarm service's: it changes with every change of the service */
+                    version?: number;
+                }[];
+                hosts: {
+                    /** @description the id of the app it leads to; empty: not known */
+                    app?: string;
+                    locks?: string[];
+                    name: string;
+                    other_lock?: boolean;
+                    path?: string;
+                    /** @description labels, files or records */
+                    source: string;
+                }[];
+                /** @description dokploy, coolify or docker */
+                kind: string;
+                nodes?: number;
+                /** @description the old panel's image tag; it decides nothing */
+                old_version?: string;
+                proxy_port?: number;
+                proxy_read: boolean;
+                /** @description who can read the old proxy's settings: apps, port, users, closed or unknown */
+                readers: string;
+                /** @description the Swarm state Docker reports */
+                swarm?: string;
+                /** @description a bound was reached: there is more than is shown */
+                truncated?: boolean;
+            };
         };
         MovesBackPlanInput: {
             /** @description <project>/<service>: the moved app, or the one it was moved from */
@@ -50121,6 +50353,240 @@ export interface operations {
                         /** @enum {string} */
                         audit: "recorded" | "unrecorded" | "not_audited";
                         data?: components["schemas"]["MetricsTopOutput"];
+                        plan?: {
+                            steps?: string[];
+                            summary?: string;
+                        };
+                        request_id: string;
+                    };
+                };
+            };
+            /** @description Error (invalid_input). */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (unauthenticated, token_expired, idle_expired, absolute_expired or revoked). */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (denied, mfa_required, confirm, csrf or origin). */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (unknown_action or not_found). */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (conflict or needs_ack). */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (misdirected). */
+            421: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (rate_limited). */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (action_failed). */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (audit_unavailable, busy or unavailable). */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    "movein.get": {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description 1: report what the action would do, run nothing (only for actions with a dry run) */
+                "SD-Dry-Run"?: "1";
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["MoveinGetInput"];
+            };
+        };
+        responses: {
+            /** @description The action ran (or, with SD-Dry-Run, its plan). */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @enum {string} */
+                        audit: "recorded" | "unrecorded" | "not_audited";
+                        data?: components["schemas"]["MoveinGetOutput"];
+                        plan?: {
+                            steps?: string[];
+                            summary?: string;
+                        };
+                        request_id: string;
+                    };
+                };
+            };
+            /** @description Error (invalid_input). */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (unauthenticated, token_expired, idle_expired, absolute_expired or revoked). */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (denied, mfa_required, confirm, csrf or origin). */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (unknown_action or not_found). */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (conflict or needs_ack). */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (misdirected). */
+            421: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (rate_limited). */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (action_failed). */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (audit_unavailable, busy or unavailable). */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    "movein.look": {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description 1: report what the action would do, run nothing (only for actions with a dry run) */
+                "SD-Dry-Run"?: "1";
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["MoveinLookInput"];
+            };
+        };
+        responses: {
+            /** @description The action ran (or, with SD-Dry-Run, its plan). */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @enum {string} */
+                        audit: "recorded" | "unrecorded" | "not_audited";
+                        data?: components["schemas"]["MoveinLookOutput"];
                         plan?: {
                             steps?: string[];
                             summary?: string;

@@ -17,7 +17,10 @@ type Report struct {
 	Hosts      []Host `json:"hosts"`
 	// ProxyRead says that the old proxy's files and settings were all read. When it is
 	// false a host without a rule is "not known".
-	ProxyRead bool   `json:"proxy_read"`
+	ProxyRead bool `json:"proxy_read"`
+	// ProxyPort is the port of this machine on which the old proxy answers HTTPS to everybody;
+	// 0: not known. Only the agent fills it, from the proxy's published ports.
+	ProxyPort int    `json:"proxy_port,omitempty"`
 	Readers   string `json:"readers" doc:"who can read the old proxy's settings: apps, port, users, closed or unknown"`
 	Truncated bool   `json:"truncated,omitempty" doc:"a bound was reached: there is more than is shown"`
 }

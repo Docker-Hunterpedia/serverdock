@@ -5,6 +5,9 @@ package actions
 // refuses another one. Since plan 0047 it also pins who may call at all, and the actions that
 // change something are pinned as well. None of them is in member.go, so members are refused all.
 var pinnedReads = map[string]pinned{
+	// Plan 0056: what another panel runs, for a signed-in admin. The look is in the activity log.
+	"movein.look": {scope: ScopeAdmin, sessionOnly: true, auditRead: true},
+	"movein.get":  {scope: ScopeAdmin, sessionOnly: true},
 	// Plan 0051: the values of shared variables, for a signed-in admin with a one-time code.
 	"projects.variables_reveal": {scope: ScopeAdmin, sensitive: true, sessionOnly: true, auditRead: true, ownCode: true},
 	"backups.targets":           {scope: ScopeAdmin}, // shows addresses
