@@ -165,10 +165,10 @@ func TestEventAlertsSendEveryNewDetail(t *testing.T) {
 	if f.count() != 2 {
 		t.Fatalf("flap guard: %d", f.count())
 	}
-	e.BackupFinished(1, true, true)
+	e.BackupFinished(1, true, true, 0)
 	e.Wait()
 	c.add(3 * time.Hour)
-	e.BackupFinished(1, true, true)
+	e.BackupFinished(1, true, true, 0)
 	e.Wait()
 	if f.count() != 4 {
 		t.Fatalf("two failed backups: %d", f.count())

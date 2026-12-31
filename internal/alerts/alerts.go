@@ -854,8 +854,10 @@ func (e *Engine) DeployFinished(service int64, number int, status, stage, code s
 
 // BackupFinished is the backup runner's hook (M6, plan 0008; Phase 1 integration). A
 // failed backup raises one alert per database (fixed words: never the dump's output);
-// a backup that succeeds clears it without a notification.
-func (e *Engine) BackupFinished(service int64, scheduled, failed bool) {
+// a backup that succeeds clears it without a notification. backup is the id of the run's own
+// row, 0 when it wrote none; the one reason that is told is a locked table (plan 0067), in
+// ServerDock's words with the table's name. A push keeps its fixed words.
+func (e *Engine) BackupFinished(service int64, scheduled, failed bool, backup int64) {
 	if e == nil || service < 1 {
 		return
 	}
@@ -873,8 +875,13 @@ func (e *Engine) BackupFinished(service int64, scheduled, failed bool) {
 		if scheduled {
 			what = "The scheduled backup"
 		}
-		e.raise(ctx, Alert{Key: key, Kind: KindBackupFailed, Service: service, ServiceRef: ref, Title: "Backup failed: " + ref,
-			Detail: what + " of " + ref + " failed at " + e.now().UTC().Format("2006-01-02 15:04 UTC") + ". The earlier backups are kept. Open the database in the panel for the reason.", Event: true})
+		d := what + " of " + ref + " failed at " + e.now().UTC().Format("2006-01-02 15:04 UTC") + ". The earlier backups are kept. Open the database in the panel for the reason."
+		var reason string
+		_ = e.DB.R.QueryRowContext(ctx, `SELECT COALESCE(error, '') FROM backups WHERE id = ? AND service_id = ? AND state = 'failed'`, backup, service).Scan(&reason)
+		if rest, ok := strings.CutPrefix(reason, "the backup failed: "); ok && strings.HasPrefix(rest, store.LockWaitNote) {
+			d += " Reason: " + rest
+		}
+		e.raise(ctx, Alert{Key: key, Kind: KindBackupFailed, Service: service, ServiceRef: ref, Title: "Backup failed: " + ref, Detail: d, Event: true})
 	})
 }
 

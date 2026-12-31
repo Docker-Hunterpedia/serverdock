@@ -964,10 +964,10 @@ jobs:
         run: |
           set -euo pipefail
           go test -race -tags integration -count=1 -timeout 20m -v ./internal/localops ./internal/tunnel 2>&1 | grep -v '^{' | tee db.log
-          go test -race -tags integration -count=1 -timeout 10m -v -run '^TestIntegrationDumpScripts$' ./internal/backup 2>&1 | grep -v '^{' | tee -a db.log
+          go test -race -tags integration -count=1 -timeout 15m -v -run '^TestIntegration(DumpScripts|DumpWaitsForALock)$' ./internal/backup 2>&1 | grep -v '^{' | tee -a db.log
           go test -race -tags integration -count=1 -timeout 15m -v -run '^TestIntegration' ./internal/databases 2>&1 | grep -v '^{' | tee -a db.log
           mapfile -t names < <(grep -hoE '^func TestIntegration[A-Za-z0-9_]+' internal/localops/*_integration_test.go internal/databases/*_integration_test.go | awk '{print $2}')
-          .github/scripts/pass-check.sh db.log TestIntegrationDumpScripts "${names[@]}"
+          .github/scripts/pass-check.sh db.log TestIntegrationDumpScripts TestIntegrationDumpWaitsForALock "${names[@]}"
       - name: go test -race -tags integration, MongoDB, ClickHouse and PgBouncer end to end, and a preview's copy of data
         if: ${{ !cancelled() }}
         env:

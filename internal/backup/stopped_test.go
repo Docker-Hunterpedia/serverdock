@@ -77,7 +77,7 @@ func TestAFailedDumpIsToldWhileAStopWaits(t *testing.T) {
 	g.database("mysql")
 	g.target()
 	var told []bool
-	g.deps.OnFinished = func(_ int64, _, failed bool) { told = append(told, failed) }
+	g.deps.OnFinished = func(_ int64, _, failed bool, _ int64) { told = append(told, failed) }
 	// The first dump fails on its own while the Stop is pressed; the second finds the
 	// database stopped.
 	var queued []int64

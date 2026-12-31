@@ -366,7 +366,7 @@ func TestManualBackupRecordsAVerifiedBackup(t *testing.T) {
 	}
 	a := g.ops.runs[0]
 	// The dump is argv only; the root password goes in the exec environment.
-	if strings.Join(a.Dump.Cmd, " ") != "mysqldump --single-transaction --routines --triggers --events --no-tablespaces -uroot --databases app" ||
+	if strings.Join(a.Dump.Cmd, " ") != "mysqldump --loose-init-command=SET SESSION lock_wait_timeout=1800 --single-transaction --routines --triggers --events --no-tablespaces -uroot --databases app" ||
 		len(a.Dump.Env) != 1 || !strings.HasPrefix(a.Dump.Env[0], "MYSQL_PWD=") || len(a.Dump.Env[0]) < 20 {
 		t.Fatalf("%v %d", a.Dump.Cmd, len(a.Dump.Env))
 	}
@@ -736,7 +736,7 @@ func TestSettleInterruptedAlertsAndAbortsTheUpload(t *testing.T) {
 		t.Fatal(err)
 	}
 	var alerts []string
-	g.deps.OnFinished = func(service int64, scheduled, failed bool) {
+	g.deps.OnFinished = func(service int64, scheduled, failed bool, _ int64) {
 		alerts = append(alerts, fmt.Sprint(service, scheduled, failed))
 	}
 	// The cut-off upload: started in the bucket, never completed.
@@ -791,7 +791,7 @@ func TestPreUpdateBackupAndRetention(t *testing.T) {
 		t.Fatal(err)
 	}
 	alerted := 0
-	g.deps.OnFinished = func(int64, bool, bool) { alerted++ }
+	g.deps.OnFinished = func(int64, bool, bool, int64) { alerted++ }
 	id, err := g.run.PreUpdate(context.Background(), 1)
 	if err != nil || id < 1 {
 		t.Fatalf("PreUpdate: %d %v", id, err)
@@ -878,7 +878,7 @@ func TestPreUpdateFailureIsReportedNotAlerted(t *testing.T) {
 	g := newRig(t)
 	g.database("postgres")
 	alerted := 0
-	g.deps.OnFinished = func(int64, bool, bool) { alerted++ }
+	g.deps.OnFinished = func(int64, bool, bool, int64) { alerted++ }
 	if _, err := g.run.PreUpdate(context.Background(), 1); err == nil { // no target
 		t.Fatal("a backup with no target succeeded")
 	}
