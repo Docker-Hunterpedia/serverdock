@@ -91,9 +91,11 @@
 	onDestroy(() => {
 		// The page took this away while the end was on screen, as the terminal's switch goes when it changed: the end is
 		// said on the page instead, and the focus is not left on nothing.
-		if (open && shown && shown.phase !== 'run') {
+		// Looked at a moment later: while the page is being changed, the run still reads as it was before that change.
+		const l = open ? shown : undefined;
+		if (l) {
 			keepFocus();
-			say(shown.spec, shown.phase === 'done', shown.result, shown.phase === 'unknown');
+			queueMicrotask(() => l.phase !== 'run' && !dropped(l) && say(l.spec, l.phase === 'done', l.result, l.phase === 'unknown'));
 		}
 		gone = true;
 		if (!sending) turn++;

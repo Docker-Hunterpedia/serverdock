@@ -290,7 +290,7 @@
 			<div class={['page', { infra: screen.wide && !sidebar.open && server }]}>
 				{#if screen.wide && !sidebar.open && server}<InfraServers {path} {server} />{/if}
 				<main id="main" tabindex="-1" bind:this={mainEl}>
-					<div role="alert">{#if stillIn}<p><StatusIcon name="error" /> You may still be signed in: the server did not confirm it. Try again.</p>{/if}</div>
+					{#if stillIn}<p role="alert"><StatusIcon name="error" /> You may still be signed in: the server did not confirm it. Try again.</p>{/if}
 					{#if closed(path)}<NeedsAdmin />{:else}
 						<!-- Another service, database or project is another page: nothing read or typed for one is shown or sent for the next. -->
 						{#key `${JSON.stringify(page.params)}${page.url.searchParams.get('project')}`}{@render children()}{/key}

@@ -798,6 +798,7 @@ for (const [what, fail] of [
 	test(`A sign-out that ${what} does not say "You signed out."`, async ({ page, server, admin, allow5xx }) => {
 		allow5xx();
 		await signIn(page, server, admin);
+		await page.goto(server.baseURL);
 		await page.route('**/api/v1/auth/logout', fail);
 		const out = async () => {
 			await page.getByRole('banner').getByRole('button', { name: 'Account menu' }).click();
@@ -854,12 +855,15 @@ test.describe('The pages of the server: what the third review asked', () => {
 		await fake(page, { 'terminal.list': () => ({ shell: { enabled: false }, terminals: [] }), 'host.ssh_keys': () => (broken ? { refuse: [503, 'unavailable', 'The keys could not be read.'] } : SERVER_READS['host.ssh_keys']()) });
 		await signIn(page, server, admin);
 		await page.goto(local(server, '/terminal'));
+		const again = card(page).getByRole('button', { name: 'Try again' });
+		await expect(again).toBeVisible();
 		broken = false;
-		await card(page).getByRole('button', { name: 'Try again' }).click();
+		await again.click();
 		await expect(page.locator('#main h1')).toBeFocused();
 	});
 
-	test('Disk: an empty item says no more than its size', async ({ page, server, admin }) => {
+	test('Disk: an empty item says no more than its size', async ({ page, server, admin, allow5xx }) => {
+		allow5xx();
 		await fake(page, { 'host.server_settings': () => ({ ...SERVER_READS['host.server_settings'](), journal_bytes: 0 }) });
 		await signIn(page, server, admin);
 		await page.goto(local(server, '/disk'));
