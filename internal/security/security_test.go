@@ -3,6 +3,7 @@ package security
 import (
 	"context"
 	"database/sql"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -269,13 +270,56 @@ func TestOlderAndShorterListsAreRefused(t *testing.T) {
 	if s := row(); s.err != whyOlder {
 		t.Fatalf("%+v", s)
 	}
-	// Much shorter: refused twice, taken at the third daily try.
-	exec(`UPDATE security_sources SET content_date = '', entries = 1000, small_tries = 0 WHERE source = 'list'`)
-	for day := range 3 {
+	// Much shorter: an error, however long it stays so, and the last result is kept.
+	exec(`UPDATE security_sources SET content_date = '', entries = 1000 WHERE source = 'list'`)
+	for day := range 4 {
 		r.clock = r.clock.Add(24 * time.Hour)
 		r.run(t, true)
-		if s := row(); (day < 2) != (s.err == whyShorter) {
+		if s := row(); s.err != whyShorter || s.entries != 1000 {
 			t.Fatalf("day %d: %+v", day, s)
+		}
+	}
+	// Off and on again forgets what was there before.
+	if _, err := r.d.set(ctx, false); err != nil {
+		t.Fatal(err)
+	}
+	r.on(t)
+	r.run(t, true)
+	if s := row(); s.err != "" || s.entries == 0 || s.entries == 1000 {
+		t.Fatalf("%+v", s)
+	}
+}
+
+// A list whose names changed form is not a list of nothing.
+func TestAListOfAttackedProblemsOfAnotherFormKeepsTheLastOne(t *testing.T) {
+	r := newRig(t)
+	r.on(t)
+	r.run(t, true)
+	ctx := context.Background()
+	before, known := r.d.UsedInAttacks(ctx)
+	if !known {
+		t.Fatal("the first list was not taken")
+	}
+	for day, body := range []string{
+		`{"dateReleased":"2026-12-29T00:00:00Z","vulnerabilities":[{"cve_id":"CVE-2020-12351","vulnerabilityName":"x"}]}`,
+		`{"dateReleased":"2026-12-29T00:00:00Z","vulnerabilities":[{"cveID":"12351","vulnerabilityName":"x"}]}`,
+		`{"dateReleased":"2026-12-29T00:00:00Z","vulnerabilities":[{"cveID":"CVE-2020-12351","name":"x"}]}`,
+	} {
+		r.files["/cisa"] = []byte(body)
+		if err := r.d.DB.WriteTx(ctx, func(tx *sql.Tx) error {
+			_, err := tx.ExecContext(ctx, `UPDATE security_sources SET last_modified = '' WHERE source = 'cisa'`)
+			return err
+		}); err != nil {
+			t.Fatal(err)
+		}
+		r.clock = r.clock.Add(24 * time.Hour)
+		r.run(t, true)
+		s, err := r.d.source(ctx, sourceCISA)
+		if err != nil || s.err == "" || s.entries != 1 {
+			t.Fatalf("list %d: %+v %v", day, s, err)
+		}
+		if after, known := r.d.UsedInAttacks(ctx); !known || fmt.Sprint(after) != fmt.Sprint(before) {
+			t.Fatalf("list %d: %v, was %v", day, after, before)
 		}
 	}
 }

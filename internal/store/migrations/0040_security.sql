@@ -8,6 +8,5 @@ CREATE TABLE security_sources (
 	last_modified TEXT NOT NULL DEFAULT '',   -- the source's own header, sent back as If-Modified-Since
 	content_date  TEXT NOT NULL DEFAULT '',   -- the date of the content itself
 	entries       INTEGER NOT NULL DEFAULT 0,
-	small_tries   INTEGER NOT NULL DEFAULT 0, -- days in a row a much shorter file was refused
 	error         TEXT NOT NULL DEFAULT ''
 ) STRICT;

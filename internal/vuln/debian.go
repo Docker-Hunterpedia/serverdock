@@ -131,7 +131,10 @@ func debian(t Task, pkgs []Package, a *Answer) ([]Finding, error) {
 	seen := map[string]bool{}
 	for _, e := range hits {
 		p := names[e.n]
-		if p[0] == "" || seen[p[0]+"\x00"+e.source] {
+		if p[0] == "" {
+			return nil, ErrFormat // a problem a row points at, in a form that is not read
+		}
+		if seen[p[0]+"\x00"+e.source] {
 			continue
 		}
 		seen[p[0]+"\x00"+e.source] = true
@@ -164,7 +167,7 @@ func debProblems(path string, wanted map[int]bool) (map[int][2]string, error) {
 			continue
 		}
 		p := strings.SplitN(s.Text(), ",", 3)
-		if len(p) == 3 && len(p[0]) <= 64 {
+		if len(p) == 3 && len(p[0]) <= 64 && (strings.HasPrefix(p[0], "CVE-") || strings.HasPrefix(p[0], "TEMP-")) && !strings.ContainsAny(p[0], " ;\t|") {
 			out[n] = [2]string{p[0], p[2]}
 		}
 	}

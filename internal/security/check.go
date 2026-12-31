@@ -9,6 +9,7 @@ import (
 	"errors"
 	"io"
 	"os"
+	"strings"
 	"time"
 
 	"github.com/Docker-Hunterpedia/serverdock/internal/eol"
@@ -42,15 +43,12 @@ const (
 	maxOther     = 8 << 20
 	readTime     = 5 * time.Minute
 	eolEvery     = 7*24*time.Hour - 2*time.Hour
-	// A much shorter file is accepted at the third daily try.
-	smallTries = 3
-	smallGap   = 20 * time.Hour
 )
 
 type source struct {
 	name, release, lastModified, contentDate, err string
 	lastTry, lastGood                             time.Time
-	entries, smallTries                           int
+	entries                                       int
 }
 
 func stamp(t time.Time) string {
@@ -68,8 +66,8 @@ func unstamp(s string) time.Time {
 func (d *Deps) source(ctx context.Context, name string) (source, error) {
 	s := source{name: name}
 	var try, good sql.NullString
-	err := d.DB.R.QueryRowContext(ctx, `SELECT release, last_try, last_good, last_modified, content_date, entries, small_tries, error FROM security_sources WHERE source = ?`, name).
-		Scan(&s.release, &try, &good, &s.lastModified, &s.contentDate, &s.entries, &s.smallTries, &s.err)
+	err := d.DB.R.QueryRowContext(ctx, `SELECT release, last_try, last_good, last_modified, content_date, entries, error FROM security_sources WHERE source = ?`, name).
+		Scan(&s.release, &try, &good, &s.lastModified, &s.contentDate, &s.entries, &s.err)
 	if errors.Is(err, sql.ErrNoRows) {
 		return s, nil
 	}
@@ -79,11 +77,11 @@ func (d *Deps) source(ctx context.Context, name string) (source, error) {
 
 func (d *Deps) save(ctx context.Context, s source) error {
 	return d.DB.WriteTx(ctx, func(tx *sql.Tx) error {
-		_, err := tx.ExecContext(ctx, `INSERT INTO security_sources(source, release, last_try, last_good, last_modified, content_date, entries, small_tries, error)
-			VALUES (?, ?, nullif(?, ''), nullif(?, ''), ?, ?, ?, ?, ?) ON CONFLICT(source) DO UPDATE SET release = excluded.release, last_try = excluded.last_try,
+		_, err := tx.ExecContext(ctx, `INSERT INTO security_sources(source, release, last_try, last_good, last_modified, content_date, entries, error)
+			VALUES (?, ?, nullif(?, ''), nullif(?, ''), ?, ?, ?, ?) ON CONFLICT(source) DO UPDATE SET release = excluded.release, last_try = excluded.last_try,
 			last_good = excluded.last_good, last_modified = excluded.last_modified, content_date = excluded.content_date, entries = excluded.entries,
-			small_tries = excluded.small_tries, error = excluded.error`,
-			s.name, s.release, stamp(s.lastTry), stamp(s.lastGood), s.lastModified, s.contentDate, s.entries, s.smallTries, s.err)
+			error = excluded.error`,
+			s.name, s.release, stamp(s.lastTry), stamp(s.lastGood), s.lastModified, s.contentDate, s.entries, s.err)
 		return err
 	})
 }
@@ -254,17 +252,10 @@ func (d *Deps) reread(ctx context.Context, sys system) error {
 	return d.keep(ctx, sys, a, s.contentDate, hash)
 }
 
-// shorter refuses a list with under half the entries of the last good one of the same
-// release, until it is still that small at the third daily try.
-func shorter(s *source, entries int, now time.Time) bool {
-	if s.entries == 0 || entries*2 >= s.entries {
-		return false
-	}
-	if s.lastTry.IsZero() || now.Sub(s.lastTry) >= smallGap || s.smallTries == 0 {
-		s.smallTries++
-	}
-	return s.smallTries < smallTries
-}
+// shorter: a list with under half the entries of the last good one of the same release. It
+// is refused for as long as it stays so, and the last one is kept: what a part of a list no
+// longer says would close alerts. Switching the check off and on forgets the last one.
+func shorter(s source, entries int) bool { return s.entries != 0 && entries*2 < s.entries }
 
 const (
 	whyShorter = "refused: the list is much shorter than the one before"
@@ -334,7 +325,7 @@ func (d *Deps) fetchList(ctx context.Context, sys system) (fresh bool, err error
 	case s.contentDate != "" && unstamp(content).Before(unstamp(s.contentDate)):
 		s.lastTry, s.err = now, whyOlder
 		return false, d.save(ctx, s)
-	case shorter(&s, a.Entries, now):
+	case shorter(s, a.Entries):
 		s.lastTry, s.err = now, whyShorter
 		return false, d.save(ctx, s)
 	}
@@ -346,7 +337,7 @@ func (d *Deps) fetchList(ctx context.Context, sys system) (fresh bool, err error
 	if err := d.keep(ctx, sys, a, content, hash); err != nil {
 		return false, err
 	}
-	s.lastTry, s.lastGood, s.lastModified, s.contentDate, s.entries, s.smallTries, s.err = now, now, modified, content, a.Entries, 0, ""
+	s.lastTry, s.lastGood, s.lastModified, s.contentDate, s.entries, s.err = now, now, modified, content, a.Entries, ""
 	return true, d.save(ctx, s)
 }
 
@@ -390,13 +381,13 @@ func (d *Deps) small(ctx context.Context, name, url, file string, reduce func(io
 		return fail(whyFuture)
 	case s.contentDate != "" && unstamp(content).Before(unstamp(s.contentDate)):
 		return fail(whyOlder)
-	case shorter(&s, n, now):
+	case shorter(s, n):
 		return fail(whyShorter)
 	}
 	if err := d.writeJSON(file, v); err != nil {
 		return err
 	}
-	s.lastTry, s.lastGood, s.lastModified, s.contentDate, s.entries, s.smallTries, s.err = now, now, modified, content, n, 0, ""
+	s.lastTry, s.lastGood, s.lastModified, s.contentDate, s.entries, s.err = now, now, modified, content, n, ""
 	return d.save(ctx, s)
 }
 
@@ -417,10 +408,15 @@ func (d *Deps) fetchCISA(ctx context.Context) error {
 			return nil, "", 0, errors.New("no date or no entries")
 		}
 		k := vuln.Known{Date: stamp(at), Known: make(map[string]string, len(in.Vulns))}
+		named := false
 		for _, v := range in.Vulns {
-			if len(v.ID) <= 32 {
+			if len(v.ID) <= 32 && strings.HasPrefix(v.ID, "CVE-") {
 				k.Known[v.ID] = cut(v.Name, vuln.MaxSummary)
+				named = named || v.Name != ""
 			}
+		}
+		if len(k.Known) == 0 || !named {
+			return nil, "", 0, errors.New("the entries are not in the form that is read")
 		}
 		return k, k.Date, len(k.Known), nil
 	})

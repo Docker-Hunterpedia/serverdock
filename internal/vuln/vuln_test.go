@@ -262,6 +262,13 @@ func TestAListOfAnotherFormIsRefused(t *testing.T) {
 		"var_ref renamed":         renamed("var_ref="),
 		"objects renamed":         renamed("dpkginfo_object"),
 		"versions renamed":        renamed("evr"),
+		"comment renamed":         renamed("comment="),
+		"severity renamed":        renamed("severity"),
+		"advisory renamed":        renamed("advisory"),
+		"severity words changed":  bytes.ReplaceAll(xml, []byte("<severity>"), []byte("<severity>P-")),
+		"variable tests renamed":  renamed("variable_test"),
+		"variable states renamed": renamed("variable_state"),
+		"test_ref with spaces":    bytes.ReplaceAll(xml, []byte(`test_ref="`), []byte(`test_ref = "`)),
 	} {
 		a, err := Run(Task{Distro: "ubuntu", Release: "noble", List: pack(body), Status: st, AptDir: t.TempDir(), Kernel: "6.8.0-31-generic"})
 		if err == nil {
@@ -280,6 +287,53 @@ func TestAListOfAnotherFormIsRefused(t *testing.T) {
 		}
 		if _, err := Run(Task{Distro: "debian", Release: "bookworm", Number: "12", List: p, Status: st, AptDir: t.TempDir()}); err == nil {
 			t.Errorf("debian %s: no error", name)
+		}
+	}
+}
+
+// A problem line that changed its form must not lose its findings without a word.
+func TestDebianProblemsOfAnotherFormAreRefused(t *testing.T) {
+	raw, err := os.ReadFile("testdata/bookworm.z")
+	if err != nil {
+		t.Fatal(err)
+	}
+	r, err := zlib.NewReader(bytes.NewReader(raw))
+	if err != nil {
+		t.Fatal(err)
+	}
+	plain, err := io.ReadAll(r)
+	if err != nil {
+		t.Fatal(err)
+	}
+	head, rest, _ := strings.Cut(string(plain), "\n")
+	problems, rows, _ := strings.Cut(rest, "\n\n")
+	st := status(t, "libssl3 3.0.11-1~deb12u1 openssl")
+	for name, change := range map[string]func(string) string{
+		"unchanged":         func(l string) string { return l },
+		"another separator": func(l string) string { return strings.ReplaceAll(l, ",", ";") },
+		"two fields":        func(l string) string { n, d, _ := strings.Cut(l, ",,"); return n + "," + d },
+		"a field in front":  func(l string) string { return "7," + l },
+		"an empty field":    func(l string) string { return "," + l },
+	} {
+		lines := strings.Split(problems, "\n")
+		for i, l := range lines {
+			lines[i] = change(l)
+		}
+		var b bytes.Buffer
+		z := zlib.NewWriter(&b)
+		_, _ = io.WriteString(z, head+"\n"+strings.Join(lines, "\n")+"\n\n"+rows)
+		_ = z.Close()
+		p := filepath.Join(t.TempDir(), "list")
+		if err := os.WriteFile(p, b.Bytes(), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		a, err := Run(Task{Distro: "debian", Release: "bookworm", Number: "12", List: p, Status: st, AptDir: t.TempDir()})
+		if name == "unchanged" {
+			if err != nil || len(a.Findings) == 0 {
+				t.Fatalf("the check of the test itself: %d, %v", len(a.Findings), err)
+			}
+		} else if err == nil {
+			t.Errorf("%s: no error, %d findings", name, len(a.Findings))
 		}
 	}
 }

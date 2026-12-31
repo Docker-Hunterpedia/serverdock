@@ -239,7 +239,7 @@ func ovalTables(t Task, pkgs []Package, a *Answer) (refs map[string]ovalRef, kno
 		}
 	}
 	// The parts must point at each other: a renamed reference loses findings silently.
-	var pkgLinked, unameLinked bool
+	var pkgLinked, unameLinked, kernelLinked bool
 	known = make(map[string]bool, len(tests))
 	for id, ts := range tests {
 		known[id] = true
@@ -247,11 +247,13 @@ func ovalTables(t Task, pkgs []Package, a *Answer) (refs map[string]ovalRef, kno
 		case ts.uname:
 			_, ok := unames[ts.state]
 			unameLinked = unameLinked || ok
-		case !ts.kver:
+		case ts.kver:
+			kernelLinked = kernelLinked || states[ts.state] != ""
+		default:
 			pkgLinked = pkgLinked || varIDs[objects[ts.object]] && states[ts.state] != ""
 		}
 	}
-	if !whole || pkgTests == 0 || unameTests == 0 || objectRefs == 0 || versions == 0 || len(vars) == 0 || !pkgLinked || !unameLinked {
+	if !whole || pkgTests == 0 || unameTests == 0 || objectRefs == 0 || versions == 0 || len(vars) == 0 || !pkgLinked || !unameLinked || !kernelLinked {
 		return nil, nil, ErrFormat
 	}
 	running := kernelVersion(t.Kernel)
@@ -481,11 +483,12 @@ func ubuntu(t Task, pkgs []Package, a *Answer) ([]Finding, error) {
 	return out, err
 }
 
-// leads reports whether the block is a vulnerability with a CVE whose criteria name a
-// test the file has. Without one such block the list is not in the form that is read.
+// leads reports whether the block is a vulnerability with every part that findings need: a
+// CVE, a priority, and a criterion that names a test the file has and says which source it
+// is about. Without one such block the list is not in the form that is read.
 func leads(block []byte, known map[string]bool) bool {
 	var d ovalDefinition
-	if xml.Unmarshal(block, &d) != nil || d.Class != "vulnerability" {
+	if !bytes.Contains(block, testRefMark) || xml.Unmarshal(block, &d) != nil || d.Class != "vulnerability" || priority(d.Severity) == "" {
 		return false
 	}
 	if !slices.ContainsFunc(d.CVE, func(c ovalCVE) bool { return c.Source == "CVE" && c.ID != "" }) {
@@ -494,7 +497,7 @@ func leads(block []byte, known map[string]bool) bool {
 	var any func(c ovalCriteria, depth int) bool
 	any = func(c ovalCriteria, depth int) bool {
 		for _, k := range c.Criteri {
-			if known[k.Ref] {
+			if known[k.Ref] && k.Comment != "" {
 				return true
 			}
 		}
