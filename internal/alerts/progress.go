@@ -12,6 +12,7 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"slices"
 	"strings"
@@ -39,14 +40,15 @@ const (
 	autoUpdateKind = "auto_update"
 )
 
-// DeployStarted is the runner's hook: the first try of a deploy began. kind is
+// DeployStarted is the runner's hook: a try of a deploy began. It is told once. kind is
 // deploys.kind. An automatic image update is not announced.
 func (e *Engine) DeployStarted(service, deploy int64, number int, kind string) {
 	if e == nil || service < 1 || kind == autoUpdateKind {
 		return
 	}
+	at := e.now()
 	e.enqueue(func(ctx context.Context) {
-		e.settleDeploys(ctx, 0) // first: "replaced" comes before the new "started"
+		e.settleDeploys(ctx, 0, at) // first: "replaced" comes before the new "started"
 		e.started(ctx, service, deploy, number, kind)
 	})
 }
@@ -57,7 +59,11 @@ func (e *Engine) SettleDeploys() {
 	if e == nil {
 		return
 	}
-	e.enqueue(func(ctx context.Context) { e.settleDeploys(ctx, -1) })
+	at := e.now()
+	e.enqueue(func(ctx context.Context) {
+		e.settleDeploys(ctx, -1, at)
+		e.settled = true
+	})
 }
 
 // word is what a deploy of this kind is called.
@@ -117,6 +123,10 @@ func (e *Engine) started(ctx context.Context, service, deploy int64, number int,
 	if len(chans) == 0 {
 		return
 	}
+	var untold bool // an earlier try may have said it
+	if err := e.DB.R.QueryRowContext(ctx, `SELECT start_told IS NULL FROM deploys WHERE id = ?`, deploy).Scan(&untold); err != nil || !untold {
+		return
+	}
 	if !e.takeProgress(e.now()) {
 		e.log().Warn("alerts: hourly limit of deploy messages reached; neither the start nor the end of this deploy is sent", "deploy", number)
 		return
@@ -150,8 +160,10 @@ type toldDeploy struct {
 }
 
 // settleDeploys sends the end of every told deploy whose row is final, then empties its
-// list. of is the app whose hook runs now (0: none, -1: all apps). It runs on the worker.
-func (e *Engine) settleDeploys(ctx context.Context, of int64) {
+// list. of is the app whose hook runs now (0: none, -1: all apps, after the start of
+// ServerDock) and at is when that was asked: work can wait long in the queue. It runs on
+// the worker.
+func (e *Engine) settleDeploys(ctx context.Context, of int64, at time.Time) {
 	rows, err := e.DB.R.QueryContext(ctx, `SELECT d.id, d.service_id, d.number, d.kind, d.status, p.name || '/' || s.name, d.start_told, COALESCE(d.finished_at, '')
 		FROM deploys d JOIN services s ON s.id = d.service_id JOIN projects p ON p.id = s.project_id
 		WHERE d.start_told IS NOT NULL AND d.status IN ('succeeded', 'failed', 'cancelled', 'superseded') ORDER BY d.id`)
@@ -168,25 +180,42 @@ func (e *Engine) settleDeploys(ctx context.Context, of int64) {
 	}
 	_ = rows.Close() // before the next queries: one read connection at a time
 	for _, d := range due {
+		if ctx.Err() != nil {
+			return // out of time or stopping: what is left is sent later
+		}
 		ended, err := time.Parse(time.RFC3339, d.ended)
-		age := e.now().Sub(ended)
-		if d.status == "failed" && of != -1 && of != d.service && err == nil && age < failedGrace {
+		if d.status == "failed" && err == nil && e.alertToCome(of, d.service, at, ended) {
 			continue
 		}
-		if err == nil && age <= tellWithin {
+		if err == nil && e.now().Sub(ended) <= tellWithin {
 			e.ended(ctx, d)
 		}
-		if ctx.Err() != nil {
+		if errors.Is(ctx.Err(), context.Canceled) {
 			return // stopping: the next start sends it
 		}
-		if err := e.DB.WriteTx(ctx, func(tx *sql.Tx) error {
-			_, err := tx.ExecContext(ctx, `UPDATE deploys SET start_told = NULL WHERE id = ?`, d.id)
+		// One try: after a time-out too, or those that got it would hear it again and again.
+		wctx := context.WithoutCancel(ctx)
+		if err := e.DB.WriteTx(wctx, func(tx *sql.Tx) error {
+			_, err := tx.ExecContext(wctx, `UPDATE deploys SET start_told = NULL WHERE id = ?`, d.id)
 			return err
 		}); err != nil {
 			e.log().Warn("alerts: a deploy's end was not recorded", "err", err.Error())
 			return
 		}
 	}
+}
+
+// alertToCome reports a failed deploy whose own loud alert may still be queued behind
+// this work, so that the channel would hear the failure twice.
+func (e *Engine) alertToCome(of, service int64, at, ended time.Time) bool {
+	switch of {
+	case service:
+		return false
+	case -1:
+		return ended.After(at)
+	}
+	// Until the start of ServerDock was settled, the interrupted deploys' alerts are queued.
+	return !e.settled || at.Sub(ended) < failedGrace
 }
 
 // ended sends one deploy's end to the channels that got its start and still ask.

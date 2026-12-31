@@ -320,6 +320,11 @@ type Engine struct {
 	// progress holds the places taken by "started" and their ends in the last hour
 	// (progress.go).
 	progress []time.Time
+	// settled: SettleDeploys has run, so the alerts of the interrupted deploys are out
+	// (progress.go; only the worker touches it).
+	settled bool
+	// itemTimeout bounds one piece of queued work; 0 is a minute (tests set it).
+	itemTimeout time.Duration
 	// failures counts each app's failed-deploy messages of the last hour (deployfailed.go;
 	// only the worker touches it).
 	failures map[int64]failCount
@@ -408,7 +413,7 @@ func (e *Engine) work() {
 			e.mu.Unlock()
 			return
 		}
-		ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+		ctx, cancel := context.WithTimeout(context.Background(), cmp.Or(e.itemTimeout, time.Minute))
 		e.cancel = cancel
 		e.mu.Unlock()
 		func() {
@@ -610,6 +615,13 @@ func (e *Engine) raise(ctx context.Context, a Alert) {
 			return err
 		case err != nil:
 			return err
+		}
+		// Another happening: what became of the one before says nothing about this one, also
+		// when ServerDock stops while it is being sent.
+		if a.Fresh && a.Detail != oldDetail {
+			if _, err := tx.ExecContext(ctx, `UPDATE alerts SET send_state = NULL, sent_to = NULL, send_error = NULL WHERE key = ?`, a.Key); err != nil {
+				return err
+			}
 		}
 		// A repeat clears digested_at: a handled alert that happens again is in the next
 		// digest.
@@ -849,7 +861,8 @@ func (e *Engine) DeployFinished(service int64, number int, status, stage, code s
 	}
 	key := fmt.Sprintf("%s:%d", KindDeployFailed, service)
 	// The ends that told channels await come after the alert, in the same queue.
-	defer e.enqueue(func(ctx context.Context) { e.settleDeploys(ctx, service) })
+	at := e.now()
+	defer e.enqueue(func(ctx context.Context) { e.settleDeploys(ctx, service, at) })
 	switch {
 	case status == "succeeded":
 		e.Resolve(key)
@@ -1092,7 +1105,8 @@ func (e *Engine) Rollup(us []Usage) {
 	if e == nil {
 		return
 	}
-	e.enqueue(func(ctx context.Context) { e.settleDeploys(ctx, 0) }) // also with no app running
+	at := e.now()
+	e.enqueue(func(ctx context.Context) { e.settleDeploys(ctx, 0, at) }) // also with no app running
 	if len(us) == 0 {
 		return
 	}

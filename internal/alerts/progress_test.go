@@ -15,9 +15,15 @@ import (
 type spy struct {
 	*fakeSender
 	got []string
+	// hangs names what gets no answer until the work's context ends.
+	hangs func(c notify.Channel, m notify.Message) bool
 }
 
 func (s *spy) SendTo(ctx context.Context, c notify.Channel, m notify.Message) error {
+	if s.hangs != nil && s.hangs(c, m) {
+		<-ctx.Done()
+		return ctx.Err()
+	}
 	if err := s.fakeSender.SendTo(ctx, c, m); err != nil {
 		return err
 	}
@@ -40,6 +46,8 @@ func told(t *testing.T) (*Engine, *spy, *clock, *store.Store) {
 	f.chans[0].Deploys = true
 	s := &spy{fakeSender: f}
 	e.Sender = s
+	e.SettleDeploys() // as the server does at its start
+	e.Wait()
 	return e, s, c, st
 }
 
@@ -271,4 +279,119 @@ func TestTheProgressLimitKeepsStartsAndEndsTogether(t *testing.T) {
 	c.add(time.Hour)
 	begin(t, e, st, 51, "deploy")
 	expect(t, s, start+fmt.Sprintf("Deploy #%d started.", 51))
+}
+
+// running adds a told deploy of an app; the row's id is id.
+func running(t *testing.T, e *Engine, st *store.Store, service int64, id int) {
+	t.Helper()
+	exec(t, st, `INSERT INTO deploys(id, service_id, number, kind, snapshot_json, status, actor_kind, actor_id, created_at) VALUES (?, ?, ?, 'deploy', '{}', 'running', 'user', '1', 'x')`, id, service, id)
+	e.DeployStarted(service, int64(id), id, "deploy")
+	e.Wait()
+}
+
+func secondApp(t *testing.T, st *store.Store) {
+	t.Helper()
+	exec(t, st, `INSERT INTO services(id, project_id, name, image_ref, health_kind, health_timeout_s, health_passes, strategy, drain_s, stop_grace_s, created_at, updated_at)
+		VALUES (2, 1, 'web', 'nginx:1', 'running', 60, 3, 'blue_green', 10, 10, 'x', 'x')`)
+}
+
+// Two apps were deploying when ServerDock stopped, and it was away for minutes.
+func TestFailuresOfAStopAreHeardOnceEach(t *testing.T) {
+	e, s, c, st := told(t)
+	secondApp(t, st)
+	running(t, e, st, 1, 2)
+	running(t, e, st, 2, 3)
+	s.take()
+	end(t, e, st, 2, "failed")
+	end(t, e, st, 3, "failed")
+	e.Close()
+	c.add(2 * time.Minute)
+	next := &Engine{DB: st, Sender: s, Now: c.Now}
+	t.Cleanup(next.Close)
+	next.DeployFinished(1, 2, "failed", "", codeShutdown, true)
+	next.DeployFinished(2, 3, "failed", "", codeShutdown, true)
+	next.SettleDeploys()
+	next.Wait()
+	if got := s.take(); strings.Count(got, "\n") != 1 || strings.Count(got, "deploy_failed") != 2 || owed(t, st) != 0 {
+		t.Fatalf("sent:\n%s", got)
+	}
+}
+
+// Another app's end waits behind a slow channel for longer than the minute.
+func TestASlowQueueDoesNotTellAFailureTwice(t *testing.T) {
+	e, s, c, st := told(t)
+	secondApp(t, st)
+	running(t, e, st, 1, 2)
+	running(t, e, st, 2, 3)
+	s.take()
+	release := make(chan struct{})
+	e.enqueue(func(context.Context) { <-release })
+	end(t, e, st, 2, "succeeded")
+	end(t, e, st, 3, "failed")
+	e.DeployFinished(1, 2, "succeeded", "", "", true)
+	e.DeployFinished(2, 3, "failed", "health", "health_failed", true)
+	c.add(90 * time.Second)
+	close(release)
+	e.Wait()
+	got := s.take()
+	if strings.Count(got, "\n") != 1 || !strings.Contains(got, "Deploy #2 is live.") || !strings.Contains(got, "deploy_failed") {
+		t.Fatalf("sent:\n%s", got)
+	}
+}
+
+// ServerDock stops while a failure is being sent: the row still holds what became of the
+// failure before, which must not count for this one.
+func TestAFailureCutByAStopIsSentAtTheNextStart(t *testing.T) {
+	e, s, c, st := told(t)
+	running(t, e, st, 1, 2)
+	finish(t, e, st, 2, "failed")
+	running(t, e, st, 1, 4)
+	s.take()
+	sending := make(chan struct{})
+	s.hangs = func(notify.Channel, notify.Message) bool { close(sending); return true }
+	end(t, e, st, 4, "failed")
+	e.DeployFinished(1, 4, "failed", "", codeShutdown, true)
+	<-sending
+	e.Close()
+	s.hangs = nil
+	c.add(time.Minute)
+	next := &Engine{DB: st, Sender: s, Now: c.Now}
+	t.Cleanup(next.Close)
+	next.DeployFinished(1, 4, "failed", "", codeShutdown, true)
+	next.SettleDeploys()
+	next.Wait()
+	if got := s.take(); strings.Contains(got, "\n") || !strings.HasPrefix(got, "ops deploy_failed: Deploy #4 of shop/api failed") {
+		t.Fatalf("sent:\n%s", got)
+	}
+}
+
+// A channel that never answers does not make the others hear an end again and again.
+func TestADeadChannelDoesNotRepeatAnEnd(t *testing.T) {
+	e, s, _, st := told(t)
+	s.chans = append(s.chans, notify.Channel{ID: 2, Name: "dead", Kind: notify.KindWebhook, Sealed: true, Deploys: true})
+	running(t, e, st, 1, 2)
+	s.take()
+	s.hangs = func(c notify.Channel, _ notify.Message) bool { return c.Name == "dead" }
+	e.itemTimeout = 300 * time.Millisecond
+	end(t, e, st, 2, "succeeded")
+	for range 4 {
+		e.SettleDeploys()
+		e.Wait()
+	}
+	expect(t, s, done+"Deploy #2 is live.")
+	if owed(t, st) != 0 {
+		t.Fatal("still owed")
+	}
+}
+
+// A retry reports its start again; it is said once and takes its places once.
+func TestAStartIsSaidOnceForAllTries(t *testing.T) {
+	e, s, _, st := told(t)
+	running(t, e, st, 1, 2)
+	e.DeployStarted(1, 2, 2, "deploy")
+	e.Wait()
+	expect(t, s, start+"Deploy #2 started.")
+	if len(e.progress) != 2 {
+		t.Fatalf("places taken: %d", len(e.progress))
+	}
 }

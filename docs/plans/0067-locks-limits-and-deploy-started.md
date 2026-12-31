@@ -299,3 +299,4 @@ Found while building N2:
 - The start hook of D17a is named `OnDeployStarted(service, deploy, number, kind)`: `OnStarted` already tells that a stopped service was started again (plan 0052).
 - A row says `failed` a moment before the app's hook raises the alert. So another app's start, or the 10-minute hook, leaves a failure younger than one minute alone, or the channel would hear it twice.
 - A restore also empties `start_told`: it ends queued deploys at the time of the restore, which the 24-hour rule of D17 does not catch.
+- From the code review: the start is reported by every try that begins and said once (so D17a's "first try only" is the first try that begins); the minute is measured from when a hook was called, and until the start of ServerDock was settled a hook leaves other apps' failures alone; after a time-out an end is not tried again.

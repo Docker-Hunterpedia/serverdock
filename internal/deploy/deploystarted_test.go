@@ -61,7 +61,13 @@ func TestARetriedDeployStartsOnce(t *testing.T) {
 	s := &progressSender{}
 	eng := &alerts.Engine{DB: g.st, Sender: s}
 	t.Cleanup(eng.Close)
-	g.runner.cfg.OnDeployStarted = eng.DeployStarted
+	// Each try that begins is reported; the engine says it once. So a deploy whose first
+	// try was refused before it began is still told.
+	var begun int
+	g.runner.cfg.OnDeployStarted = func(service, deploy int64, number int, kind string) {
+		begun++
+		eng.DeployStarted(service, deploy, number, kind)
+	}
 	g.runner.cfg.OnFinished = eng.DeployFinished
 	var pulls int
 	g.ops.pullFn = func(context.Context, string, func(agentops.PullProgress)) (agentops.PullResult, error) {
@@ -78,6 +84,9 @@ func TestARetriedDeployStartsOnce(t *testing.T) {
 	eng.Wait()
 	if j, err := g.js.Get(context.Background(), job); err != nil || j.Attempt != 2 {
 		t.Fatalf("the test needs a second try: %+v %v", j, err)
+	}
+	if begun != 2 {
+		t.Fatalf("tries reported: %d", begun)
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()

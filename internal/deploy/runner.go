@@ -153,7 +153,7 @@ type RunnerConfig struct {
 	// false when the service is wanted stopped and could not be. by is who asked (the actor
 	// kind). It must not block.
 	OnStop func(service int64, ok bool, by string)
-	// OnDeployStarted, if set, is told that the first try of a deploy began (plan 0067):
+	// OnDeployStarted, if set, is told that a try of a deploy began (plan 0067):
 	// the service, the deploy's row, its number and deploys.kind. It must not block.
 	OnDeployStarted func(service, deploy int64, number int, kind string)
 	// OnStarted, if set, is told a Start that succeeded: an alert about a failed Stop is past.

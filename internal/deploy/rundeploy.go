@@ -481,7 +481,7 @@ func (rn *run) execute(ctx context.Context) *failure {
 	if f := rn.begin(ctx); f != nil {
 		return f
 	}
-	if rn.attempt <= 1 && rn.r.cfg.OnDeployStarted != nil {
+	if rn.r.cfg.OnDeployStarted != nil {
 		rn.r.cfg.OnDeployStarted(rn.svc.id, rn.deploy, rn.svc.deployNumber, rn.svc.kind)
 	}
 	// The first thing a move or a way back does (plan 0046): nothing is sent to a machine
