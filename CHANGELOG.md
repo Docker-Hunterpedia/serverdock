@@ -14,7 +14,7 @@ This release brings everyday server work into the dashboard: a firewall, server 
 - Read an app's output between two times, and see which pushes were missed after a restart.
 - Fixes for database backups and restores, and for secrets in very long log lines.
 
-**Known limits.** Not tested with a real S3 storage, restoring on another machine, IPv6 on a real system, the firewall through Cloudflare, real Git hosts after a restart, or real message delivery for the new deploy messages.
+**Known limits.** Not tested with a real S3 storage, restoring on another machine, IPv6 on a real system, the firewall through Cloudflare, real Git hosts after a restart, networks on a real server or after a reboot, or real message delivery for the new deploy messages.
 
 **Release keys.** `current` `0c1792caeeda08e1` (signs this release) and `next` `abaefd7f0b492a7c` (offline). How to verify: [SECURITY.md](SECURITY.md#release-signing-keys).
 
@@ -26,7 +26,7 @@ This release brings everyday server work into the dashboard: a firewall, server 
 - **See a project on one page,** as a canvas or a list, with its previews. The cards keep the places you give them, for everyone. Create, logs, variables and the terminal open over it. [Guide](https://serverdock.oday-bakkour.com/docs/guides/project-page/).
 - **Give a project a title and a description,** add an empty environment, or delete a whole project. [Guide](https://serverdock.oday-bakkour.com/docs/guides/project-settings/).
 - **Set a value once and use it in many services** with shared variables for a project or an environment. [Guide](https://serverdock.oday-bakkour.com/docs/guides/shared-variables/).
-- **Choose which services reach each other.** Give a project networks of its own, share one between two projects, or cut a service off the internet, without a restart. [Guide](https://serverdock.oday-bakkour.com/docs/guides/networks/).
+- **Choose which services reach each other.** Give a project networks of its own, share one between two projects, or cut a service off the internet, without a restart. See who can reach whom and test a connection. Nothing changes until you choose it. [Guide](https://serverdock.oday-bakkour.com/docs/guides/networks/).
 - **Stop a service and start it later.** It keeps its settings, data and domains, and nothing starts it by itself; an API token has to say `start: true` to deploy it. [Guide](https://serverdock.oday-bakkour.com/docs/guides/stop-and-start/).
 - **See why a deploy or a build failed** in plain words, raise the memory limit or deploy again from there, or copy a question for your AI without log text or secrets. [Guide](https://serverdock.oday-bakkour.com/docs/guides/why-a-deploy-failed/).
 - **Get a warning when a memory limit is below what the app used** in the last 7 days, when you save it and before a deploy. [Guide](https://serverdock.oday-bakkour.com/docs/guides/why-a-deploy-failed/#a-limit-below-what-the-app-used).
@@ -52,6 +52,8 @@ These are faults of v0.2.1.
 - A backup of Postgres or MySQL no longer waits for hours on a locked table: after 30 minutes you are told, with the table's name. [Guide](https://serverdock.oday-bakkour.com/docs/guides/databases/#when-a-backup-waits-for-a-locked-table).
 - You see "You signed out" only when the server confirmed it. Before, it could be said while the session still lived. [Guide](https://serverdock.oday-bakkour.com/docs/guides/people/).
 - An update that goes back no longer leaves ServerDock and your sites down because systemd stopped trying. An installed server needs **Repair ServerDock** once. [Guide](https://serverdock.oday-bakkour.com/docs/guides/update-serverdock/).
+- A restore of ServerDock that is interrupted no longer leaves a mix of old and new files, and `serverdock state back` returns to what it replaced. [Guide](https://serverdock.oday-bakkour.com/docs/guides/restore-from-s3/#go-back).
+- After a restore of ServerDock, apps added or deployed since the backup keep running until you decide. Before, the first start removed them. [Guide](https://serverdock.oday-bakkour.com/docs/guides/restore-from-s3/#after-the-restore).
 - You are told of a failed deploy also when ServerDock stopped at that moment: the alert is sent at the next start. [Guide](https://serverdock.oday-bakkour.com/docs/guides/notifications/).
 - You no longer see part of a secret in a very long line of live output, and an AI client no longer reads one. [Guide](https://serverdock.oday-bakkour.com/docs/guides/app-logs/).
 - A few rare cases with very long lines stay open; some need a connected server that is not updated. [Which cases](https://github.com/Docker-Hunterpedia/serverdock/blob/main/docs/security.md). [Guide](https://serverdock.oday-bakkour.com/docs/guides/add-a-server/).
@@ -91,9 +93,6 @@ The first passkey of an account can sign in, adding a first domain is easier, an
 ### Breaking changes
 - **Security: two-factor at sign-in now counts for the whole session** (up to 7 days, or 12 hours without use). Deploys, domains, DNS, secrets, app terminals, deletes, new API tokens and invitations no longer ask for a code again. Changing how you sign in (password, authenticator, passkeys, recovery codes), making a person an administrator or a member, changing the panel's domain, setting the backup passphrase and opening a shell on the server still do. Somebody with your open session can now do all the rest, so sign out on shared computers and check Settings › Security. API tokens, AI clients and webhooks can do no more than before, and deleting still asks for the name. A queued job now runs while the sign-in that queued it counts, not only for 5 minutes. A session ended by the 5th wrong code, by the 20-session limit or by a change of the panel's name now cancels its jobs. [Decision](docs/decisions/0052-two-factor-at-sign-in-counts-for-the-session.md).
 
-### Networks
-- **Choose which services reach each other.** A project can have networks of its own, two projects of a server can share one, and a service can be cut off the internet. Changes apply without a restart. A new **Networks** page per project shows who can reach whom and can test a connection; Docker › Networks lists what ServerDock made. Nothing changes until you choose it. Before going back to an older version, open your projects again and allow internet: older versions do not know these settings. A separation is promised only where Docker's firewall rules do it; otherwise the page says so. [Guide](docs/guides/networks.md).
-
 ### Fixes
 - **The first passkey of an account can sign in.** It was always refused ("That passkey was not accepted"), as the only step and as the second factor, because ServerDock stored another user handle than the one it gave the password manager. Passkeys you already have start to work at their next use; you do not need to add them again. A refused passkey as the second factor is no longer called a wrong code, and the activity log says which check refused it. [Decision](docs/decisions/0057-user-handle-of-a-passkey.md).
 - Adding a new subdomain offers **Create record** when its zone is stored.
@@ -103,8 +102,6 @@ The first passkey of an account can sign in, adding a first domain is easier, an
 - A service's page follows a restart or a deploy by itself.
 - Checkboxes line up with their labels.
 - Domains behind Cloudflare's proxy are described correctly.
-- **A restore that is interrupted no longer leaves a mix of old and new files.** The next start finishes it, or returns the earlier state by itself if ServerDock does not start on the restored one. New: `serverdock state back` returns to a state that a restore replaced.
-- **After a state restore, nothing is removed until you decide.** Apps added or deployed since the backup keep their containers: before, the first start removed them. **Deploy** replaces such an app and stops the old container only while the new one starts.
 - Warnings about pending updates, a needed restart and low disk space have a button to the page that fixes them, on ShieldDock and the Projects page. A command shows only when the button cannot be used, with the reason.
 - API: `shield.status` checks and `system.checks` give the command in a new `command` field; it is no longer part of `detail`.
 - Help links in the panel that opened a guide, the install page or the Compose page on GitHub now open the same page on https://serverdock.oday-bakkour.com.
