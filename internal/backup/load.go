@@ -728,7 +728,7 @@ func (x *loadRun) stopApps(ctx context.Context, ids []int64) ([]StoppedApp, erro
 		if err != nil {
 			return err
 		}
-		return x.set(ctx, "stopped_json", string(b))
+		return x.write(ctx, "stopped_json = ?", string(b)) // durably: nothing else names them
 	}
 	for _, id := range ids {
 		var ref string

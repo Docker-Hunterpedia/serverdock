@@ -24,9 +24,18 @@ const backups = { service: 'shop/db', target: true, keep: 7, restores: [], backu
 const ready = { upload: 'u1', state: 'ready', name: 'shop.pgc', bytes: 9, format: 'pg_custom', mine: true, created_at: AT };
 const loaded = (over: Record<string, unknown>) => ({ ...ready, finished_at: AT, ...over });
 
+/** An example file that fits the engine, for the dialogs and their pictures. */
+const DUMPS: Record<string, [name: string, format: string]> = { postgres: ['shop.pgc', 'pg_custom'], mysql: ['shop.sql', 'mysql_sql'], mongodb: ['shop.archive', 'mongo_archive'], redis: ['dump.rdb', 'redis_rdb'] };
+const MB = 1_000_000;
+const example = (name: string) => ({ name, mimeType: 'application/octet-stream', buffer: Buffer.alloc(12 * MB, 'PGDMP') });
+let dump = 'postgres';
+
 type Sent = { name: string; body: Record<string, unknown> };
 async function fake(page: Page, engine: string, load: { now?: Record<string, unknown> }, findings: Record<string, unknown> = {}) {
 	const sent: Sent[] = [];
+	dump = engine;
+	const [name, format] = DUMPS[engine];
+	const of = (l: Record<string, unknown>) => ({ ...l, name, format, bytes: 12 * MB });
 	page.on('request', (r) => r.url().includes('/actions/') && sent.push({ name: r.url().split('/').pop()!, body: r.postDataJSON() }));
 	await mockAction(page, 'databases.list', { databases: [db(engine)], engines: [] });
 	await mockAction(page, 'backups.list', backups);
@@ -34,7 +43,7 @@ async function fake(page: Page, engine: string, load: { now?: Record<string, unk
 	await mockAction(page, 'projects.links', { project: 'shop', links: [{ from: 'web', to: 'db', names: ['DATABASE_URL'] }], unread: [] });
 	await mockAction(page, 'loads.begin', { upload: 'u1' });
 	await mockAction(page, 'loads.cancel', {});
-	await page.route('**/api/v1/actions/loads.get', (r) => r.fulfill({ contentType: 'application/json', body: JSON.stringify({ audit: 'not_audited', data: load.now ? { load: load.now } : {} }) }));
+	await page.route('**/api/v1/actions/loads.get', (r) => r.fulfill({ contentType: 'application/json', body: JSON.stringify({ audit: 'not_audited', data: load.now ? { load: of(load.now) } : {} }) }));
 	await page.route('**/api/v1/loads/u1', (r) => {
 		load.now = { ...ready, findings };
 		return r.fulfill({ contentType: 'application/json', body: '{}' });
@@ -45,19 +54,18 @@ async function fake(page: Page, engine: string, load: { now?: Record<string, unk
 	});
 	return sent;
 }
-const FILE = { name: 'shop.pgc', mimeType: 'application/octet-stream', buffer: Buffer.from('PGDMPdata') };
 const dialog = (page: Page) => page.locator('dialog[open]');
 
 async function choose(page: Page, label = 'Dump file', button = 'Load a dump') {
 	await page.getByRole('button', { name: button }).click();
 	await expect(dialog(page)).toBeVisible();
 	await expect(dialog(page).getByRole('link', { name: /Guide/ })).toHaveAttribute('href', /\/docs\/guides\/loading-data\/$/);
-	await dialog(page).getByLabel(label).setInputFiles(FILE);
+	await dialog(page).getByLabel(label).setInputFiles(example(DUMPS[dump][0]));
 }
 
 test('a Postgres dump: choose, check, type the name, queued and not said as done', async ({ page, server, admin }) => {
 	const load: { now?: Record<string, unknown> } = {};
-	const sent = await fake(page, 'postgres', load, { version: '17.2', unpacked: 48_000_000, tables: ['customers', 'orders'], warnings: ['The dump names roles that are not in this database: legacy_app.'] });
+	const sent = await fake(page, 'postgres', load, { version: '17.2', tables: ['customers', 'orders'], warnings: ['The dump names roles that are not in this database: legacy_app.'] });
 	await signIn(page, server, admin);
 	await page.goto(`${server.baseURL}/databases/shop/db`);
 	await page.getByRole('button', { name: 'Load a dump' }).click();
@@ -69,13 +77,14 @@ test('a Postgres dump: choose, check, type the name, queued and not said as done
 	await expect(dialog(page).getByLabel('Dump file')).toBeFocused();
 	await expect(dialog(page).getByLabel('Dump file')).toHaveAttribute('aria-invalid', 'true');
 	await expect(dialog(page).getByLabel('Dump file')).toHaveAccessibleDescription('Choose a file that is not empty.');
-	await dialog(page).getByLabel('Dump file').setInputFiles(FILE);
+	await dialog(page).getByLabel('Dump file').setInputFiles(example('shop.pgc'));
 	await expect(dialog(page).getByLabel('Dump file')).not.toHaveAttribute('aria-invalid', 'true');
 	await dialog(page).getByRole('button', { name: 'Upload and check' }).press('Enter');
 	await expect(page.getByRole('heading', { name: 'The file was checked' })).toBeFocused();
 	await expect(dialog(page)).toContainText('Everything in shop/db is replaced by the file.');
 	await expect(dialog(page)).toContainText('legacy_app');
 	await expect(dialog(page).getByRole('group', { name: 'Apps that use this database' })).toHaveCount(0);
+	await expect(dialog(page).getByText(/Its size when unpacked is not known/)).toBeVisible();
 	await sound(page, 'the checked file');
 	await picture(page, 'db-2-checked');
 	await dialog(page).getByRole('button', { name: 'Load the dump' }).click();
@@ -99,7 +108,7 @@ test('a Postgres dump: choose, check, type the name, queued and not said as done
 
 test('MySQL: the apps that use it are ticked, and closing the dialog gives the file up', async ({ page, server, admin }) => {
 	const load: { now?: Record<string, unknown> } = {};
-	const sent = await fake(page, 'mysql', load, { version: '8.4', tables: ['orders'] });
+	const sent = await fake(page, 'mysql', load, { version: '8.4', unpacked: 12 * MB, tables: ['orders'] });
 	await signIn(page, server, admin);
 	await page.goto(`${server.baseURL}/databases/shop/db`);
 	await choose(page);
@@ -107,7 +116,7 @@ test('MySQL: the apps that use it are ticked, and closing the dialog gives the f
 	const apps = dialog(page).getByRole('group', { name: 'Apps that use this database' });
 	await expect(apps.getByRole('checkbox', { name: 'shop/web' })).toBeChecked();
 	await expect(apps.getByRole('checkbox', { name: 'shop/worker' })).not.toBeChecked();
-	await expect(dialog(page).getByText(/Its size when unpacked is not known/)).toBeVisible();
+	await expect(dialog(page).getByText(/size when unpacked/)).toHaveCount(0);
 	await sound(page, 'the apps to stop');
 	await picture(page, 'db-4-apps');
 	await apps.getByRole('checkbox', { name: 'shop/web' }).uncheck();
@@ -185,13 +194,13 @@ test('files into a volume: the names, the folder to leave out and the owner', as
 	await mockAction(page, 'loads.cancel', {});
 	await page.route('**/api/v1/actions/loads.get', (r) => r.fulfill({ contentType: 'application/json', body: JSON.stringify({ audit: 'not_audited', data: load.now ? { load: load.now } : {} }) }));
 	await page.route('**/api/v1/loads/u1', (r) => {
-		load.now = { ...ready, name: 'files.tar.gz', findings: { volume: { names: ['uploads/', 'uploads/2026/', 'uploads/2026/logo.png'], entries: 214, bytes: 9_000_000, top: 'uploads', owner: '33:33' } } };
+		load.now = { ...ready, name: 'files.tar.gz', format: 'tar_gz', bytes: 12 * MB, findings: { volume: { names: ['uploads/', 'uploads/2026/', 'uploads/2026/logo.png'], entries: 214, bytes: 9_000_000, top: 'uploads', owner: '33:33' } } };
 		return r.fulfill({ contentType: 'application/json', body: '{}' });
 	});
 	const sent: unknown[] = [];
 	await page.route('**/api/v1/actions/volumes.load', (r) => {
 		sent.push(r.request().postDataJSON());
-		load.now = loaded({ name: 'files.tar.gz', state: 'done', waiting: true });
+		load.now = loaded({ name: 'files.tar.gz', bytes: 12 * MB, state: 'done', waiting: true });
 		return r.fulfill({ contentType: 'application/json', body: JSON.stringify({ audit: 'recorded', data: { job: 42, service: 'shop/web', status: 'queued' } }) });
 	});
 	await signIn(page, server, admin);
@@ -202,7 +211,7 @@ test('files into a volume: the names, the folder to leave out and the owner', as
 	await page.getByRole('button', { name: /Load files/ }).click();
 	await sound(page, 'choose an archive');
 	await picture(page, 'volume-1-choose');
-	await dialog(page).getByLabel('Archive file').setInputFiles({ ...FILE, name: 'files.tar.gz' });
+	await dialog(page).getByLabel('Archive file').setInputFiles(example('files.tar.gz'));
 	await dialog(page).getByRole('button', { name: 'Upload and check' }).click();
 	await expect(dialog(page)).toContainText('214 entries');
 	await expect(dialog(page).getByRole('checkbox', { name: /Leave out the folder uploads/ })).toBeChecked();
@@ -264,7 +273,7 @@ test('an incomplete load without a backup says what to do next; Refresh announce
 	await expect(dialog(page)).toHaveCount(0);
 	load.now = loaded({ state: 'incomplete', message: 'The database is incomplete.' });
 	await page.getByRole('button', { name: 'Refresh' }).first().click();
-	await expect(page.getByRole('status').filter({ hasText: 'Updated.' })).toContainText('Loading shop.pgc failed. The database is incomplete.');
+	await expect(page.getByRole('status').filter({ hasText: 'Updated.' })).toContainText('Loading shop.sql failed. The database is incomplete.');
 	await expect(page.getByTestId('load-status')).toContainText('Restore an older backup, or load a whole dump again.');
 });
 
@@ -413,7 +422,7 @@ test('an archive that holds a name twice is shown', async ({ page, server, admin
 	await callAction(page, server, 'services.set_volumes', { service: 'shop/web', volumes: [{ kind: 'volume', name: 'uploads', target: '/u' }] });
 	await page.goto(`${server.baseURL}/services/shop/web/settings?part=storage`);
 	await page.getByRole('button', { name: /Load files/ }).click();
-	await dialog(page).getByLabel('Archive file').setInputFiles({ ...FILE, name: 'f.tar' });
+	await dialog(page).getByLabel('Archive file').setInputFiles(example('f.tar'));
 	await dialog(page).getByRole('button', { name: 'Upload and check' }).click();
 	await expect(dialog(page)).toContainText('2 entries');
 	await expect(dialog(page).getByRole('listitem').filter({ hasText: /^a$/ })).toHaveCount(2);

@@ -201,7 +201,7 @@ const READS = {
 	// "Load a dump" (plan 0057): nothing is loaded until one is begun; then the file counts as sent and checked.
 	'loads.get': () => (demoLoad ? { load: demoLoad } : {}),
 	'loads.begin': (b) => {
-		demoLoad = { upload: 'demo', state: 'ready', name: b.name, bytes: b.bytes, format: 'pg_custom', mine: true, created_at: ago(0), findings: { version: '17.2', unpacked: 48_000_000, tables: ['customers', 'orders', 'order_items', 'products'] } };
+		demoLoad = { upload: 'demo', state: 'ready', name: b.name, bytes: b.bytes, format: 'pg_custom', mine: true, created_at: ago(0), findings: { version: '17.2', tables: ['customers', 'orders', 'order_items', 'products'] } };
 		return { upload: 'demo' };
 	},
 	'loads.cancel': () => ((demoLoad = undefined), {}),

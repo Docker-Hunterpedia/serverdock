@@ -37,7 +37,7 @@ const press = (name, role = 'button') => (p) => p.getByRole(role, { name }).firs
 const loadChecked = async (p) => {
 	await p.route('**/api/v1/loads/*', (r) => r.fulfill({ status: 200, json: {} }));
 	await press('Load a dump')(p);
-	await p.getByLabel('Dump file').setInputFiles({ name: 'shop.pgc', mimeType: 'application/octet-stream', buffer: Buffer.from('PGDMP') });
+	await p.getByLabel('Dump file').setInputFiles({ name: 'shop.pgc', mimeType: 'application/octet-stream', buffer: Buffer.alloc(12_000_000, 'PGDMP') });
 	await p.getByRole('button', { name: 'Upload and check' }).click();
 	await p.getByRole('heading', { name: 'The file was checked' }).waitFor();
 };

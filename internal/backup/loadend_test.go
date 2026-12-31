@@ -312,3 +312,30 @@ func TestNoRoomSaysWhatIsNotKnown(t *testing.T) {
 		t.Error(got)
 	}
 }
+
+// Which apps the load stopped is on the disk before each is stopped: after a power loss they
+// must still be named, or nothing starts them again.
+func TestTheStoppedAppsAreWrittenDurably(t *testing.T) {
+	g := newLoadRig(t, databases.MySQL)
+	g.app()
+	for _, q := range []string{
+		`CREATE TABLE seen(sync INTEGER)`,
+		`CREATE TRIGGER seen AFTER UPDATE OF stopped_json ON loads WHEN new.stopped_json IS NOT NULL BEGIN INSERT INTO seen SELECT synchronous FROM pragma_synchronous; END`,
+	} {
+		if _, err := g.st.W.Exec(q); err != nil {
+			t.Fatal(err)
+		}
+	}
+	defer g.powerJobs()()
+	l, err := g.press(person(true), g.upload(mysqlDump), map[string]any{"stop": []string{"shop/web"}})
+	if err != nil || l.State != loads.Done {
+		t.Fatal(err, l.State, l.Error)
+	}
+	var writes, lost int
+	if err := g.st.R.QueryRow(`SELECT count(*), count(*) FILTER (WHERE sync < 2) FROM seen`).Scan(&writes, &lost); err != nil {
+		t.Fatal(err)
+	}
+	if writes == 0 || lost != 0 {
+		t.Errorf("%d of %d writes of the stopped apps are not durable", lost, writes)
+	}
+}
