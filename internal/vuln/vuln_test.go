@@ -398,3 +398,41 @@ func TestCISAReadIsSaid(t *testing.T) {
 		}
 	}
 }
+
+// The list's "F" says that this release has a fix. Debian's kernel versions carry no mark
+// of their release, so without it the only other version known is unstable's.
+func TestDebianKernelFixesAreThoseOfTheRelease(t *testing.T) {
+	// The first row is one of trixie's (CVE-2024-58094); the second has a fix in unstable only.
+	list := "VERSION 1\nCVE-2024-58094,,jfs: add check read-only before truncation\nCVE-2099-0001,,fixed in unstable only\n\n" +
+		"linux,0,S  F,6.16.3-1,6.1.187-1 6.1.190-1 6.1.197-1 6.12.111-1 6.12.113-1 6.12.123-1\n" +
+		"linux,1,S   ,7.3.10-1,\n\nlinux,linux-signed-amd64\n"
+	var b bytes.Buffer
+	z := zlib.NewWriter(&b)
+	_, _ = io.WriteString(z, list)
+	_ = z.Close()
+	p := filepath.Join(t.TempDir(), "list")
+	if err := os.WriteFile(p, b.Bytes(), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	running := "linux-image-6.12.43+deb13-amd64 6.12.43-1 linux-signed-amd64 (6.12.43+1)"
+	newer := "linux-image-6.12.123+deb13-amd64 6.12.123-1 linux-signed-amd64 (6.12.123+1)"
+	for _, c := range []struct {
+		name    string
+		pkgs    []string
+		restart bool
+	}{{"only the old kernel", []string{running}, false}, {"the fixed one waits for a restart", []string{running, newer}, true}} {
+		a, err := Run(Task{Distro: "debian", Release: "trixie", Number: "13", List: p, Kernel: "6.12.43+deb13-amd64", AptDir: t.TempDir(), Status: status(t, c.pkgs...)})
+		if err != nil || len(a.Findings) != 2 {
+			t.Fatalf("%s: %+v %v", c.name, a.Findings, err)
+		}
+		for _, f := range a.Findings {
+			want, restart := "", false
+			if f.ID == "CVE-2024-58094" {
+				want, restart = "6.12.111-1", c.restart
+			}
+			if f.Fixed != want || f.Restart != restart {
+				t.Errorf("%s: %s fixed %q restart %v, want %q %v", c.name, f.ID, f.Fixed, f.Restart, want, restart)
+			}
+		}
+	}
+}

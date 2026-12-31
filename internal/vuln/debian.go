@@ -2,6 +2,7 @@ package vuln
 
 import (
 	"bufio"
+	"cmp"
 	"compress/zlib"
 	"io"
 	"os"
@@ -108,7 +109,9 @@ func debian(t Task, pkgs []Package, a *Answer) ([]Finding, error) {
 			continue
 		}
 		e.binaries = e.binaries[:min(len(e.binaries), maxBinaries)]
-		e.fixed = branchFix(t.Number, e.installed, unstable, others)
+		if f[2][3] == 'F' { // without it there is no fix for this release, whatever unstable has
+			e.fixed = branchFix(e.installed, unstable, others)
+		}
 		e.priority = map[byte]string{'L': "low", 'M': "medium", 'H': "high"}[f[2][1]]
 		hits = append(hits, e)
 		wanted[e.n] = true
@@ -189,18 +192,14 @@ func fixedIn(number, v, unstable string, others []string) bool {
 	return false
 }
 
-// branchFix is the version that would fix it on this release: the lowest listed fix of the
-// release's own branch that is newer than the installed one, else unstable's when no
-// branch of its own is meant.
-func branchFix(number, installed, unstable string, others []string) string {
-	tag, best := "deb"+number+"u", ""
+// branchFix is the version that fixes it on this release, for a row that says there is
+// one: the lowest of the other fixed versions above the installed one, else unstable's.
+func branchFix(installed, unstable string, others []string) string {
+	best := ""
 	for _, o := range others {
-		if strings.Contains(o, tag) && debver.Less(installed, o) && (best == "" || debver.Less(o, best)) {
+		if debver.Less(installed, o) && (best == "" || debver.Less(o, best)) {
 			best = o
 		}
 	}
-	if best == "" && !strings.Contains(installed, tag) {
-		best = unstable
-	}
-	return best
+	return cmp.Or(best, unstable)
 }
