@@ -434,3 +434,42 @@ func TestTheFileGoesWithADeletedApp(t *testing.T) {
 		gone(t, r, id)
 	})
 }
+
+// The end of a deleted app's upload leaves the hour of the next person's file running.
+func TestTheEndOfADeletedAppsUploadKeepsTheNextTimer(t *testing.T) {
+	ctx := context.Background()
+	r := newRig(t, time.Hour)
+	first := r.begin(t, 5)
+	in, out := io.Pipe()
+	done := make(chan error, 1)
+	go func() {
+		_, err := r.Receive(ctx, ann, first, in)
+		done <- err
+	}()
+	_, _ = out.Write([]byte("hel"))
+	if _, err := r.st.W.Exec(`DELETE FROM loads WHERE id = ?`, first); err != nil { // as the delete of its app does
+		t.Fatal(err)
+	}
+	next := r.begin(t, 5)
+	if _, err := r.Receive(ctx, ann, next, strings.NewReader("hello")); err != nil {
+		t.Fatal(err)
+	}
+	_ = out.CloseWithError(os.ErrDeadlineExceeded)
+	if err := <-done; err == nil {
+		t.Fatal("received")
+	}
+	if p, _ := r.Path(first); !errors.Is(statErr(p), os.ErrNotExist) {
+		t.Error("the deleted app's file stayed")
+	}
+	if !r.Armed() {
+		t.Error("the next file has no timer")
+	}
+	if p, _ := r.Path(next); statErr(p) != nil {
+		t.Error("the next file is gone")
+	}
+}
+
+func statErr(path string) error {
+	_, err := os.Stat(path)
+	return err
+}

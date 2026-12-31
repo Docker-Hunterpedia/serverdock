@@ -377,6 +377,12 @@ func (s *Store) dropLocked(ctx context.Context, id, why string, states ...string
 		if err := s.cfg.DB.R.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM loads WHERE id = ?)`, id).Scan(&there); err != nil || there {
 			return false
 		}
+		// The one timer may be the next file's by now: it is left alone.
+		if c := s.cancel[id]; c != nil {
+			c()
+		}
+		s.remove(id)
+		return true
 	}
 	if c := s.cancel[id]; c != nil {
 		c()

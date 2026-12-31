@@ -51,7 +51,7 @@ The page then says what happens. Press **Refresh** to follow it.
 
 Everything in the database is replaced by what is in the file.
 
-- **Postgres:** the file is loaded beside the old data. Only when all of it is there do the two change places. If loading fails, nothing was changed. Rights set on the database itself (`GRANT` or `REVOKE` on the database) are not carried over; the result says when there were some.
+- **Postgres:** the file is loaded beside the old data. Only when all of it is there do the two change places. If loading fails, nothing was changed. Rights set on the database itself (`GRANT` or `REVOKE` on the database) are not carried over; the check before loading says when there are some.
 - **Redis** is started empty after a failed load, so that the backup can be put back.
 - **MySQL, MongoDB and Redis:** if loading fails, the database is incomplete. The page offers **Put back the backup from** the time it was taken. Your apps stay stopped until you do, or until you press **Start them anyway**.
 
