@@ -45,7 +45,7 @@ Open the database's page and choose **Load a dump**.
 
 The page then says what happens. Press **Refresh** to follow it.
 
-![The checked file: what will be replaced, the apps to stop and the name to type.](images/loading-data-ready.webp)
+![The checked file: what it holds, what will be replaced and the name to type.](images/loading-data-ready.webp)
 
 ## What is replaced
 
