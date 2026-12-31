@@ -1,7 +1,7 @@
 <script lang="ts">
 	// The settings of one project (plan 0051 D13): its labels and its environments. The name in addresses cannot change.
-	import { goto, beforeNavigate } from '$app/navigation';
-	import { onDestroy, tick, untrack } from 'svelte';
+	import { goto } from '$app/navigation';
+	import { tick, untrack } from 'svelte';
 	import Card from '../../../../../lib/Card.svelte';
 	import ConfirmDialog from '../../../../../lib/ConfirmDialog.svelte';
 	import Field from '../../../../../lib/Field.svelte';
@@ -14,7 +14,7 @@
 	import { isAdmin } from '../../../../../lib/me.svelte';
 	import { getProject } from '../../../../../lib/project.svelte';
 	import { docUrl } from '../../../../../lib/site';
-	import { getService, listProjects, listServices, loadErrorMessage, mutationMessage, type Service } from '../../../../../lib/services';
+	import { getService, loadErrorMessage, mutationMessage, type Service } from '../../../../../lib/services';
 
 	type Info = components['schemas']['EnvironmentsGetOutput'];
 	type Env = NonNullable<Info['environments']>[number];
@@ -33,9 +33,6 @@
 	let status = $state('');
 	let error = $state('');
 	let busy = $state(false);
-	/** Leaving the page ends the waiting; what was queued still runs. */
-	let leaving: AbortController | undefined;
-	onDestroy(() => leaving?.abort());
 	let form: FormDialog | undefined = $state();
 	let confirm: ConfirmDialog | undefined = $state();
 
@@ -110,23 +107,10 @@
 	}
 	// ---- delete the project (plan 0051 D13) ----------------------------------
 	const others = $derived(envs.filter((e) => e.project !== ctx.project));
-	let left = $state('');
-	/** Said beside the button while the delete runs. */
-	let progress = $state('');
-	/** Waits until the delete job of one service has run. 'waiting': it did not say either way in 5 minutes. */
-	async function gone(ref: string, stop: AbortSignal): Promise<'gone' | 'failed' | 'waiting'> {
-		for (let i = 0; i < 150; i++) {
-			await new Promise((r) => setTimeout(r, 2000));
-			const s = (await listServices(stop)).find((x) => x.service === ref);
-			if (!s) return 'gone';
-			if (s.needs_attention?.startsWith('delete_')) return 'failed';
-		}
-		return 'waiting';
-	}
 	async function deleteProject() {
 		if (busy) return;
 		busy = true;
-		[error, status, left] = ['', 'Reading what the delete touches…', ''];
+		[error, status] = ['', 'Reading what the delete touches…'];
 		const name = ctx.project;
 		// The apps go before the databases they use.
 		const services = [...ctx.list].sort((a, b) => Number(!!a.database) - Number(!!b.database) || a.name.localeCompare(b.name));
@@ -146,7 +130,7 @@
 		status = '';
 		const volumes = found.map((s) => [...new Set([...(s.volumes ?? []).filter((v) => v.kind === 'volume').map((v) => v.name ?? ''), ...(s.detached_volumes ?? []).map((d) => d.name)])]);
 		const words = [
-			...services.map((s, i) => `${s.name}${s.database ? ' (database)' : ''}${(found[i].domains ?? []).map((d) => `, ${d.name}`).join('')}${volumes[i].length ? `, volumes ${volumes[i].join(', ')}` : ''}`),
+			...services.map((s, i) => `${s.name}${s.database ? ' (database)' : ''}${(found[i].domains ?? []).map((d) => `, ${d.name}`).join('')}${volumes[i].length ? `, volumes ${volumes[i].join(', ')} (kept unless ticked below)` : ''}`),
 			...variables
 		];
 		const r = await form?.ask({
@@ -168,51 +152,35 @@
 			busy = false;
 			return void (status = 'Cancelled. Nothing was deleted.');
 		}
-		const stop = (leaving = new AbortController());
-		let done = 0;
 		try {
-			for (const [i, s] of services.entries()) {
-				progress = `Deleting ${s.name}, ${i + 1} of ${services.length}. Stay on this page.`;
-				await runAction('services.delete', { service: s.service, of_project: true, ...(r.checked ? { delete_volumes: true, volumes: volumes[i] } : {}), ...(r.option ? { keep_dns: true } : {}) }, stop.signal, s.service);
-				const end = await gone(s.service, stop.signal);
-				if (end === 'failed') throw new Error(`${s.name} was not deleted: open it to see why.`);
-				if (end === 'waiting') throw new Error(`ServerDock has not confirmed that ${s.name} is deleted. It may still be running. Open it to check.`);
-				done++;
-			}
-			// The row goes with its last service, unless something of it still matters.
-			let notice = '';
-			if ((await listProjects(stop.signal)).includes(name)) notice = (await runAction<{ notice?: string }>('projects.delete', { project: name }, stop.signal, name)).notice ?? '';
-			if (notice) {
-				status = `${name} is deleted. ${notice}`;
-				return;
-			}
-			progress = '';
-			await goto('/');
+			const out = await runAction<components['schemas']['ProjectsDeleteOutput']>(
+				'projects.delete',
+				{
+					project: name,
+					services: services.map((s) => s.name),
+					...(r.checked ? { delete_volumes: true, volumes: services.flatMap((s, i) => volumes[i].map((v) => `${s.name}/${v}`)) } : {}),
+					...(r.option ? { keep_dns: true } : {})
+				},
+				undefined,
+				name
+			);
+			const queued = (out.queued ?? []).map((q) => q.service.slice(q.service.indexOf('/') + 1));
+			// Queued is not deleted, and the page says so.
+			if (services.length) status = [queued.length ? `Delete queued for ${queued.join(', ')}.` : 'The deletes are already queued.', 'They are not deleted yet. The project goes with its last service; you can leave this page.', out.notice].filter(Boolean).join(' ');
+			else if (out.notice) status = `${name} is deleted. ${out.notice}`;
+			else return await goto('/');
+			await ctx.load();
 		} catch (e) {
-			if (stop.signal.aborted) return;
-			const msg = e instanceof ApiError ? ((await loadErrorMessage(e)) === undefined ? '' : mutationMessage(e)) : e instanceof Error ? e.message : 'The delete stopped.';
+			if (!(e instanceof ApiError)) throw e;
 			status = '';
-			error = msg;
-			const rest = services.slice(done).map((s) => s.name);
-			left = rest.length ? `Deleted ${done} of ${services.length}. Still there: ${rest.join(', ')}.` : 'The services are deleted; the project is still there.';
+			if ((await loadErrorMessage(e)) !== undefined) error = mutationMessage(e);
 			await ctx.load();
 		} finally {
-			[busy, progress] = [false, ''];
+			busy = false;
 		}
+		await tick();
+		(document.getElementById('settings-error') ?? document.getElementById('settings-said'))?.focus();
 	}
-	/** Leaving stops the services that are not asked for yet from being deleted, so it is asked about. */
-	beforeNavigate((nav) => {
-		if (!progress || nav.to?.url.pathname.startsWith('/signed-out')) return;
-		const to = nav.to?.url;
-		nav.cancel();
-		if (nav.willUnload || !to) return;
-		void confirm?.ask({ title: 'Leave while the project is being deleted?', lines: ['The services that are left are not deleted.'], confirm: 'Leave', danger: true }).then((ok) => {
-			if (!ok) return;
-			progress = '';
-			leaving?.abort();
-			void goto(to);
-		});
-	});
 
 	const count = (n: number) => (n === 0 ? 'No services yet' : `${n} ${n === 1 ? 'service' : 'services'}`);
 </script>
@@ -259,11 +227,9 @@
 	{#if isAdmin()}
 		<section class="danger" aria-labelledby="del-title">
 			<h2 id="del-title">Delete project</h2>
-			{#if left}<p role="status">{left}</p>{/if}
 			{const closed = $derived(base !== ctx.project ? `This is an environment of ${base}: delete it in the list above.` : others.length ? 'Delete its other environments first.' : '')}
 			<p class="note" id="del-why">{closed || 'This removes the project, its services and its shared variables. It cannot be undone.'}</p>
 			<button type="button" class="danger-confirm" aria-disabled={closed || busy ? 'true' : undefined} aria-describedby="del-why" onclick={() => !closed && deleteProject()}>Delete project</button>
-			<p role="status">{progress}</p>
 		</section>
 	{/if}
 </div>

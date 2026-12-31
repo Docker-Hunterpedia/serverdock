@@ -16,6 +16,7 @@
 	import { envChanges, envLines, type Pair } from '../../../../../lib/sharedtext';
 	import { isAdmin } from '../../../../../lib/me.svelte';
 	import { getProject } from '../../../../../lib/project.svelte';
+	import { wantedStopped } from '../../../../../lib/power';
 	import { loadErrorMessage, mutationMessage } from '../../../../../lib/services';
 	import { docUrl } from '../../../../../lib/site';
 
@@ -39,6 +40,8 @@
 			if (msg !== undefined) error = `The variables could not be loaded: ${msg}`;
 		}
 	}
+	// Forgotten when the page is hidden too, as on the page of one service's variables.
+	const forget = () => (shown = {});
 	$effect(() => {
 		void ctx.project;
 		untrack(() => {
@@ -138,6 +141,8 @@
 	let code = $state('');
 	let codeError = $state('');
 	let after: ((s: Scope) => void) | undefined;
+	/** Counts the code dialogs: an answer for one that was closed is dropped. */
+	let asking = 0;
 	function withCode(s: Scope, then?: (s: Scope) => void) {
 		if (shown[s]) return then?.(s);
 		[scope, code, codeError, after] = [s, '', '', then];
@@ -152,12 +157,16 @@
 		}
 		if (busy) return;
 		busy = true;
+		// The set asked for, and whether its dialog was closed while the answer was on its way.
+		const [asked, then, at] = [scope, after, ++asking];
 		try {
-			const out = await runAction<{ version: number; variables: Pair[] }>('projects.variables_reveal', { project: ctx.project, scope, code });
-			shown = { ...shown, [scope]: { version: out.version, vars: out.variables } };
+			const out = await runAction<{ version: number; variables: Pair[] }>('projects.variables_reveal', { project: ctx.project, scope: asked, code });
+			if (at !== asking) return;
+			shown = { ...shown, [asked]: { version: out.version, vars: out.variables } };
 			codeDialog?.close();
-			after?.(scope);
+			then?.(asked);
 		} catch (err) {
+			if (at !== asking) return;
 			code = '';
 			codeError = await refused(err);
 			await tick();
@@ -205,10 +214,15 @@
 
 	// ---- services that run older values --------------------------------------
 	const stale = $derived(sets?.stale ?? []);
-	const stopped = $derived(new Set(ctx.list.filter((s) => String(s.state) === 'stopped').map((s) => s.service)));
+	// Only the services of this environment are deployed from this page: the others are named, with their page.
+	const project = (ref: string) => ref.slice(0, ref.indexOf('/'));
+	const here = $derived(stale.filter((s) => project(s.service) === ctx.project));
+	const elsewhere = $derived(stale.filter((s) => project(s.service) !== ctx.project));
+	// A service that is wanted stopped is left alone: a deploy would start it.
+	const stopped = $derived(new Set(ctx.list.filter((s) => wantedStopped(s)).map((s) => s.service)));
 	const uploaded = (ref: string) => !ctx.list.find((s) => s.service === ref)?.git;
-	const skipped = $derived(stale.filter((s) => stopped.has(s.service) || (s.build_again && uploaded(s.service))));
-	const todo = $derived(stale.filter((s) => !skipped.includes(s)));
+	const skipped = $derived(here.filter((s) => stopped.has(s.service) || (s.build_again && uploaded(s.service))));
+	const todo = $derived(here.filter((s) => !skipped.includes(s)));
 	const app = (ref: string) => ref.slice(ref.indexOf('/') + 1);
 	const listed = (refs: string[]) => refs.map(app).join(', ');
 	async function deployStale() {
@@ -261,11 +275,18 @@
 <p class="note" id="vars-said" role="status" tabindex="-1">{status}</p>
 
 {#if sets}
-	{#if stale.length}
+	{#if here.length}
 		<div class="apply">
-			<p><StatusIcon name="warn" /> <span><b>{listed(stale.map((s) => s.service))} {stale.length === 1 ? 'runs' : 'run'} with older values.</b> A service gets changes when it is deployed.
+			<p><StatusIcon name="warn" /> <span><b>{listed(here.map((s) => s.service))} {here.length === 1 ? 'runs' : 'run'} with older values.</b> A service gets changes when it is deployed.
 				{#each skipped as s (s.service)}{' '}{app(s.service)} {stopped.has(s.service) ? 'is stopped and is not deployed here.' : 'has a value in its build: run serverdock up in its folder again.'}{/each}</span></p>
 			{#if todo.length}<button type="button" aria-disabled={busy ? 'true' : undefined} onclick={deployStale}>Deploy {todo.length} {todo.length === 1 ? 'service' : 'services'}</button>{/if}
+		</div>
+	{/if}
+
+	{#if elsewhere.length}
+		<div class="apply">
+			<p><StatusIcon name="warn" /> <span>Other environments run older values too and are not deployed from here:
+				{#each elsewhere as s (s.service)}{' '}<a href="/projects/{encodeURIComponent(project(s.service))}/variables">{s.service}</a>{/each}</span></p>
 		</div>
 	{/if}
 
@@ -298,9 +319,11 @@
 	<p class="note">Loading the variables…</p>
 {/if}
 
+<svelte:window onpagehide={forget} />
+
 <ConfirmDialog bind:this={confirmDialog} />
 
-<Dialog bind:this={codeDialog} title="Show the values?" onclose={() => (code = '')}>
+<Dialog bind:this={codeDialog} title="Show the values?" onclose={() => ((code = ''), asking++)}>
 	<form onsubmit={reveal} novalidate>
 		<p>The values of the {scope} variables are shown on this page until you hide them or leave.</p>
 		<OtpInput id="var-code" label="6-digit code" bind:value={code} invalid={!!codeError} describedby="var-code-msg" />

@@ -27,7 +27,7 @@
 	<dt>Internet</dt>
 	<dd>{#each internet as a (a)}{@render address(a)}{:else}No. It has no domain and no public port.{/each}</dd>
 	<dt>Services in this project</dt>
-	<dd>{#if inside}{@render address(inside)}{:else}It listens on no port.{/if}</dd>
+	<dd>{#if inside}{@render address(inside)}{:else}No port is set for it.{/if}</dd>
 </dl>
 <p class="hint" role="status">{status}</p>
 

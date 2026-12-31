@@ -6,6 +6,7 @@ import type { ProjectRef } from './environments';
 import type { MenuEntry } from './MenuButton.svelte';
 import type { Link } from './projectgraph';
 import type { CardPosition } from './canvaslayout';
+import { POLL_LIMIT_MS } from './domainwatch.svelte';
 import { listProjectRefs, listServices, loadErrorMessage, stateInfo, type Service } from './services';
 
 const KEY = Symbol('project');
@@ -39,6 +40,8 @@ export class ProjectCtx {
 	create: () => MenuEntry[] = () => [];
 	private ctrl: AbortController | undefined;
 	private timer: ReturnType<typeof setTimeout> | undefined;
+	/** When the following began: a service that restarts for ever is not read for ever. */
+	private since = 0;
 
 	constructor(readonly project: string) {}
 
@@ -48,6 +51,7 @@ export class ProjectCtx {
 		this.ctrl?.abort();
 		clearTimeout(this.timer);
 		const c = (this.ctrl = new AbortController());
+		this.since = Date.now();
 		this.loading = true;
 		if (announce) [this.error, this.status] = [null, 'Refreshing…'];
 		try {
@@ -103,6 +107,10 @@ export class ProjectCtx {
 	private follow() {
 		clearTimeout(this.timer);
 		if (!this.list.some(working)) return;
+		if (Date.now() - this.since >= POLL_LIMIT_MS) {
+			this.status = 'Still not ended after 10 minutes, so this page stopped reading. Use Refresh.';
+			return;
+		}
 		const c = this.ctrl!;
 		this.timer = setTimeout(async () => {
 			if (c !== this.ctrl) return;

@@ -117,27 +117,107 @@ test('6: forced colours show which tab of a project is open', async ({ page, ser
 	expect(await line('Grid')).not.toBe(await line('Canvas'));
 });
 
-test('7: a delete that is not confirmed is not called a failed one', async ({ page, server, admin }) => {
-	await fake(page, () => [svc('api')]);
-	await mockAction(page, 'services.get', svc('api'));
+test('7: a delete is one request for the whole project, and queued is not called deleted', async ({ page, server, admin }) => {
+	const asked: unknown[] = [];
+	await fake(page, () => [svc('db', { database: true }), svc('api')]);
+	await page.route('**/api/v1/actions/services.get', (r) => r.fulfill(json(svc(r.request().postDataJSON().service.split('/')[1], { volumes: [{ kind: 'volume', name: 'data', target: '/d' }] }))));
 	await mockAction(page, 'environments.get', { project: 'shop', production_missing: false, environments: [{ project: 'shop', environment: 'production', server: 'local', services: [{ name: 'api' }] }] });
 	await mockAction(page, 'projects.variables', { project: 'shop', stale: [], scopes: [] });
-	await mockAction(page, 'services.delete', { service: 'shop/api', job: 1, status: 'queued' });
-	await page.clock.install();
+	await page.route('**/api/v1/actions/projects.delete', (r) => {
+		asked.push(r.request().postDataJSON());
+		return r.fulfill(json({ project: 'shop', queued: [{ service: 'shop/api', job: 1, status: 'queued' }, { service: 'shop/db', job: 2, status: 'queued' }] }));
+	});
 	await signIn(page, server, admin);
 	await page.goto(`${server.baseURL}/projects/shop/settings`);
 	await page.getByRole('button', { name: 'Delete project' }).click();
 	const d = page.getByRole('dialog', { name: 'Delete the project shop?' });
-	await d.getByLabel('Type shop to confirm').fill('shop');
-	await d.getByRole('button', { name: 'Delete shop' }).click();
-	const beside = page.getByRole('status').filter({ hasText: 'Deleting api, 1 of 1.' });
-	await expect(beside).toBeVisible();
-	for (let i = 0; i < 160; i++) {
-		await page.clock.runFor(2000);
-		await page.waitForTimeout(15);
+	await expect(d).toContainText('volumes data (kept unless ticked below)');
+	await d.getByLabel('Also delete volumes').check();
+	// The dialog's title and button now say that data goes too.
+	const data = page.getByRole('dialog', { name: 'Delete shop and its data?' });
+	await data.getByLabel('Type shop to confirm').fill('shop');
+	await data.getByRole('button', { name: 'Delete shop and its volumes' }).click();
+	await expect(page.locator('#settings-said')).toContainText('Delete queued for api, db. They are not deleted yet.');
+	await expect(page.locator('#settings-said')).toBeFocused();
+	expect(asked).toEqual([{ project: 'shop', services: ['api', 'db'], delete_volumes: true, volumes: ['api/data', 'db/data'] }]);
+});
+
+test('from staging, "Deploy N services" leaves production alone and never starts a stopped service', async ({ page, server, admin }) => {
+	const at = (name: string, over: Record<string, unknown> = {}) => svc(name, { service: `shop-staging/${name}`, project: 'shop-staging', git: { repo_url: 'https://example.com/a/b', branch: 'main' }, ...over });
+	await fake(page, () => [at('api'), at('worker', { state: 'exited', stop: { at: '2026-01-01T00:00:00Z', by: 'x' } })]);
+	await mockAction(page, 'projects.variables', { project: 'shop-staging', scopes: [], stale: [{ service: 'shop-staging/api' }, { service: 'shop-staging/worker' }, { service: 'shop/api' }] });
+	const deployed: string[] = [];
+	await page.route(/services\.deploy$|builds\.start$/, (r) => {
+		deployed.push(r.request().postDataJSON().service);
+		return r.fulfill(json({}));
+	});
+	await signIn(page, server, admin);
+	await page.goto(`${server.baseURL}/projects/shop-staging/variables`);
+	await expect(page.getByRole('link', { name: 'shop/api' })).toHaveAttribute('href', '/projects/shop/variables');
+	await expect(page.locator('main')).toContainText('worker is stopped and is not deployed here.');
+	await page.getByRole('button', { name: 'Deploy 1 service' }).click();
+	await page.getByRole('dialog').getByRole('button', { name: 'Deploy', exact: true }).click();
+	await expect(page.getByRole('status').filter({ hasText: 'Queued for api.' })).toBeVisible();
+	expect(deployed).toEqual(['shop-staging/api']);
+});
+
+test('a code dialog that was cancelled never shows the values', async ({ page, server, admin }) => {
+	await fake(page);
+	await mockAction(page, 'projects.variables', { project: 'shop', stale: [], scopes: [{ scope: 'project', version: 1, variables: [{ name: 'TOKEN', used_by: [] }] }, { scope: 'environment', version: 1, variables: [{ name: 'OTHER', used_by: [] }] }] });
+	let answer = () => {};
+	await page.route('**/api/v1/actions/projects.variables_reveal', async (r) => {
+		await new Promise<void>((done) => (answer = done));
+		await r.fulfill(json({ project: 'shop', scope: 'project', version: 1, variables: [{ name: 'TOKEN', value: 'canary-late-value' }] }));
+	});
+	await signIn(page, server, admin);
+	await page.goto(`${server.baseURL}/projects/shop/variables`);
+	await page.getByRole('button', { name: 'Reveal values of project variables' }).click();
+	const code = page.getByRole('dialog', { name: 'Show the values?' });
+	await code.getByLabel('6-digit code').fill('123456');
+	await code.getByRole('button', { name: 'Show values' }).click();
+	await code.getByRole('button', { name: 'Cancel' }).click();
+	await page.getByRole('button', { name: 'Reveal values of environment variables' }).click();
+	const late = page.waitForResponse('**/projects.variables_reveal');
+	answer();
+	await late;
+	await page.waitForTimeout(300);
+	await expect(page.locator('main')).not.toContainText('canary-late-value');
+	await expect(code).toBeVisible();
+});
+
+test('a service that restarts for ever is not read for ever', async ({ page, server, admin }) => {
+	let reads = 0;
+	await fake(page, () => (reads++, [svc('api', { state: 'restarting' })]));
+	await page.clock.install();
+	await signIn(page, server, admin);
+	await page.goto(`${server.baseURL}/projects/shop`);
+	await expect(card(page, 'api')).toBeVisible();
+	await page.clock.fastForward('09:58');
+	for (let i = 0; i < 3; i++) {
+		await page.clock.runFor(4000);
+		await page.waitForTimeout(100);
 	}
-	await expect(page.getByRole('alert')).toContainText('ServerDock has not confirmed that api is deleted. It may still be running.');
-	await expect(page.locator('main')).not.toContainText('was not deleted');
+	await expect(page.getByRole('status').filter({ hasText: 'this page stopped reading' })).toBeVisible();
+	const then = reads;
+	await page.clock.runFor(30_000);
+	await page.waitForTimeout(200);
+	expect(reads).toBe(then);
+});
+
+test("after a card was moved here, another person's place for it is shown on the next read", async ({ page, server, admin }) => {
+	const places = [{ service: 'api', x: 0, y: 0 }];
+	await fake(page, () => [svc('api')], places);
+	await signIn(page, server, admin);
+	await page.goto(`${server.baseURL}/projects/shop`);
+	const li = page.locator('[data-testid="project-map"] li[data-service="api"]');
+	const saved = page.waitForResponse('**/projects.layout_set');
+	await li.getByRole('link', { name: 'api', exact: true }).focus();
+	await page.keyboard.press('ArrowRight');
+	await saved;
+	const mine = await li.getAttribute('style');
+	places[0] = { service: 'api', x: 400, y: 200 };
+	await page.getByRole('button', { name: 'Refresh' }).first().click();
+	await expect.poll(() => li.getAttribute('style')).not.toBe(mine);
 });
 
 test('the smaller points: moves say the way, zoom and card buttons say their state, Clear keeps focus, Stop is last', async ({ page, server, admin }) => {
