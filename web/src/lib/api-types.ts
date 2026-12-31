@@ -13617,14 +13617,18 @@ export interface components {
             literal?: boolean;
             /** @description case-sensitive; the default ignores case */
             match_case?: boolean;
-            /** @description an RE2 regular expression (or plain text), at most 200 characters */
+            /** @description an RE2 regular expression (or plain text), at most 200 characters; may be empty with since or until, to read */
             query: string;
             /** @description <project>/<service> names; empty means every service (at most 20) */
             services?: string[];
+            /** @description only output from this time on (RFC 3339) */
+            since?: string;
             /** @description output (the containers' output, the default) and/or requests (the request log; not for AI clients) */
             sources?: string[];
-            /** @description how many of each container's most recent lines to search, 1 to 5000 (default 1000) */
+            /** @description how many of each container's most recent lines to search, 1 to 5000 (default 1000); with until the last 1,000 before it are read */
             tail?: number;
+            /** @description the last lines before this time (RFC 3339), from 15 minutes before it unless since is given */
+            until?: string;
         };
         LogsSearchOutput: {
             matches: {
@@ -13632,17 +13636,23 @@ export interface components {
                 service: string;
                 /** @description requests for a line of the request log; empty for the container's output */
                 source?: string;
+                /** @description when the line was written, by the clock of the app's server; only in a search with since or until */
+                time?: string;
             }[];
+            /** @description what holds for the whole search */
+            note?: string;
             services: {
                 /** @description why it was not searched or was searched in part */
                 note?: string;
+                /** @description the time of the oldest line read; only in a search with since or until */
+                oldest?: string;
                 /** @description lines read */
                 searched: number;
                 service: string;
                 /** @description requests for the request log */
                 source?: string;
             }[];
-            /** @description more lines matched than the 500 returned */
+            /** @description more lines matched than the 500 returned: with since or until the newest are given */
             truncated: boolean;
         };
         MembersInviteCancelInput: {
@@ -15328,6 +15338,8 @@ export interface components {
                 service: string;
                 /** @description requests for a line of the request log; empty for the container's output */
                 source?: string;
+                /** @description when the line was written, by the clock of the app's server; only in a search with since or until */
+                time?: string;
             }[];
             service?: string;
         };
@@ -16099,6 +16111,8 @@ export interface components {
                     /** @description how long it may run, 10 to 3600 seconds (default 600); it is stopped then, and that is a failure */
                     timeout_s?: number;
                 } | null;
+                /** @description how many seconds the clock of the app's server is ahead of ServerDock's (negative: behind); absent when within 10 seconds or not known */
+                clock_offset_s?: number;
                 /** @description the argv the next deploy runs instead of the image's own command; $(NAME) names one of the service's variables and is filled in at container create (the value is never shown) */
                 command?: string[];
                 /** @description the port the app listens on; null for a worker */
@@ -16327,6 +16341,10 @@ export interface components {
                     deploy?: number;
                     /** @description that deploy is the service's live version (false: a candidate or an older version) */
                     live?: boolean;
+                    /** @description from when to read the output before the kill, by the clock of the app's server; absent when that clock differs too much or is not known */
+                    logs_from?: string;
+                    /** @description until when */
+                    logs_until?: string;
                     /** @description the memory limit that deploy ran with; absent when it had none. Only meaningful when deploy is set */
                     memory_mb?: number;
                 } | null;
@@ -16426,6 +16444,15 @@ export interface components {
                     at?: string;
                     /** @description an administrator stopped it: only an administrator starts it */
                     by_admin?: boolean;
+                    /** @description while Docker stops the containers: the seconds passed and the longest wait */
+                    progress?: {
+                        /** @description seconds since Docker was asked, at most longest_s */
+                        elapsed_s: number;
+                        /** @description the longest Docker waits before it ends the containers */
+                        longest_s: number;
+                        /** @description that time has passed */
+                        over: boolean;
+                    } | null;
                     /** @description why the Stop or the Start failed */
                     reason?: string;
                     /** @description while stopping: the kind of job the Stop waits for (backup, deploy, build, ...); the app still runs */
@@ -16701,6 +16728,8 @@ export interface components {
                 /** @description how long it may run, 10 to 3600 seconds (default 600); it is stopped then, and that is a failure */
                 timeout_s?: number;
             } | null;
+            /** @description how many seconds the clock of the app's server is ahead of ServerDock's (negative: behind); absent when within 10 seconds or not known */
+            clock_offset_s?: number;
             /** @description the argv the next deploy runs instead of the image's own command; $(NAME) names one of the service's variables and is filled in at container create (the value is never shown) */
             command?: string[];
             /** @description the port the app listens on; null for a worker */
@@ -16929,6 +16958,10 @@ export interface components {
                 deploy?: number;
                 /** @description that deploy is the service's live version (false: a candidate or an older version) */
                 live?: boolean;
+                /** @description from when to read the output before the kill, by the clock of the app's server; absent when that clock differs too much or is not known */
+                logs_from?: string;
+                /** @description until when */
+                logs_until?: string;
                 /** @description the memory limit that deploy ran with; absent when it had none. Only meaningful when deploy is set */
                 memory_mb?: number;
             } | null;
@@ -17028,6 +17061,15 @@ export interface components {
                 at?: string;
                 /** @description an administrator stopped it: only an administrator starts it */
                 by_admin?: boolean;
+                /** @description while Docker stops the containers: the seconds passed and the longest wait */
+                progress?: {
+                    /** @description seconds since Docker was asked, at most longest_s */
+                    elapsed_s: number;
+                    /** @description the longest Docker waits before it ends the containers */
+                    longest_s: number;
+                    /** @description that time has passed */
+                    over: boolean;
+                } | null;
                 /** @description why the Stop or the Start failed */
                 reason?: string;
                 /** @description while stopping: the kind of job the Stop waits for (backup, deploy, build, ...); the app still runs */
@@ -17126,6 +17168,8 @@ export interface components {
                     /** @description how long it may run, 10 to 3600 seconds (default 600); it is stopped then, and that is a failure */
                     timeout_s?: number;
                 } | null;
+                /** @description how many seconds the clock of the app's server is ahead of ServerDock's (negative: behind); absent when within 10 seconds or not known */
+                clock_offset_s?: number;
                 /** @description the argv the next deploy runs instead of the image's own command; $(NAME) names one of the service's variables and is filled in at container create (the value is never shown) */
                 command?: string[];
                 /** @description the port the app listens on; null for a worker */
@@ -17354,6 +17398,10 @@ export interface components {
                     deploy?: number;
                     /** @description that deploy is the service's live version (false: a candidate or an older version) */
                     live?: boolean;
+                    /** @description from when to read the output before the kill, by the clock of the app's server; absent when that clock differs too much or is not known */
+                    logs_from?: string;
+                    /** @description until when */
+                    logs_until?: string;
                     /** @description the memory limit that deploy ran with; absent when it had none. Only meaningful when deploy is set */
                     memory_mb?: number;
                 } | null;
@@ -17453,6 +17501,15 @@ export interface components {
                     at?: string;
                     /** @description an administrator stopped it: only an administrator starts it */
                     by_admin?: boolean;
+                    /** @description while Docker stops the containers: the seconds passed and the longest wait */
+                    progress?: {
+                        /** @description seconds since Docker was asked, at most longest_s */
+                        elapsed_s: number;
+                        /** @description the longest Docker waits before it ends the containers */
+                        longest_s: number;
+                        /** @description that time has passed */
+                        over: boolean;
+                    } | null;
                     /** @description why the Stop or the Start failed */
                     reason?: string;
                     /** @description while stopping: the kind of job the Stop waits for (backup, deploy, build, ...); the app still runs */
@@ -17693,6 +17750,8 @@ export interface components {
                     /** @description how long it may run, 10 to 3600 seconds (default 600); it is stopped then, and that is a failure */
                     timeout_s?: number;
                 } | null;
+                /** @description how many seconds the clock of the app's server is ahead of ServerDock's (negative: behind); absent when within 10 seconds or not known */
+                clock_offset_s?: number;
                 /** @description the argv the next deploy runs instead of the image's own command; $(NAME) names one of the service's variables and is filled in at container create (the value is never shown) */
                 command?: string[];
                 /** @description the port the app listens on; null for a worker */
@@ -17921,6 +17980,10 @@ export interface components {
                     deploy?: number;
                     /** @description that deploy is the service's live version (false: a candidate or an older version) */
                     live?: boolean;
+                    /** @description from when to read the output before the kill, by the clock of the app's server; absent when that clock differs too much or is not known */
+                    logs_from?: string;
+                    /** @description until when */
+                    logs_until?: string;
                     /** @description the memory limit that deploy ran with; absent when it had none. Only meaningful when deploy is set */
                     memory_mb?: number;
                 } | null;
@@ -18020,6 +18083,15 @@ export interface components {
                     at?: string;
                     /** @description an administrator stopped it: only an administrator starts it */
                     by_admin?: boolean;
+                    /** @description while Docker stops the containers: the seconds passed and the longest wait */
+                    progress?: {
+                        /** @description seconds since Docker was asked, at most longest_s */
+                        elapsed_s: number;
+                        /** @description the longest Docker waits before it ends the containers */
+                        longest_s: number;
+                        /** @description that time has passed */
+                        over: boolean;
+                    } | null;
                     /** @description why the Stop or the Start failed */
                     reason?: string;
                     /** @description while stopping: the kind of job the Stop waits for (backup, deploy, build, ...); the app still runs */
@@ -18244,6 +18316,8 @@ export interface components {
                     /** @description how long it may run, 10 to 3600 seconds (default 600); it is stopped then, and that is a failure */
                     timeout_s?: number;
                 } | null;
+                /** @description how many seconds the clock of the app's server is ahead of ServerDock's (negative: behind); absent when within 10 seconds or not known */
+                clock_offset_s?: number;
                 /** @description the argv the next deploy runs instead of the image's own command; $(NAME) names one of the service's variables and is filled in at container create (the value is never shown) */
                 command?: string[];
                 /** @description the port the app listens on; null for a worker */
@@ -18472,6 +18546,10 @@ export interface components {
                     deploy?: number;
                     /** @description that deploy is the service's live version (false: a candidate or an older version) */
                     live?: boolean;
+                    /** @description from when to read the output before the kill, by the clock of the app's server; absent when that clock differs too much or is not known */
+                    logs_from?: string;
+                    /** @description until when */
+                    logs_until?: string;
                     /** @description the memory limit that deploy ran with; absent when it had none. Only meaningful when deploy is set */
                     memory_mb?: number;
                 } | null;
@@ -18571,6 +18649,15 @@ export interface components {
                     at?: string;
                     /** @description an administrator stopped it: only an administrator starts it */
                     by_admin?: boolean;
+                    /** @description while Docker stops the containers: the seconds passed and the longest wait */
+                    progress?: {
+                        /** @description seconds since Docker was asked, at most longest_s */
+                        elapsed_s: number;
+                        /** @description the longest Docker waits before it ends the containers */
+                        longest_s: number;
+                        /** @description that time has passed */
+                        over: boolean;
+                    } | null;
                     /** @description why the Stop or the Start failed */
                     reason?: string;
                     /** @description while stopping: the kind of job the Stop waits for (backup, deploy, build, ...); the app still runs */
@@ -18758,6 +18845,8 @@ export interface components {
                     /** @description how long it may run, 10 to 3600 seconds (default 600); it is stopped then, and that is a failure */
                     timeout_s?: number;
                 } | null;
+                /** @description how many seconds the clock of the app's server is ahead of ServerDock's (negative: behind); absent when within 10 seconds or not known */
+                clock_offset_s?: number;
                 /** @description the argv the next deploy runs instead of the image's own command; $(NAME) names one of the service's variables and is filled in at container create (the value is never shown) */
                 command?: string[];
                 /** @description the port the app listens on; null for a worker */
@@ -18986,6 +19075,10 @@ export interface components {
                     deploy?: number;
                     /** @description that deploy is the service's live version (false: a candidate or an older version) */
                     live?: boolean;
+                    /** @description from when to read the output before the kill, by the clock of the app's server; absent when that clock differs too much or is not known */
+                    logs_from?: string;
+                    /** @description until when */
+                    logs_until?: string;
                     /** @description the memory limit that deploy ran with; absent when it had none. Only meaningful when deploy is set */
                     memory_mb?: number;
                 } | null;
@@ -19085,6 +19178,15 @@ export interface components {
                     at?: string;
                     /** @description an administrator stopped it: only an administrator starts it */
                     by_admin?: boolean;
+                    /** @description while Docker stops the containers: the seconds passed and the longest wait */
+                    progress?: {
+                        /** @description seconds since Docker was asked, at most longest_s */
+                        elapsed_s: number;
+                        /** @description the longest Docker waits before it ends the containers */
+                        longest_s: number;
+                        /** @description that time has passed */
+                        over: boolean;
+                    } | null;
                     /** @description why the Stop or the Start failed */
                     reason?: string;
                     /** @description while stopping: the kind of job the Stop waits for (backup, deploy, build, ...); the app still runs */
@@ -19235,6 +19337,8 @@ export interface components {
                     /** @description how long it may run, 10 to 3600 seconds (default 600); it is stopped then, and that is a failure */
                     timeout_s?: number;
                 } | null;
+                /** @description how many seconds the clock of the app's server is ahead of ServerDock's (negative: behind); absent when within 10 seconds or not known */
+                clock_offset_s?: number;
                 /** @description the argv the next deploy runs instead of the image's own command; $(NAME) names one of the service's variables and is filled in at container create (the value is never shown) */
                 command?: string[];
                 /** @description the port the app listens on; null for a worker */
@@ -19463,6 +19567,10 @@ export interface components {
                     deploy?: number;
                     /** @description that deploy is the service's live version (false: a candidate or an older version) */
                     live?: boolean;
+                    /** @description from when to read the output before the kill, by the clock of the app's server; absent when that clock differs too much or is not known */
+                    logs_from?: string;
+                    /** @description until when */
+                    logs_until?: string;
                     /** @description the memory limit that deploy ran with; absent when it had none. Only meaningful when deploy is set */
                     memory_mb?: number;
                 } | null;
@@ -19562,6 +19670,15 @@ export interface components {
                     at?: string;
                     /** @description an administrator stopped it: only an administrator starts it */
                     by_admin?: boolean;
+                    /** @description while Docker stops the containers: the seconds passed and the longest wait */
+                    progress?: {
+                        /** @description seconds since Docker was asked, at most longest_s */
+                        elapsed_s: number;
+                        /** @description the longest Docker waits before it ends the containers */
+                        longest_s: number;
+                        /** @description that time has passed */
+                        over: boolean;
+                    } | null;
                     /** @description why the Stop or the Start failed */
                     reason?: string;
                     /** @description while stopping: the kind of job the Stop waits for (backup, deploy, build, ...); the app still runs */
@@ -19779,6 +19896,8 @@ export interface components {
                     /** @description how long it may run, 10 to 3600 seconds (default 600); it is stopped then, and that is a failure */
                     timeout_s?: number;
                 } | null;
+                /** @description how many seconds the clock of the app's server is ahead of ServerDock's (negative: behind); absent when within 10 seconds or not known */
+                clock_offset_s?: number;
                 /** @description the argv the next deploy runs instead of the image's own command; $(NAME) names one of the service's variables and is filled in at container create (the value is never shown) */
                 command?: string[];
                 /** @description the port the app listens on; null for a worker */
@@ -20007,6 +20126,10 @@ export interface components {
                     deploy?: number;
                     /** @description that deploy is the service's live version (false: a candidate or an older version) */
                     live?: boolean;
+                    /** @description from when to read the output before the kill, by the clock of the app's server; absent when that clock differs too much or is not known */
+                    logs_from?: string;
+                    /** @description until when */
+                    logs_until?: string;
                     /** @description the memory limit that deploy ran with; absent when it had none. Only meaningful when deploy is set */
                     memory_mb?: number;
                 } | null;
@@ -20106,6 +20229,15 @@ export interface components {
                     at?: string;
                     /** @description an administrator stopped it: only an administrator starts it */
                     by_admin?: boolean;
+                    /** @description while Docker stops the containers: the seconds passed and the longest wait */
+                    progress?: {
+                        /** @description seconds since Docker was asked, at most longest_s */
+                        elapsed_s: number;
+                        /** @description the longest Docker waits before it ends the containers */
+                        longest_s: number;
+                        /** @description that time has passed */
+                        over: boolean;
+                    } | null;
                     /** @description why the Stop or the Start failed */
                     reason?: string;
                     /** @description while stopping: the kind of job the Stop waits for (backup, deploy, build, ...); the app still runs */
@@ -20238,6 +20370,8 @@ export interface components {
                     /** @description how long it may run, 10 to 3600 seconds (default 600); it is stopped then, and that is a failure */
                     timeout_s?: number;
                 } | null;
+                /** @description how many seconds the clock of the app's server is ahead of ServerDock's (negative: behind); absent when within 10 seconds or not known */
+                clock_offset_s?: number;
                 /** @description the argv the next deploy runs instead of the image's own command; $(NAME) names one of the service's variables and is filled in at container create (the value is never shown) */
                 command?: string[];
                 /** @description the port the app listens on; null for a worker */
@@ -20466,6 +20600,10 @@ export interface components {
                     deploy?: number;
                     /** @description that deploy is the service's live version (false: a candidate or an older version) */
                     live?: boolean;
+                    /** @description from when to read the output before the kill, by the clock of the app's server; absent when that clock differs too much or is not known */
+                    logs_from?: string;
+                    /** @description until when */
+                    logs_until?: string;
                     /** @description the memory limit that deploy ran with; absent when it had none. Only meaningful when deploy is set */
                     memory_mb?: number;
                 } | null;
@@ -20565,6 +20703,15 @@ export interface components {
                     at?: string;
                     /** @description an administrator stopped it: only an administrator starts it */
                     by_admin?: boolean;
+                    /** @description while Docker stops the containers: the seconds passed and the longest wait */
+                    progress?: {
+                        /** @description seconds since Docker was asked, at most longest_s */
+                        elapsed_s: number;
+                        /** @description the longest Docker waits before it ends the containers */
+                        longest_s: number;
+                        /** @description that time has passed */
+                        over: boolean;
+                    } | null;
                     /** @description why the Stop or the Start failed */
                     reason?: string;
                     /** @description while stopping: the kind of job the Stop waits for (backup, deploy, build, ...); the app still runs */
@@ -20740,6 +20887,8 @@ export interface components {
                     /** @description how long it may run, 10 to 3600 seconds (default 600); it is stopped then, and that is a failure */
                     timeout_s?: number;
                 } | null;
+                /** @description how many seconds the clock of the app's server is ahead of ServerDock's (negative: behind); absent when within 10 seconds or not known */
+                clock_offset_s?: number;
                 /** @description the argv the next deploy runs instead of the image's own command; $(NAME) names one of the service's variables and is filled in at container create (the value is never shown) */
                 command?: string[];
                 /** @description the port the app listens on; null for a worker */
@@ -20968,6 +21117,10 @@ export interface components {
                     deploy?: number;
                     /** @description that deploy is the service's live version (false: a candidate or an older version) */
                     live?: boolean;
+                    /** @description from when to read the output before the kill, by the clock of the app's server; absent when that clock differs too much or is not known */
+                    logs_from?: string;
+                    /** @description until when */
+                    logs_until?: string;
                     /** @description the memory limit that deploy ran with; absent when it had none. Only meaningful when deploy is set */
                     memory_mb?: number;
                 } | null;
@@ -21067,6 +21220,15 @@ export interface components {
                     at?: string;
                     /** @description an administrator stopped it: only an administrator starts it */
                     by_admin?: boolean;
+                    /** @description while Docker stops the containers: the seconds passed and the longest wait */
+                    progress?: {
+                        /** @description seconds since Docker was asked, at most longest_s */
+                        elapsed_s: number;
+                        /** @description the longest Docker waits before it ends the containers */
+                        longest_s: number;
+                        /** @description that time has passed */
+                        over: boolean;
+                    } | null;
                     /** @description why the Stop or the Start failed */
                     reason?: string;
                     /** @description while stopping: the kind of job the Stop waits for (backup, deploy, build, ...); the app still runs */
@@ -21223,6 +21385,8 @@ export interface components {
                     /** @description how long it may run, 10 to 3600 seconds (default 600); it is stopped then, and that is a failure */
                     timeout_s?: number;
                 } | null;
+                /** @description how many seconds the clock of the app's server is ahead of ServerDock's (negative: behind); absent when within 10 seconds or not known */
+                clock_offset_s?: number;
                 /** @description the argv the next deploy runs instead of the image's own command; $(NAME) names one of the service's variables and is filled in at container create (the value is never shown) */
                 command?: string[];
                 /** @description the port the app listens on; null for a worker */
@@ -21451,6 +21615,10 @@ export interface components {
                     deploy?: number;
                     /** @description that deploy is the service's live version (false: a candidate or an older version) */
                     live?: boolean;
+                    /** @description from when to read the output before the kill, by the clock of the app's server; absent when that clock differs too much or is not known */
+                    logs_from?: string;
+                    /** @description until when */
+                    logs_until?: string;
                     /** @description the memory limit that deploy ran with; absent when it had none. Only meaningful when deploy is set */
                     memory_mb?: number;
                 } | null;
@@ -21550,6 +21718,15 @@ export interface components {
                     at?: string;
                     /** @description an administrator stopped it: only an administrator starts it */
                     by_admin?: boolean;
+                    /** @description while Docker stops the containers: the seconds passed and the longest wait */
+                    progress?: {
+                        /** @description seconds since Docker was asked, at most longest_s */
+                        elapsed_s: number;
+                        /** @description the longest Docker waits before it ends the containers */
+                        longest_s: number;
+                        /** @description that time has passed */
+                        over: boolean;
+                    } | null;
                     /** @description why the Stop or the Start failed */
                     reason?: string;
                     /** @description while stopping: the kind of job the Stop waits for (backup, deploy, build, ...); the app still runs */
@@ -21680,6 +21857,8 @@ export interface components {
                     /** @description how long it may run, 10 to 3600 seconds (default 600); it is stopped then, and that is a failure */
                     timeout_s?: number;
                 } | null;
+                /** @description how many seconds the clock of the app's server is ahead of ServerDock's (negative: behind); absent when within 10 seconds or not known */
+                clock_offset_s?: number;
                 /** @description the argv the next deploy runs instead of the image's own command; $(NAME) names one of the service's variables and is filled in at container create (the value is never shown) */
                 command?: string[];
                 /** @description the port the app listens on; null for a worker */
@@ -21908,6 +22087,10 @@ export interface components {
                     deploy?: number;
                     /** @description that deploy is the service's live version (false: a candidate or an older version) */
                     live?: boolean;
+                    /** @description from when to read the output before the kill, by the clock of the app's server; absent when that clock differs too much or is not known */
+                    logs_from?: string;
+                    /** @description until when */
+                    logs_until?: string;
                     /** @description the memory limit that deploy ran with; absent when it had none. Only meaningful when deploy is set */
                     memory_mb?: number;
                 } | null;
@@ -22007,6 +22190,15 @@ export interface components {
                     at?: string;
                     /** @description an administrator stopped it: only an administrator starts it */
                     by_admin?: boolean;
+                    /** @description while Docker stops the containers: the seconds passed and the longest wait */
+                    progress?: {
+                        /** @description seconds since Docker was asked, at most longest_s */
+                        elapsed_s: number;
+                        /** @description the longest Docker waits before it ends the containers */
+                        longest_s: number;
+                        /** @description that time has passed */
+                        over: boolean;
+                    } | null;
                     /** @description why the Stop or the Start failed */
                     reason?: string;
                     /** @description while stopping: the kind of job the Stop waits for (backup, deploy, build, ...); the app still runs */
@@ -22139,6 +22331,8 @@ export interface components {
                     /** @description how long it may run, 10 to 3600 seconds (default 600); it is stopped then, and that is a failure */
                     timeout_s?: number;
                 } | null;
+                /** @description how many seconds the clock of the app's server is ahead of ServerDock's (negative: behind); absent when within 10 seconds or not known */
+                clock_offset_s?: number;
                 /** @description the argv the next deploy runs instead of the image's own command; $(NAME) names one of the service's variables and is filled in at container create (the value is never shown) */
                 command?: string[];
                 /** @description the port the app listens on; null for a worker */
@@ -22367,6 +22561,10 @@ export interface components {
                     deploy?: number;
                     /** @description that deploy is the service's live version (false: a candidate or an older version) */
                     live?: boolean;
+                    /** @description from when to read the output before the kill, by the clock of the app's server; absent when that clock differs too much or is not known */
+                    logs_from?: string;
+                    /** @description until when */
+                    logs_until?: string;
                     /** @description the memory limit that deploy ran with; absent when it had none. Only meaningful when deploy is set */
                     memory_mb?: number;
                 } | null;
@@ -22466,6 +22664,15 @@ export interface components {
                     at?: string;
                     /** @description an administrator stopped it: only an administrator starts it */
                     by_admin?: boolean;
+                    /** @description while Docker stops the containers: the seconds passed and the longest wait */
+                    progress?: {
+                        /** @description seconds since Docker was asked, at most longest_s */
+                        elapsed_s: number;
+                        /** @description the longest Docker waits before it ends the containers */
+                        longest_s: number;
+                        /** @description that time has passed */
+                        over: boolean;
+                    } | null;
                     /** @description why the Stop or the Start failed */
                     reason?: string;
                     /** @description while stopping: the kind of job the Stop waits for (backup, deploy, build, ...); the app still runs */
@@ -22606,6 +22813,8 @@ export interface components {
                     /** @description how long it may run, 10 to 3600 seconds (default 600); it is stopped then, and that is a failure */
                     timeout_s?: number;
                 } | null;
+                /** @description how many seconds the clock of the app's server is ahead of ServerDock's (negative: behind); absent when within 10 seconds or not known */
+                clock_offset_s?: number;
                 /** @description the argv the next deploy runs instead of the image's own command; $(NAME) names one of the service's variables and is filled in at container create (the value is never shown) */
                 command?: string[];
                 /** @description the port the app listens on; null for a worker */
@@ -22834,6 +23043,10 @@ export interface components {
                     deploy?: number;
                     /** @description that deploy is the service's live version (false: a candidate or an older version) */
                     live?: boolean;
+                    /** @description from when to read the output before the kill, by the clock of the app's server; absent when that clock differs too much or is not known */
+                    logs_from?: string;
+                    /** @description until when */
+                    logs_until?: string;
                     /** @description the memory limit that deploy ran with; absent when it had none. Only meaningful when deploy is set */
                     memory_mb?: number;
                 } | null;
@@ -22933,6 +23146,15 @@ export interface components {
                     at?: string;
                     /** @description an administrator stopped it: only an administrator starts it */
                     by_admin?: boolean;
+                    /** @description while Docker stops the containers: the seconds passed and the longest wait */
+                    progress?: {
+                        /** @description seconds since Docker was asked, at most longest_s */
+                        elapsed_s: number;
+                        /** @description the longest Docker waits before it ends the containers */
+                        longest_s: number;
+                        /** @description that time has passed */
+                        over: boolean;
+                    } | null;
                     /** @description why the Stop or the Start failed */
                     reason?: string;
                     /** @description while stopping: the kind of job the Stop waits for (backup, deploy, build, ...); the app still runs */
@@ -23132,6 +23354,8 @@ export interface components {
                     /** @description how long it may run, 10 to 3600 seconds (default 600); it is stopped then, and that is a failure */
                     timeout_s?: number;
                 } | null;
+                /** @description how many seconds the clock of the app's server is ahead of ServerDock's (negative: behind); absent when within 10 seconds or not known */
+                clock_offset_s?: number;
                 /** @description the argv the next deploy runs instead of the image's own command; $(NAME) names one of the service's variables and is filled in at container create (the value is never shown) */
                 command?: string[];
                 /** @description the port the app listens on; null for a worker */
@@ -23360,6 +23584,10 @@ export interface components {
                     deploy?: number;
                     /** @description that deploy is the service's live version (false: a candidate or an older version) */
                     live?: boolean;
+                    /** @description from when to read the output before the kill, by the clock of the app's server; absent when that clock differs too much or is not known */
+                    logs_from?: string;
+                    /** @description until when */
+                    logs_until?: string;
                     /** @description the memory limit that deploy ran with; absent when it had none. Only meaningful when deploy is set */
                     memory_mb?: number;
                 } | null;
@@ -23459,6 +23687,15 @@ export interface components {
                     at?: string;
                     /** @description an administrator stopped it: only an administrator starts it */
                     by_admin?: boolean;
+                    /** @description while Docker stops the containers: the seconds passed and the longest wait */
+                    progress?: {
+                        /** @description seconds since Docker was asked, at most longest_s */
+                        elapsed_s: number;
+                        /** @description the longest Docker waits before it ends the containers */
+                        longest_s: number;
+                        /** @description that time has passed */
+                        over: boolean;
+                    } | null;
                     /** @description why the Stop or the Start failed */
                     reason?: string;
                     /** @description while stopping: the kind of job the Stop waits for (backup, deploy, build, ...); the app still runs */
