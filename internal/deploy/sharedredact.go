@@ -62,6 +62,20 @@ func Composed(ctx context.Context, q queryer, box *secretbox.Box, service int64)
 		return nil, nil, err
 	}
 
+	// The versions that what runs, or is about to run, was filled in from.
+	inUse := map[int64]bool{}
+	err = queryEach(ctx, q, `SELECT COALESCE(json_extract(d.snapshot_json, '$.shared_project_id'), 0), COALESCE(json_extract(d.snapshot_json, '$.shared_environment_id'), 0)
+		FROM deploys d JOIN services s ON s.id = d.service_id
+		WHERE d.service_id = ? AND json_valid(d.snapshot_json) AND (d.id = s.active_deploy_id OR d.status IN ('queued', 'running'))`, []any{service}, func(rows *sql.Rows) error {
+		var ids sharedIDs
+		err := rows.Scan(&ids.project, &ids.environment)
+		inUse[ids.project], inUse[ids.environment] = true, true
+		return err
+	})
+	if err != nil {
+		return nil, nil, err
+	}
+
 	seen := map[string]bool{}
 	piece := func(s string) {
 		if s != "" && !seen[s] {
@@ -81,7 +95,8 @@ func Composed(ctx context.Context, q queryer, box *secretbox.Box, service int64)
 			}
 			versions[v.id] = true
 			set, err := sharedByID(ctx, q, box, v.id, v.scope)
-			if errors.As(err, new(sharedGone)) {
+			// Gone and in use: what it holds may still be printed and is not known.
+			if errors.As(err, new(sharedGone)) && !inUse[v.id] {
 				continue // pruned: nothing left to hide
 			}
 			if err != nil {

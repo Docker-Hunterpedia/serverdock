@@ -69,11 +69,28 @@ func (d *svcDeps) projectDelete(ctx context.Context, in ProjectDeleteIn) (Projec
 		if err := projectDeletable(ctx, tx, in.Project); err != nil {
 			return err
 		}
-		// A detached environment deployed with these project variables: its earlier versions
-		// cannot be filled in once they are gone.
+		// An app of another project (a detached environment) may run, or be about to run, with
+		// these variables. With them gone, their values could no longer be hidden in its logs.
+		var runs []string
+		if err := queryEach(ctx, tx, `SELECT DISTINCT p.name || '/' || s.name FROM deploys d
+			JOIN services s ON s.id = d.service_id JOIN projects p ON p.id = s.project_id
+			JOIN shared_env_versions v ON v.id IN (json_extract(d.snapshot_json, '$.shared_project_id'), json_extract(d.snapshot_json, '$.shared_environment_id'))
+			WHERE json_valid(d.snapshot_json) AND v.project_id = ? AND (d.id = s.active_deploy_id OR d.status IN ('queued', 'running'))
+			ORDER BY 1`, []any{id}, func(rows *sql.Rows) error {
+			var name string
+			err := rows.Scan(&name)
+			runs = append(runs, name)
+			return err
+		}); err != nil {
+			return err
+		}
+		if len(runs) > 0 {
+			return actions.Conflict("%s still runs with the shared variables of %s: deploy it again without them first", strings.Join(runs, ", "), in.Project)
+		}
+		// Earlier deploys that name them cannot be rolled back to once they are gone.
 		var named bool
 		if err := tx.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM deploys d JOIN shared_env_versions v
-			ON v.id = json_extract(d.snapshot_json, '$.shared_project_id') WHERE json_valid(d.snapshot_json) AND v.project_id = ?)`, id).Scan(&named); err != nil {
+			ON v.id IN (json_extract(d.snapshot_json, '$.shared_project_id'), json_extract(d.snapshot_json, '$.shared_environment_id')) WHERE json_valid(d.snapshot_json) AND v.project_id = ?)`, id).Scan(&named); err != nil {
 			return err
 		}
 		if named {
