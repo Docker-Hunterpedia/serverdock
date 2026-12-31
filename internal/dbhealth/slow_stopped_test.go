@@ -44,3 +44,14 @@ func TestAStopDuringTheTryIsNotUndone(t *testing.T) {
 		t.Errorf("deploys: %q", r.redeploys)
 	}
 }
+
+// Stopped while the database was asked what it loads: nothing is deployed.
+func TestAStopWhileTheDatabaseIsAskedIsNotUndone(t *testing.T) {
+	r := newRig(t)
+	r.agent.asked = r.stop
+	_, err := r.set(true)
+	wantErr(t, err, "stopped: start it first")
+	if len(r.redeploys) != 0 {
+		t.Errorf("deploys: %q", r.redeploys)
+	}
+}

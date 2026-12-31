@@ -149,7 +149,7 @@ func safeQueryText(s string, mysql bool) (string, bool) {
 			escapes := false
 			// E'...', B'...', X'...', N'...': the letter goes with the string.
 			if n := len(out); n > 0 && i > 0 && wordByte(s[i-1]) && (i < 2 || !wordByte(s[i-2]) && s[i-2] != '$') {
-				escapes = s[i-1] == 'e' || s[i-1] == 'E'
+				escapes = !mysql && (s[i-1] == 'e' || s[i-1] == 'E')
 				out = out[:n-1]
 			}
 			if end, ok = quoted(s, i, escapes, true); !ok {
@@ -168,7 +168,9 @@ func safeQueryText(s string, mysql bool) (string, bool) {
 				// PostgreSQL 14 does not know 0x1F or 963_912: it reads a number and a name, and
 				// writes $1 for the number. What follows directly is the rest of the value.
 				if end < len(s) && wordByte(s[end]) {
-					end = numberEnd(s, i+1)
+					if end = numberEnd(s, i+1); end < len(s) && s[end] == '$' {
+						return "", false
+					}
 					out = append(out, '?')
 					break
 				}
@@ -186,7 +188,11 @@ func safeQueryText(s string, mysql bool) (string, bool) {
 			end = i + 2*len(tag) + n
 			out = append(out, '?')
 		case digit(c) || c == '.' && i+1 < len(s) && digit(s[i+1]) && (i == 0 || !wordByte(s[i-1])):
-			end = numberEnd(s, i)
+			// PostgreSQL 14 reads 1a$b$ as a number and a name; read otherwise, what
+			// follows is out of step.
+			if end = numberEnd(s, i); !mysql && end < len(s) && s[end] == '$' {
+				return "", false
+			}
 			out = append(out, '?')
 		case wordByte(c):
 			for end = i + 1; end < len(s) && (wordByte(s[end]) || s[end] == '$'); end++ {

@@ -36,6 +36,7 @@ type fake struct {
 	setupFails int
 	blocked    bool
 	// during runs once, at the first setup.
+	asked  func()
 	during func()
 }
 
@@ -51,6 +52,9 @@ func (f *fake) DBSlowQueries(_ context.Context, a agentops.DBSlowArgs) (agentops
 		return agentops.DBSlowResult{}, err
 	}
 	f.slow = append(f.slow, a)
+	if a.What == agentops.SlowState && f.asked != nil {
+		f.asked()
+	}
 	if a.What == agentops.SlowSetup && f.during != nil {
 		during := f.during
 		f.during = nil

@@ -19,7 +19,7 @@ import (
 type preloadKey struct{ service int64 }
 
 // WithPreload makes the deploys of this service that are queued under ctx load list, which
-// may be empty, in place of the stored one.
+// may be empty, in place of the live deploy's.
 func WithPreload(ctx context.Context, service int64, list string) context.Context {
 	return context.WithValue(ctx, preloadKey{service}, list)
 }

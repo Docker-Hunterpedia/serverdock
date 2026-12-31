@@ -222,6 +222,12 @@ func (h *Health) restart(ctx context.Context, c actions.Call, d database, list, 
 	if len(unapplied) > 0 {
 		return actions.Conflict("This database has saved changes that are not deployed (%s). Deploy them first, on the service page of %s.", strings.Join(unapplied, ", "), d.ref)
 	}
+	// A Stop may have ended while the database was asked: the deploy would start it again.
+	if stopped, err := h.stopped(ctx, d.service); err != nil {
+		return err
+	} else if stopped {
+		return actions.Conflict("%s", isStopped)
+	}
 	first, err := h.redeploy(ctx, c, d, active, list)
 	if err != nil {
 		return err

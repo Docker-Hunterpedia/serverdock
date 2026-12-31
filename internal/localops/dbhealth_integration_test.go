@@ -185,6 +185,14 @@ func dbHealthMySQL(t *testing.T, image string) {
 		}
 	}
 	sql(`CREATE TABLE t (a varchar(100)); INSERT INTO t VALUES ('sentinel-value'); SELECT /* sentinel-comment */ a FROM t WHERE a = 'sentinel-where'; ALTER USER root@localhost IDENTIFIED BY 'root-pw';`)
+	// MySQL records statements that failed too: a value written without quotes reads as a
+	// name. One shape that only failed, one that failed and worked, one that worked.
+	sql(`CREATE TABLE mixedshape (id int primary key); INSERT INTO mixedshape VALUES (1); SELECT a AS goodshape FROM t;`)
+	for _, bad := range []string{`SELECT * FROM t WHERE a = sentinelbare`, `INSERT INTO mixedshape VALUES (1)`} {
+		if out, failed := r.sh(t, `printf '%s\n' "$S" | MYSQL_PWD=root-pw mysql -uroot app`, "S="+bad+";"); !failed {
+			t.Fatal("it did not fail: ", out)
+		}
+	}
 	if _, failed := r.sh(t, `MYSQL_PWD=root-pw mysql -uroot app -e "SELECT /* sentinel-running */ SLEEP(40)" >/dev/null 2>&1 &`); failed {
 		t.Fatal("no running query")
 	}
@@ -201,6 +209,9 @@ func dbHealthMySQL(t *testing.T, image string) {
 		}
 		if len(res.Running) != 1 || res.Running[0].Kind != "SELECT" || strings.Contains(string(b), "sentinel") || strings.Contains(string(b), "root-pw") {
 			t.Errorf("texts %v: %s", texts, b)
+		}
+		if texts && (!strings.Contains(string(b), "goodshape") || !strings.Contains(string(b), "mixedshape")) {
+			t.Errorf("a shape that worked has its text: %s", b)
 		}
 		if texts != strings.Contains(string(b), `"text"`) {
 			t.Errorf("texts %v: %s", texts, b)

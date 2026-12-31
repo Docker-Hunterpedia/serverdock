@@ -62,6 +62,12 @@ func TestSafeQueryText(t *testing.T) {
 		{in: `SELECT $1x1F, $2_912_345, $3::int, $4`, want: `SELECT ?, ?, $3::int, $4`},
 		// x$e is a name: its e begins no E'...' string.
 		{in: `SELECT x$e'a\' , 'joe secret --'`},
+		// PostgreSQL 14 reads 1a$b$ as a number and a name: from there on it is not certain.
+		{in: `SELECT 1a$b$ /* $b$ joe 963912 */ , 2`},
+		{in: `SELECT 1a$b$, 'x $b$ joe secret' -- '`},
+		{in: `SELECT $1a$b$ /* $b$ joe phone */ , $2`},
+		// e is a name to MySQL, and no letter of its strings.
+		{in: `SELECT e'joe\'s'`, mysql: true},
 	} {
 		got, ok := safeQueryText(c.in, c.mysql)
 		if got != c.want || ok != (c.want != "") {

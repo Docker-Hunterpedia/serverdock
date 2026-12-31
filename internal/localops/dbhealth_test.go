@@ -19,7 +19,7 @@ func TestHealthQuestionsArePinned(t *testing.T) {
 	all := pgBounds + pgReadOnly + pgLibs + pgNumbers + pgSize + pgSlowRead(false) + pgSlowRead(true) + pgSetup + pgReset +
 		myBounds + myNumbers + mySize + mySlowRead(false) + mySlowRead(true) + redisSlowScript + mongoScript
 	sum := sha256.Sum256([]byte(all))
-	if got := hex.EncodeToString(sum[:]); got != "7cf95b4caa775be99225cacda69a98175e0f4315b51efd70c43adbbcfeb0b49e" {
+	if got := hex.EncodeToString(sum[:]); got != "f683f816347324871649bc31d8e83c2dd9c2fdda0f2c0ea45ae4eee9bbfcf85d" {
 		t.Errorf("the questions of database health changed: %s", got)
 	}
 }

@@ -39,7 +39,9 @@ SELECT JSON_OBJECT('q', 'perf', 'on', @@global.performance_schema);
 func mySlowRead(texts bool) string {
 	text := ""
 	if texts {
-		text = `, 'text', LEFT(s.digest_text, 8000)`
+		// MySQL records failed statements too, where a value without quotes reads as a
+		// name: a shape that never worked has no text.
+		text = `, 'text', IF(s.count_star > s.sum_errors, LEFT(s.digest_text, 8000), NULL)`
 	}
 	return `START TRANSACTION READ ONLY;
 SELECT JSON_OBJECT('q', 'slow', 'id', s.digest, 'calls', s.count_star, 'mean', s.avg_timer_wait / 1000000000, 'max', s.max_timer_wait / 1000000000` + text + `)
