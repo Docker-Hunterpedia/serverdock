@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { tabGet } from '../../../lib/tabstore';
 	import { docUrl } from '../../../lib/site';
 	import { goto } from '$app/navigation';
 	import { onDestroy, tick } from 'svelte';
@@ -23,7 +24,7 @@
 	// Offered only on the panel domain (the server says so) in a browser that can do it (plan 0013).
 	const offerPasskey = $derived(data.passkey === true && passkeySupported());
 	// After a restore the old password counts: said until this tab has signed in again.
-	const restoreSince = typeof sessionStorage !== 'undefined' ? sessionStorage.getItem(RESTORE_HELP) : null;
+	const restoreSince = tabGet(RESTORE_HELP);
 	let username = $state(flow.username);
 	let password = $state('');
 	let busy = $state(false);
