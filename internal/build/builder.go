@@ -15,6 +15,7 @@ import (
 
 	"github.com/Docker-Hunterpedia/serverdock/internal/agent"
 	"github.com/Docker-Hunterpedia/serverdock/internal/agent/dockerapi"
+	"github.com/Docker-Hunterpedia/serverdock/internal/bundle"
 	"github.com/Docker-Hunterpedia/serverdock/internal/netpolicy"
 )
 
@@ -531,7 +532,7 @@ func (b *Builder) readyLocked(ctx context.Context, id string, log *LogBuffer) (s
 			if exited {
 				msg = "the BuildKit container exited before it became ready"
 			}
-			tail := b.containerTail(ctx, id, readyLogLines, started)
+			tail := b.containerTail(ctx, id, readyLogLines, started, log.Redact)
 			for _, l := range tail {
 				log.Line("buildkitd: " + l)
 			}
@@ -560,17 +561,15 @@ const (
 // containerTail returns the container's last n output lines since it last started
 // (an earlier run's lines may come from another app's build), cleaned (G13), or
 // nothing when Docker cannot give them. It is bounded by its own short deadline.
-func (b *Builder) containerTail(ctx context.Context, id string, n int, since time.Time) []string {
+func (b *Builder) containerTail(ctx context.Context, id string, n int, since time.Time, redact func(string) string) []string {
 	lctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
 	defer cancel()
 	var buf limitedBuffer
 	buf.max = 64 << 10
 	_ = b.cfg.Docker.LogsSince(lctx, id, n, since, &buf)
 	var out []string
-	for _, l := range strings.Split(agent.CleanLogText(buf.b.String(), 64<<10), "\n") {
-		if l = strings.TrimSpace(l); l != "" {
-			out = append(out, agent.CleanText(l, 400))
-		}
+	for _, l := range buf.redacted(redact) {
+		out = append(out, agent.CleanText(l, 400))
 	}
 	if len(out) > n {
 		out = out[len(out)-n:]
@@ -599,15 +598,33 @@ func lastBytes(lines []string, max int) string {
 
 // limitedBuffer keeps at most max bytes and drops the rest without failing.
 type limitedBuffer struct {
-	b   strings.Builder
-	max int
+	b    strings.Builder
+	max  int
+	full bool // something was dropped
 }
 
 func (l *limitedBuffer) Write(p []byte) (int, error) {
-	if room := l.max - l.b.Len(); room > 0 {
-		l.b.Write(p[:min(len(p), room)])
-	}
+	room := max(l.max-l.b.Len(), 0)
+	l.full = l.full || len(p) > room
+	l.b.Write(p[:min(len(p), room)])
 	return len(p), nil
+}
+
+// redacted is what was kept, line by line, cleaned and then redacted, so that a later cut
+// of a line leaves no start of a secret. A last line that the limit cut is left out: a
+// secret cut in two is not recognised.
+func (l *limitedBuffer) redacted(redact func(string) string) (out []string) {
+	said := l.b.String()
+	if l.full {
+		said = said[:strings.LastIndexByte(said, '\n')+1]
+	}
+	for _, line := range strings.Split(said, "\n") {
+		line = agent.CleanLogText(bundle.StripANSI(line), 3*len(line))
+		if line = strings.TrimSpace(redact(line)); line != "" {
+			out = append(out, line)
+		}
+	}
+	return out
 }
 
 func (b *Builder) exec(ctx context.Context, id string, argv, env []string, stdout, stderr io.Writer) (int, error) {
