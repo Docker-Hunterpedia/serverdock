@@ -2,6 +2,7 @@ package e2e
 
 import (
 	"fmt"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -23,6 +24,61 @@ func TestE2EUpdateOnAFullDiskOfABadVersion(t *testing.T) {
 
 // A good version: it, or the previous one, serves.
 func TestE2EUpdateOnAFullDiskOfAGoodVersion(t *testing.T) { updateOnAFullDisk(t, relset.New, "") }
+
+// A version that fails its trial, on a server that was restarted a few times just before: the previous one
+// must still be started (the unit's start limit). And a program that only crashes is given up on.
+func TestE2ERollbackAfterOtherStarts(t *testing.T) {
+	h := newHost(t)
+	h.fresh(relset.Old)
+	p, _ := h.firstAdmin()
+	h.setServerEnv(appFlags + " --release-base-url " + h.srv.URL())
+	h.must(h.sudo("systemctl", "reset-failed", "serverdock"), "reset-failed")
+	for range 3 {
+		h.restartAndWait()
+	}
+	if err := p.reauth(); err != nil {
+		t.Fatal(err)
+	}
+	if err := p.action("system.update", map[string]any{"version": relset.Sick}, nil); err != nil {
+		t.Fatalf("system.update: %v", err)
+	}
+	var out struct {
+		Update struct {
+			Current string `json:"current"`
+			Last    struct {
+				Outcome string `json:"outcome"`
+			} `json:"last"`
+		} `json:"update"`
+	}
+	back := h.waitFor("the previous version to serve again", 4*time.Minute, 2*time.Second, func() bool {
+		return p.action("system.maintenance", nil, &out) == nil && out.Update.Current == relset.Old && out.Update.Last.Outcome == "rolled_back"
+	})
+	s := h.systemctlShow("ActiveState", "Result", "NRestarts")
+	h.summary("after the rollback: %s result=%s restarts=%s serves=%q", s["ActiveState"], s["Result"], s["NRestarts"], out.Update.Current)
+	if !back || s["ActiveState"] != "active" {
+		t.Fatalf("the previous version does not serve: unit %s, result %s", s["ActiveState"], s["Result"])
+	}
+
+	// A program that exits at once, every time, is still given up on.
+	h.must(h.rootSh(`set -e
+mkdir -p /etc/systemd/system/serverdock.service.d
+printf '[Service]\nExecStart=\nExecStart=/var/lib/serverdock/bin/serverdock no-such-command\n' > /etc/systemd/system/serverdock.service.d/crash.conf
+systemctl daemon-reload
+systemctl reset-failed serverdock
+systemctl restart --no-block serverdock`), "making the program crash")
+	t.Cleanup(func() {
+		h.rootSh("rm -rf /etc/systemd/system/serverdock.service.d && systemctl daemon-reload && systemctl reset-failed serverdock")
+	})
+	ended := h.waitFor("systemd to give up", 3*time.Minute, 2*time.Second, func() bool {
+		return h.systemctlShow("ActiveState")["ActiveState"] == "failed"
+	})
+	time.Sleep(15 * time.Second)
+	s = h.systemctlShow("ActiveState", "Result", "NRestarts", "ExecMainStatus")
+	h.summary("a crash loop: %s result=%s restarts=%s exit=%s", s["ActiveState"], s["Result"], s["NRestarts"], s["ExecMainStatus"])
+	if n, _ := strconv.Atoi(s["NRestarts"]); !ended || s["ActiveState"] != "failed" || n < 5 || n > 10 {
+		t.Fatalf("a crash loop did not end at the start limit: %v", s)
+	}
+}
 
 const (
 	fullDiskFor = 12 * time.Minute // longer than a start waits for space (10 minutes 10 seconds)

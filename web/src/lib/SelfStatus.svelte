@@ -3,12 +3,16 @@
 	// the page is visible (status.ts) and is not a live region: it updates every 15 s and must not interrupt anyone.
 	import { onMount } from 'svelte';
 	import { startStatusPolling, type Status } from './status';
+	import { sawVersion } from './update.svelte';
 
 	let { onSignedOut }: { onSignedOut: (code: string) => void } = $props();
 	let status: Status = $state({ state: 'unknown' });
 
 	onMount(() => {
-		const poller = startStatusPolling((s) => (status = s), onSignedOut);
+		const poller = startStatusPolling((s) => {
+			status = s;
+			if (s.state === 'ok') sawVersion(s.version);
+		}, onSignedOut);
 		return () => poller.stop();
 	});
 </script>
