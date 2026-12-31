@@ -61,9 +61,9 @@ type LogBuffer struct {
 }
 
 // gitResolved is BuildKit's "git ls-remote" answer inside its git source step, as the
-// plain progress prints it: "#1 2.411 <sha>\trefs/heads/main".
+// plain progress prints it: "#1 2.411 <sha>\trefs/heads/main". The seconds can be a little below zero ("-0.001").
 var gitResolved = sync.OnceValue(func() *regexp.Regexp {
-	return regexp.MustCompile(`^#\d+ [0-9.]+ ([0-9a-f]{40})\s*(refs/heads/\S+)$`)
+	return regexp.MustCompile(`^#\d+ -?[0-9.]+ ([0-9a-f]{40})\s*(refs/heads/\S+)$`)
 })
 
 // WatchBranch makes the buffer remember the commit BuildKit resolves branch to: the
@@ -244,7 +244,7 @@ func (b *LogBuffer) addLocked(line string) {
 // encrypted key, or the END line, each maybe after BuildKit's "#5 0.2 ", or a line that ends
 // in a long base64 word ("12 | MIIE...").
 var keyBody = sync.OnceValue(func() *regexp.Regexp {
-	return regexp.MustCompile(`^(?:#\d+ [0-9.]+ )?\s*(?:\S*|(?:Proc-Type|DEK-Info): .*|-----END .*|.*[A-Za-z0-9+/]{40,}={0,2}\W{0,4})$`)
+	return regexp.MustCompile(`^(?:#\d+ -?[0-9.]+ )?\s*(?:\S*|(?:Proc-Type|DEK-Info): .*|-----END .*|.*[A-Za-z0-9+/]{40,}={0,2}\W{0,4})$`)
 })
 
 // inKeyLocked drops the body of a private key. The redactor sees one line at a time, so it

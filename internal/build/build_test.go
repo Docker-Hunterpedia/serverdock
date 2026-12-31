@@ -713,6 +713,13 @@ func TestBranchBuildLearnsItsCommit(t *testing.T) {
 	if err != nil || res.Commit != sha {
 		t.Fatalf("%+v %v", res, err)
 	}
+	// BuildKit's clock can start a little below zero.
+	early := NewLogBuffer(nil)
+	early.WatchBranch("main")
+	_, _ = early.Write([]byte("#1 [internal] load git source https://github.com/acme/app.git#main\n#1 -0.001 " + sha + "\trefs/heads/main\n"))
+	if early.Commit() != sha {
+		t.Fatalf("a line with a time below zero: %q", early.Commit())
+	}
 	// A RUN step that prints the shape before any git source step is ignored.
 	log := NewLogBuffer(nil)
 	log.WatchBranch("main")

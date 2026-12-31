@@ -46,7 +46,7 @@ func TestLogBufferChunkCutKeepsNoTail(t *testing.T) {
 }
 
 func TestLogBufferDropsPrivateKeyBodies(t *testing.T) {
-	body := func(i int) string { return fmt.Sprintf("#5 0.2 MIIEfake%03d", i) }
+	body := func(i int) string { return fmt.Sprintf("#5 %s MIIEfake%03d", []string{"0.2", "-0.001"}[i%2], i) }
 	b := NewLogBuffer(nil)
 	for _, l := range []string{"before", "#5 0.1 -----BEGIN RSA PRIVATE KEY-----", body(1), body(2), "#5 0.3 -----END RSA PRIVATE KEY-----", "after",
 		"-----BEGIN CERTIFICATE-----", "certbody", "-----END CERTIFICATE-----",
