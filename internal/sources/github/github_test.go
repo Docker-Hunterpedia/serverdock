@@ -14,6 +14,7 @@ import (
 	"encoding/json"
 	"encoding/pem"
 	"errors"
+	"fmt"
 	"io"
 	"log/slog"
 	"net/http"
@@ -307,6 +308,49 @@ func TestPushTurnsIntoBuildsOfMatchingServices(t *testing.T) {
 	}
 	if _, err := a.Push(ctx, hdr("55555555-dddd", ghSign(secret, body), "push"), body); !errors.Is(err, webhook.ErrUnauthorized) {
 		t.Fatalf("no app: %v", err)
+	}
+}
+
+// Plan 0066 P0: one delivery builds at most 20 apps, and says how many it left out.
+func TestPushSaysHowManyAppsAreLeftOut(t *testing.T) {
+	a, _, st := newApp(t)
+	connect(t, a)
+	exec := func(q string, args ...any) {
+		if _, err := st.W.Exec(q, args...); err != nil {
+			t.Fatal(err)
+		}
+	}
+	exec(`INSERT INTO projects(id, name, created_at) VALUES (1, 'p', 'x')`)
+	add := func(i int) {
+		exec(`INSERT INTO services(id, project_id, name, image_ref, health_kind, health_timeout_s, health_passes, strategy, drain_s, stop_grace_s, created_at, updated_at)
+			VALUES (?, 1, ?, 'serverdock.invalid/pending:none', 'tcp', 60, 3, 'blue_green', 10, 10, 'x', 'x')`, i, fmt.Sprintf("app%02d", i))
+		exec(`INSERT INTO git_sources(service_id, kind, repo_url, branch, github_installation, github_repo, auto_deploy, created_at, updated_at) VALUES (?, 'github', 'https://github.com/acme/app', 'main', 9001, 'acme/app', 1, 'x', 'x')`, i)
+	}
+	body := []byte(`{"ref":"refs/heads/main","after":"` + strings.Repeat("e", 40) + `","repository":{"full_name":"acme/app"},"installation":{"id":9001}}`)
+	push := func(delivery string) []webhook.Call {
+		h := http.Header{}
+		h.Set("X-Hub-Signature-256", ghSign([]byte("WEBHOOKSECRET-SENTINEL"), body))
+		h.Set("X-GitHub-Delivery", delivery)
+		h.Set("X-GitHub-Event", "push")
+		calls, err := a.Push(context.Background(), h, body)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return calls
+	}
+	for i := 1; i <= 20; i++ {
+		add(i)
+	}
+	if calls := push("11111111-aaaa"); len(calls) != 20 || calls[0].LeftOut != 0 {
+		t.Fatalf("20 apps: %d calls, %d left out", len(calls), calls[0].LeftOut)
+	}
+	var log strings.Builder
+	a.Log = slog.New(slog.NewTextHandler(&log, nil))
+	for i := 21; i <= 23; i++ {
+		add(i)
+	}
+	if calls := push("22222222-bbbb"); len(calls) != 20 || calls[0].LeftOut != 3 || !strings.Contains(log.String(), "left_out=3") {
+		t.Fatalf("23 apps: %d calls, %d left out, log %q", len(calls), calls[0].LeftOut, log.String())
 	}
 }
 

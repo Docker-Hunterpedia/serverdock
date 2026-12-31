@@ -559,17 +559,22 @@ func (a *App) Push(ctx context.Context, h http.Header, body []byte) ([]webhook.C
 		return nil, nil
 	}
 	rows, err := a.DB.R.QueryContext(ctx, `SELECT pr.name, s.name FROM git_sources g JOIN services s ON s.id = g.service_id JOIN projects pr ON pr.id = s.project_id
-		WHERE g.kind = 'github' AND g.github_repo = ? AND g.branch = ? AND g.auto_deploy = 1 AND g.github_installation = ? ORDER BY s.id LIMIT 20`,
+		WHERE g.kind = 'github' AND g.github_repo = ? AND g.branch = ? AND g.auto_deploy = 1 AND g.github_installation = ? ORDER BY s.id`,
 		repo, branch, p.Installation.ID)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
 	var calls []webhook.Call
+	leftOut := 0
 	for rows.Next() {
 		var project, name string
 		if err := rows.Scan(&project, &name); err != nil {
 			return nil, err
+		}
+		if len(calls) == maxAppsPerPush {
+			leftOut++
+			continue
 		}
 		in, _ := json.Marshal(struct {
 			Service string `json:"service"`
@@ -577,5 +582,14 @@ func (a *App) Push(ctx context.Context, h http.Header, body []byte) ([]webhook.C
 		}{project + "/" + name, p.After})
 		calls = append(calls, webhook.Call{ActorID: "github:" + strconv.FormatInt(c.appID, 10), Target: project + "/" + name, Action: "builds.start", Input: in})
 	}
+	if leftOut > 0 {
+		calls[0].LeftOut = leftOut
+		if a.Log != nil {
+			a.Log.Warn("a push names more apps than one delivery builds: the others were left out", "repository", repo, "branch", branch, "built", len(calls), "left_out", leftOut)
+		}
+	}
 	return calls, rows.Err()
 }
+
+// maxAppsPerPush bounds the builds that one push starts.
+const maxAppsPerPush = 20
