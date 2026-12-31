@@ -116,6 +116,12 @@ func swapNames(ctx context.Context, tx *sql.Tx, box *secretbox.Box, move, job in
 			return "", err
 		}
 	}
+	// A name in a shared network has the project's name in it: a new connect (plan 0053 D2).
+	if _, err := tx.ExecContext(ctx, `UPDATE services SET network_rev = network_rev + 1 WHERE project_id IN (?1, ?2) AND EXISTS
+		(SELECT 1 FROM network_members m JOIN networks n ON n.id = m.network_id WHERE n.project_id IS NULL
+			AND m.service_id = ifnull((SELECT database_id FROM db_poolers o WHERE o.service_id = services.id), services.id))`, a, b); err != nil {
+		return "", err
+	}
 	// Shared variables follow the public name: to the new app's row, and back on the way back.
 	from, to := a, b
 	if !swapped {

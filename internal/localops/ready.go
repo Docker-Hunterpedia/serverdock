@@ -45,7 +45,7 @@ func (d *handlers) ready(ctx context.Context, raw json.RawMessage, _ *agent.Out)
 	if !info.State.Running {
 		return agentops.DBReadyResult{Detail: "the database is not running"}, nil
 	}
-	ip, err := netip.ParseAddr(info.Networks[agentops.NetworkName(d.Instance)].IPAddress)
+	ip, err := netip.ParseAddr(agentops.DialAddr(info.Networks, d.Instance))
 	if err != nil {
 		return agentops.DBReadyResult{Detail: "the database has no address yet"}, nil
 	}

@@ -8,6 +8,7 @@
 	import StateBadge from '../../../../../../lib/StateBadge.svelte';
 	import StatusIcon from '../../../../../../lib/StatusIcon.svelte';
 	import UpdateCard from '../../../../../../lib/UpdateCard.svelte';
+	import ServiceReach from '../../../../../../lib/networks/ServiceReach.svelte';
 	import UsageCard from '../../../../../../lib/UsageCard.svelte';
 	import { isAdmin } from '../../../../../../lib/me.svelte';
 	import { COMPOSE_APPLIED_URL } from '../../../../../../lib/databases';
@@ -160,6 +161,8 @@
 			</div>
 		{/if}
 	</Card>
+
+	{#key ctx.ref}<ServiceReach project={svc.project} service={svc.name} />{/key}
 
 	<div class="row two">
 		<Card landmark={false} id="c-traffic" title="Traffic" testid="card-traffic">
