@@ -1,6 +1,6 @@
 # Plan 0075 — The "not available" page reloads by itself (Phase 3B: B14)
 
-**Status:** DRAFT, for review. Planned now, built in v0.4.0; nothing of it goes into v0.3.0. **Author:** AI · **Date:** 2026-12-30
+**Status:** systems review worked in on 2027-01-02 ([last section](#changes-of-the-systems-review-2027-01-02), which wins over older text); security review before any code. Built in v0.4.0. **Author:** AI · **Date:** 2026-12-30
 **Parent:** [plan 0048](0048-phase-3.md), B14. **Builds on:** plans 0004, 0037, 0040, [0052](0052-stop-and-start.md).
 
 The maintainer: *"The page visitors see while an app is not available or in maintenance reloads by itself, spread out so that many visitors do not come back in the same second. No reload for API clients or when the request was not a page view."*
@@ -87,3 +87,14 @@ New `docs/guides/when-an-app-is-not-available.md`, with its entry in `site/src/d
 **Reviews required:** `reviewer`, `accessibility` (D5, D6, U2), `security` (D1, the wait page, D8), `systems` (D3, D8, U4), `footprint` (U4).
 
 **Risks:** the page reloads for as long as a tab is open; browsers slow hidden tabs down, but how much is not checked. An owner's "back on Monday" also reloads, which is cheap. **Questions for the maintainer:** none.
+
+## Changes of the systems review (2027-01-02)
+
+**This section wins over the text above.**
+
+1. **D3.** An answer that reloads sends `Connection: close`. The proxy keeps an idle connection for 2 minutes and every delay is shorter, so open tabs would never let go of theirs, and memory is what a small server lacks. U4 proves that it also ends HTTP/2 connections, and records open connections and memory.
+2. **D8.** For a request whose `Accept` holds `text/html`, an error 502 or 504 of our own reverse proxy gets the page with the same status. It reloads only under D1. So a form that was sent, and plain HTTP, get a readable page too.
+3. **D8.** The handler writes the page, logs the error once and returns nil; returning the error would make Caddy write the header a second time. The request log takes the status from the recorder. U3's open point is settled: Caddy 2.11.9 reports such an error before any header is written.
+4. **D5.** The waiting page is answered in `answerHost` and `answerPort`, before `e.rules.answer`, so maintenance does not swallow it and it works for apps without the guard. It honours `to` only when `ownNavigation(r)` holds, as the browser check's page does.
+5. **U4** is one run.
+6. The guide says plainly: an app on a public port without HTTPS never reloads by itself.
