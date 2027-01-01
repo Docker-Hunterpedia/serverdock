@@ -19,6 +19,9 @@ var pinnedReads = map[string]pinned{
 	"explorer.rows":   {scope: ScopeAdmin, sensitive: true, sessionOnly: true, auditRead: true},
 	"explorer.keys":   {scope: ScopeAdmin, sensitive: true, sessionOnly: true, auditRead: true},
 	"explorer.key":    {scope: ScopeAdmin, sensitive: true, sessionOnly: true, auditRead: true},
+	// Plan 0064: the numbers of a database, and with them its query texts.
+	"databases.health":       {scope: ScopeAdmin, sessionOnly: true},
+	"databases.health_texts": {scope: ScopeAdmin, sensitive: true, sessionOnly: true, auditRead: true},
 	// Plan 0049: what the server buttons and pages show, for a signed-in person only. The
 	// journal holds other programs' secrets: opening it is in the activity log; following
 	// it needs the token of an opening.
@@ -49,10 +52,11 @@ var pinnedChanges = map[string]pinned{
 	"state.restore_back": {risk: RiskDestructive, scope: ScopeAdmin, sessionOnly: true, ownCode: true},
 	"terminal.open":      {risk: RiskMutate, scope: ScopeAdmin, sensitive: true, sessionOnly: true},
 	// Not Sensitive: it takes a code of its own as a secret input and uses it up (track B).
-	"terminal.open_host": {risk: RiskDestructive, scope: ScopeAdmin, sessionOnly: true, ownCode: true},
-	"terminal.end":       {risk: RiskMutate, scope: ScopeAdmin, sessionOnly: true},
-	"explorer.enable":    {risk: RiskMutate, scope: ScopeAdmin, sensitive: true, sessionOnly: true},
-	"explorer.disable":   {risk: RiskMutate, scope: ScopeAdmin, sensitive: true, sessionOnly: true},
+	"terminal.open_host":     {risk: RiskDestructive, scope: ScopeAdmin, sessionOnly: true, ownCode: true},
+	"terminal.end":           {risk: RiskMutate, scope: ScopeAdmin, sessionOnly: true},
+	"explorer.enable":        {risk: RiskMutate, scope: ScopeAdmin, sensitive: true, sessionOnly: true},
+	"explorer.disable":       {risk: RiskMutate, scope: ScopeAdmin, sensitive: true, sessionOnly: true},
+	"databases.health_reset": {risk: RiskMutate, scope: ScopeAdmin, sessionOnly: true},
 	// Plan 0049: the server jobs that D4 marks with no code. Audited before they run.
 	"host.service_control":     {risk: RiskMutate, scope: ScopeAdmin, sensitive: true, sessionOnly: true},
 	"host.timezone_set":        {risk: RiskMutate, scope: ScopeAdmin, sensitive: true, sessionOnly: true},
@@ -89,18 +93,20 @@ type pinned struct {
 // for a code after sign-in, and a test lists them. Members may run only the sign-in ones, on their own account, except
 // totp_reenrol_dismiss.
 var pinnedRecentCode = map[string]pinned{
-	"auth.password_change":           handOver,
-	"auth.passkey_register_begin":    handOver,
-	"auth.passkey_register":          handOver,
-	"auth.passkey_remove":            handOver,
-	"auth.recovery_regenerate":       handOver,
-	"auth.totp_reenroll_begin":       handOver,
-	"auth.totp_reenroll_confirm":     handOver,
-	"auth.totp_reenrol_dismiss":      handOver,
-	"members.set_role":               handOver,
-	"panel.set_domain":               handOver,
-	"state.set_passphrase":           handOver,
-	"host.jobs_enable":               handOver,
+	"auth.password_change":        handOver,
+	"auth.passkey_register_begin": handOver,
+	"auth.passkey_register":       handOver,
+	"auth.passkey_remove":         handOver,
+	"auth.recovery_regenerate":    handOver,
+	"auth.totp_reenroll_begin":    handOver,
+	"auth.totp_reenroll_confirm":  handOver,
+	"auth.totp_reenrol_dismiss":   handOver,
+	"members.set_role":            handOver,
+	"panel.set_domain":            handOver,
+	"state.set_passphrase":        handOver,
+	"host.jobs_enable":            handOver,
+	// It restarts a database and changes what its start loads (plan 0064 A6).
+	"databases.slow_queries_set":     handOver,
 	"host.service_control_important": handOver,
 	"host.disk_clean_logs":           handOver,
 	"host.swap_make":                 handOver,

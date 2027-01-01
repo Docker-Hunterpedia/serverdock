@@ -95,6 +95,8 @@ var previewRules = map[string]previewRule{
 	"guard.set": previewAllowed, "guard.rules_set": previewAllowed, "guard.attack_set": previewAllowed, "guard.unban": previewAllowed,
 	// Plan 0047: a preview's copy of production data is looked at with the same rights.
 	"explorer.enable": previewAllowed, "explorer.disable": previewAllowed,
+	// Plan 0064: turning slow queries on deploys the database again; a preview is not changed so.
+	"databases.slow_queries_set": previewRefused, "databases.health_reset": previewAllowed,
 	"notify.set": previewAllowed, "system.lifecycle_recorded": previewAllowed, "system.record_update_rollback": previewAllowed,
 	// Jobs that were judged when they were queued, and the system's own work.
 	"jobs.run_build": previewAllowed, "jobs.run_deploy": previewAllowed, "jobs.run_data_deploy": previewAllowed,

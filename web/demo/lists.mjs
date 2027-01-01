@@ -30,7 +30,7 @@ const refused = {
 	changes: 'approve reject',
 	compose: 'deploy',
 	cron: 'create remove run stop update',
-	databases: 'close_access create open_access pooler_remove pooler_set upgrade upgrade_try upgrade_undo',
+	databases: 'close_access create health_reset open_access pooler_remove pooler_set slow_queries_set upgrade upgrade_try upgrade_undo',
 	deploys: 'cancel',
 	dns: 'address_set confirm_machine zone_remove zone_set',
 	domains: 'add dns_fix dns_set remove retry set_redirect set_test_certs set_via use_automatic use_certificate use_internal_ca',

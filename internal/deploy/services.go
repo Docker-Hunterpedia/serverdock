@@ -1131,8 +1131,12 @@ func frozenOf(r svcRow, mounts []SnapMount) frozen {
 		_ = json.Unmarshal([]byte(r.static.String), &static)
 	}
 	run, _ := parseRunOptions(r.run)
+	preload := ""
+	if r.engine != "" {
+		preload = preloadOf(r.activeSnap.String)
+	}
 	return frozen{run: run, replicas: r.replicas, processes: processes, static: static, envID: r.envID.Int64, envNumber: int(r.envNumber.Int64), lost: r.envLost, mounts: mounts,
-		memoryMB: int(r.memoryMB.Int64), cpusMilli: int(r.cpusMilli.Int64), nnp: r.nnp, command: commandOf(r.command),
+		memoryMB: int(r.memoryMB.Int64), cpusMilli: int(r.cpusMilli.Int64), nnp: r.nnp, command: commandOf(r.command), preload: preload,
 		before: storedDeployCommand(r.beforeDeploy), after: storedDeployCommand(r.afterDeploy),
 		fileID: r.fileID.Int64, filesLost: r.filesLost}
 }
@@ -1290,7 +1294,7 @@ func pendingChanges(f frozen, active sql.NullString) []string {
 	if f.nnp != snap.NoNewPrivileges {
 		out = append(out, "no_new_privileges")
 	}
-	if !slices.Equal(f.command, snap.Command) {
+	if !slices.Equal(f.argv(), snap.Command) {
 		out = append(out, "command")
 	}
 	if !f.run.equal(snap.Run) {

@@ -134,6 +134,9 @@ const (
 	OpExecEnd         = "exec_end"
 	OpExplorerRead    = "explorer_read"
 	OpExplorerAccount = "explorer_account"
+	// Plan 0064 A, local-only: what makes a database slow or full, and its record of slow queries.
+	OpDBHealth      = "db_health"
+	OpDBSlowQueries = "db_slow_queries"
 	// MinTail and MaxTail bound the log tail.
 	MinTail = 1
 	MaxTail = 5000
@@ -348,6 +351,8 @@ var opSpecs = []OpSpec{
 	// One answer of the explorer is at most 512 KiB of text, which JSON may make longer.
 	{Name: OpExplorerRead, MaxResult: 1 << 20, Timeout: shortOpTimeout},
 	{Name: OpExplorerAccount, Timeout: 5 * time.Minute},
+	{Name: OpDBHealth, MaxResult: 256 << 10, Timeout: shortOpTimeout},
+	{Name: OpDBSlowQueries, Timeout: shortOpTimeout},
 }
 
 const (

@@ -53,6 +53,8 @@ func Handlers(d Deps) map[string]agent.Handler {
 		agent.OpExecEnd:         h.execEnd,
 		agent.OpExplorerRead:    h.explorerRead,
 		agent.OpExplorerAccount: h.explorerAccount,
+		agent.OpDBHealth:        h.dbHealth,
+		agent.OpDBSlowQueries:   h.dbSlowQueries,
 	}
 	if d.TTY != nil {
 		ops[agent.OpExecTTY] = h.execTTY

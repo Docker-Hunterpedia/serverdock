@@ -58,6 +58,8 @@ type trackDeps struct {
 	Outbound func(context.Context) netpolicy.Policy
 	// PanelHosts are the --panel-host names (plan 0047: which addresses still get pushes).
 	PanelHosts []string
+	// DockerRoot is where Docker keeps the volumes (plan 0064: the room left there).
+	DockerRoot func(context.Context) (string, error)
 	// LiveLogs knows the containers of the apps; it is made after the wiring.
 	LiveLogs func() *deploy.LiveLogs
 }
@@ -102,6 +104,7 @@ func (t *tracks) wire(d trackDeps) {
 	wirePooler(t, d)
 	wireTerminal(t, d)
 	wireExplorer(t, d)
+	wireDBHealth(t, d)
 	wireAILogs(t, d)
 	wirePush(t, d)
 }
