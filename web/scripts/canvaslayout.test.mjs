@@ -45,3 +45,34 @@ test('larger cards, as with larger text, get places that do not cover each other
 	const at = [...place(['a', 'b', 'c', 'd', 'e', 'f'], [{ from: 'a', to: 'b' }], new Map(), '', cell).values()];
 	for (const [i, a] of at.entries()) for (const b of at.slice(i + 1)) assert.ok(Math.abs(a.x - b.x) >= cell.w || Math.abs(a.y - b.y) >= cell.h, JSON.stringify([a, b]));
 });
+
+const chain = ['web', 'api', 'db', 'worker'];
+const chained = [link('web', 'api'), link('api', 'db'), link('db', 'worker')];
+const xs = (pos) => new Set([...pos.values()].map((p) => p.x)).size;
+
+test('four columns in a narrow board are wrapped into rows, and stay in one row in a wide one', () => {
+	assert.equal(xs(place(chain, chained, new Map(), '', undefined, { w: 820, h: 410 })), 2);
+	assert.equal(xs(place(chain, chained, new Map(), '', undefined, { w: 1170, h: 360 })), 4);
+	assert.equal(xs(place(chain, chained, new Map())), 4);
+	const narrow = place(chain, chained, new Map(), '', undefined, { w: 340, h: 600 });
+	assert.equal(xs(narrow), 1);
+	assert.ok(apart(narrow));
+});
+
+test('wrapping moves no saved card, and saving one moves no other', () => {
+	const room = { w: 820, h: 410 };
+	const was = place(chain, chained, new Map(), '', undefined, room);
+	for (const moved of chain) {
+		const saved = new Map([[moved, { x: -3000, y: -3000 }]]);
+		const now = place(chain, chained, saved, '', undefined, room);
+		assert.deepEqual(now.get(moved), { x: -3000, y: -3000 });
+		for (const n of chain.filter((n) => n !== moved)) assert.deepEqual(now.get(n), was.get(n), `${moved} moved ${n}`);
+	}
+	assert.ok(apart(place(chain, chained, new Map([['worker', was.get('web')]]), '', undefined, room)));
+});
+
+test('a board that wrapping would not make more readable is left as it is', () => {
+	// Five cards without links stand in one column already: no other number of columns helps.
+	const names = ['a', 'b', 'c', 'd', 'e'];
+	assert.deepEqual(place(names, [], new Map(), '', undefined, { w: 820, h: 410 }), place(names, [], new Map()));
+});
