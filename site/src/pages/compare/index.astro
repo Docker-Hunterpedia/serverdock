@@ -2,37 +2,73 @@
 import Base from '../../layouts/Base.astro';
 import PageHead from '../../components/PageHead.astro';
 import CompareTable from '../../components/CompareTable.astro';
-import { GROUPS, RESEARCH } from '../../data/compare';
+import { GROUPS, TOOLS } from '../../data/compare';
 import { REPO } from '../../config';
 
 const issue = `${REPO}/issues/new`;
+const picks = [
+	['ServerDock', 'you run one small server, want the panel to stay out of your RAM budget, and care most about safety and clear state.'],
+	['Coolify', 'you want its large template catalogue and pull request previews in a released version today, and have 2 GB or more to spare.'],
+	['Dokploy', 'you want Docker Swarm across nodes, a large template catalogue and build servers, with a paid tier for SSO and audit logs.'],
+	['CapRover', 'you want a dashboard with 370 one-click apps and the full NGINX settings of each app, and one administrator is enough.'],
+	['Dokku', 'you like to work from the command line, deploy with git push, and want buildpacks, plugins and a choice of proxy.'],
+];
+const better: [string, [string, string, { name: string; href: string }[]][]][] = [
+	['CapRover', [
+		['Full control of the web server.', 'You can edit the whole NGINX template of each app. ServerDock plans custom proxy snippets for a later phase.', [{ name: 'caprover.com', href: 'https://caprover.com/' }]],
+		['One app on several servers.', 'Docker Swarm runs copies of a stateless app across nodes. ServerDock plans this for a later phase.', [{ name: 'Scaling', href: 'https://caprover.com/docs/scaling' }, { name: 'Multi-node', href: 'https://caprover.com/docs/scaling/multi-node' }]],
+		['Any Docker service setting.', 'A service override and a hook before each deploy reach options the dashboard does not have. Their docs warn that both can break things.', [{ name: 'Advanced settings', href: 'https://caprover.com/docs/applications/advanced' }]],
+		['Years of use.', 'Version 1.0.0 is from January 2019. ServerDock is new.', [{ name: 'Changelog', href: 'https://raw.githubusercontent.com/caprover/caprover/master/CHANGELOG.md' }]],
+	]],
+	['Dokku', [
+		['More ways to build.', 'Heroku and Cloud Native Buildpacks, Nixpacks, Railpack, Dockerfile and Lambda. ServerDock leaves out Nixpacks and Cloud Native Buildpacks on purpose.', [{ name: 'Builders', href: 'https://dokku.com/docs/deployment/builders/builder-management/' }]],
+		['Plugins in any language,', 'with 27 official ones, among them ClickHouse, Elasticsearch and RabbitMQ. ServerDock plans extension points for a later phase.', [{ name: 'Plugin list', href: 'https://dokku.com/docs/community/plugins/' }]],
+		['Choice of proxy:', 'NGINX, Caddy, HAProxy, Traefik or OpenResty. ServerDock has Caddy only.', [{ name: 'Proxies', href: 'https://dokku.com/docs/networking/proxy-management/' }]],
+		['A path to Kubernetes', 'with the same commands, through K3s. Kubernetes is out of scope for ServerDock.', [{ name: 'K3s', href: 'https://dokku.com/docs/deployment/schedulers/k3s/' }]],
+		['A freer licence and a long history:', 'MIT, with copyright from 2014. ServerDock is AGPL-3.0.', [{ name: 'LICENSE', href: 'https://raw.githubusercontent.com/dokku/dokku/master/LICENSE' }]],
+	]],
+];
 ---
 
-<Base title="Compare" description="ServerDock, Coolify and Dokploy side by side, with sources and dates on the page." path="/compare/">
-	<PageHead kicker="Compare" title="ServerDock, Coolify and Dokploy.">
-		<p class="lead">Coolify and Dokploy are mature, feature-rich projects, and we learned a lot from them. ServerDock makes different trade-offs: smaller and stricter, and much newer. This page includes where we are behind.</p>
+<Base title="Compare" description="ServerDock beside Coolify, Dokploy, CapRover and Dokku, with sources and dates on the page, and what the others do better." path="/compare/">
+	<PageHead kicker="Compare" title="ServerDock and four others.">
+		<p class="lead">Coolify, Dokploy, CapRover and Dokku are good tools, and we learned a lot from them. CapRover and Dokku also run on 1&nbsp;GB, and both are older and more proven. ServerDock makes different trade-offs: smaller and stricter, and much newer. This page includes where we are behind.</p>
 	</PageHead>
 	<section class="sec sec--tight" aria-label="Which to choose">
 		<div class="wrap">
-			<ul class="grid grid--3" role="list">
-				<li><h2>Pick ServerDock if</h2><p>you run one small server, want the panel to stay out of your RAM budget, and care most about safety and clear state.</p></li>
-				<li><h2>Pick Coolify if</h2><p>you want its large template catalogue and pull request previews in a released version today, and have 2 GB or more to spare.</p></li>
-				<li><h2>Pick Dokploy if</h2><p>you want Docker Swarm across nodes, a large template catalogue and build servers, with a paid tier for SSO and audit logs.</p></li>
+			<ul class="grid picks" role="list">
+				{picks.map(([tool, why]) => <li><h2>Pick {tool} if</h2><p>{why}</p></li>)}
 			</ul>
 		</div>
 	</section>
 	<section class="sec" aria-label="Side by side">
 		<div class="wrap">
-			<CompareTable id="cmp-caption" groups={GROUPS} caption="Coolify and Dokploy: checked November 2026 against each project’s docs and GitHub issues. ServerDock: checked December 2026 against this repository." />
+			<CompareTable id="cmp-caption" groups={GROUPS} tools={['coolify', 'dokploy', 'caprover', 'dokku']} choose caption="Coolify and Dokploy: checked November 2026 against each project’s docs and GitHub issues. CapRover and Dokku: checked December 2026 against their docs. ServerDock: checked January 2027 against this repository." />
 			<p class="note"><a href="#sources">Sources and method</a> · <a href={issue}>Report a mistake<span class="ext" aria-hidden="true"></span></a></p>
+		</div>
+	</section>
+	<section class="sec" aria-labelledby="better">
+		<div class="wrap split">
+			<div><h2 id="better">What they do better</h2><p>Than ServerDock, as their own docs describe it in December 2026.</p></div>
+			<div class="text cols">
+				{better.map(([tool, points]) => (
+					<div>
+						<h3>{tool}</h3>
+						<ul>
+							{points.map(([head, body, sources]) => <li><strong>{head}</strong> {body} {sources.map((s, i) => <>{i > 0 && ', '}<a href={s.href}>{s.name}</a></>)}</li>)}
+						</ul>
+					</div>
+				))}
+			</div>
 		</div>
 	</section>
 	<section class="sec" aria-labelledby="sources">
 		<div class="wrap split">
 			<div><h2 id="sources">Sources and method</h2></div>
 			<div class="text">
-				<p>The Coolify and Dokploy cells come from <a href={RESEARCH}>our research notes<span class="ext" aria-hidden="true"></span></a>, researched 2026-11-20 from each project’s docs, repository and open issues. Memory figures for the two projects are what users reported in GitHub issues, not a test we ran; ours is from our own CI benchmark. Dokploy’s passkeys were confirmed by the ServerDock maintainer and are not in the notes. A row that cites a “repository” takes the claim from that project’s feature list in the notes. These projects change often: if a cell is out of date, tell us.</p>
-				<ul>
+				<p>The Coolify and Dokploy cells come from <a href={TOOLS.coolify.research}>our research notes of 20 November 2026<span class="ext" aria-hidden="true"></span></a>, from each project’s docs, repository and open issues. The CapRover and Dokku cells come from <a href={TOOLS.caprover.research}>our research notes of 30 December 2026<span class="ext" aria-hidden="true"></span></a>, from their docs and repositories; nothing was installed or measured. “Not found in their docs” means it was not on the pages read, not that the tool cannot do it.</p>
+				<p>Memory figures: for Coolify and Dokploy, what users reported in GitHub issues; for CapRover, the figure on its own website, without a method; for Dokku, one blog; ours, our own CI benchmark. They were not measured the same way. Dokploy’s passkeys were confirmed by the ServerDock maintainer and are not in the notes. A row that cites a “repository” takes the claim from that project’s feature list in the notes. These projects change often: if a cell is out of date, tell us.</p>
+				<ul class="col-list">
 					{GROUPS.flatMap((g) => g.rows).map((r) => (
 						<li><strong>{r.label}.</strong> {r.sources.map((s, i) => <>{i > 0 && ', '}<a href={s.href}>{s.name}</a></>)}</li>
 					))}

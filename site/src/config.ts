@@ -4,6 +4,11 @@ import { rowA } from './lib/benchmarks';
 export const REPO = 'https://github.com/Docker-Hunterpedia/serverdock';
 export const SITE = 'https://serverdock.oday-bakkour.com';
 
+// GitHub stars when the site was built; site.yml reads the number. Visitors' browsers ask nobody for it.
+// Without a number the button shows the icon only.
+const stars = process.env.SITE_STARS ?? '';
+export const STARS: number | null = /^\d{1,7}$/.test(stars) ? Number(stars) : null;
+
 // The headline figures come from benchmarks.json (Table A), whose source check (gate 11) guards them.
 // Idle RAM of the whole stack in MB (S2 live watcher) and idle CPU.
 export const IDLE_RAM_MB = Math.round(Number.parseFloat(rowA('idle-ram').value));

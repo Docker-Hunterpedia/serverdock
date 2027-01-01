@@ -3,7 +3,7 @@ import { SITE } from '../config';
 import { routeFor } from '../lib/docs.mjs';
 
 // The fixed pages, plus one entry per published doc (from the same collection that builds them).
-const PAGES = ['/', '/install/', '/features/', '/templates/', '/guides/', '/benchmarks/', '/philosophy/', '/compare/', '/roadmap/', '/docs/'];
+const PAGES = ['/', '/install/', '/features/', '/templates/', '/guides/', '/benchmarks/', '/philosophy/', '/compare/', '/roadmap/', '/docs/', '/changelog/'];
 
 export async function GET() {
 	const docs = (await getCollection('docs')).map((d) => routeFor(`${d.id}.md`));

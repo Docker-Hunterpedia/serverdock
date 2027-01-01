@@ -1,5 +1,6 @@
 # The public website. It runs on main and by hand, not on pull requests: check it before you merge with
-# `npm run check && npm run build && npm run gates && npm test` in site/. The build job has no secrets.
+# `npm run check && npm run build && npm run gates && npm test` in site/. The build job has no secrets;
+# one step reads the star count with GitHub's own read-only token.
 # The deploy job holds the one Cloudflare token, in one step. A broken site on main only stops the deploy,
 # and the last good version stays live.
 name: site
@@ -10,6 +11,7 @@ on:
       - "site/**"
       - "docs/**"
       - "templates/**" # the Templates page is built from it
+      - "CHANGELOG.md" # the Changelog page is built from it
       - "SECURITY.md"
       - "CONTRIBUTING.md"
       - ".github/workflows/site.yml"
@@ -52,6 +54,12 @@ jobs:
         run: npm audit --audit-level=high
       - name: astro check
         run: npm run check
+      - name: GitHub stars for the header # without a number the site builds too
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          stars=$(gh api "repos/$GITHUB_REPOSITORY" --jq .stargazers_count) || stars=""
+          if [[ "$stars" =~ ^[0-9]+$ ]]; then echo "SITE_STARS=$stars" >> "$GITHUB_ENV"; fi
       - name: production build
         run: npm run build
       - name: build gates (gates.mjs)

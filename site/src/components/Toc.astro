@@ -1,17 +1,17 @@
 ---
 // "On this page": a column on wide screens, a closed <details> on narrow ones.
 interface Item { href: string; label: string }
-interface Props { items: Item[] }
-const { items } = Astro.props;
+interface Props { items: Item[]; title?: string }
+const { items, title = 'On this page' } = Astro.props;
 ---
 
 <div class="toc">
-	<nav class="toc-wide" aria-label="On this page">
-		<h2>On this page</h2>
+	<nav class="toc-wide" aria-label={title}>
+		<h2>{title}</h2>
 		<ul>{items.map((i) => <li><a href={i.href}>{i.label}</a></li>)}</ul>
 	</nav>
 	<details class="toc-narrow">
-		<summary>On this page</summary>
-		<nav aria-label="On this page, list"><ul>{items.map((i) => <li><a href={i.href}>{i.label}</a></li>)}</ul></nav>
+		<summary>{title}</summary>
+		<nav aria-label={`${title}, list`}><ul>{items.map((i) => <li><a href={i.href}>{i.label}</a></li>)}</ul></nav>
 	</details>
 </div>

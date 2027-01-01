@@ -662,6 +662,25 @@ export function gateGuidesPage(siteDir, dist) {
 	];
 }
 
+// ---- Gate 16: the changelog page ----
+
+/** /changelog/ has exactly the published final versions of CHANGELOG.md, newest first, from status.json's release down. */
+export function gateChangelogPage(siteDir, dist) {
+	const page = join(dist, 'changelog', 'index.html');
+	if (!existsSync(page)) return ['changelog/index.html is not built'];
+	const errs = [];
+	const release = readJson(join(siteDir, 'src', 'data', 'status.json'), errs, 'status.json')?.release?.version ?? null;
+	const key = (v) => v.split('.').map((n) => n.padStart(6, '0')).join('.');
+	const finals = [...read(join(siteDir, '..', 'CHANGELOG.md')).matchAll(/^## v(\d+\.\d+\.\d+)(?=\s|$)/gm)].map((m) => m[1]);
+	const want = release === null ? [] : finals.filter((v) => key(v) <= key(release));
+	const got = [...read(page).matchAll(/<h2\b[^>]*\sid="v([^"]+)"/g)].map((m) => m[1]);
+	for (const v of want) if (!got.includes(v)) errs.push(`changelog/index.html lacks v${v}`);
+	for (const v of got) if (!want.includes(v)) errs.push(`changelog/index.html shows v${v}, which is not a published version`);
+	if (got.join() !== [...got].sort((a, b) => (key(a) < key(b) ? 1 : -1)).join()) errs.push('changelog/index.html is not newest first');
+	if (release !== null && got[0] !== release) errs.push(`changelog/index.html starts with v${got[0]}, but status.json's release is ${release}`);
+	return errs;
+}
+
 /** Run gates; returns { name, errs }[] . `expectedDocs` is the allowlist of doc slugs. */
 export function runGates(dist, { distOnly = false, now = Date.now(), expectedDocs = [], expectedRoots = [], allowErrs = [], siteDir } = {}) {
 	const out = [
@@ -682,6 +701,7 @@ export function runGates(dist, { distOnly = false, now = Date.now(), expectedDoc
 			out.push(['12 benchmarks', gateBenchmarks(siteDir)]);
 			out.push(['14 release switch', gateReleaseSwitch(siteDir, dist)]);
 			out.push(['15 guides page', gateGuidesPage(siteDir, dist)]);
+			out.push(['16 changelog page', gateChangelogPage(siteDir, dist)]);
 		}
 	}
 	return out.map(([name, errs]) => ({ name, errs }));
