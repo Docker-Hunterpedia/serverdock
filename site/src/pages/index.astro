@@ -10,6 +10,10 @@ import { RELEASE } from '../lib/status';
 import { bandSources, leadingInteger, rowA } from '../lib/benchmarks';
 import { templates, ownCount } from '../lib/templates';
 import { row } from '../data/compare';
+import demoData from '../data/demo.json';
+
+// The live demo's address. null: it is not online, and there is no button.
+const demo = demoData as { url: string | null };
 
 const all = templates();
 const own = ownCount();
@@ -83,8 +87,10 @@ const faq = [
 			<p class="lead">Deploy apps and databases from an image or a git push, with automatic HTTPS, backups and rollback. One binary on a server you own.</p>
 			<div class="actions">
 				<a class="btn btn--primary" href="/install/">Install ServerDock</a>
+				{demo.url && <a class="btn" href={demo.url}>Try the dashboard</a>}
 				<a class="btn" href="/docs/">Read the docs</a>
 			</div>
+			{demo.url && <p class="hero-note">The demo runs in your browser with sample data. No sign-in.</p>}
 			<Cmd />
 			<p class="hero-note">Run it on a fresh server as a user who can use sudo. It checks a signed release before it runs anything.</p>
 			<Shot id="projects" eager sizes="100vw" />

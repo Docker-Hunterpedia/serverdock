@@ -203,6 +203,8 @@ jobs:
         run: npm run check:e2e
       - name: build, gzip and check the 250 KB JavaScript budget
         run: npm run build
+      - name: the live demo builds and passes its gates (plan 0072)
+        run: node demo/build.mjs
       - name: generated API types match docs/api/openapi.json
         run: |
           npm run types

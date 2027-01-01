@@ -1,6 +1,6 @@
 # Plan 0073 — Compare page: CapRover and Dokku
 
-**Status:** Draft, needs the reviewer's approval. **Author:** AI · **Date:** 2026-12-30
+**Status:** Built 2027-01-02, with the first table of sources as read in December 2026. **Author:** AI · **Date:** 2026-12-30
 **When:** part 2 of **one** website pull request, right after v0.3.0 is published. Part 1 is the live demo, with its own plan. Nothing here goes into v0.3.0.
 **Facts:** [compare-caprover-dokku.md](../research/compare-caprover-dokku.md). **Builds on:** [plan 0014](0014-public-website.md).
 

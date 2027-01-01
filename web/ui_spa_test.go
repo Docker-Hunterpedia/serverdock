@@ -12,6 +12,18 @@ import (
 	"testing"
 )
 
+// What only the public demo has (web/demo/markers.mjs, the same list). None of it may be in the program.
+var demoMarkers = []string{"sd-demo-layer", "Demo with sample data. Nothing here is real", "This is the demo: nothing was changed", "Sample output of the demo", "demo-server", "nightly-report"}
+
+func hasDemoCode(t *testing.T, name string, content []byte) {
+	t.Helper()
+	for _, m := range demoMarkers {
+		if bytes.Contains(content, []byte(m)) {
+			t.Errorf("%s has demo code: %q", name, m)
+		}
+	}
+}
+
 // The -tags spa build embeds the real app, and each script and style only compressed: both
 // forms would make the program half a megabyte larger. The sizes are held by
 // web/scripts/size-check.mjs, before the plain files are removed.
@@ -32,6 +44,11 @@ func TestSPABuildEmbedsTheApp(t *testing.T) {
 			t.Errorf("%s is embedded uncompressed", p)
 		}
 		if !strings.HasSuffix(p, ".gz") {
+			plain, err := fs.ReadFile(FS(), p)
+			if err != nil {
+				return err
+			}
+			hasDemoCode(t, p, plain)
 			return nil
 		}
 		files++
@@ -43,8 +60,12 @@ func TestSPABuildEmbedsTheApp(t *testing.T) {
 		if err != nil {
 			return err
 		}
-		_, err = io.Copy(io.Discard, zr)
-		return err
+		content, err := io.ReadAll(zr)
+		if err != nil {
+			return err
+		}
+		hasDemoCode(t, p, content)
+		return nil
 	})
 	if err != nil || files < 50 {
 		t.Fatalf("%d compressed files: %v", files, err)

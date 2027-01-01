@@ -34,3 +34,7 @@
 # The Claude Code plugin (plan 0047): instructions that run on users' computers.
 /plugins/ @Docker-Hunterpedia
 /.claude-plugin/ @Docker-Hunterpedia
+
+# The live demo (plan 0072): its workflow is under /.github/ above; the bar, the fields that
+# are switched off, the gates its deploy trusts and the version that may be shown are here.
+/web/demo/ @Docker-Hunterpedia

@@ -622,10 +622,10 @@ internal/internalca/      plan 0046: the internal certificate authority for priv
 internal/terminal/        plan 0047: the terminals in containers and the shell on the server
 internal/explorer/        plan 0047: the read-only data explorer
 internal/push/            plan 0047: Web Push to browsers and phones
-web/                      ++ SvelteKit SPA (Svelte 5, static adapter, SPA fallback). `go build -tags spa` embeds `web/build` (embed_spa.go); without the tag `web/dist/index.html` is the placeholder (embed_placeholder.go). Node is needed only to build it (`make web`, `make dev`, CI). `e2e/` holds the Playwright + axe suite, `src/lib/api-types.ts` is generated from `docs/api/openapi.json`
+web/                      ++ SvelteKit SPA (Svelte 5, static adapter, SPA fallback). `go build -tags spa` embeds `web/build` (embed_spa.go); without the tag `web/dist/index.html` is the placeholder (embed_placeholder.go). Node is needed only to build it (`make web`, `make dev`, CI). `e2e/` holds the Playwright + axe suite, `src/lib/api-types.ts` is generated from `docs/api/openapi.json`; `demo/` is the public live demo ([ADR 0066](decisions/0066-live-demo.md)), never part of the program
 bench/                    * Dockerfile (builds with `-tags spa` and asserts `ui=spa`), run.sh, measure.sh, results/; ++ after-login.sh and idle-memory.sh (report-only M2 checks)
 templates/                one-click app catalog + CI tests
-.github/workflows/        * ci.yml; + site.yml (website build and deploy, on main only); + .github/scripts/ (CI scripts), CODEOWNERS, dependabot.yml
+.github/workflows/        * ci.yml; + site.yml (website build and deploy, on main only); demo.yml (the live demo, on main only); + .github/scripts/ (CI scripts), CODEOWNERS, dependabot.yml
 site/                     + the public website (plan 0014): a static Astro site with one small optional script, built from `docs/*.md` and deployed to Cloudflare Pages. Not embedded in the binary and not benched; `site/deploy/` holds the deploy CLI with its own lockfile
 docs/                     vision, features, architecture, roadmap, research, plans, decisions, api/openapi.json (generated golden)
 ```

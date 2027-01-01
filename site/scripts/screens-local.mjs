@@ -12,11 +12,12 @@ import { stripWebpMetadata } from './webp.mjs';
 const BASE = (process.argv[2] ?? 'http://localhost:5190').replace(/\/$/, '');
 const OUT = fileURLToPath(new URL('../public/screens/', import.meta.url));
 const DESKTOP = { viewport: { width: 1440, height: 900 }, deviceScaleFactor: 2 };
+const WIDE = { viewport: { width: 1600, height: 1000 }, deviceScaleFactor: 2 };
 const PHONE = { viewport: { width: 390, height: 844 }, deviceScaleFactor: 2, isMobile: true, hasTouch: true };
 
 /** `to` scrolls the element with that text to the top before the capture. */
 const SHOTS = [
-	{ id: 'projects', path: '/', widths: [900, 1600, 2304] },
+	{ id: 'projects', path: '/', view: WIDE, widths: [900, 1600, 2304, 3200] }, // the whole width of the home page
 	{ id: 'canvas', path: '/projects/shop' },
 	{ id: 'service', path: '/services/shop/web' },
 	{ id: 'logs', path: '/services/shop/web/logs' },
@@ -29,6 +30,7 @@ const SHOTS = [
 	{ id: 'templates', path: '/templates' },
 	{ id: 'shield', path: '/shield' },
 	{ id: 'servers', path: '/servers' },
+	{ id: 'firewall', path: '/servers/local/firewall' },
 	{ id: 'docker', path: '/docker/containers' },
 	{ id: 'phone-projects', path: '/', phone: true },
 	{ id: 'phone-service', path: '/services/shop/web', phone: true },
@@ -52,14 +54,14 @@ async function encode(page, png, width, height) {
 	return stripWebpMetadata(Buffer.from(b64, 'base64'));
 }
 
-const browser = await chromium.launch();
+const browser = await chromium.launch({ channel: process.env.PW_CHANNEL });
 try {
 	const encoder = await browser.newPage();
 	mkdirSync(OUT, { recursive: true });
 	for (const n of readdirSync(OUT)) rmSync(join(OUT, n)); // our own generated files only
 	const shots = [];
 	for (const s of SHOTS) {
-		const view = s.phone ? PHONE : DESKTOP;
+		const view = s.view ?? (s.phone ? PHONE : DESKTOP);
 		const context = await browser.newContext({ ...view, colorScheme: 'dark', reducedMotion: 'reduce' });
 		const page = await context.newPage();
 		const res = await page.goto(BASE + s.path, { waitUntil: 'networkidle' });
