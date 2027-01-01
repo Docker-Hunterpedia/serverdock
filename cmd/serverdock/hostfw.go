@@ -116,21 +116,24 @@ func (e *installEnv) refreshFirewallUnits(ctx context.Context) {
 	}
 }
 
-// firewallArmed refuses a run while a firewall change waits for Keep.
-func (e *installEnv) firewallArmed() bool {
-	return checks.HostChangeArmed(checks.OSFS{Root: e.Root})
-}
-
-// firewallWaits takes back a change that is past its time, then says whether one waits.
-func (e *installEnv) firewallWaits(ctx context.Context) bool {
-	if !e.firewallArmed() {
-		return false
-	}
-	e.firewall().Overdue(ctx)
-	return e.firewallArmed()
-}
-
 const textUFWOffToo = "ufw is off too: this firewall turned it off. To have it again, run: sudo ufw enable"
+
+// waitingChange takes back a change of the way into the server that is past its time, then
+// says which still waits, as a reason and as a text: "" and "" when none does.
+func (e *installEnv) waitingChange(ctx context.Context, g sshGuard) (reason, text string) {
+	g.overdue(ctx)
+	fsys := checks.OSFS{Root: e.Root}
+	if checks.ChangeWaits(fsys, checks.HostFirewallChange) {
+		e.firewall().Overdue(ctx)
+	}
+	switch {
+	case checks.ChangeWaits(fsys, checks.HostFirewallChange):
+		return hostfw.ReasonPending, textFirewallWaits
+	case checks.ChangeWaits(fsys, checks.HostSSHChange):
+		return hostjob.ReasonChangeWaiting, textChangeWaits
+	}
+	return "", ""
+}
 
 const textFirewallWaits = "A firewall change waits for Keep in the dashboard. It goes back by itself within a minute; run this again then. Nothing was changed."
 
@@ -154,19 +157,6 @@ func runFirewallSet(ctx context.Context, h *hostJobEnv, v map[string]string, ste
 		}
 	}
 	return fw.Apply(ctx, in)
-}
-
-// quickRuns are the quick changes: under the firewall lock only, journal but no record.
-var quickRuns = map[string]func(context.Context, *hostfw.Host, map[string]string) (any, string){
-	hostjob.QuickKeep: func(ctx context.Context, fw *hostfw.Host, v map[string]string) (any, string) {
-		return struct{}{}, fw.Keep(ctx, v["id"], v["session"])
-	},
-	hostjob.QuickBack: func(ctx context.Context, fw *hostfw.Host, v map[string]string) (any, string) {
-		return struct{}{}, fw.Back(ctx, v["id"])
-	},
-	hostjob.QuickSync: func(ctx context.Context, fw *hostfw.Host, _ map[string]string) (any, string) {
-		return fw.Sync(ctx)
-	},
 }
 
 // firewallRead is the root read: one at a time, no other lock.

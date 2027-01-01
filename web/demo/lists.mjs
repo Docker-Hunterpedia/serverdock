@@ -40,7 +40,7 @@ const refused = {
 	git_tokens: 'delete set',
 	github: 'complete disconnect manifest',
 	guard: 'attack_set rules_set set settings_set unban',
-	host: 'autoupdates_set firewall_back firewall_keep firewall_set folder_allow folder_remove jobs_enable reboot repair_packages repair_serverdock ssh_key_add ssh_key_remove swap_make swap_remove terminal_off terminal_on timezone_set updates_check updates_set',
+	host: 'autoupdates_set firewall_back firewall_keep firewall_set folder_allow folder_remove jobs_enable reboot repair_packages repair_serverdock ssh_back ssh_keep ssh_key_add ssh_key_remove ssh_set swap_make swap_remove terminal_off terminal_on timezone_set updates_check updates_set',
 	housekeeping: 'run_now set set_task',
 	image_hooks: 'create delete',
 	internal_ca: 'confirm confirm_server create remove replace',

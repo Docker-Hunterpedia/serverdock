@@ -597,10 +597,10 @@ func (d *Deps) watchWaiting() {
 	}
 }
 
-// FirewallWaiting says that a change waits for Keep, and follows it, for what must not start
-// meanwhile.
+// FirewallWaiting says that a firewall change waits for Keep, and follows it, for what must
+// not start meanwhile.
 func (d *Deps) FirewallWaiting() bool {
-	if !checks.HostChangeArmed(d.FS) {
+	if !checks.ChangeWaits(d.FS, checks.HostFirewallChange) {
 		return false
 	}
 	d.watchWaiting()

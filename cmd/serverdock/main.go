@@ -1,4 +1,4 @@
-// Command serverdock is the single ServerDock binary: server | app | agent | audit | admin | servers | state | install | upgrade | update | uninstall | host-jobs | host-shell | doctor | status | start | stop | bench | verify-manifest | version.
+// Command serverdock is the single ServerDock binary: server | app | agent | audit | admin | servers | state | install | upgrade | update | uninstall | ssh | host-jobs | host-shell | doctor | status | start | stop | bench | verify-manifest | version.
 package main
 
 import (
@@ -79,6 +79,8 @@ func run(args []string, stdout, stderr io.Writer) int {
 		return hostUpdateMain(args[1:], stdout, stderr)
 	case "host-updates":
 		return hostUpdatesMain(args[1:], stdout, stderr)
+	case "ssh":
+		return sshMain(args[1:], stdout, stderr)
 	case "firewall":
 		return firewallMain(args[1:], stdout, stderr)
 	case "host-jobs":
@@ -106,5 +108,5 @@ func run(args []string, stdout, stderr io.Writer) int {
 }
 
 func usage(w io.Writer) {
-	fmt.Fprintln(w, "usage: serverdock <server|app|up|agent|audit|admin|access|shield|servers|state|install|upgrade|update|uninstall|host-updates|host-jobs|host-shell|firewall|doctor|status|start|stop|bench|verify-manifest|version> [flags]")
+	fmt.Fprintln(w, "usage: serverdock <server|app|up|agent|audit|admin|access|shield|servers|state|install|upgrade|update|uninstall|host-updates|host-jobs|host-shell|firewall|ssh|doctor|status|start|stop|bench|verify-manifest|version> [flags]")
 }

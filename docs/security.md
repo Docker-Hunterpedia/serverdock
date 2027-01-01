@@ -452,6 +452,15 @@ On the risks page: [Open items from the Phase 0 review](security-risks.md#open-i
 
 On the evidence page: [Server updates from the panel](security-evidence.md#server-updates-from-the-panel-plan-0030-adr-0028).
 
+### SSH protection from the panel (plan 0060, ADR 0060)
+
+A signed-in administrator, with a code from the last 5 minutes, can turn password sign-in off and limit root's sign-in. No API token, AI client or webhook can.
+
+- **T1, a lock-out.** Refused unless an account that can act as root has a key that is sure to work. A stricter setting goes back by itself after 3 minutes (a transient timer, and a unit at boot) unless it is kept. `sudo serverdock ssh reset` is the way out from the console. ServerDock cannot prove that SSH still works from outside the server: Keep asks for a sign-in it saw, or for a tick that says it was not tested. A sign-in from loopback, from an address of the server or from a network of its containers is none. Going back is judged from the files and from whether SSH answers, never from a stored flag, and a way back that failed raises an alert.
+- **T2, a stolen session.** It can make SSH stricter or return it to the server's own setting, which may be weaker. Every change is in the activity log and raises an alert. It cannot write any other line to sshd's settings: root's helper renders the file from two fixed words.
+- **T4, what is told.** The address and account of a guessed password are shown to administrators only; in `alerts.recent` a read token or an AI client gets a fixed sentence.
+- **Late alerts.** Failed sign-ins are looked at once a day and when the page is opened, so an alert about a guessed password can come up to a day late.
+
 ## Unattended destructive actions
 
 On a page of its own: [Unattended destructive actions](security-unattended.md#unattended-destructive-actions). It lists, by name and with the reason, everything ServerDock may remove or change with nobody at the keyboard.

@@ -12,6 +12,8 @@
 		/** More to read first. */
 		lines?: string[];
 		warnings?: string[];
+		/** A command to keep before the change, with a copy button, and what it is for. */
+		command?: { say: string; text: string };
 		/** The button: it repeats the action. */
 		confirm: string;
 		danger?: boolean;
@@ -47,6 +49,7 @@
 	import Field from '../Field.svelte';
 	import OtpInput from '../OtpInput.svelte';
 	import StatusIcon from '../StatusIcon.svelte';
+	import CopyCommand from './CopyCommand.svelte';
 	import { ApiError, reauth, runAction } from '../api';
 	import { closeOnLeave } from '../leave';
 	import { mutationMessage } from '../services';
@@ -260,6 +263,7 @@
 				{#each spec.lines ?? [] as l (l)}<p>{l}</p>{/each}
 				{#each spec.warnings ?? [] as w (w)}<p class="warn"><StatusIcon name="warn" /> {w}</p>{/each}
 				{#if spec.keeps}<p class="keeps">{spec.keeps}</p>{/if}
+				{#if spec.command}<CopyCommand {...spec.command} />{/if}
 				{#if spec.typed}<Field id="{uid}-name" label="Type {spec.typed} to confirm" bind:value={typed} bind:el={typedEl} error={typedError} />{/if}
 				{#if wantsCode}
 					<div class="otp-wrap"><OtpInput id="{uid}-code" label="6-digit code" bind:value={code} bind:el={codeEl} invalid={!!codeError} describedby="{uid}-code-msg" /></div>

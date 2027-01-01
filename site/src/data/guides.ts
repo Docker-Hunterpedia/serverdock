@@ -61,6 +61,7 @@ const list: [title: string, guides: [slug: string, label: string, text: string][
 		['vulnerabilities', 'Check your server for known problems', 'Compare the installed packages with published security lists.'],
 		['end-of-support', 'See when software stops getting fixes', 'Know the date your system, databases and apps get no more security fixes.'],
 		['app-dependencies', 'Check the packages your apps use', 'Switch on a check of an app’s lock file for known problems.'],
+		['ssh-protection', 'Protect SSH sign-in', 'Turn password sign-in off, limit root, and see failed sign-ins, with a way back.'],
 	]],
 	['Servers', [
 		['your-server', 'Manage your server from the dashboard', 'Restart services, read logs, free space, change settings and repair ServerDock with buttons.'],

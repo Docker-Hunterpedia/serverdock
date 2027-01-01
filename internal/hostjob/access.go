@@ -47,10 +47,15 @@ func ValidFolder(p string) bool { return checks.ValidFolder(p) }
 // SSHDConfig is what `sshd -T` says is in force.
 type SSHDConfig struct {
 	// OK: the settings that decide were all there.
-	OK               bool
-	PubkeyAuth       bool
-	PasswordAuth     bool
-	PermitRootLogin  string
+	OK              bool
+	PubkeyAuth      bool
+	PasswordAuth    bool
+	PermitRootLogin string
+	// KbdInteractive is "yes", "no" or "" when not reported. With PAM it asks for a
+	// password, whatever PasswordAuthentication says.
+	KbdInteractive string
+	// Listen are the "listenaddress" lines: address and port.
+	Listen           []string
 	KeyFiles         []string
 	KeysCommand      string
 	Algorithms       []string
@@ -85,6 +90,10 @@ func ParseSSHD(lines []string) SSHDConfig {
 			c.PasswordAuth = v == "yes"
 		case "permitrootlogin":
 			c.PermitRootLogin = v
+		case "listenaddress":
+			c.Listen = append(c.Listen, v)
+		case "kbdinteractiveauthentication":
+			c.KbdInteractive = v
 		case "authorizedkeysfile":
 			c.KeyFiles = strings.Fields(v)
 		case "authorizedkeyscommand":
@@ -119,7 +128,10 @@ func (c SSHDConfig) Alone(method string) bool {
 	if len(c.AuthMethods) == 0 {
 		return true
 	}
-	return slices.Contains(c.AuthMethods, "any") || slices.Contains(c.AuthMethods, method)
+	return slices.ContainsFunc(c.AuthMethods, func(list string) bool {
+		// A list may name a submethod, as in "keyboard-interactive:pam".
+		return list == "any" || list == method || strings.HasPrefix(list, method+":") && !strings.Contains(list, ",")
+	})
 }
 
 // Accepts says sshd takes signatures of a key of this type.
@@ -202,6 +214,9 @@ const (
 // SSHInfo is how the server's SSH lets people in, as far as it can be said.
 type SSHInfo struct {
 	PasswordLogin string `json:"password_login" doc:"on (an account that is root or may use sudo can sign in with a password), off or unknown"`
+	// AcceptsPasswords is sshd's alone, whatever the account: what "Off" is shown from.
+	AcceptsPasswords string `json:"accepts_passwords" doc:"on (SSH takes a password from someone), off (from nobody) or unknown"`
+	OtherServer      bool   `json:"other_server" doc:"another SSH server listens on this server; ServerDock does not change it"`
 	// Changeable: keys can be added and removed here.
 	Changeable bool     `json:"changeable" doc:"false: keys are only shown (another AuthorizedKeysFile, an AuthorizedKeysCommand, or settings that cannot be read)"`
 	KeyFiles   []string `json:"authorized_keys_files" doc:"AuthorizedKeysFile as sshd reports it"`
@@ -243,6 +258,8 @@ const (
 type SSHData struct {
 	SSH      SSHInfo      `json:"ssh"`
 	Accounts []SSHAccount `json:"accounts"`
+	// Protection is ServerDock's two settings of sshd (plan 0060).
+	Protection SSHProtection `json:"protection"`
 }
 
 // KeyUses is the answer of the read "key_uses": when a key was last seen signing in.

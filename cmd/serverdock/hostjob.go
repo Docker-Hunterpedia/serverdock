@@ -14,7 +14,6 @@ import (
 	"time"
 
 	"github.com/Docker-Hunterpedia/serverdock/internal/checks"
-	"github.com/Docker-Hunterpedia/serverdock/internal/hostfw"
 	"github.com/Docker-Hunterpedia/serverdock/internal/hostjob"
 	"github.com/Docker-Hunterpedia/serverdock/internal/hostpanel"
 )
@@ -54,6 +53,8 @@ type hostJobEnv struct {
 	note func(found []string) bool
 	// Hook is called after each step of a job; an error ends the process there (a test's kill).
 	Hook func(step string) error
+	// requestID is the id of the job that runs: a change of SSH is named by it.
+	requestID string
 }
 
 func (h *hostJobEnv) hook(step string) error {
@@ -131,7 +132,27 @@ var jobRuns = map[string]jobFunc{
 	hostjob.JobFolderDrop:  runFolderRemove,
 	hostjob.JobRepair:      runRepair,
 	hostjob.JobPackages:    runRepairPackages,
+	hostjob.JobSSHSet:      runSSHSet,
 	hostjob.JobFirewallSet: runFirewallSet,
+}
+
+// quickRuns are the quick changes: under their own lock only, journal but no record.
+var quickRuns = map[string]func(context.Context, *hostJobEnv, map[string]string) (any, string){
+	hostjob.QuickKeep: func(ctx context.Context, h *hostJobEnv, v map[string]string) (any, string) {
+		return struct{}{}, h.Install.firewall().Keep(ctx, v["id"], v["session"])
+	},
+	hostjob.QuickBack: func(ctx context.Context, h *hostJobEnv, v map[string]string) (any, string) {
+		return struct{}{}, h.Install.firewall().Back(ctx, v["id"])
+	},
+	hostjob.QuickSync: func(ctx context.Context, h *hostJobEnv, _ map[string]string) (any, string) {
+		return h.Install.firewall().Sync(ctx)
+	},
+	hostjob.QuickSSHKeep: func(ctx context.Context, h *hostJobEnv, v map[string]string) (any, string) {
+		return struct{}{}, h.sshGuard().keep(ctx, v["id"], v["session"])
+	},
+	hostjob.QuickSSHBack: func(ctx context.Context, h *hostJobEnv, v map[string]string) (any, string) {
+		return struct{}{}, h.sshGuard().back(ctx, v["id"])
+	},
 }
 
 // rootReads is what each read of the job socket does; a test holds it to hostjob's table.
@@ -152,8 +173,8 @@ func checkRootRequest(r hostjob.Request) (hostjob.Job, map[string]string, error)
 	return hostjob.CheckJob(r)
 }
 
-// answerQuick does a quick change of the firewall: the journal says it was asked and how
-// it ended; there is no record and no install lock, so that Keep is not held up.
+// answerQuick does a quick change (plans 0050 and 0060): the journal says it was asked and
+// how it ended; there is no record and no install lock, so that Keep is not held up.
 func (h *hostJobEnv) answerQuick(ctx context.Context, job hostjob.Job, id string, values map[string]string, answer *hostjob.Answer) int {
 	e := h.Install
 	ctx, cancel := context.WithTimeout(ctx, job.Timeout)
@@ -163,7 +184,7 @@ func (h *hostJobEnv) answerQuick(ctx context.Context, job hostjob.Job, id string
 		answer.Result(hostjob.Result{State: hostjob.StateRefused, Reason: hostjob.ReasonUnknownJob})
 		return 1
 	}
-	data, reason := run(ctx, h.Install.firewall(), values)
+	data, reason := run(ctx, h, values)
 	e.say("host-job: %s request %s: %s", job.Name, id, reason)
 	b, err := json.Marshal(data)
 	if err != nil && reason == "" {
@@ -263,10 +284,10 @@ func runHostJob(ctx context.Context, h *hostJobEnv, conn net.Conn) int {
 	if e.hostJobsMarker() {
 		return refuse(hostjob.ReasonConsoleOff, nil)
 	}
-	// Nothing else runs while a firewall change waits for Keep; one past its time is taken
-	// back first.
-	if e.firewallWaits(ctx) {
-		return refuse(hostfw.ReasonPending, nil)
+	// A change past its time goes back first; while one waits, SSH's or the firewall's, no
+	// job runs (plan 0050 D5, plan 0060 D3).
+	if reason, _ := e.waitingChange(context.WithoutCancel(ctx), h.sshGuard()); reason != "" {
+		return refuse(reason, nil)
 	}
 	dropAlive, err := holdAlive(e.p(checks.HostJobAlivePath), e.RootUID, svc.GID)
 	if err != nil {
@@ -306,7 +327,9 @@ func runHostJob(ctx context.Context, h *hostJobEnv, conn net.Conn) int {
 			e.say("host-job: the units could not be written again: %v", err)
 		}
 		e.refreshFirewallUnits(ctx)
+		e.refreshSSHUnits(ctx)
 	}
+	h.requestID = req.ID
 	h.note = func(found []string) bool {
 		err := rec.Found(req.ID, found)
 		if err != nil {

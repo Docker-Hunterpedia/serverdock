@@ -64,6 +64,7 @@ const (
 	TextSelfUpdate  = "ServerDock is updating itself."
 	TextPaused      = "ServerDock is paused (an update or a restore is under way)."
 	TextDeadman     = "A firewall change is waiting for Keep. Keep it or go back first."
+	TextSSHDeadman  = "A change of SSH sign-in is waiting for Keep. Keep it or go back first."
 	TextUFWStillOn  = "Kept. ufw is still on: run sudo ufw disable on the server. That leaves the FORWARD policy at ACCEPT, so then run sudo iptables -P FORWARD DROP and sudo ip6tables -P FORWARD DROP."
 	TextUFWForward  = "Kept, and ufw is off. Run on the server: sudo iptables -P FORWARD DROP and sudo ip6tables -P FORWARD DROP."
 	TextAdopting    = "An app is being adopted. Try again when that has finished."
@@ -86,6 +87,14 @@ const (
 	TextChecking      = "The server is being checked already. Try again in a moment."
 	TextFollowExpired = "These logs have not been followed for a while. Open them again."
 )
+
+// DeadmanText says which change waits, for what is refused while one does.
+func DeadmanText(fsys checks.FS) string {
+	if !checks.ChangeWaits(fsys, checks.HostFirewallChange) && checks.ChangeWaits(fsys, checks.HostSSHChange) {
+		return TextSSHDeadman
+	}
+	return TextDeadman
+}
 
 // reasonText is the fixed text of a refusal or a failure of job ("" for a read).
 func reasonText(job, reason string) string {
@@ -212,6 +221,38 @@ func reasonText(job, reason string) string {
 		return "ServerDock did not come back, and taking the change back did not work either. On the server run `sudo systemctl status serverdock` and look at " + checks.HostFoldersDropIn + "."
 	case ReasonTimerMasked:
 		return "A timer that installs updates is masked on this server, so nothing was changed. On the server run: `sudo systemctl unmask apt-daily.timer apt-daily-upgrade.timer`"
+	case ReasonSSHUnsure:
+		return "ServerDock cannot tell who SSH lets in here (Match, AllowUsers, a forced command, arguments of the daemon or a file it cannot read), so nothing was changed. Change SSH on the server."
+	case ReasonSSHUnloaded:
+		return "SSH's settings were changed but not loaded: the port or address in its files is not the one it listens on. A reload would move SSH, so nothing was changed. Run `sudo systemctl reload ssh` on the server, or undo the change."
+	case ReasonSSHNoAnswer:
+		return "SSH is not running or does not answer on its own port, so nothing was changed."
+	case ReasonSSHNoInclude:
+		return "SSH did not take ServerDock's setting (its main file may set it before the files of sshd_config.d), so nothing was changed."
+	case ReasonSSHNoKey:
+		return "No account that can act as root has a key that is sure to work, so nothing was changed. Add a key first."
+	case ReasonSSHRootOnly:
+		return "No account but root has a key that works and may use `sudo`, so root's sign-in stays."
+	case ReasonSSHMethods:
+		return "A key alone is not enough to sign in here (PubkeyAuthentication or AuthenticationMethods), so passwords stay."
+	case ReasonSSHLoosens:
+		return "Root's sign-in is stricter than that already, so nothing was changed. From \"off\", choose the server's own setting first."
+	case ReasonSSHChanged:
+		return "The SSH settings are not the ones you saw, so nothing was changed. Look at them again."
+	case ReasonSSHConsole:
+		return "SSH protection was reset at the server, so only the server allows it again: sudo serverdock ssh enable"
+	case ReasonChangeWaiting:
+		return "A change of the server's protection waits for Keep, so nothing was changed."
+	case ReasonSSHDied:
+		return "SSH did not answer after the reload, so the old settings were put back."
+	case ReasonSSHBackFailed:
+		return "SSH does not answer, and going back did not bring it back. Do not close an open session. Use your provider's console and run: sudo serverdock ssh reset"
+	case ReasonSSHNotRestored:
+		return "The old settings could not be put back, or SSH did not load them. Do not close an open session. In it, or in your provider's console, run: sudo serverdock ssh reset"
+	case ReasonSSHWasKept:
+		return "The change had been kept already, so it was not taken back. Make another change to return to the old setting."
+	case ReasonSSHGone:
+		return "That change already went back."
 	case hostfw.ReasonConsoleOff:
 		return "The firewall was turned off at the server, so only the server turns it on again: sudo serverdock firewall enable"
 	case hostfw.ReasonOther:
@@ -236,7 +277,7 @@ func reasonText(job, reason string) string {
 		return TextUFWStillOn
 	case hostfw.ReasonUFWForward:
 		return TextUFWForward
-	case hostfw.ReasonSession:
+	case hostfw.ReasonSession, ReasonSSHSession:
 		return "Only the session that made the change can keep it."
 	case ReasonInstall:
 		return "unattended-upgrades could not be installed. See `journalctl -u 'serverdock-host-job@*'`."
@@ -352,8 +393,23 @@ type Deps struct {
 	fw   firewallSide
 	// Alert tells the administrators of a change that outlives a session.
 	Alert func(job int64, title, detail string)
-	Log   *slog.Logger
-	Now   func() time.Time
+	// SSHAlerts tells of failed sign-ins (plan 0060 D5); nil: nothing is told.
+	SSHAlerts interface {
+		SSHGuessed(address, account string)
+		SSHGuessedOver()
+		SSHFailures(count int)
+		SSHFailuresOver()
+		SSHUnjudged()
+		SSHJudged()
+		SSHWayFailed(notice string)
+		SSHWayFine()
+	}
+	// OwnNetworks reads this server's addresses and its containers' networks (nil: the
+	// interfaces).
+	OwnNetworks func() ([]netip.Prefix, error)
+	signInCache signInCache
+	Log         *slog.Logger
+	Now         func() time.Time
 	// Sleep waits d or until ctx ends (nil: a timer that exists only while a job follows).
 	Sleep func(ctx context.Context, d time.Duration) error
 }
@@ -468,6 +524,8 @@ type Payload struct {
 	Values      map[string]string `json:"values,omitempty"`
 	RequestID   string            `json:"request_id"`
 	RequestedBy string            `json:"requested_by"`
+	// Weakens: the change of SSH's settings takes a limit away, which is told (plan 0060).
+	Weakens bool `json:"weakens,omitempty"`
 	// Follow: ServerDock restarted during the job. Ask for nothing; follow the record.
 	Follow bool `json:"follow,omitempty"`
 }
@@ -569,9 +627,12 @@ func (d *Deps) busy(ctx context.Context, jobID int64) string {
 		return TextSelfUpdate
 	case d.Paused != nil && d.Paused():
 		return TextPaused
-	case checks.HostChangeArmed(d.FS):
+	}
+	// One past its time goes back first.
+	d.EndOverdue(ctx)
+	if checks.HostChangeArmed(d.FS) {
 		d.watchWaiting()
-		return TextDeadman
+		return DeadmanText(d.FS)
 	}
 	if jobID == 0 && d.Jobs != nil {
 		if on, err := d.Jobs.HostJobActive(ctx); err != nil || on {
@@ -595,7 +656,12 @@ func (d *Deps) enqueue(ctx context.Context, c actions.Call, job string, values m
 	if _, err := rand.Read(b); err != nil {
 		return EnqueueOut{}, err
 	}
-	raw, _ := json.Marshal(Payload{Job: job, Values: values, RequestID: hex.EncodeToString(b), RequestedBy: c.Actor.ID()})
+	weak := false
+	if job == JobSSHSet {
+		old, ok := ReadSSHSettings(d.FS)
+		weak = ok && weakens(old, SSHSettings{Password: values["password"], Root: values["root"]})
+	}
+	raw, _ := json.Marshal(Payload{Job: job, Values: values, RequestID: hex.EncodeToString(b), RequestedBy: c.Actor.ID(), Weakens: weak})
 	id, err := d.Queue.EnqueueHostJob(ctx, raw)
 	if other := (*jobs.HostBusyError)(nil); errors.As(err, &other) {
 		return EnqueueOut{}, actions.Conflict("%s", busyText(other.Kind)+atConsole(job, values))

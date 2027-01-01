@@ -1452,6 +1452,9 @@ func runServer(ctx context.Context, cfg serverConfig, log *slog.Logger, ready fu
 		DiskFree: func() (uint64, error) { _, free, err := statfs(cfg.Data); return free, err },
 		Codes:    authStore, Alert: alertEngine.ServerAccess, FolderInUse: folderInUse(st), FolderProblem: folderProblem(dirs), Own: ownChecks(cfg.Data)}
 	wireHostAccess(hostJobs)
+	hostJobs.SSHAlerts = alertEngine
+	hostUpd.EndOverdue, maint.endOverdue = hostJobs.EndOverdue, hostJobs.EndOverdue
+	go hostJobs.CheckSSHWayBack(ctx) // once: a way back may have failed while ServerDock was down
 	hostJobs.FirewallAlert, hostJobs.PortApps = alertEngine.Firewall, firewallPortApps(st)
 	hostJobs.FirewallPortsAlert = alertEngine.FirewallPorts
 	hostUpd.EnableOutcome = hostJobs.EnableOutcome
@@ -1634,7 +1637,7 @@ func runServer(ctx context.Context, cfg serverConfig, log *slog.Logger, ready fu
 			return hostupdate.SafeHostname(hostName)
 		},
 		Storage: maint.restoreStorage, UseCode: authStore.UseCode, Alert: restoreAlert(alertEngine), Enqueue: sched.EnqueueStateRestore,
-		Jobs: jobStore, Sched: sched, Gate: gate, Audit: auditLog, Exit: stopForUpdate, Outside: runner.OutsideApps, SystemUpdate: hostUpd.RunUnderWay, FirewallWaits: hostJobs.FirewallWaiting,
+		Jobs: jobStore, Sched: sched, Gate: gate, Audit: auditLog, Exit: stopForUpdate, Outside: runner.OutsideApps, SystemUpdate: hostUpd.RunUnderWay, FirewallWaits: hostJobs.FirewallWaiting, SSHWaits: hostJobs.SSHWaiting,
 		StillAllowed: stillAdmin(authStore, st)})
 	restore.Register(reg, webRestore)
 	if err := webRestore.Settle(ctx); err != nil {
@@ -1662,6 +1665,9 @@ func runServer(ctx context.Context, cfg serverConfig, log *slog.Logger, ready fu
 	dailyHK.ServerCerts = ss.DailyServerCerts
 	restOfDaily := dailyHK.Daily
 	dailyHK.Daily = func(ctx context.Context) {
+		if hostJobs != nil {
+			hostJobs.DailySSH(ctx)
+		}
 		previewRows.Daily(ctx)
 		restOfDaily(ctx)
 	}

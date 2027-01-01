@@ -11,6 +11,7 @@
 - A stricter change goes back by itself after 3 minutes: the old file is renamed back by a timer, or by a unit at boot before SSH starts. It needs no free space and no ServerDock program.
 - Keep is a short request of the session that made the change. It needs a sign-in the journal shows, from outside the server and its containers, or a tick that SSH was not tested.
 - What a change came to is read from the files and from what sshd answers: nothing stores "kept".
+- While an SSH change or a firewall change waits, no other job, update of ServerDock, restore, upgrade or uninstall starts. The two share the lock code, the timer, the file write and the Keep bar, and nothing else (no common "confirm or go back" engine).
 - The way out is `sudo serverdock ssh reset`, or removing the one file by hand.
 
 **Consequences.** The `serverdock ssh` hardening commands of 0015 are not built; only `reset` and `enable` exist. Address blocking (fail2ban, CrowdSec) is not part of this. ServerDock cannot prove from a browser that SSH works from outside, and says so.

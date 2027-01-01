@@ -90,6 +90,9 @@ func (w *Web) blocked(ctx context.Context) error {
 	if w.cfg.FirewallWaits != nil && w.cfg.FirewallWaits() {
 		return errors.New("a firewall change is waiting for Keep; keep it or go back first")
 	}
+	if w.cfg.SSHWaits != nil && w.cfg.SSHWaits() {
+		return errors.New("an SSH change is waiting for Keep; keep it or go back first")
+	}
 	return TooSoon(w.cfg.Data, w.cfg.Now())
 }
 
