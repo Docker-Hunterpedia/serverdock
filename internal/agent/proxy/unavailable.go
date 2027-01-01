@@ -2,17 +2,23 @@ package proxy
 
 import (
 	"bytes"
+	"errors"
 	"html/template"
 	"math/rand/v2"
 	"net/http"
+	"strconv"
 	"strings"
 	"sync"
+
+	"github.com/caddyserver/caddy/v2"
+	"github.com/caddyserver/caddy/v2/modules/caddyhttp"
+	"go.uber.org/zap"
 
 	"github.com/Docker-Hunterpedia/serverdock/internal/proxyspec"
 )
 
-// The page a visitor sees while an app is not there (plan 0075): maintenance, a deploy or no
-// running container. A page that a person opened in a
+// The page a visitor sees while an app is not there (plan 0075): maintenance, a deploy, no
+// running container, or a container that does not answer. A page that a person opened in a
 // browser reloads by itself, with a way to stop it; everything else is answered as before.
 
 // waitPath is the proxy's own page behind "Stop reloading". No app receives it.
@@ -28,6 +34,7 @@ var (
 	awayMaintenance = away{title: "Down for maintenance", from: 30, seconds: 61}
 	awayDeploying   = away{"Back in a moment", "This app is being updated.", 10, 16}
 	awayNotRunning  = away{"Not available", "This app is not running at the moment.", 30, 61}
+	awayNoAnswer    = away{"Not available", "This app is not answering right now.", 30, 61}
 )
 
 func (a away) delay() int { return a.from + rand.IntN(a.seconds) }
@@ -161,4 +168,52 @@ func serveWait(w http.ResponseWriter, r *http.Request) bool {
 	}
 	writeOwnPage(w, http.StatusOK, ownPage{Title: "This page does not reload by itself", Again: to})
 	return true
+}
+
+// sent notes whether an answer has started.
+type sent struct {
+	http.ResponseWriter
+	started bool
+}
+
+// Unwrap keeps Flush, Hijack and the deadlines of the writer below.
+func (s *sent) Unwrap() http.ResponseWriter { return s.ResponseWriter }
+
+func (s *sent) WriteHeader(code int) {
+	s.started = s.started || code >= 200 || code == http.StatusSwitchingProtocols
+	s.ResponseWriter.WriteHeader(code)
+}
+
+func (s *sent) Write(b []byte) (int, error) {
+	s.started = true
+	return s.ResponseWriter.Write(b)
+}
+
+// serveUpstream hands the request to the reverse_proxy. When that fails before an answer
+// started, a browser gets a page with the same status instead of Caddy's empty one; an answer
+// of the app itself, whatever its status, passes. The log line names the
+// app by its configured name (guard is its entry's): nothing of the request is logged.
+func serveUpstream(w http.ResponseWriter, r *http.Request, next caddyhttp.Handler, guard int64) error {
+	if !wantsPage(r) {
+		return next.ServeHTTP(w, r)
+	}
+	s := &sent{ResponseWriter: w}
+	err := next.ServeHTTP(s, r)
+	var he caddyhttp.HandlerError
+	if s.started || !errors.As(err, &he) || he.StatusCode != http.StatusBadGateway && he.StatusCode != http.StatusGatewayTimeout {
+		return err
+	}
+	writeUnavailable(w, r, awayNoAnswer, he.StatusCode, "", "")
+	name, port := configuredName(r, guard)
+	if name == "" {
+		name = ":" + strconv.Itoa(port)
+	}
+	logNoAnswer(he.StatusCode, name)
+	return nil
+}
+
+// logNoAnswer is the one line of such a request: Caddy's own would not be written, since the
+// error is answered here.
+var logNoAnswer = func(status int, app string) {
+	caddy.Log().Named("serverdock_app").Error("the app did not answer", zap.Int("status", status), zap.String("app", app))
 }

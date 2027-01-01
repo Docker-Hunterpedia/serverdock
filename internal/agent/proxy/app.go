@@ -175,7 +175,7 @@ func answerPort(w http.ResponseWriter, r *http.Request, next caddyhttp.Handler, 
 	}
 	caddyhttp.SetVar(r.Context(), upstreamVar, e.pool.next(e.upstream))
 	StripForged(r, visit)
-	return next.ServeHTTP(w, r)
+	return serveUpstream(w, r, next, e.guard)
 }
 
 // lookup returns the entry for port; an unknown port or no table is "not running".

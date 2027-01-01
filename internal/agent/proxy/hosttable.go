@@ -202,7 +202,7 @@ func answerHost(w http.ResponseWriter, r *http.Request, next caddyhttp.Handler, 
 	}
 	caddyhttp.SetVar(r.Context(), upstreamVar, e.pool.next(e.upstream))
 	StripForged(r, visit)
-	return next.ServeHTTP(w, r)
+	return serveUpstream(w, r, next, e.guard)
 }
 
 // askedPort is ":<port>" when the visitor's address names a port (HTTPS is not on 443), so a

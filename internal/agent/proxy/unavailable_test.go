@@ -2,19 +2,25 @@ package proxy
 
 import (
 	"context"
+	"crypto/tls"
+	"io"
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"net/http/httptrace"
 	"net/url"
 	"regexp"
 	"slices"
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/caddyserver/caddy/v2/modules/caddyhttp"
 
+	"github.com/Docker-Hunterpedia/serverdock/internal/edgepolicy"
 	"github.com/Docker-Hunterpedia/serverdock/internal/proxyspec"
+	"github.com/Docker-Hunterpedia/serverdock/internal/reqlog"
 )
 
 // pageview adds what a browser sends for a page a person opens over HTTPS.
@@ -84,7 +90,7 @@ func TestTheDelayIsDrawnInItsRange(t *testing.T) {
 	for _, c := range []struct {
 		a        away
 		min, max int
-	}{{awayDeploying, 10, 25}, {awayMaintenance, 30, 90}, {awayNotRunning, 30, 90}} {
+	}{{awayDeploying, 10, 25}, {awayMaintenance, 30, 90}, {awayNotRunning, 30, 90}, {awayNoAnswer, 30, 90}} {
 		seen := map[int]int{}
 		for range 10_000 {
 			n := c.a.delay()
@@ -263,6 +269,257 @@ func TestTheWaitingPage(t *testing.T) {
 	}
 }
 
+// noAnswer sends r to up.example.com with a next handler in the reverse_proxy's place.
+func noAnswer(r *http.Request, next func(http.ResponseWriter, *http.Request) error) (*httptest.ResponseRecorder, error) {
+	w := httptest.NewRecorder()
+	r = r.WithContext(context.WithValue(r.Context(), caddyhttp.VarsCtxKey, map[string]any{}))
+	return w, serveHost(w, r, caddyhttp.HandlerFunc(next), false)
+}
+
+func TestTheContainerDoesNotAnswer(t *testing.T) {
+	awayTable(t)
+	var lines []string
+	old := logNoAnswer
+	logNoAnswer = func(status int, app string) { lines = append(lines, strconv.Itoa(status)+" "+app) }
+	t.Cleanup(func() { logNoAnswer = old })
+	failWith := func(status int) func(http.ResponseWriter, *http.Request) error {
+		return func(http.ResponseWriter, *http.Request) error { return caddyhttp.Error(status, io.ErrUnexpectedEOF) }
+	}
+	request := func(change func(*http.Request)) *http.Request {
+		r := httptest.NewRequest("GET", "https://up.example.com/private?token=hidden", nil)
+		change(r)
+		return r
+	}
+	for _, status := range []int{502, 504} {
+		// A page view, a sent form and plain HTTP all get a readable page with the same status.
+		for name, c := range map[string]struct {
+			change func(*http.Request)
+			reload bool
+		}{
+			"a page view": {pageview, true},
+			"a form":      {func(r *http.Request) { pageview(r); r.Method = "POST" }, false},
+			"plain HTTP":  {func(r *http.Request) { r.Header.Set("Accept", "text/html") }, false},
+		} {
+			w, err := noAnswer(request(c.change), failWith(status))
+			body, h := w.Body.String(), w.Header()
+			if n := delayOf(body); err != nil || w.Code != status || (n >= 30 && n <= 90) != c.reload || !strings.Contains(body, "This app is not answering right now.") ||
+				(h.Get("Connection") == "close") != c.reload || h.Get("Cache-Control") != "no-store" || h.Get("X-Robots-Tag") != "noindex" ||
+				h.Get("X-Content-Type-Options") != "nosniff" || h.Get("Content-Security-Policy") == "" || h.Get("Retry-After") != "" {
+				t.Errorf("%d %s: %d %v %v\n%s", status, name, w.Code, err, h, body)
+			}
+			for _, leak := range []string{"example.com", "10.0.0.2", "unexpected EOF", "connection refused"} {
+				if strings.Contains(body, leak) {
+					t.Errorf("%d %s: the page holds %q", status, name, leak)
+				}
+			}
+		}
+	}
+	if !slices.Equal(lines, []string{"502 up.example.com", "502 up.example.com", "502 up.example.com", "504 up.example.com", "504 up.example.com", "504 up.example.com"}) {
+		t.Errorf("logged: %q", lines)
+	}
+	lines = nil
+	// Everything else is left to Caddy as before.
+	passes := map[string]struct {
+		change func(*http.Request)
+		status int
+	}{
+		"an API client": {func(*http.Request) {}, 502},
+		"a gone caller": {pageview, 499},
+		"too large":     {pageview, 413},
+		"no upstream":   {pageview, 503},
+		"our own fault": {pageview, 500},
+	}
+	for name, c := range passes {
+		w, err := noAnswer(request(c.change), failWith(c.status))
+		if err == nil || w.Body.Len() != 0 || len(w.Header()) != 0 {
+			t.Errorf("%s: %v %d %q", name, err, w.Code, w.Body.String())
+		}
+	}
+	// An answer of the app, also a 502, passes; and an error after it started adds nothing.
+	w, err := noAnswer(request(pageview), func(w http.ResponseWriter, _ *http.Request) error {
+		w.WriteHeader(502)
+		_, _ = w.Write([]byte("the app's own"))
+		return nil
+	})
+	if err != nil || w.Code != 502 || w.Body.String() != "the app's own" || w.Header().Get("Connection") != "" {
+		t.Errorf("the app's 502: %v %d %q", err, w.Code, w.Body.String())
+	}
+	for name, start := range map[string]func(http.ResponseWriter){
+		"headers": func(w http.ResponseWriter) { w.WriteHeader(200) },
+		"a body":  func(w http.ResponseWriter) { _, _ = w.Write([]byte("half")) },
+	} {
+		var sofar string
+		w, err := noAnswer(request(pageview), func(w http.ResponseWriter, _ *http.Request) error {
+			start(w)
+			if name == "a body" {
+				sofar = "half"
+			}
+			return caddyhttp.Error(502, io.ErrUnexpectedEOF)
+		})
+		if err == nil || w.Code != 200 || w.Body.String() != sofar {
+			t.Errorf("after %s: %v %d %q", name, err, w.Code, w.Body.String())
+		}
+	}
+	// An early hint is not yet an answer.
+	w, err = noAnswer(request(pageview), func(w http.ResponseWriter, _ *http.Request) error {
+		w.WriteHeader(http.StatusEarlyHints)
+		return caddyhttp.Error(502, io.ErrUnexpectedEOF)
+	})
+	if err != nil || !strings.Contains(w.Body.String(), "not answering") {
+		t.Errorf("after 103: %v %q", err, w.Body.String())
+	}
+	if !slices.Equal(lines, []string{"502 up.example.com"}) {
+		t.Errorf("logged: %q", lines)
+	}
+}
+
+// Through a real Caddy: a dead container, one that breaks off, an app's own 502, a WebSocket,
+// the request log, and "Connection: close" over HTTP/2.
+func TestUnavailableThroughCaddy(t *testing.T) {
+	s := newSite(t, TLSPart{}, nil)
+	rogue := func(serve func(net.Conn)) string {
+		l, err := net.Listen("tcp", "127.0.0.1:0")
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = l.Close() })
+		go func() {
+			for {
+				c, err := l.Accept()
+				if err != nil {
+					return
+				}
+				go func() {
+					defer c.Close()
+					_, _ = c.Read(make([]byte, 4096))
+					serve(c)
+				}()
+			}
+		}()
+		return l.Addr().String()
+	}
+	mute := rogue(func(net.Conn) {})
+	half := rogue(func(c net.Conn) {
+		_, _ = io.WriteString(c, "HTTP/1.1 200 OK\r\nContent-Length: 100\r\n\r\nhalf")
+	})
+	own502 := rogue(func(c net.Conn) {
+		_, _ = io.WriteString(c, "HTTP/1.1 502 Bad Gateway\r\nContent-Length: 3\r\nConnection: close\r\n\r\nown")
+	})
+	socket := rogue(func(c net.Conn) {
+		_, _ = io.WriteString(c, "HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n\r\nhello")
+	})
+	dead := freeAddr(t)
+	p := TLSPart{ACME: ACME{Issuer: IssuerInternal}}
+	for name, upstream := range map[string]string{"dead": dead, "mute": mute, "half": half, "own": own502, "ws": socket} {
+		p.Domains = append(p.Domains, Domain{Host: name + ".example.com", Upstream: upstream, Guard: 3})
+	}
+	p.Domains = append(p.Domains, Domain{Host: "deploy.example.com", Static: proxyspec.Maintenance()})
+	s.apply(t, Desired{TLS: p})
+	t.Cleanup(CloseRequestLogs)
+	RequestLogs(s.cfg.DataDir)
+	if err := s.ap.SetPolicy(3, &edgepolicy.Policy{Version: 1, Log: logAll()}); err != nil {
+		t.Fatal(err)
+	}
+	page := map[string]string{"Accept": "text/html", "Sec-Fetch-Mode": "navigate", "Sec-Fetch-Dest": "document"}
+	for _, host := range []string{"dead", "mute"} {
+		resp, body := s.tlsDo(t, host+".example.com", host+".example.com", "/x?secret=1", page)
+		if resp.StatusCode != 502 || delayOf(body) < 30 || !strings.Contains(body, "This app is not answering right now.") || strings.Contains(body, "127.0.0.1") {
+			t.Errorf("%s: %d\n%s", host, resp.StatusCode, body)
+		}
+		// Without Accept: text/html, Caddy's empty answer as before.
+		resp, body = s.tlsDo(t, host+".example.com", host+".example.com", "/x", nil)
+		if resp.StatusCode != 502 || body != "" {
+			t.Errorf("%s for an API client: %d %q", host, resp.StatusCode, body)
+		}
+	}
+	if resp, body := s.tlsDo(t, "half.example.com", "half.example.com", "/", page); resp.StatusCode != 200 || body != "half" {
+		t.Errorf("breaks off: %d %q", resp.StatusCode, body)
+	}
+	if resp, body := s.tlsDo(t, "own.example.com", "own.example.com", "/", page); resp.StatusCode != 502 || body != "own" {
+		t.Errorf("the app's own 502: %d %q", resp.StatusCode, body)
+	}
+	c, err := tls.Dial("tcp", s.tlsAddr, &tls.Config{InsecureSkipVerify: true, ServerName: "ws.example.com"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer c.Close()
+	_ = c.SetDeadline(time.Now().Add(10 * time.Second))
+	_, _ = io.WriteString(c, "GET / HTTP/1.1\r\nHost: ws.example.com\r\nAccept: text/html\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n\r\n")
+	var got strings.Builder
+	for buf := make([]byte, 1024); !strings.Contains(got.String(), "hello"); {
+		n, err := c.Read(buf)
+		got.Write(buf[:n])
+		if err != nil {
+			break
+		}
+	}
+	if !strings.HasPrefix(got.String(), "HTTP/1.1 101") || !strings.HasSuffix(got.String(), "hello") {
+		t.Errorf("websocket: %q", got.String())
+	}
+
+	// The request log's line is the same with and without the page.
+	var dl []string
+	for end := time.Now().Add(5 * time.Second); len(dl) < 2 && time.Now().Before(end); time.Sleep(50 * time.Millisecond) {
+		dl = nil
+		read, err := RequestLogs(s.cfg.DataDir).Read(context.Background(), reqlog.ReadArgs{Service: 3})
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, e := range read.Lines {
+			if e.Domain == "dead.example.com" {
+				dl = append(dl, e.Method+" "+e.Path+" "+strconv.Itoa(e.Status)+" "+strconv.FormatBool(e.Aborted))
+			}
+		}
+	}
+	if len(dl) != 2 || dl[0] != "GET /x 502 false" || !strings.HasPrefix(dl[1], "GET /x") || !strings.HasSuffix(dl[1], " 502 false") {
+		t.Errorf("request log: %q", dl)
+	}
+
+	// An answer that reloads ends its connection, over HTTP/2 too; the same answer without a
+	// reload keeps it.
+	for _, h2 := range []bool{true, false} {
+		for _, reload := range []bool{true, false} {
+			tr := &http.Transport{
+				DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
+					return (&net.Dialer{}).DialContext(ctx, "tcp", s.tlsAddr)
+				},
+				TLSClientConfig:   &tls.Config{InsecureSkipVerify: true, ServerName: "deploy.example.com"},
+				ForceAttemptHTTP2: h2,
+			}
+			if !h2 {
+				tr.TLSNextProto = map[string]func(string, *tls.Conn) http.RoundTripper{}
+			}
+			var reused []bool
+			for range 2 {
+				trace := &httptrace.ClientTrace{GotConn: func(i httptrace.GotConnInfo) { reused = append(reused, i.Reused) }}
+				req, _ := http.NewRequestWithContext(httptrace.WithClientTrace(context.Background(), trace), "GET", "https://deploy.example.com/", nil)
+				req.Header.Set("Accept", "text/html")
+				if reload {
+					req.Header.Set("Sec-Fetch-Mode", "navigate")
+					req.Header.Set("Sec-Fetch-Dest", "document")
+				}
+				resp, err := tr.RoundTrip(req)
+				if err != nil {
+					t.Fatal(err)
+				}
+				_, _ = io.Copy(io.Discard, resp.Body)
+				resp.Body.Close()
+				if (resp.ProtoMajor == 2) != h2 {
+					t.Fatalf("protocol %s", resp.Proto)
+				}
+				if reload {
+					// Give the server's close (HTTP/2: GOAWAY, then the socket) time to arrive.
+					time.Sleep(1500 * time.Millisecond)
+				}
+			}
+			if reused[1] == reload {
+				t.Errorf("HTTP/2 %v, reload %v: second request reused the connection: %v", h2, reload, reused[1])
+			}
+			tr.CloseIdleConnections()
+		}
+	}
+}
+
 // The public ports answer the same way (answerPort), also for a port with no route.
 func TestAPublicPortAnswersTheSame(t *testing.T) {
 	old := table.Load()
@@ -280,13 +537,20 @@ func TestAPublicPortAnswersTheSame(t *testing.T) {
 		}
 		return w
 	}
-	fail := func(http.ResponseWriter, *http.Request) error { return nil }
-	for port, want := range map[int]string{8801: "This app is being updated.", 8899: "This app is not running at the moment."} {
+	fail := func(http.ResponseWriter, *http.Request) error { return caddyhttp.Error(502, io.EOF) }
+	var lines []string
+	oldLog := logNoAnswer
+	logNoAnswer = func(status int, app string) { lines = append(lines, strconv.Itoa(status)+" "+app) }
+	t.Cleanup(func() { logNoAnswer = oldLog })
+	for port, want := range map[int]string{8801: "This app is being updated.", 8802: "This app is not answering right now.", 8899: "This app is not running at the moment."} {
 		if w := send(port, "http://192.0.2.1/", fail); !strings.Contains(w.Body.String(), want) || delayOf(w.Body.String()) == 0 {
 			t.Errorf("port %d: %d %s", port, w.Code, w.Body.String())
 		}
 		if w := send(port, "http://192.0.2.1"+waitPath+"?to=/x", fail); w.Code != 200 || !strings.Contains(w.Body.String(), `<a href="/x">Try again</a>`) {
 			t.Errorf("port %d, waiting page: %d %s", port, w.Code, w.Body.String())
 		}
+	}
+	if !slices.Equal(lines, []string{"502 :8802"}) {
+		t.Errorf("logged: %q", lines)
 	}
 }
