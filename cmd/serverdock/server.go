@@ -54,6 +54,7 @@ import (
 	"github.com/Docker-Hunterpedia/serverdock/internal/hub"
 	"github.com/Docker-Hunterpedia/serverdock/internal/jobs"
 	"github.com/Docker-Hunterpedia/serverdock/internal/limits"
+	"github.com/Docker-Hunterpedia/serverdock/internal/loads"
 	"github.com/Docker-Hunterpedia/serverdock/internal/mcp"
 	"github.com/Docker-Hunterpedia/serverdock/internal/metrics"
 	notifych "github.com/Docker-Hunterpedia/serverdock/internal/notify"
@@ -946,9 +947,12 @@ func runServer(ctx context.Context, cfg serverConfig, log *slog.Logger, ready fu
 	}
 	var webRestore *restore.Web      // made with the actions; the jobs run only after that
 	var moveSched deploy.MoveCleaner // the scheduler, for the delete of a failed move's new app
+	// Set below, once the loads exist; no job runs before.
+	jobEndedLoads, sweepLoads := func() {}, func(context.Context) {}
 	sched, err := jobs.NewScheduler(jobs.Config{Store: jobStore, Log: log, Run: func(ctx context.Context, j jobs.Job) error {
 		switch j.Kind {
 		case jobs.KindHousekeeping:
+			sweepLoads(ctx)
 			return maint.runHousekeeping(ctx)
 		case jobs.KindUpdate:
 			return maint.upd.run(ctx, j)
@@ -972,9 +976,9 @@ func runServer(ctx context.Context, cfg serverConfig, log *slog.Logger, ready fu
 				return runner.Run(ctx, j)
 			}
 			return builds.engine.Run(ctx, j)
-		case jobs.KindBackup, jobs.KindRestore, jobs.KindBackupScheduled, jobs.KindRestoreTest, jobs.KindRestoreTestScheduled:
+		case jobs.KindBackup, jobs.KindRestore, jobs.KindDatabaseLoad, jobs.KindBackupScheduled, jobs.KindRestoreTest, jobs.KindRestoreTestScheduled:
 			return backupRunner.Run(ctx, j)
-		case jobs.KindVolumeBackup, jobs.KindVolumeBackupScheduled, jobs.KindVolumeRestore:
+		case jobs.KindVolumeBackup, jobs.KindVolumeBackupScheduled, jobs.KindVolumeRestore, jobs.KindVolumeLoad:
 			return tr.VolumeJobs(ctx, j)
 		case jobs.KindAdopt, jobs.KindAdoptReturn:
 			return adoptRun.Run(ctx, j)
@@ -1009,6 +1013,10 @@ func runServer(ctx context.Context, cfg serverConfig, log *slog.Logger, ready fu
 			}
 			if len(moved) > 0 && tr.Hooks.MoveSettle != nil {
 				bg.Go(func() { tr.Hooks.MoveSettle(cpCtx) })
+			}
+			// Plan 0057: the file of a load goes with its job, however that ended.
+			if j.Kind == jobs.KindDatabaseLoad || j.Kind == jobs.KindVolumeLoad {
+				jobEndedLoads()
 			}
 			svc := deploy.ServiceOfJob(j)
 			if runner == nil {
@@ -1226,8 +1234,37 @@ func runServer(ctx context.Context, cfg serverConfig, log *slog.Logger, ready fu
 	}
 	var trackLocks *deploy.ServiceLocks // set below, with the runner's
 	var liveLogs *deploy.LiveLogs       // made below; a terminal asks it which container to open
+	// The files of "Load data" (plan 0057). The first reading of a dump asks the database, so
+	// it is the backup runner's.
+	dockerFree := func(ctx context.Context) (uint64, error) {
+		root, err := docker.DataRoot(ctx)
+		if err != nil {
+			return 0, err
+		}
+		return agentupgrade.FreeBytes(root)
+	}
+	loadStore := loads.New(loads.Config{DB: st, Dir: filepath.Join(cfg.Data, "loads"), Free: agentupgrade.FreeBytes, Log: log,
+		Docker: func(ctx context.Context) (uint64, bool, error) {
+			free, err := dockerFree(ctx)
+			if err != nil {
+				return 0, false, err
+			}
+			root, err := docker.DataRoot(ctx)
+			if err != nil {
+				return 0, false, err
+			}
+			same, err := agentupgrade.SameDisk(cfg.Data, root)
+			return free, same, err
+		},
+		Analyze: func(ctx context.Context, l loads.Load, path string) (string, any, error) {
+			if l.Kind == loads.Volume {
+				return tr.AnalyzeFiles(ctx, l, path)
+			}
+			return backupRunner.Analyze(ctx, l, path)
+		}})
 	// Plan 0047: what takes a person's access away ends their terminals at once.
 	authStore.OnRevoked(func(r auth.Revoked) {
+		loadStore.Revoked(r)
 		terminals.EndFor(terminal.Of{Session: r.Session, User: r.User, ExceptSession: r.Except}, terminal.SignedOut)
 	})
 	authStore.CancelsJobs(sched)
@@ -1235,11 +1272,13 @@ func runServer(ctx context.Context, cfg serverConfig, log *slog.Logger, ready fu
 	routes.SessionsEnded = func(keep string) {
 		terminals.EndFor(terminal.Of{All: true, ExceptSession: keep}, terminal.SignedOut)
 	}
+	tr.DockerFree = dockerFree
 	tr.wire(trackDeps{Stopping: ctx, DB: st, Box: box, Ops: opsClient, Jobs: sched, Reg: reg, Instance: installID, Log: log, S3Dial: s3Dial, Dirs: dirs, Refresh: authStore,
 		OpenWrapped: func(aad string, ct []byte) ([]byte, error) { return secretbox.OpenBackup(cfg.Data, box, aad, ct) },
 		Runner:      func() *deploy.Runner { return runner }, Locks: func() *deploy.ServiceLocks { return trackLocks },
 		VolumeAlert: alertEngine.VolumeCopyFinished,
 		Auth:        authStore, Hub: h, Terminals: terminals, Alerts: alertEngine, PanelHosts: cfg.PanelHosts, DockerRoot: docker.DataRoot, Outbound: notifyPolicy(st, docker),
+		Loads:    loadStore,
 		LiveLogs: func() *deploy.LiveLogs { return liveLogs }})
 	proxy.SetDNS01(dnsSide) // the DNS checks of this server's certificates
 	builds.engine.Servers = resolver
@@ -1329,6 +1368,18 @@ func runServer(ctx context.Context, cfg serverConfig, log *slog.Logger, ready fu
 	backupDeps.Replacing, backupDeps.Restored = templates.Restoring(templateDeps)
 	lowest := uploads.LowestFree(agentupgrade.FreeBytes, docker.DataRoot)
 	backupDeps.FreeDisk = func() (uint64, error) { return lowest(cfg.Data) }
+	jobEndedLoads = loadStore.JobEnded
+	sweepLoads = func(ctx context.Context) {
+		if err := loadStore.Sweep(ctx); err != nil {
+			log.Warn("an ended load could not be cleared away", "err", err.Error())
+		}
+	}
+	loadStore.Register(reg, func(ctx context.Context, service int64, volume string) error {
+		return tr.LoadTarget(ctx, service, volume)
+	})
+	backupDeps.Loads = loadStore
+	backupDeps.DockerFree = dockerFree
+	backupDeps.Stopping, backupDeps.CheckSignIn = ctx, routes.CheckSignIn
 	backupRunner = backup.Register(reg, backupDeps)
 	// The one system invoker serves the job runner (it runs each job as the actor that
 	// queued it) and the reconciler (its two system-only actions).
@@ -1402,6 +1453,15 @@ func runServer(ctx context.Context, cfg serverConfig, log *slog.Logger, ready fu
 	locks := &deploy.ServiceLocks{}
 	trackLocks = locks
 	backupDeps.Locks = locks
+	// A load that was cut off holds its database until it is settled, so the lock is taken
+	// before any job runs (plan 0057, D6).
+	if err := loadStore.Boot(ctx); err != nil {
+		log.Warn("the uploads of before could not be ended", "err", err.Error())
+	}
+	settleLoads, err := backupRunner.SettleLoads(ctx)
+	if err != nil {
+		return fmt.Errorf("settle the loads that were cut off: %w", err)
+	}
 	// Queue the next run of every backup schedule that has none (one pass at start).
 	if err := backupDeps.EnsureSchedules(ctx); err != nil {
 		log.Warn("backup schedules could not be queued", "err", err.Error())
@@ -1735,7 +1795,8 @@ func runServer(ctx context.Context, cfg serverConfig, log *slog.Logger, ready fu
 		log.Warn("alerts: a recorded alert could not be sent", "err", err.Error())
 	}
 	srv := api.New(api.Config{
-		SPA: web.FS(), Sessions: authStore, Actions: reg, Tokens: api.NewTokenVerifier(authStore), PanelHosts: cfg.PanelHosts, Panel: routes,
+		Loads: loadStore,
+		SPA:   web.FS(), Sessions: authStore, Actions: reg, Tokens: api.NewTokenVerifier(authStore), PanelHosts: cfg.PanelHosts, Panel: routes,
 		Auth:       api.NewAuthHandlers(api.AuthDeps{Auth: authStore, Hasher: hasher, Audit: auditLog, Limits: lim, Log: log, SignInFailed: shieldDeps.SignInFailed, PanelDomain: routes.PanelDomain, Joined: joinedAlert(alertEngine), Reset: loginResetDeps(resets, alertEngine)}),
 		Access:     shieldDeps.Access,
 		DebugExtra: []func(*http.ServeMux){h.DebugRoutes}, Log: log, WritesClosed: gate.Closed, Hooks: builds.hooks,
@@ -1816,6 +1877,7 @@ func runServer(ctx context.Context, cfg serverConfig, log *slog.Logger, ready fu
 			// agent answers.
 			select {
 			case <-gateOpen:
+				bg.Go(func() { settleLoads(schedCtx) })
 				backupRunner.SweepRestoreTests(schedCtx)
 				tr.Start(schedCtx)
 			case <-schedCtx.Done():
@@ -2105,7 +2167,7 @@ func startMoveSettle(ctx context.Context, bg *sync.WaitGroup, settle func(contex
 // that server's resync.
 func settledAfterJob(kind string) bool {
 	switch kind {
-	case jobs.KindVolumeBackup, jobs.KindVolumeBackupScheduled, jobs.KindVolumeRestore, jobs.KindServiceStop, jobs.KindServiceStart:
+	case jobs.KindVolumeBackup, jobs.KindVolumeBackupScheduled, jobs.KindVolumeRestore, jobs.KindVolumeLoad, jobs.KindServiceStop, jobs.KindServiceStart:
 		return true
 	}
 	return false

@@ -30,7 +30,7 @@ const refused = {
 	changes: 'approve reject',
 	compose: 'deploy',
 	cron: 'create remove run stop update',
-	databases: 'close_access create health_reset open_access pooler_remove pooler_set slow_queries_set upgrade upgrade_try upgrade_undo',
+	databases: 'close_access create health_reset load open_access pooler_remove pooler_set slow_queries_set upgrade upgrade_try upgrade_undo',
 	deploys: 'cancel',
 	dns: 'address_set confirm_machine zone_remove zone_set',
 	domains: 'add dns_fix dns_set remove retry set_redirect set_test_certs set_via use_automatic use_certificate use_internal_ca',
@@ -43,6 +43,7 @@ const refused = {
 	housekeeping: 'run_now set set_task',
 	image_hooks: 'create delete',
 	internal_ca: 'confirm confirm_server create remove replace',
+	loads: 'begin cancel',
 	members: 'invite invite_cancel remove set_role sign_out',
 	moves: 'cancel copy go_back move',
 	netdata: 'refresh remove set tor_accept',
@@ -63,7 +64,7 @@ const refused = {
 	tokens: 'create revoke',
 	tunnel: 'create remove retry',
 	updates: 'check',
-	volumes: 'accept_copy backup keep_current remove_kept restore schedule_set switch',
+	volumes: 'accept_copy backup keep_current remove_kept restore schedule_set switch load',
 	webhooks: 'create delete'
 };
 export const REFUSED = new Set(Object.entries(refused).flatMap(([group, names]) => names.split(' ').map((name) => `${group}.${name}`)));

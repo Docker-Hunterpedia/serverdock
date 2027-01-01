@@ -67,13 +67,15 @@ export function sizeWords(s: Spare): string {
 export const SPARE_STATE: Record<string, string> = { filling: 'Being filled', ready: 'Restored and ready', kept: 'Kept', failed: 'Failed', found: 'Found' };
 
 function origin(s: Spare): string {
+	if (s.reason === 'load') return 'Loaded from a file';
 	if (s.reason === 'restore') return s.backup ? `Restored from copy ${s.backup}` : 'Restored from a copy';
 	return s.reason === 'upgrade' ? 'From an upgrade' : s.reason === 'undo' ? 'From an undone upgrade' : 'Found earlier';
 }
 
 /** State and origin, to tell one volume from another before it is deleted: "Kept. Restored from copy 3." */
 export function spareKind(s: Spare): string {
-	return `${SPARE_STATE[s.state] ?? s.state}. ${origin(s)}.`;
+	const state = s.state === 'ready' && s.reason === 'load' ? 'Loaded and ready' : (SPARE_STATE[s.state] ?? s.state);
+	return `${state}. ${origin(s)}.`;
 }
 
 /** Why a volume exists beside the one in use. */

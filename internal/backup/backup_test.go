@@ -137,7 +137,13 @@ var admin = func() actions.Actor {
 
 func newRig(t *testing.T) *rig {
 	t.Helper()
-	st := storetest.Open(t)
+	return newRigIn(t, t.TempDir())
+}
+
+// newRigIn is newRig with its database in dir: one that is there is opened as it is.
+func newRigIn(t *testing.T, dir string) *rig {
+	t.Helper()
+	st := storetest.OpenIn(t, dir)
 	log := slog.New(slog.NewTextHandler(io.Discard, nil))
 	al, err := audit.New(st, log)
 	if err != nil {
@@ -235,13 +241,16 @@ func (g *rig) target() {
 }
 
 // runJob picks the queued job of the given id and runs it through the runner.
-func (g *rig) runJob(id int64) error {
+func (g *rig) runJob(id int64) error { return g.runJobCtx(context.Background(), id) }
+
+// runJobCtx is runJob with the job's own context.
+func (g *rig) runJobCtx(ctx context.Context, id int64) error {
 	g.t.Helper()
 	j, err := g.sched.Store().Get(context.Background(), id)
 	if err != nil {
 		g.t.Fatal(err)
 	}
-	return g.run.Run(context.Background(), j)
+	return g.run.Run(ctx, j)
 }
 
 func TestTargetIsSealedAndNeverReturned(t *testing.T) {

@@ -17,6 +17,8 @@ import (
 	"github.com/Docker-Hunterpedia/serverdock/internal/deploy"
 	"github.com/Docker-Hunterpedia/serverdock/internal/hub"
 	"github.com/Docker-Hunterpedia/serverdock/internal/jobs"
+	"github.com/Docker-Hunterpedia/serverdock/internal/loadfile"
+	"github.com/Docker-Hunterpedia/serverdock/internal/loads"
 	"github.com/Docker-Hunterpedia/serverdock/internal/mcp"
 	"github.com/Docker-Hunterpedia/serverdock/internal/netpolicy"
 	"github.com/Docker-Hunterpedia/serverdock/internal/secretbox"
@@ -48,6 +50,8 @@ type trackDeps struct {
 	Locks  func() *deploy.ServiceLocks
 	// VolumeAlert raises or clears a volume copy's alert.
 	VolumeAlert func(service int64, volume, problem string)
+	// Loads are the files of "Load data" (plan 0057).
+	Loads *loads.Store
 	// Plan 0047's tracks (wire_terminal.go, wire_explorer.go, wire_ailogs.go, wire_push.go).
 	// Terminals is told of revoked sessions and deleted apps; Hub has the duplex call.
 	Auth      *auth.Store
@@ -75,6 +79,12 @@ type tracks struct {
 	SetInvoker   func(*actions.SystemInvoker)
 	VolumeStart  func(ctx context.Context) error
 	VolumeSettle func(ctx context.Context, since time.Time)
+	// LoadTarget says whether files can be loaded into a volume, and AnalyzeFiles reads an
+	// uploaded archive for one (plan 0057).
+	LoadTarget func(ctx context.Context, service int64, volume string) error
+	// DockerFree is set before wire: the free space of Docker's data folder.
+	DockerFree   func(ctx context.Context) (uint64, error)
+	AnalyzeFiles func(ctx context.Context, l loads.Load, path string) (string, loadfile.Findings, error)
 	// Plan 0047: the terminal's WebSocket (nil: no such route), what runs once at start after
 	// the local agent answers, and what the MCP server is given besides.
 	TerminalAttach http.HandlerFunc
@@ -88,8 +98,14 @@ func newTracks() *tracks {
 		SetInvoker:   func(*actions.SystemInvoker) {},
 		VolumeStart:  func(context.Context) error { return nil },
 		VolumeSettle: func(context.Context, time.Time) {},
-		Start:        func(context.Context) {},
-		MCP:          func(*mcp.Config) {},
+		LoadTarget: func(context.Context, int64, string) error {
+			return actions.Unavailable("loading files is not available in this version of ServerDock")
+		},
+		AnalyzeFiles: func(context.Context, loads.Load, string) (string, loadfile.Findings, error) {
+			return "", loadfile.Findings{}, loads.Refuse("loading files is not available in this version of ServerDock")
+		},
+		Start: func(context.Context) {},
+		MCP:   func(*mcp.Config) {},
 		VolumeJobs: func(context.Context, jobs.Job) error {
 			return errors.New("volume jobs are not available in this version of ServerDock")
 		},

@@ -5,6 +5,7 @@ package actions
 // refuses another one. Since plan 0047 it also pins who may call at all, and the actions that
 // change something are pinned as well. None of them is in member.go, so members are refused all.
 var pinnedReads = map[string]pinned{
+	"loads.get": {scope: ScopeAdmin, sessionOnly: true}, // plan 0057: names accounts and tables
 	// Plan 0051: the values of shared variables, for a signed-in admin with a one-time code.
 	"projects.variables_reveal": {scope: ScopeAdmin, sensitive: true, sessionOnly: true, auditRead: true, ownCode: true},
 	"backups.targets":           {scope: ScopeAdmin}, // shows addresses
@@ -40,6 +41,12 @@ var pinnedReads = map[string]pinned{
 
 // pinnedChanges is the same for the actions of plan 0047 that change something.
 var pinnedChanges = map[string]pinned{
+	// Plan 0057: a signed-in administrator only. databases.load asks for a code itself unless
+	// the database is empty.
+	"loads.begin":    {risk: RiskMutate, scope: ScopeAdmin, sensitive: true, sessionOnly: true},
+	"loads.cancel":   {risk: RiskMutate, scope: ScopeAdmin, sensitive: true, sessionOnly: true},
+	"databases.load": {risk: RiskDestructive, scope: ScopeAdmin, sessionOnly: true},
+	"volumes.load":   {risk: RiskMutate, scope: ScopeAdmin, sessionOnly: true},
 	// Plan 0051: one write changes what many services run.
 	"projects.variables_set": {risk: RiskMutate, scope: ScopeAdmin, sensitive: true, sessionOnly: true},
 	// Plan 0054: removes containers that nothing else describes. The name is typed.

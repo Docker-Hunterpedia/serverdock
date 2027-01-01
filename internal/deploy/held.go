@@ -28,6 +28,8 @@ const (
 // heldRules holds every registered action that is not a read and takes no "service". A test
 // goes over the registry, so a new one fails until someone decides here.
 var heldRules = map[string]heldRef{
+	// Plan 0057: they name an upload, which is of one app; loads.begin names it.
+	"loads.cancel": heldNone,
 	// Plan 0053: a held app's networks are not changed.
 	"networks.save": heldProject, "networks.delete": heldProject, "networks.preset": heldProject,
 	"networks.shared_create": heldMembers, "networks.shared_delete": heldNetwork, "networks.test": heldNone,
@@ -133,7 +135,7 @@ var heldRules = map[string]heldRef{
 	// Only the scheduler runs these, for a job that was judged when it was queued and picked.
 	"backups.run_scheduled": heldNone, "backups.run_scheduled_test": heldNone, "volumes.run_scheduled": heldNone, "autoupdate.run": heldNone,
 	"jobs.run_backup": heldNone, "jobs.run_restart": heldNone, "jobs.run_stop": heldNone, "jobs.run_start": heldNone, "jobs.run_restore_test": heldNone,
-	"jobs.run_volume_backup": heldNone, "jobs.run_volume_restore": heldNone, "jobs.run_preview_step": heldNone,
+	"jobs.run_volume_backup": heldNone, "jobs.run_volume_restore": heldNone, "jobs.run_volume_load": heldNone, "jobs.run_preview_step": heldNone,
 	"reconciler.remove_network": heldNone, "reconciler.finish_deploy": heldNone, "reconciler.stop_stopped": heldNone, "reconciler.remove_container": heldNone, // the resync leaves a held app alone
 	"reconciler.start_outside": heldNone, // it starts only what its own deploy stopped
 }

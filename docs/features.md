@@ -72,6 +72,7 @@ Legend: **P1** MVP · **P2** multi-server & builds · **P3** switching, ShieldDo
 | Volume backups (**built, plan 0042**; [guide](guides/volume-backups.md)); incremental copies (open) | P2 | Cosmos, Coolify |
 | **Automated restore tests**: every 1 to 90 days a scheduled database backup is restored into a throwaway container and read back; also on demand — **built, plan 0038** | P2 | gap nobody fills |
 | Restore with approval and a pre-restore snapshot | P1 | ours |
+| Load a dump into a managed database, or an archive of files into a new volume (**built, plan 0057**; [guide](guides/loading-data.md)) | P2 | |
 
 ## 6. Servers & multi-server
 

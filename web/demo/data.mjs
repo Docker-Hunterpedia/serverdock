@@ -232,6 +232,8 @@ export function createData({ version = '0.3.0', now = Date.now, ufw = false } = 
 		// Database health (plan 0064): a reading of the demo's Postgres, with and without the query texts.
 		'databases.health': (b) => health(b.service, false),
 		'databases.health_texts': (b) => health(b.service, true),
+		// "Load a dump" (plan 0057): the demo has no load under way.
+		'loads.get': () => ({}),
 		'backups.list': (b) => ({ service: b.service, engine: b.service === 'blog/cache' ? 'redis' : 'postgres', keep: 7, restore_test_days: 0, schedule: '0 3 * * *', next_run: ahead(0.6), timezone: 'UTC', target: true, backups: [backup(12, 400), backup(11, 400 + DAY), backup(10, 400 + 2 * DAY)], restores: [] }),
 		'backups.targets': () => ({ targets: [{ id: 1, name: 'Offsite', kind: 's3', configured: true, default: true, copies: 3, endpoint: 'https://s3.example.com', bucket: 'serverdock-backups', region: 'eu-central-1', prefix: 'demo', access_key: 'DEMO', has_secret: true, allow_http: false, allow_private: false, path_style: false, state_archives: true, updated_at: ago(30 * DAY) }], backup_roots: [], default_dir: '/var/lib/serverdock/backups', waiting: '' }),
 		'backups.target_get': () => ({ configured: true, endpoint: 'https://s3.example.com', bucket: 'serverdock-backups', region: 'eu-central-1', prefix: 'demo', access_key: 'DEMO', has_secret: true, allow_http: false, allow_private: false, path_style: false, updated_at: ago(30 * DAY) }),

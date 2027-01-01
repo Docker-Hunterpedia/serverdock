@@ -80,6 +80,11 @@ These are faults of v0.2.1.
 - Turn the firewall off with `sudo serverdock firewall off`. [Guide](https://serverdock.oday-bakkour.com/docs/guides/firewall/#on-the-server).
 - On each project choose **Open project** and allow internet everywhere. [Guide](https://serverdock.oday-bakkour.com/docs/guides/networks/#good-to-know).
 
+## After v0.3.0 (not released)
+
+### New
+- **Load a dump or files.** Bring a Postgres, MySQL, MongoDB or Redis dump into a managed database, or a `.tar` of files into a new volume, from the dashboard. A backup is taken first, access from outside is turned off, and a file that leaves nothing behind is reported as failed. [Guide](https://serverdock.oday-bakkour.com/docs/guides/loading-data/).
+
 ## v0.2.1 — 2026-12-29
 
 The first passkey of an account can sign in, adding a first domain is easier, and two-factor is asked at sign-in instead of at every step.

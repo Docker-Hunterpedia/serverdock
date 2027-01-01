@@ -89,6 +89,8 @@ var copyTables = map[string]string{
 	// Plan 0053: own networks are copied by name; shared ones never, and the answer says so.
 	"network_members":   copied,
 	"terminal_sessions": reset, "database_readers": reset,
+	// Plan 0057: a load was of the original's database or volume; nothing of it is the copy's.
+	"loads":             reset,
 	"service_positions": reset, // plan 0051: the copy's cards are placed afresh
 }
 
