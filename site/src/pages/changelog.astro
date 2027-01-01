@@ -1,0 +1,56 @@
+---
+// The changelog (plan 0076), built from CHANGELOG.md, so a new release appears by itself.
+import { getCollection } from 'astro:content';
+import Base from '../layouts/Base.astro';
+import PageHead from '../components/PageHead.astro';
+import Toc from '../components/Toc.astro';
+import { REPO, SITE } from '../config';
+import { RELEASE } from '../lib/status';
+import { REPO_ROOT, addScrollCue, assertNoSymlinks, focusablePre, taskListRole } from '../lib/docs.mjs';
+import { publishedVersions } from '../lib/changelog.mjs';
+
+assertNoSymlinks(REPO_ROOT, 'CHANGELOG.md');
+const [file] = await getCollection('changelog');
+const html = taskListRole(addScrollCue(focusablePre(file.rendered!.html)))
+	// A link to this website is a link inside it.
+	.replaceAll(`href="${SITE}/`, 'href="/');
+const versions = publishedVersions(html, RELEASE?.version);
+const inWords = (d: string) => new Date(`${d}T00:00:00Z`).toLocaleDateString('en-GB', { day: 'numeric', month: 'long', year: 'numeric', timeZone: 'UTC' });
+---
+
+<Base title="Changelog" description="What is new in each published release of ServerDock: new features, fixes, breaking changes and what to do before you upgrade." path="/changelog/">
+	<PageHead kicker="Changelog" title="What is new.">
+		<p class="lead">Every published release of ServerDock, newest first. ServerDock looks for a new release once a day, unless you turn that off, and shows <b>Update</b> to administrators.</p>
+		<p class="rel-links"><a href="/docs/guides/update-serverdock/">How to update</a> <a href={`${REPO}/releases`}>All releases on GitHub<span class="ext" aria-hidden="true"></span></a></p>
+	</PageHead>
+	<div class="sec">
+		<div class="wrap rel-page">
+			<Toc title="Versions" items={versions.map((v) => ({ href: `#v${v.number}`, label: `v${v.number}` }))} />
+			<div class="rel-list">
+				{versions.map((v, i) => (
+					<section class="rel" aria-labelledby={`v${v.number}`}>
+						<div class="rel-head">
+							<h2 id={`v${v.number}`}>v{v.number}</h2>
+							<p class="rel-meta">
+								{v.date && <time datetime={v.date}>{inWords(v.date)}</time>}
+								{i === 0 && <span class="next">Latest</span>}
+								<a href={`${REPO}/releases/tag/v${v.number}`}>Release on GitHub<span class="sr-only">: v{v.number}</span><span class="ext" aria-hidden="true"></span></a>
+							</p>
+						</div>
+						<div class="rel-main">
+							{v.parts.map((p) => p.fold ? (
+								// The id is on the body, inside: a browser opens the closed section for a link to it.
+								<details class:list={['rel-sec', { 'rel-warn': p.warn }]} open={p.open}>
+									<summary><h3 set:html={p.titleHtml} />{p.count > 0 && <span class="rel-count">{p.count}<span class="sr-only">{p.count === 1 ? ' entry' : ' entries'}</span></span>}</summary>
+									<div class="doc rel-body" id={p.id}><Fragment set:html={p.html} /></div>
+								</details>
+							) : (
+								<div class:list={['doc', 'rel-open', { 'rel-warn': p.warn }]} set:html={p.html} />
+							))}
+						</div>
+					</section>
+				))}
+			</div>
+		</div>
+	</div>
+</Base>

@@ -147,8 +147,8 @@ Set by the maintainer on 2026-12-28, in four parts: [plan 0048](plans/0048-phase
 ### Website, right after v0.3.0
 
 - [ ] **Live demo** of the dashboard with sample data, inside the browser and on its own address ([plan 0072](plans/0072-live-demo.md))
-- [ ] **Compare page** with CapRover and Dokku, every cell with a source and a date ([plan 0073](plans/0073-compare-page-caprover-dokku.md))
-- [ ] **Changelog page** on the website instead of the link to GitHub (plan 0076)
+- [x] **Compare page** with CapRover and Dokku, every cell with a source and a date ([plan 0073](plans/0073-compare-page-caprover-dokku.md))
+- [x] **Changelog page** on the website instead of the link to GitHub ([plan 0076](plans/0076-changelog-page.md))
 
 ### 3B — Moving in
 

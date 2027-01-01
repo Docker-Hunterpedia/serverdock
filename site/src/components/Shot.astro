@@ -3,7 +3,7 @@
 import { shot } from '../lib/shots';
 
 interface Props { id: string; sizes?: string; eager?: boolean; alt?: string }
-const { id, sizes = '(min-width: 62rem) 38rem, 100vw', eager = false, alt } = Astro.props;
+const { id, sizes = '(min-width: 62rem) 57vw, 100vw', eager = false, alt } = Astro.props;
 const s = shot(id);
 const url = (name: string) => `/screens/${name}?v=${s.version}`;
 const first = s.files[0];

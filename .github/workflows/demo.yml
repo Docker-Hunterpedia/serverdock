@@ -1,0 +1,151 @@
+# The live demo of the dashboard (plan 0072): the published version's own dashboard with sample data and no backend. It
+# runs on main only: by itself when site/src/data/status.json changes (after a release is published), and by hand. The
+# build job has no secret. The deploy job holds the one Cloudflare token, in one step, as in site.yml. If the build or a
+# check fails, the demo that is live stays.
+name: demo
+on:
+  push:
+    branches: [main]
+    paths:
+      - "site/src/data/status.json"
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Version to show (vX.Y.Z). Empty: the published one"
+        required: false
+      demo_ref:
+        description: "Commit on main whose web/demo/ to use (40 hex). Empty: the tag's own, else this run's"
+        required: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: demo-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  build:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    outputs:
+      tag: ${{ steps.choose.outputs.tag }}
+      app: ${{ steps.choose.outputs.app }}
+      layer: ${{ steps.choose.outputs.layer }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0 # the tags, and whether a commit is on main
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: web/.nvmrc
+      - name: choose the version and the demo layer, and refuse what is not a published release
+        id: choose
+        env:
+          GH_TOKEN: ${{ github.token }}
+          INPUT_TAG: ${{ inputs.tag }}
+          INPUT_REF: ${{ inputs.demo_ref }}
+        run: |
+          set -euo pipefail
+          tag=${INPUT_TAG:-v$(node -p "require('./site/src/data/status.json').release.version")}
+          [[ "$tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "demo: the tag is not a version vX.Y.Z"; exit 1; }
+          layer=${INPUT_REF:-$GITHUB_SHA}
+          [[ "$layer" =~ ^[0-9a-f]{40}$ ]] || { echo "demo: demo_ref is not a commit id"; exit 1; }
+          on_main=no
+          git merge-base --is-ancestor "$layer" origin/main && on_main=yes
+          gh release view "$tag" --json tagName,isDraft,isPrerelease > "$RUNNER_TEMP/release.json"
+          node web/demo/release.mjs "$tag" "$RUNNER_TEMP/release.json" "$on_main"
+          app=$(git rev-parse --verify "refs/tags/$tag^{commit}")
+          git merge-base --is-ancestor "$app" origin/main || { echo "demo: the tag is not on main"; exit 1; }
+          git checkout --quiet --detach "$app"
+          # v0.3.0 has no web/demo/: the demo came after it.
+          if [ -n "$INPUT_REF" ] || [ ! -f web/demo/build.mjs ]; then
+            rm -rf web/demo
+            git checkout --quiet "$layer" -- web/demo
+          else
+            layer=$app
+          fi
+          {
+            echo "tag=$tag"
+            echo "app=$app"
+            echo "layer=$layer"
+          } >> "$GITHUB_OUTPUT"
+          echo "demo of $tag: app $app, demo layer $layer" >> "$GITHUB_STEP_SUMMARY"
+      - run: npm ci --ignore-scripts
+        working-directory: web
+      - name: build the demo, with its gates
+        working-directory: web
+        env:
+          SD_DEMO_TAG: ${{ steps.choose.outputs.tag }}
+          SD_DEMO_COMMITS: "app ${{ steps.choose.outputs.app }}\ndemo ${{ steps.choose.outputs.layer }}\n"
+        run: node demo/build.mjs
+      - name: Chromium for the browser check
+        working-directory: web
+        run: npx playwright install --with-deps chromium
+      - name: every page in the browser, with the demo's own headers
+        working-directory: web
+        run: node demo/smoke.mjs
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: demo-dist
+          path: web/demo-dist
+          include-hidden-files: true
+          retention-days: 7
+          if-no-files-found: error
+
+  # Deploy to its own Cloudflare Pages project. Main only. It runs no repo code except gates.mjs (node: built-ins only,
+  # before the token step) and the lockfile-pinned wrangler. Only the wrangler step sees the token.
+  deploy:
+    needs: build
+    if: github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    environment: production
+    permissions: {}
+    concurrency:
+      group: demo-deploy-main
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          sparse-checkout: |
+            /site/deploy/
+            /web/demo/gates.mjs
+          sparse-checkout-cone-mode: false
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "24.18.0" # keep equal to web/.nvmrc (not in the sparse checkout)
+      - name: install wrangler (lockfile only, no install scripts, no token)
+        working-directory: site/deploy
+        run: npm ci --ignore-scripts
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: demo-dist
+          path: ${{ runner.temp }}/dist
+      - name: re-check the artifact (gates), before the token is used
+        env:
+          TAG: ${{ needs.build.outputs.tag }}
+        run: node web/demo/gates.mjs "$RUNNER_TEMP/dist" --tag "$TAG"
+      # Wrangler reads its working folder (functions/, wrangler.toml, .npmrc), so it runs from a new
+      # empty folder, by the full path of the lockfile-pinned binary.
+      - name: empty working folder for wrangler
+        run: mkdir "$RUNNER_TEMP/wrangler-cwd"
+      - name: wrangler pages deploy
+        working-directory: ${{ runner.temp }}/wrangler-cwd
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
+          WRANGLER_SEND_METRICS: "false"
+        run: |
+          "$GITHUB_WORKSPACE/site/deploy/node_modules/.bin/wrangler" pages deploy "$RUNNER_TEMP/dist" --project-name=serverdock-demo --branch=main --commit-hash="$GITHUB_SHA"
+      - name: summary (deployed)
+        if: success()
+        env:
+          TAG: ${{ needs.build.outputs.tag }}
+        run: echo "deployed the demo of $TAG to https://serverdock-demo.oday-bakkour.com at $GITHUB_SHA" >> "$GITHUB_STEP_SUMMARY"
+      - name: summary (failed)
+        if: failure() || cancelled()
+        run: echo "the demo's deploy failed or was cancelled at $GITHUB_SHA; check the Cloudflare dashboard for what is live" >> "$GITHUB_STEP_SUMMARY"

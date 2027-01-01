@@ -91,7 +91,7 @@ export const GROUPS: Group[] = [
 		name: 'Servers',
 		title: 'One panel, several servers.',
 		lead: 'A new server runs one command and connects out to the panel.',
-		shot: 'servers',
+		shot: 'firewall',
 		items: [
 			{ title: 'Outbound agent', text: 'Each server has its own certificate, which renews by itself. No inbound port and no stored SSH key.' },
 			{ title: 'Its own proxy', text: 'A connected server can serve its own domains, and apps deploy there with the same health check.' },

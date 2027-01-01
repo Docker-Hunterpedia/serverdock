@@ -1,5 +1,5 @@
 {
-	"captured_at": "2026-12-26T11:00:35.379Z",
+	"captured_at": "2027-01-01T21:35:45.513Z",
 	"data": "demo",
 	"shots": [
 		{
@@ -11,19 +11,25 @@
 					"name": "projects-900.webp",
 					"width": 900,
 					"height": 563,
-					"bytes": 23646
+					"bytes": 21340
 				},
 				{
 					"name": "projects-1600.webp",
 					"width": 1600,
 					"height": 1000,
-					"bytes": 52426
+					"bytes": 49302
 				},
 				{
 					"name": "projects-2304.webp",
 					"width": 2304,
 					"height": 1440,
-					"bytes": 80796
+					"bytes": 78576
+				},
+				{
+					"name": "projects-3200.webp",
+					"width": 3200,
+					"height": 2000,
+					"bytes": 118236
 				}
 			]
 		},
@@ -36,13 +42,13 @@
 					"name": "canvas-900.webp",
 					"width": 900,
 					"height": 563,
-					"bytes": 26612
+					"bytes": 34478
 				},
 				{
 					"name": "canvas-1600.webp",
 					"width": 1600,
 					"height": 1000,
-					"bytes": 56988
+					"bytes": 71656
 				}
 			]
 		},
@@ -55,13 +61,13 @@
 					"name": "service-900.webp",
 					"width": 900,
 					"height": 563,
-					"bytes": 23382
+					"bytes": 23562
 				},
 				{
 					"name": "service-1600.webp",
 					"width": 1600,
 					"height": 1000,
-					"bytes": 52266
+					"bytes": 52118
 				}
 			]
 		},
@@ -74,13 +80,13 @@
 					"name": "logs-900.webp",
 					"width": 900,
 					"height": 563,
-					"bytes": 18554
+					"bytes": 21196
 				},
 				{
 					"name": "logs-1600.webp",
 					"width": 1600,
 					"height": 1000,
-					"bytes": 40450
+					"bytes": 44630
 				}
 			]
 		},
@@ -93,13 +99,13 @@
 					"name": "metrics-900.webp",
 					"width": 900,
 					"height": 563,
-					"bytes": 31680
+					"bytes": 30624
 				},
 				{
 					"name": "metrics-1600.webp",
 					"width": 1600,
 					"height": 1000,
-					"bytes": 69060
+					"bytes": 66632
 				}
 			]
 		},
@@ -112,13 +118,13 @@
 					"name": "environment-900.webp",
 					"width": 900,
 					"height": 563,
-					"bytes": 22188
+					"bytes": 23516
 				},
 				{
 					"name": "environment-1600.webp",
 					"width": 1600,
 					"height": 1000,
-					"bytes": 48366
+					"bytes": 53378
 				}
 			]
 		},
@@ -131,13 +137,13 @@
 					"name": "deploy-900.webp",
 					"width": 900,
 					"height": 563,
-					"bytes": 25680
+					"bytes": 25194
 				},
 				{
 					"name": "deploy-1600.webp",
 					"width": 1600,
 					"height": 1000,
-					"bytes": 56672
+					"bytes": 56042
 				}
 			]
 		},
@@ -150,13 +156,13 @@
 					"name": "new-service-900.webp",
 					"width": 900,
 					"height": 563,
-					"bytes": 25038
+					"bytes": 25008
 				},
 				{
 					"name": "new-service-1600.webp",
 					"width": 1600,
 					"height": 1000,
-					"bytes": 54412
+					"bytes": 55906
 				}
 			]
 		},
@@ -169,13 +175,13 @@
 					"name": "new-database-900.webp",
 					"width": 900,
 					"height": 563,
-					"bytes": 21888
+					"bytes": 21460
 				},
 				{
 					"name": "new-database-1600.webp",
 					"width": 1600,
 					"height": 1000,
-					"bytes": 48218
+					"bytes": 47530
 				}
 			]
 		},
@@ -188,13 +194,13 @@
 					"name": "database-900.webp",
 					"width": 900,
 					"height": 563,
-					"bytes": 31728
+					"bytes": 30866
 				},
 				{
 					"name": "database-1600.webp",
 					"width": 1600,
 					"height": 1000,
-					"bytes": 70842
+					"bytes": 70644
 				}
 			]
 		},
@@ -226,13 +232,13 @@
 					"name": "shield-900.webp",
 					"width": 900,
 					"height": 563,
-					"bytes": 37704
+					"bytes": 36342
 				},
 				{
 					"name": "shield-1600.webp",
 					"width": 1600,
 					"height": 1000,
-					"bytes": 82188
+					"bytes": 78734
 				}
 			]
 		},
@@ -245,13 +251,32 @@
 					"name": "servers-900.webp",
 					"width": 900,
 					"height": 563,
-					"bytes": 14930
+					"bytes": 15010
 				},
 				{
 					"name": "servers-1600.webp",
 					"width": 1600,
 					"height": 1000,
-					"bytes": 32456
+					"bytes": 32460
+				}
+			]
+		},
+		{
+			"id": "firewall",
+			"path": "/servers/local/firewall",
+			"viewport": "desktop",
+			"files": [
+				{
+					"name": "firewall-900.webp",
+					"width": 900,
+					"height": 563,
+					"bytes": 24150
+				},
+				{
+					"name": "firewall-1600.webp",
+					"width": 1600,
+					"height": 1000,
+					"bytes": 51802
 				}
 			]
 		},
@@ -264,13 +289,13 @@
 					"name": "docker-900.webp",
 					"width": 900,
 					"height": 563,
-					"bytes": 38602
+					"bytes": 37282
 				},
 				{
 					"name": "docker-1600.webp",
 					"width": 1600,
 					"height": 1000,
-					"bytes": 85914
+					"bytes": 81402
 				}
 			]
 		},
@@ -283,13 +308,13 @@
 					"name": "phone-projects-390.webp",
 					"width": 390,
 					"height": 844,
-					"bytes": 23052
+					"bytes": 22110
 				},
 				{
 					"name": "phone-projects-780.webp",
 					"width": 780,
 					"height": 1688,
-					"bytes": 55062
+					"bytes": 52432
 				}
 			]
 		},
@@ -302,13 +327,13 @@
 					"name": "phone-service-390.webp",
 					"width": 390,
 					"height": 844,
-					"bytes": 17452
+					"bytes": 22568
 				},
 				{
 					"name": "phone-service-780.webp",
 					"width": 780,
 					"height": 1688,
-					"bytes": 39498
+					"bytes": 50180
 				}
 			]
 		}

@@ -11,6 +11,7 @@ const ALT: Record<string, string> = {
 	canvas: 'A project shown as connected cards: web and worker use api, and api uses the db database.',
 	service: 'The General tab of the web service: live version, CPU and memory, its domains, health check and container.',
 	logs: 'The Logs tab of a service, with live output and search.',
+	firewall: 'The Firewall tab of this server: it is on, with a list of the ports that are open and who may use SSH.',
 	metrics: 'The Monitoring page: CPU, memory, disk and swap of the server, the busiest services and recent activity.',
 	environment: 'The Environment tab of a service: variables one per line, with secret values hidden.',
 	deploy: 'A running deploy: the steps done so far, the health check in progress, and the switch still waiting.',

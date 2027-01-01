@@ -1,29 +1,52 @@
 ---
-import type { Row } from '../data/compare';
+import { TOOLS, type Row, type ToolKey } from '../data/compare';
 import Next from './Next.astro';
-interface Props { groups: { title?: string; rows: Row[] }[]; caption: string; id: string }
-const { groups, caption, id } = Astro.props;
-const who = ['ServerDock', 'Coolify', 'Dokploy'];
+interface Props {
+	groups: { title?: string; rows: Row[] }[];
+	caption: string;
+	id: string;
+	/** The columns after ServerDock. */
+	tools: ToolKey[];
+	/** Offer the "Compare ServerDock with" radio buttons on narrow screens (CSS only, plan 0073). */
+	choose?: boolean;
+}
+const { groups, caption, id, tools, choose = false } = Astro.props;
+const cols = [{ key: 'sd', name: 'ServerDock' }, ...tools.map((key) => ({ key, name: TOOLS[key].name }))] as const;
 ---
 
-<div class="table-region">
-	<table class="cmp">
-		<caption id={id}>{caption}</caption>
-		<thead>
-			<tr><th scope="col"><span class="sr-only">Feature</span></th>{who.map((w) => <th scope="col">{w}</th>)}</tr>
-		</thead>
-		{groups.map((g) => (
-			<tbody>
-				{g.title && <tr><th scope="rowgroup" colspan="4" class="cmp-group">{g.title}</th></tr>}
-				{g.rows.map((r) => (
-					<tr>
-						<th scope="row">{r.label}</th>
-						{[r.sd, r.coolify, r.dokploy].map((cell, i) => (
-							<td data-who={who[i]}>{cell.text}{cell.note && <span class="cmp-note"> ({cell.note})</span>}{cell.next && <> <Next /></>}</td>
-						))}
-					</tr>
-				))}
-			</tbody>
-		))}
-	</table>
+<div class:list={{ 'cmp-box': choose }}>
+	{choose && (
+		<fieldset class="cmp-pick">
+			<legend>Compare ServerDock with</legend>
+			<p>Showing one tool at a time. All four shows everything.</p>
+			<div>
+				{tools.map((t, i) => <label><input type="radio" name={`${id}-tool`} value={t} checked={i === 0} />{TOOLS[t].name}</label>)}
+				<label><input type="radio" name={`${id}-tool`} value="all" />All four</label>
+			</div>
+		</fieldset>
+	)}
+	<div class="table-region">
+		<table class:list={['cmp', { 'cmp--many': tools.length > 2 }]} role="table">
+			<caption id={id}>{caption}</caption>
+			<thead role="rowgroup">
+				<tr role="row">
+					<th scope="col" role="columnheader"><span class="sr-only">Feature</span></th>
+					{cols.map((c) => <th scope="col" role="columnheader" data-tool={c.key}>{c.name}</th>)}
+				</tr>
+			</thead>
+			{groups.map((g) => (
+				<tbody role="rowgroup">
+					{g.title && <tr role="row"><th scope="rowgroup" role="rowheader" colspan={cols.length + 1} class="cmp-group">{g.title}</th></tr>}
+					{g.rows.map((r) => (
+						<tr role="row">
+							<th scope="row" role="rowheader">{r.label}</th>
+							{cols.map((c) => (
+								<td role="cell" data-who={c.name} data-tool={c.key}>{r[c.key].text}{r[c.key].note && <span class="cmp-note"> ({r[c.key].note})</span>}{r[c.key].next && <> <Next /></>}</td>
+							))}
+						</tr>
+					))}
+				</tbody>
+			))}
+		</table>
+	</div>
 </div>

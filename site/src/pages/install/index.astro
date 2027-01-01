@@ -25,7 +25,7 @@ const description = `Install ServerDock v${RELEASE!.version} with one command on
 	<PageHead kicker="Install" title="One command on a fresh server.">
 		<p class="lead">Run it as a user who can use sudo. It checks a signed release before it runs anything.</p>
 		<div class="install-cmd"><Cmd /></div>
-		<p class="note">Latest release: v{RELEASE!.version} (<time datetime={RELEASE!.date}>{RELEASE!.date}</time>) · <a href={`${REPO}/releases/tag/v${RELEASE!.version}`}>release notes</a></p>
+		<p class="note">Latest release: v{RELEASE!.version} (<time datetime={RELEASE!.date}>{RELEASE!.date}</time>) · <a href="/changelog/">what is new</a></p>
 		<dl class="facts">
 			<div><dt>Needs</dt><dd>root (sudo)</dd></div>
 			<div><dt>Changes</dt><dd>only what is listed below</dd></div>
@@ -88,7 +88,7 @@ const description = `Install ServerDock v${RELEASE!.version} with one command on
 			<li><b>Open the panel.</b> The installer prints <code>https://&lt;your server&gt;/setup</code>. The browser warns about a self-signed certificate: compare its SHA-256 fingerprint with the one the installer printed.</li>
 			<li><b>Create the admin with two-factor.</b> Paste the setup token (<code>sudo cat /var/lib/serverdock/setup-token</code>), choose a password, scan the code with an authenticator app, and save the ten recovery codes.</li>
 			<li><b>Give the panel a domain</b> (recommended). Point an A record at the server, then Settings › Panel address › Check DNS › Save. Then add a passkey.</li>
-			<li><b>Deploy your first app.</b> Services › New service: an image, its port, Deploy. The deploy page shows each stage.</li>
+			<li><b>Deploy your first app.</b> Projects › Create project › Docker image: the image, its port, Create and deploy. The deploy page shows each stage.</li>
 			<li><b>Set a backup target and passphrase.</b> Settings › Backups: the backup passphrase, so ServerDock backs up its own state every day, and an S3 target for database backups.</li>
 			<li><b>Add a notification channel</b> in Settings › Notifications, so failures reach you.</li>
 		</ol>
@@ -101,18 +101,28 @@ const description = `Install ServerDock v${RELEASE!.version} with one command on
 		<div class="wrap split">
 			<div><h2 id="wrong">If something goes wrong</h2></div>
 			<div class="text">
-		<div>
-			<h3>Docker is installed but older than 25</h3>
-			<p>Remove the distribution's packages (<code>sudo apt-get remove docker.io containerd runc</code>), then run the command again ending with <code>| sudo sh -s -- --install-docker</code>.</p>
-			<h3>Port 80 or 443 is in use</h3>
-			<p>Find what holds it with <code>sudo ss -ltnp 'sport = :443'</code>. Stop that web server or container, then run the command again.</p>
-			<h3>The browser cannot reach the panel</h3>
-			<p>Open port 443 in the provider's firewall and in <code>ufw</code>. Or use an SSH tunnel, <code>ssh -L 8443:127.0.0.1:443 you@SERVER</code>, and open <code>https://localhost:8443/setup</code>.</p>
-			<h3>The setup token expired</h3>
-			<p>It lasts one hour. <code>sudo systemctl restart serverdock</code> writes a new one while no admin exists; read it with <code>sudo cat /var/lib/serverdock/setup-token</code>.</p>
-			<h3>ServerDock is not running</h3>
-			<p><code>sudo serverdock status</code> says why in words. <code>sudo journalctl -u serverdock -n 50</code> shows the log, and <code>sudo serverdock doctor --bundle report.tar.gz</code> makes a redacted bundle for an issue.</p>
-			<p>The installer refused because a signature did not match? Stop, and report it privately: see the <a href="/security/">Security policy</a>.</p>
+		<div class="cols">
+			<div>
+				<h3>Docker is installed but older than 25</h3>
+				<p>Remove the distribution's packages (<code>sudo apt-get remove docker.io containerd runc</code>), then run the command again ending with <code>| sudo sh -s -- --install-docker</code>.</p>
+			</div>
+			<div>
+				<h3>Port 80 or 443 is in use</h3>
+				<p>Find what holds it with <code>sudo ss -ltnp 'sport = :443'</code>. Stop that web server or container, then run the command again.</p>
+			</div>
+			<div>
+				<h3>The browser cannot reach the panel</h3>
+				<p>Open port 443 in the provider's firewall and in <code>ufw</code>. Or use an SSH tunnel, <code>ssh -L 8443:127.0.0.1:443 you@SERVER</code>, and open <code>https://localhost:8443/setup</code>.</p>
+			</div>
+			<div>
+				<h3>The setup token expired</h3>
+				<p>It lasts one hour. <code>sudo systemctl restart serverdock</code> writes a new one while no admin exists; read it with <code>sudo cat /var/lib/serverdock/setup-token</code>.</p>
+			</div>
+			<div>
+				<h3>ServerDock is not running</h3>
+				<p><code>sudo serverdock status</code> says why in words. <code>sudo journalctl -u serverdock -n 50</code> shows the log, and <code>sudo serverdock doctor --bundle report.tar.gz</code> makes a redacted bundle for an issue.</p>
+				<p>The installer refused because a signature did not match? Stop, and report it privately: see the <a href="/security/">Security policy</a>.</p>
+			</div>
 		</div>
 			</div>
 		</div>
@@ -123,7 +133,7 @@ const description = `Install ServerDock v${RELEASE!.version} with one command on
 			<div><h2 id="update">Update and uninstall</h2></div>
 			<div class="text">
 		<div>
-			<p><b>Update:</b> Settings › Updates › Update now. Your apps keep running; the panel is away for a few seconds.</p>
+			<p><b>Update:</b> Settings › Updates, then <b>Update to</b> the new version. Your apps keep running; the panel is away for a few seconds.</p>
 			<p><b>Uninstall:</b> <code>sudo serverdock uninstall</code> removes the service and keeps your data in <code>/var/lib/serverdock</code>. <code>--dry-run</code> shows what it would do; <code>--purge</code> also removes the data after you type the server's host name.</p>
 		</div>
 			</div>

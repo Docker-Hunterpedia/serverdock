@@ -12,4 +12,9 @@ const docs = defineCollection({
 	}),
 });
 
-export const collections = { docs };
+// CHANGELOG.md is not a doc (it has a page of its own, /changelog/), but goes through the same pipeline.
+const changelog = defineCollection({
+	loader: glob({ base: '..', pattern: 'CHANGELOG.md', generateId: () => 'changelog' }),
+});
+
+export const collections = { docs, changelog };

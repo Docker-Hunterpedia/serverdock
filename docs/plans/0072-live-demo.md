@@ -1,6 +1,6 @@
 # Plan 0072 — Live demo of the dashboard (website, W1)
 
-**Status:** DRAFT, for review. Nothing is built. **Author:** AI · **Date:** 2026-12-30
+**Status:** APPROVED by the maintainer 2027-01-01; built ([ADR 0066](../decisions/0066-live-demo.md)). The button is off until the demo is online. **Author:** AI · **Date:** 2026-12-30
 **Parent:** [plan 0048](0048-phase-3.md), "Website, right after v0.3.0 is published", W1. **Builds on:** [ADR 0013](../decisions/0013-public-website.md), [ADR 0005](../decisions/0005-sveltekit-spa.md), [plan 0014](0014-public-website.md).
 **When:** not before v0.3.0. Part 1 of one website pull request, with plan 0073 (compare page).
 
@@ -84,10 +84,10 @@ A visitor presses "Try the dashboard" on the home page and clicks through the re
 | `fetch`, XHR, WebSocket, EventSource, beacon | Replaced (D1), and blocked by `connect-src 'none'` |
 | Forms, also the one that posts to GitHub under Settings > Builds | `form-action 'none'` |
 | Pictures, styles, frames, workers, scripts | Only the demo's own address, or none at all |
-| The address bar: a reload would send it to the host | No page writes typed text there today (searched); a test keeps it so |
+| The address bar: a reload would send it to the host | Only the name of a new project goes there: at most 30 letters, digits and hyphens. The browser test looks on every page |
 | Links to other sites | Policy cannot stop a click. The test checks that no link carries typed text. `no-referrer` keeps the page's address back |
 
-**The test.** On every page of `routes.json`, type a unique word into every enabled field and press every button. Record all requests of the browser context, new windows and links. Allowed: `GET` for files of the build, without a query. The word may appear in no address, header, body, cookie or browser storage. Then reload and look again. A second run tries `fetch`, XHR, a beacon, a form and a picture to a listening address on purpose: the policy must block each, so the test itself is proven.
+**The test.** On every page of `routes.json`, type a unique word into every enabled field and press Enter (built so; it does not press every button). Record all requests of the browser context, new windows and links. Allowed: `GET` for files of the build, without a query. The word may appear in no address, header, body, cookie or browser storage. Then reload and look again. A second run tries `fetch`, XHR, a beacon, a form and a picture to a listening address on purpose: the policy must block each, so the test itself is proven.
 
 ## Policy and headers
 

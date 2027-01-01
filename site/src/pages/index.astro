@@ -10,6 +10,10 @@ import { RELEASE } from '../lib/status';
 import { bandSources, leadingInteger, rowA } from '../lib/benchmarks';
 import { templates, ownCount } from '../lib/templates';
 import { row } from '../data/compare';
+import demoData from '../data/demo.json';
+
+// The live demo's address. null: it is not online, and there is no button.
+const demo = demoData as { url: string | null };
 
 const all = templates();
 const own = ownCount();
@@ -78,16 +82,18 @@ const faq = [
 <Base title="Home" description="ServerDock is a small, open-source, self-hosted PaaS: one Go binary that deploys apps and databases on a 1 GB VPS." path="/">
 	<section class="sec hero">
 		<div class="wrap">
-			<a class="pill" href={`${REPO}/releases/tag/v${RELEASE!.version}`}>v{RELEASE!.version} · open source · AGPL-3.0</a>
+			<a class="pill" href={`/changelog/#v${RELEASE!.version}`}>v{RELEASE!.version} · what is new · AGPL-3.0</a>
 			<h1>Your own PaaS on a 1&nbsp;GB server.</h1>
 			<p class="lead">Deploy apps and databases from an image or a git push, with automatic HTTPS, backups and rollback. One binary on a server you own.</p>
 			<div class="actions">
 				<a class="btn btn--primary" href="/install/">Install ServerDock</a>
+				{demo.url && <a class="btn" href={demo.url}>Try the dashboard</a>}
 				<a class="btn" href="/docs/">Read the docs</a>
 			</div>
+			{demo.url && <p class="hero-note">The demo runs in your browser with sample data. No sign-in.</p>}
 			<Cmd />
 			<p class="hero-note">Run it on a fresh server as a user who can use sudo. It checks a signed release before it runs anything.</p>
-			<Shot id="projects" eager sizes="(min-width: 72rem) 66rem, 100vw" />
+			<Shot id="projects" eager sizes="100vw" />
 			<p class="demo-note">Demo data, in the dashboard of the current release.</p>
 		</div>
 	</section>
@@ -274,8 +280,8 @@ const faq = [
 				<h2 id="versus">Smaller, with<br />different trade-offs.</h2>
 				<p>Coolify and Dokploy are mature projects with more history. ServerDock aims to stay small and strict.</p>
 			</div>
-			<CompareTable id="home-cmp" caption="Coolify and Dokploy cells checked November 2026 from their docs and GitHub issues. Idle memory for them is what users reported." groups={[{ rows: ['Minimum server', 'Panel memory when idle', 'What it runs'].map(row) }]} />
-			<a class="more" href="/compare/">Full comparison and sources →</a>
+			<CompareTable id="home-cmp" tools={['coolify', 'dokploy']} caption="Coolify and Dokploy cells checked November 2026 from their docs and GitHub issues. Idle memory for them is what users reported." groups={[{ rows: ['Minimum server', 'Panel memory when idle', 'What it runs'].map(row) }]} />
+			<a class="more" href="/compare/">Full comparison, with CapRover and Dokku, and sources →</a>
 		</div>
 	</section>
 

@@ -56,3 +56,7 @@ bench/results/*-quick.*
 /cmd/serverdock/serverdock
 # Compose suite cases are named after keys, and services.healthcheck.test is one.
 !internal/compose/conformance/testdata/**
+
+# The demo of the dashboard (web/demo/build.mjs)
+web/demo-dist/
+web/.demo-build/
