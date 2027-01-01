@@ -71,7 +71,7 @@ func TestServersConsoleCommands(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer st.Close()
-	if code, _, e := run("revoke", "web-1"); code != 1 || !strings.Contains(e, "Settings > Servers") {
+	if code, _, e := run("revoke", "web-1"); code != 1 || !strings.Contains(e, "use the Servers page in the panel") {
 		t.Fatalf("revoke while running: %d %s", code, e)
 	}
 	if code, out, _ := run("list"); code != 0 || !strings.Contains(out, "web-1") {
