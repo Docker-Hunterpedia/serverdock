@@ -269,6 +269,14 @@ if command -v docker >/dev/null 2>&1; then
 fi
 rm -rf /var/lib/serverdock /var/lib/serverdock-cli /etc/serverdock /var/lib/.serverdock-install.* /usr/local/bin/serverdock /run/serverdock-e2e
 rm -f /etc/serverdock-e2e/kill-after
+systemctl disable --now serverdock-host-read.socket serverdock-host-job.socket 2>/dev/null
+rm -rf /etc/systemd/system/serverdock-host-read* /etc/systemd/system/serverdock-host-job* /var/lib/serverdock-host
+# A firewall that is left would fail at the next boot, its rules gone with the folder above.
+systemctl disable serverdock-firewall.service 2>/dev/null
+rm -rf /etc/systemd/system/serverdock-firewall*
+nft delete table inet serverdock 2>/dev/null
+systemctl daemon-reload
+userdel serverdock-journal 2>/dev/null
 userdel serverdock 2>/dev/null
 getent group serverdock >/dev/null && groupdel serverdock 2>/dev/null
 exit 0`

@@ -36,7 +36,12 @@ const (
 // never blocks on a full pipe. A read error ends the loop and is returned after the drain
 // was tried.
 func ReadAptLines(r io.Reader, fn func(line, cutSum string)) error {
-	br := bufio.NewReaderSize(r, MaxAptLine)
+	return ReadLines(r, MaxAptLine, fn)
+}
+
+// ReadLines is ReadAptLines with another bound for one line.
+func ReadLines(r io.Reader, max int, fn func(line, cutSum string)) error {
+	br := bufio.NewReaderSize(r, max)
 	for {
 		b, err := br.ReadSlice('\n')
 		switch {
@@ -104,6 +109,16 @@ func isBidiOrZeroWidth(r rune) bool {
 //
 // Step 4 comes before step 5, so a hidden character cannot split a URL and escape it.
 func SanitizeAptLine(line string) string {
+	out := CleanLine(line)
+	if utf8.RuneCountInString(out) > MaxAptDisplay {
+		out = string([]rune(out)[:MaxAptDisplay])
+	}
+	return out
+}
+
+// CleanLine is SanitizeAptLine without its cap: one line of another program's text with
+// nothing in it that a terminal or a page would act on, and no credential of a URL.
+func CleanLine(line string) string {
 	line = strings.TrimSuffix(line, "\n")
 	line = strings.TrimRight(line, "\r")
 	if i := strings.LastIndexByte(line, '\r'); i >= 0 {
@@ -118,9 +133,6 @@ func SanitizeAptLine(line string) string {
 		}
 	}
 	out := redactURLs(b.String())
-	if utf8.RuneCountInString(out) > MaxAptDisplay {
-		out = string([]rune(out)[:MaxAptDisplay])
-	}
 	return out
 }
 

@@ -104,6 +104,9 @@ func serversMain(args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintln(stderr, "serverdock servers:", err)
 		return 1
 	}
+	if refuseUnfinishedRestore("servers "+cmd, *data, stderr) {
+		return 1
+	}
 	log := slog.New(slog.NewTextHandler(stderr, &slog.HandlerOptions{Level: slog.LevelWarn}))
 	stor, err := store.Open(ctx, *data)
 	if err != nil {

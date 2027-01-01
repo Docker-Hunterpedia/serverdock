@@ -38,9 +38,12 @@ type Plan struct {
 }
 
 const configSQL = `SELECT json_array(s.env_version_id, s.file_version_id, s.image_ref, s.container_port, s.health_kind, s.health_path, s.health_timeout_s, s.health_passes,
-	s.strategy, s.drain_s, s.stop_grace_s, s.memory_mb, s.cpus_milli, s.no_new_privileges, s.command_json, s.run_json, s.before_deploy_json, s.after_deploy_json, p.server_name,
+	s.strategy, s.drain_s, s.stop_grace_s, s.memory_mb, s.cpus_milli, s.no_new_privileges, s.command_json, s.run_json, s.before_deploy_json, s.after_deploy_json, p.server_name, s.stopped_at,
 	(SELECT json_array(kind, repo_url, branch, dockerfile, context_dir, credential_id, github_repo, config_path, static_folder, method) FROM git_sources WHERE service_id = s.id),
-	(SELECT json_group_array(json_array(id, kind, name, host_path, target, read_only, part)) FROM service_volumes WHERE service_id = s.id AND detached_at IS NULL))
+	(SELECT json_group_array(json_array(id, kind, name, host_path, target, read_only, part)) FROM service_volumes WHERE service_id = s.id AND detached_at IS NULL),
+	-- the shared variables a deploy would fill in (plan 0051): of this row, and of production
+	(SELECT json_group_array(id) FROM (SELECT max(v.id) AS id FROM shared_env_versions v JOIN projects o ON o.id = v.project_id
+		WHERE EXISTS (SELECT 1 FROM service_env_versions ev WHERE ev.id = s.env_version_id AND instr(ev.names_json, '"ref":true') > 0) AND ((v.scope = 'environment' AND o.id = p.id) OR (v.scope = 'project' AND o.name = COALESCE(p.environment_of, p.name))) GROUP BY v.scope ORDER BY v.scope)))
 	FROM services s JOIN projects p ON p.id = s.project_id WHERE s.id = ?`
 
 // plan describes a request from what actor may read, and returns the id of its service.
@@ -59,6 +62,7 @@ func (s *Service) plan(ctx context.Context, actor actions.Actor, action string, 
 		NoNewPrivileges *bool   `json:"no_new_privileges"`
 		DeleteVolumes   bool    `json:"delete_volumes"`
 		Forget          bool    `json:"forget"`
+		Start           bool    `json:"start"`
 	}
 	if err := json.Unmarshal(raw, &in); err != nil {
 		return 0, Plan{}, err
@@ -103,6 +107,17 @@ func (s *Service) plan(ctx context.Context, actor actions.Actor, action string, 
 		}
 	}
 	add("Live version", live, "")
+	// Plan 0052, D8: these also start a stopped service. The one who asks has to say so, and the
+	// one who approves is told. The lines are in the digest.
+	switch action {
+	case "services.deploy", "services.redeploy", "services.rollback", "builds.start":
+		if sv.Stop != nil && sv.Stop.At != "" {
+			if !in.Start {
+				return 0, Plan{}, actions.Conflict("%s", deploy.StoppedNeedsStart)
+			}
+			add("Also starts it", "stopped", "running")
+		}
+	}
 	var folders []string
 	for _, v := range sv.Volumes {
 		if v.Kind == "bind" {
@@ -250,7 +265,7 @@ func (s *Service) plan(ctx context.Context, actor actions.Actor, action string, 
 		if !found {
 			return 0, Plan{}, actions.NotFound("no job %s", in.Name)
 		}
-	case "services.restart", "backups.run":
+	case "services.restart", "services.stop", "services.start", "backups.run":
 	default:
 		return 0, Plan{}, actions.InvalidInput("this action can't be asked for")
 	}

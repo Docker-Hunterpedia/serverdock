@@ -153,12 +153,10 @@
 		node.addEventListener('paste', onPaste, true);
 		node.addEventListener('drop', onDrop, true);
 		node.addEventListener('beforeinput', onInput, true);
-		return {
-			destroy() {
-				node.removeEventListener('paste', onPaste, true);
-				node.removeEventListener('drop', onDrop, true);
-				node.removeEventListener('beforeinput', onInput, true);
-			}
+		return () => {
+			node.removeEventListener('paste', onPaste, true);
+			node.removeEventListener('drop', onDrop, true);
+			node.removeEventListener('beforeinput', onInput, true);
 		};
 	}
 
@@ -383,6 +381,14 @@
 		send(proto.frame(proto.END));
 	}
 
+	/** For a dialog around the terminal: closing it ends the shell, so ask first. False: it stays open. */
+	export async function mayClose() {
+		if (phase !== 'open') return true;
+		const ok = await confirmDialog?.ask({ title: `Close and end the terminal in ${target}?`, lines: ['The terminal ends when you close it.', ...(keep ? [keep] : [])], confirm: 'Close', danger: true });
+		if (ok && phase === 'open') endNow();
+		return !!ok;
+	}
+
 	async function endTerminal() {
 		if (ending) return;
 		const ok = await confirmDialog?.ask({
@@ -459,7 +465,7 @@
 		<a class="skip" href="#after-terminal">Skip the terminal</a>
 		<figure class="frame">
 			<figcaption>{target}</figcaption>
-			<div class="screen" data-testid="terminal-screen" bind:this={box} use:guardText></div>
+			<div class="screen" data-testid="terminal-screen" bind:this={box} {@attach guardText}></div>
 		</figure>
 		<span id="after-terminal" tabindex="-1"></span>
 	{:else if ended}

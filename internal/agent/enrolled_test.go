@@ -22,7 +22,7 @@ import (
 // D2 table, nothing more.
 func TestEnrolledAllowlistPinned(t *testing.T) {
 	want := map[string]bool{}
-	for _, n := range []string{OpServerInfo, OpImagePull, OpImageInspect, OpNetworkEnsure, OpNetworkInspect, OpProjectNetworkEnsure, OpNetworkRemove,
+	for _, n := range []string{OpServerInfo, OpImagePull, OpImageInspect, OpNetworkEnsure, OpNetworkInspect, OpProjectNetworkEnsure, OpNetworkRemove, OpOwnNetworkEnsure, OpNetworkApply, OpNetworkSweep, OpNetProbe,
 		OpContainerCreate, OpContainerStart, OpContainerStop, OpContainerRestart, OpContainerRemove, OpContainerInspect, OpContainerList,
 		OpHealthCheck, OpVolumeEnsure, OpVolumeRemove, OpProxyApply, OpCertStatus, OpAgentUpgrade, OpIdentityCSR, OpIdentityInstall,
 		OpTaskStart, OpTaskWait, OpTaskEnd, OpTaskList, OpFilesPut, OpTaskCreate, OpTaskBegin,
@@ -405,7 +405,7 @@ func TestEnrolledAgentRefusesLocalOnlyFrames(t *testing.T) {
 // Every capability of plans 0039 to 0046 fits the hub's strict decoder at once.
 func TestServerInfoTakesEveryCapability(t *testing.T) {
 	caps := []string{CapDeploy, CapProxy, CapTasks, CapFiles, CapRules, CapUpgrade, CapEnvironments, CapDNS01, CapTunnel,
-		CapGuard, CapVolumeStream, CapInstances, CapNoRaw, CapIPv6, CapRun, CapIdentity, CapBuild, CapImage, CapDockerID, "server_ops/1", "site_certs/1", "logs/1"}
+		CapGuard, CapVolumeStream, CapInstances, CapNoRaw, CapIPv6, CapRun, CapIdentity, CapBuild, CapImage, CapDockerID, "server_ops/1", "site_certs/1", "logs/1", CapNetworks}
 	r := ServerInfoResult{Instance: "0123456789abcdef0123456789abcdef", Caps: caps, DockerID: "abc"}
 	r.Proxy.On = true
 	raw, err := json.Marshal(r)

@@ -67,7 +67,7 @@ func m10bNeed(t testing.TB) (localImage, remoteImage string) {
 		m10bSkipOrFail(t, "SD_TEST_APP_IMAGE is not set")
 	}
 	if remoteImage = os.Getenv("SD_TEST_REMOTE_APP_IMAGE"); remoteImage == "" {
-		m10bSkipOrFail(t, "SD_TEST_REMOTE_APP_IMAGE is not set (a TLS registry on the Docker bridge, see ci.yml)")
+		m10bSkipOrFail(t, "SD_TEST_REMOTE_APP_IMAGE is not set (a TLS registry on the Docker bridge, see templates.yml)")
 	}
 	testpebble.Need(t)
 	return localImage, remoteImage

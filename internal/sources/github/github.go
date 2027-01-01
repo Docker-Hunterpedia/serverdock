@@ -36,6 +36,7 @@ import (
 	"github.com/Docker-Hunterpedia/serverdock/internal/build"
 	"github.com/Docker-Hunterpedia/serverdock/internal/netpolicy"
 	"github.com/Docker-Hunterpedia/serverdock/internal/secretbox"
+	"github.com/Docker-Hunterpedia/serverdock/internal/sources/gitrefs"
 	"github.com/Docker-Hunterpedia/serverdock/internal/sources/webhook"
 	"github.com/Docker-Hunterpedia/serverdock/internal/store"
 )
@@ -216,7 +217,7 @@ func (a *App) do(ctx context.Context, method, path, auth string, body any, want 
 	}
 	resp, err := hc.Do(req)
 	if err != nil {
-		return fmt.Errorf("github: %s did not answer", path)
+		return fmt.Errorf("github: %s %w", path, gitrefs.ErrNoAnswer)
 	}
 	defer resp.Body.Close()
 	data, err := io.ReadAll(io.LimitReader(resp.Body, maxBody))
@@ -228,7 +229,16 @@ func (a *App) do(ctx context.Context, method, path, auth string, body any, want 
 			Message string `json:"message"`
 		}
 		_ = json.Unmarshal(data, &e)
-		return fmt.Errorf("github: %s answered %d: %s", strings.SplitN(path, "?", 2)[0], resp.StatusCode, agent.CleanText(e.Message, 160))
+		err := fmt.Errorf("github: %s answered %d: %s", strings.SplitN(path, "?", 2)[0], resp.StatusCode, agent.CleanText(e.Message, 160))
+		// Failing or limiting is not a refusal (plan 0066): callers can tell them apart.
+		limited := resp.StatusCode == http.StatusForbidden && (resp.Header.Get("Retry-After") != "" || resp.Header.Get("X-RateLimit-Remaining") == "0")
+		switch {
+		case resp.StatusCode == http.StatusTooManyRequests || limited:
+			return fmt.Errorf("%w: %w", err, gitrefs.ErrBusy)
+		case resp.StatusCode >= http.StatusInternalServerError:
+			return fmt.Errorf("%w: %w", err, gitrefs.ErrNoAnswer)
+		}
+		return err
 	}
 	if out != nil {
 		if err := json.Unmarshal(data, out); err != nil {
@@ -291,28 +301,61 @@ func (a *App) InstallationFor(ctx context.Context, repo string) (int64, error) {
 // repository named (owner/name): a build of one repository never holds read access to
 // the other repositories the app is installed on.
 func (a *App) installToken(ctx context.Context, installation int64, repo string, perms map[string]string) (string, error) {
+	out, err := a.accessToken(ctx, installation, repo, perms)
+	return out.Token, err
+}
+
+type accessToken struct {
+	Token        string `json:"token"`
+	Repositories []struct {
+		ID       int64  `json:"id"`
+		FullName string `json:"full_name"`
+	} `json:"repositories"`
+}
+
+func (a *App) accessToken(ctx context.Context, installation int64, repo string, perms map[string]string) (accessToken, error) {
+	var none, out accessToken
 	_, name, err := splitRepo(repo)
 	if err != nil {
-		return "", err
+		return none, err
 	}
 	if installation <= 0 {
-		return "", errors.New("github: no installation")
+		return none, errors.New("github: no installation")
 	}
 	auth, _, err := a.bearer(ctx)
 	if err != nil {
-		return "", err
-	}
-	var out struct {
-		Token string `json:"token"`
+		return none, err
 	}
 	if err := a.do(ctx, http.MethodPost, "/app/installations/"+strconv.FormatInt(installation, 10)+"/access_tokens", auth,
 		map[string]any{"repositories": []string{name}, "permissions": perms}, http.StatusCreated, &out); err != nil {
-		return "", err
+		return none, err
 	}
 	if len(out.Token) < 8 || strings.ContainsAny(out.Token, "\r\n ") {
-		return "", errors.New("github: the token in the answer is not valid")
+		return none, errors.New("github: the token in the answer is not valid")
 	}
-	return out.Token, nil
+	return out, nil
+}
+
+// TokenRepo is Token together with the id and name GitHub gives the repository the token
+// is for (plan 0066); id 0 when the answer does not say.
+func (a *App) TokenRepo(ctx context.Context, installation int64, repo string) (string, int64, string, error) {
+	out, err := a.accessToken(ctx, installation, repo, map[string]string{"contents": "read"})
+	if err != nil {
+		return "", 0, "", err
+	}
+	if len(out.Repositories) == 1 {
+		return out.Token, out.Repositories[0].ID, out.Repositories[0].FullName, nil
+	}
+	// The token answer did not name it: ask once. What cannot be read stays unknown.
+	var r struct {
+		ID       int64  `json:"id"`
+		FullName string `json:"full_name"`
+	}
+	owner, name, err := splitRepo(repo)
+	if err != nil || a.do(ctx, http.MethodGet, "/repos/"+owner+"/"+name, "Bearer "+out.Token, nil, http.StatusOK, &r) != nil {
+		return out.Token, 0, "", nil
+	}
+	return out.Token, r.ID, r.FullName, nil
 }
 
 // Token is a read-only installation token for a build of repo (contents: read, that
@@ -538,6 +581,7 @@ func (a *App) Push(ctx context.Context, h http.Header, body []byte) ([]webhook.C
 			Message string `json:"message"`
 		} `json:"head_commit"`
 		Repo struct {
+			ID       int64  `json:"id"`
 			FullName string `json:"full_name"`
 		} `json:"repository"`
 		Installation struct {
@@ -546,6 +590,12 @@ func (a *App) Push(ctx context.Context, h http.Header, body []byte) ([]webhook.C
 	}
 	if err := json.Unmarshal(body, &p); err != nil {
 		return nil, errors.New("github: the push event could not be read")
+	}
+	// Plan 0066: a verified push names the repository's fixed id, also one that starts nothing.
+	if repo, err := build.ValidGitHubRepo(p.Repo.FullName); err == nil && p.Repo.ID > 0 {
+		if err := a.learnRepo(ctx, repo, p.Installation.ID, strconv.FormatInt(p.Repo.ID, 10)); err != nil {
+			return nil, err
+		}
 	}
 	branch, ok := strings.CutPrefix(p.Ref, "refs/heads/")
 	if !ok || p.Deleted || p.After == zeroSHA || build.ValidBranch(branch) != nil || build.ValidCommit(p.After) != nil {
@@ -559,17 +609,22 @@ func (a *App) Push(ctx context.Context, h http.Header, body []byte) ([]webhook.C
 		return nil, nil
 	}
 	rows, err := a.DB.R.QueryContext(ctx, `SELECT pr.name, s.name FROM git_sources g JOIN services s ON s.id = g.service_id JOIN projects pr ON pr.id = s.project_id
-		WHERE g.kind = 'github' AND g.github_repo = ? AND g.branch = ? AND g.auto_deploy = 1 AND g.github_installation = ? ORDER BY s.id LIMIT 20`,
+		WHERE g.kind = 'github' AND g.github_repo = ? AND g.branch = ? AND g.auto_deploy = 1 AND g.github_installation = ? ORDER BY s.id`,
 		repo, branch, p.Installation.ID)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
 	var calls []webhook.Call
+	leftOut := 0
 	for rows.Next() {
 		var project, name string
 		if err := rows.Scan(&project, &name); err != nil {
 			return nil, err
+		}
+		if len(calls) == maxAppsPerPush {
+			leftOut++
+			continue
 		}
 		in, _ := json.Marshal(struct {
 			Service string `json:"service"`
@@ -577,5 +632,24 @@ func (a *App) Push(ctx context.Context, h http.Header, body []byte) ([]webhook.C
 		}{project + "/" + name, p.After})
 		calls = append(calls, webhook.Call{ActorID: "github:" + strconv.FormatInt(c.appID, 10), Target: project + "/" + name, Action: "builds.start", Input: in})
 	}
+	if leftOut > 0 {
+		calls[0].LeftOut = leftOut
+		if a.Log != nil {
+			a.Log.Warn("a push names more apps than one delivery builds: the others were left out", "repository", repo, "branch", branch, "built", len(calls), "left_out", leftOut)
+		}
+	}
 	return calls, rows.Err()
 }
+
+// learnRepo keeps the repository's id for the apps of that repository and ends a warning
+// about it: the delivery that names it was verified. It writes only what changes.
+func (a *App) learnRepo(ctx context.Context, repo string, installation int64, id string) error {
+	return a.DB.WriteTx(ctx, func(tx *sql.Tx) error {
+		_, err := tx.ExecContext(ctx, `UPDATE git_sources SET repo_id = ?1, repo_warning = NULL, repo_warning_at = NULL
+			WHERE kind = 'github' AND github_repo = ?2 AND github_installation = ?3 AND (repo_id IS NOT ?1 OR repo_warning IS NOT NULL)`, id, repo, installation)
+		return err
+	})
+}
+
+// maxAppsPerPush bounds the builds that one push starts.
+const maxAppsPerPush = 20

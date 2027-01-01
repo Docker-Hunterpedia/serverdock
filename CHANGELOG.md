@@ -2,6 +2,84 @@
 
 All notable changes are listed here. Each release has an honest **Breaking changes** section.
 
+## v0.3.0 — 2027-01-01
+
+This release brings everyday server work into the dashboard: a firewall, server buttons, updates with one button, and restoring ServerDock itself. Projects get one page, shared variables and their own networks. It also corrects several faults of v0.2.1, so read "Fixed" and "Before you upgrade".
+
+**What you get.**
+- Manage your server with buttons: services, logs, updates, disk, SSH keys and a firewall.
+- Update ServerDock, or restore it from a backup, from the dashboard.
+- One page for each project, with shared variables and networks of its own.
+- Stop and start a service, and see why a deploy failed.
+- Read an app's output between two times, and see which pushes were missed after a restart.
+- Fixes for database backups and restores, and for secrets in very long log lines.
+
+**Known limits.** Not tested with a real S3 storage, restoring on another machine, IPv6 on a real system, the firewall through Cloudflare, real Git hosts after a restart, a restart of a physical server with networks and the firewall on (a restarted test system worked), or real message delivery for the new deploy messages.
+
+**Release keys.** `current` `0c1792caeeda08e1` (signs this release) and `next` `abaefd7f0b492a7c` (offline). How to verify: [SECURITY.md](SECURITY.md#release-signing-keys).
+
+### New
+- **Turn on the server's firewall** and choose which ports stay open and who may use SSH. A change you do not keep within 60 seconds goes back by itself. It can take over from ufw. [Guide](https://serverdock.oday-bakkour.com/docs/guides/firewall/).
+- **Look after your server without SSH:** restart services, read logs, install updates, free space, add SSH keys, turn the terminal on or off, check everything and repair ServerDock. For the server ServerDock runs on. [Guide](https://serverdock.oday-bakkour.com/docs/guides/your-server/).
+- **Update ServerDock with one button** and watch each step. A release can tell you what is new in a small signed list, and a full disk during the update is waited out. [Guide](https://serverdock.oday-bakkour.com/docs/guides/update-serverdock/).
+- **Restore ServerDock from the dashboard,** from storage, the server or an uploaded file. Try it first without changing anything, and go back for 7 days. [Guide](https://serverdock.oday-bakkour.com/docs/guides/restore-from-s3/).
+- **See a project on one page,** as a canvas or a list, with its previews. The cards keep the places you give them, for everyone. Create, logs, variables and the terminal open over it. [Guide](https://serverdock.oday-bakkour.com/docs/guides/project-page/).
+- **Give a project a title and a description,** add an empty environment, or delete a whole project. [Guide](https://serverdock.oday-bakkour.com/docs/guides/project-settings/).
+- **Set a value once and use it in many services** with shared variables for a project or an environment. [Guide](https://serverdock.oday-bakkour.com/docs/guides/shared-variables/).
+- **Choose which services reach each other.** Give a project networks of its own, share one between two projects, or cut a service off the internet, without a restart. See who can reach whom and test a connection. Nothing changes until you choose it. [Guide](https://serverdock.oday-bakkour.com/docs/guides/networks/).
+- **Stop a service and start it later.** It keeps its settings, data and domains, and nothing starts it by itself; an API token has to say `start: true` to deploy it. [Guide](https://serverdock.oday-bakkour.com/docs/guides/stop-and-start/).
+- **See why a deploy or a build failed** in plain words, raise the memory limit or deploy again from there, or copy a question for your AI without log text or secrets. [Guide](https://serverdock.oday-bakkour.com/docs/guides/why-a-deploy-failed/).
+- **Get a warning when a memory limit is below what the app used** in the last 7 days, when you save it and before a deploy. [Guide](https://serverdock.oday-bakkour.com/docs/guides/why-a-deploy-failed/#a-limit-below-what-the-app-used).
+- **Read or search an app's output between two times,** and be told what was left out. A crashed app links to its output. [Guide](https://serverdock.oday-bakkour.com/docs/guides/app-logs/).
+- **See which pushes were missed while ServerDock was down,** and deploy them with a button. Nothing is deployed by itself. [Guide](https://serverdock.oday-bakkour.com/docs/guides/missed-pushes/).
+- **Hear when a deploy starts and how it ends,** on the notification channels you choose. [Guide](https://serverdock.oday-bakkour.com/docs/guides/notifications/).
+- **Get back one lost login** with `serverdock admin reset-login <name>`, without touching other people or apps. It ends that person's sessions, passkeys and API tokens. [Guide](https://serverdock.oday-bakkour.com/docs/guides/lost-login/).
+
+### Changed
+- The **Previews**, **Networks** and **Firewall** pages are easier to read: one row for each thing, with its buttons at the end.
+- You open a preview with an **Open preview** button and copy its address with one press. [Guide](https://serverdock.oday-bakkour.com/docs/guides/previews/).
+- You find Linux updates on the server's **Updates** tab, no longer under Settings. You do not type the server's name any more; a two-factor code is asked when the last one is too old. [Guide](https://serverdock.oday-bakkour.com/docs/guides/safe-server-updates/).
+- You find everything that is set up for a service on its **General** tab, with a filter. It has five tabs. Old Settings links still work. [Guide](https://serverdock.oday-bakkour.com/docs/guides/project-page/).
+- While a service stops, you see the seconds passed and the longest wait. [Guide](https://serverdock.oday-bakkour.com/docs/guides/stop-and-start/).
+- You are told of a second failed deploy of an app within an hour, up to five an hour for each app, and of one that ended with an internal error or with a stop or update of ServerDock. [Guide](https://serverdock.oday-bakkour.com/docs/guides/notifications/).
+- You see the newest matches when a search between two times finds more than 500, and you type and read all times of output and requests in UTC. [Guide](https://serverdock.oday-bakkour.com/docs/guides/request-logs/).
+- A database restore checks the whole backup first, so it downloads it twice, and it has 24 hours to finish. [Guide](https://serverdock.oday-bakkour.com/docs/guides/databases/#restoring-a-backup).
+- You are offered PostgreSQL 17.11 for installed Umami and listmonk templates, on their project's page. [Guide](https://serverdock.oday-bakkour.com/docs/guides/templates/).
+
+### Fixed
+These are faults of v0.2.1.
+- You can trust a database restore again: a damaged or cut-off backup is refused before anything is loaded. Before, a live database could be left partly restored. [Guide](https://serverdock.oday-bakkour.com/docs/guides/databases/#restoring-a-backup).
+- You can restore a Redis that a cut-off restore left stopped. Before, it stayed stopped. [Guide](https://serverdock.oday-bakkour.com/docs/guides/databases/#restoring-a-backup).
+- You can restore a MySQL 9.7 backup into the same database. Before, this failed although the restore test said "passed". [Guide](https://serverdock.oday-bakkour.com/docs/guides/databases/#restoring-a-backup).
+- A backup of Postgres or MySQL no longer waits for hours on a locked table: after 30 minutes you are told, with the table's name. [Guide](https://serverdock.oday-bakkour.com/docs/guides/databases/#when-a-backup-waits-for-a-locked-table).
+- You see "You signed out" only when the server confirmed it. Before, it could be said while the session still lived. [Guide](https://serverdock.oday-bakkour.com/docs/guides/people/).
+- An update that goes back no longer leaves ServerDock and your sites down because systemd stopped trying. An installed server needs **Repair ServerDock** once. [Guide](https://serverdock.oday-bakkour.com/docs/guides/update-serverdock/).
+- A restore of ServerDock that is interrupted no longer leaves a mix of old and new files, and `serverdock state back` returns to what it replaced. [Guide](https://serverdock.oday-bakkour.com/docs/guides/restore-from-s3/#go-back).
+- After a restore of ServerDock, apps added or deployed since the backup keep running until you decide. Before, the first start removed them. [Guide](https://serverdock.oday-bakkour.com/docs/guides/restore-from-s3/#after-the-restore).
+- You are told of a failed deploy also when ServerDock stopped at that moment: the alert is sent at the next start. [Guide](https://serverdock.oday-bakkour.com/docs/guides/notifications/).
+- You no longer see part of a secret in a very long line of live output, and an AI client no longer reads one. [Guide](https://serverdock.oday-bakkour.com/docs/guides/app-logs/).
+- A few rare cases with very long lines stay open; some need a connected server that is not updated. [Which cases](https://github.com/Docker-Hunterpedia/serverdock/blob/main/docs/security.md). [Guide](https://serverdock.oday-bakkour.com/docs/guides/add-a-server/).
+
+### Security
+- What ServerDock asks a Postgres database runs with a fixed search path, so that an object in the database cannot take a system name's place. [Guide](https://serverdock.oday-bakkour.com/docs/guides/databases/).
+- The server buttons run a short, fixed list of jobs through a helper that runs as root only while a job runs. They are off after an upgrade until you turn them on. [Guide](https://serverdock.oday-bakkour.com/docs/guides/your-server/#turn-on-the-server-buttons).
+- The part of ServerDock that runs as root takes each kind of signed file only as what it is. [Guide](https://serverdock.oday-bakkour.com/docs/guides/update-serverdock/).
+
+### Before you upgrade
+**Breaking changes.**
+- ServerDock 0.2.1 and older do not open the database after this upgrade. **Make a backup first:** Settings › Backups, **Back up now**. To go back you restore that backup, which also starts services you stopped since. The copy the update makes for itself is deleted once the new version works. [Guide](https://serverdock.oday-bakkour.com/docs/guides/stop-and-start/#going-back-to-an-earlier-serverdock).
+
+**After the upgrade.**
+- Reload open pages once: an update from 0.2.1 still runs on 0.2.1's pages. If the update is rolled back, wait 10 minutes before the next try. [Guide](https://serverdock.oday-bakkour.com/docs/guides/update-serverdock/).
+- Run **Check everything > Repair ServerDock** once, or `sudo serverdock upgrade --reinstall`. It brings the new start limit and keeps the panel up when a helper process runs out of memory. [Guide](https://serverdock.oday-bakkour.com/docs/guides/update-serverdock/).
+- Choose **Turn on server buttons**, or run `sudo serverdock host-jobs enable`. [Guide](https://serverdock.oday-bakkour.com/docs/guides/your-server/#turn-on-the-server-buttons).
+- Update the agents of your connected servers: Stop, networks and reading output by time need it. [Guide](https://serverdock.oday-bakkour.com/docs/guides/add-a-server/).
+- The memory limit warning says nothing until ServerDock has measured an app for an hour. [Guide](https://serverdock.oday-bakkour.com/docs/guides/why-a-deploy-failed/#a-limit-below-what-the-app-used).
+
+**Before you go back to an older version.**
+- Turn the firewall off with `sudo serverdock firewall off`. [Guide](https://serverdock.oday-bakkour.com/docs/guides/firewall/#on-the-server).
+- On each project choose **Open project** and allow internet everywhere. [Guide](https://serverdock.oday-bakkour.com/docs/guides/networks/#good-to-know).
+
 ## v0.2.1 — 2026-12-29
 
 The first passkey of an account can sign in, adding a first domain is easier, and two-factor is asked at sign-in instead of at every step.

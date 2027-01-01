@@ -36,6 +36,8 @@ export const ALERT_WORDS: Record<string, string> = {
 	restore_test_failed: 'Restore test failed',
 	person_joined: 'Person joined',
 	admin_added: 'Administrator added',
+	login_reset: 'Login reset',
+	networks_not_applied: 'Networks not applied',
 	port_refusals: 'Port refusing connections',
 	port_unconfirmed: 'Port change not confirmed',
 	port_opened_by_token: 'Port opened by a token',

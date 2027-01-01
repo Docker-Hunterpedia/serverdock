@@ -15,7 +15,7 @@
 		{#if ring.high}<span class="hi" aria-hidden="true"><StatusIcon name="high" /> High</span>{/if}
 		<span class="pct" aria-hidden="true">{centre}</span>
 	</div>
-	<svg class:high={ring.high} viewBox="0 0 100 1" preserveAspectRatio="none" role="img" aria-label={ring.label}>
+	<svg class={{ high: ring.high }} viewBox="0 0 100 1" preserveAspectRatio="none" role="img" aria-label={ring.label}>
 		<rect class="track" width="100" height="1" />
 		{#if ring.pct !== undefined}<rect class="arc" width={Math.min(ring.pct, 100)} height="1" />{/if}
 	</svg>

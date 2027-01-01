@@ -139,7 +139,7 @@ What a file may hold is on [the support page](../compose-support.md). The rules 
 - **On your phone:** [alerts as notifications](phone-app.md).
 - **Updating the server:** [Safely update the server](safe-server-updates.md) (apt, Docker and restarts).
 - **Updating ServerDock:** Settings › Updates › **Update now**. `sudo serverdock update` on the server shows the update state.
-- **Restoring ServerDock itself:** state backups are copied to your S3 target; see [Restore from S3](restore-from-s3.md).
-- **Lost access:** `sudo serverdock admin reset` on the server, with the service stopped.
+- **Restoring ServerDock itself:** state backups are copied to your S3 target; see [Restore ServerDock](restore-from-s3.md).
+- **Lost access:** [get back in](lost-login.md) with a recovery code, or reset one login on the server.
 
 Something unclear or wrong in this guide? Open an issue on GitHub.

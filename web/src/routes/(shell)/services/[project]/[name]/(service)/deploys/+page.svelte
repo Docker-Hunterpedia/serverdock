@@ -78,7 +78,7 @@
 				{#if key === 'number'}
 					#{r.number}{#if r.kind !== 'deploy'}{' '}<span class="small dkind">{KIND_WORDS[r.kind] ?? r.kind}</span>{/if}
 				{:else if key === 'result'}
-					{@const res = deployResult(r, neverLiveBefore(ctx.deploys ?? [], r.number))}
+					{const res = $derived(deployResult(r, neverLiveBefore(ctx.deploys ?? [], r.number)))}
 					<Badge symbol={res.symbol} icon={res.icon} word={res.word} tone={r.status === 'failed' ? 'strong' : res.word === 'Unknown' ? 'dashed' : 'normal'} />
 					<span class="small">{stagesSummary(r)}</span>
 					{#if r.status === 'failed' && r.reason}<span class="small">{r.reason}</span>{/if}
@@ -86,7 +86,7 @@
 					<code class="ref">{#each imageParts(r.image_ref || 'unknown') as part, i (i)}{part}<wbr />{/each}</code>
 					{#if r.image_removed}<span class="small">image deleted</span>{/if}
 				{:else if key === 'when'}
-					{@const [day, time] = absolute(r.created_at).split(/ (.*)/)}
+					{const [day, time] = $derived(absolute(r.created_at).split(/ (.*)/))}
 					<span class="nw">{day}</span>{#if time}{' '}<span class="nw">{time}</span>{/if}
 					<span class="small">by {triggeredBy(r, me.username)}</span>
 				{:else if key === 'actions'}

@@ -41,6 +41,17 @@ func installTestHook(e *installEnv) {
 	}
 }
 
+// restoreTrialDiesFile, when it exists as killAfterFile must, ends every start of a restored
+// state that is on trial, just before it would be called passed: the end-to-end job cannot hit
+// that moment from outside.
+var restoreTrialDiesFile = "/etc/serverdock-e2e/restore-trial-dies"
+
+func testDieOnRestoreTrial() {
+	if _, ok := readKillAfter(restoreTrialDiesFile); ok {
+		_ = syscall.Kill(syscall.Getpid(), syscall.SIGKILL)
+	}
+}
+
 // readKillAfter returns the step named in the file, or false when the file is missing, a symbolic link, not a
 // regular file, not owned by root, writable by group or others, or larger than 64 bytes.
 func readKillAfter(path string) (string, bool) {
@@ -50,6 +61,15 @@ func readKillAfter(path string) (string, bool) {
 	}
 	step := string(bytes.TrimSpace(b))
 	return step, step != ""
+}
+
+// repairBaseFile names another releases URL for the repair of the panel, for the end-to-end
+// job's local release server. It is read as killAfterFile is: root's alone, in this build only.
+var repairBaseFile = "/etc/serverdock-e2e/repair-base-url"
+
+func repairBaseURL() string {
+	u, _ := readKillAfter(repairBaseFile)
+	return u
 }
 
 // testNoSelfUpdate is stamped "1" (-X main.testNoSelfUpdate=1) into the releases of the install end-to-end job:

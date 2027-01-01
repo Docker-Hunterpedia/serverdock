@@ -20,6 +20,7 @@ import (
 	"github.com/Docker-Hunterpedia/serverdock/internal/appconfig"
 	"github.com/Docker-Hunterpedia/serverdock/internal/build"
 	"github.com/Docker-Hunterpedia/serverdock/internal/jobs"
+	"github.com/Docker-Hunterpedia/serverdock/internal/policy"
 	"github.com/Docker-Hunterpedia/serverdock/internal/sources/commitstatus"
 	"github.com/Docker-Hunterpedia/serverdock/internal/sources/webhook"
 )
@@ -409,19 +410,19 @@ func (e *BuildEngine) runBuild(ctx context.Context, c actions.Call, in RunBuildI
 	}
 	// Whatever else was to follow the build must never turn into an ordinary deploy.
 	if next, err := e.buildNext(ctx, in.Job); err != nil {
-		return fail("deploy_not_queued", "the image was built, but what follows it could not be read")
+		return fail(build.CodeDeployNotQueued, "the image was built, but what follows it could not be read")
 	} else if next != nil && next.Kind != NextDeploy {
 		if err := e.followUp(b, *next, res, log); errors.Is(err, errStopped) {
 			return fail(build.CodeCancelled, "the build was stopped")
 		} else if err != nil {
 			e.Log.Warn("what follows a build could not be queued", "build", b.id, "err", agent.CleanText(err.Error(), 200))
 			// A refusal says why (a server that is not the confirmed one, say).
-			return fail("deploy_not_queued", shownConfig(err, errors.New("the image was built, but what follows this build could not be queued")).Error())
+			return fail(build.CodeDeployNotQueued, shownConfig(err, errors.New("the image was built, but what follows this build could not be queued")).Error())
 		}
 		return RunBuildOut{Build: b.number, Status: "succeeded"}, nil
 	}
 	log.Line("== queuing the deploy of " + res.Tag)
-	dep, depID, err := e.svc.queueBuilt(ctx, c, b.service, res.Tag, res.ImageID, b.commit, builtFrom{config: b.configID, upload: b.source == "upload", folder: b.folder, preview: in.preview})
+	dep, depID, err := e.svc.queueBuilt(ctx, c, b.service, res.Tag, res.ImageID, b.commit, builtFrom{config: b.configID, upload: b.source == "upload", folder: b.folder, preview: in.preview, job: in.Job})
 	if err != nil {
 		msg := "the image was built but its deploy could not be queued"
 		var ue *actions.UserError
@@ -432,7 +433,7 @@ func (e *BuildEngine) runBuild(ctx context.Context, c actions.Call, in RunBuildI
 		case errors.As(err, &de):
 			msg += ": " + de.Reason
 		}
-		return fail("deploy_not_queued", msg)
+		return fail(build.CodeDeployNotQueued, msg)
 	}
 	e.finishOK(b, depID, log)
 	// GitLab refuses to set a status to the state it already has.
@@ -785,6 +786,20 @@ func (e *BuildEngine) useConfig(ctx context.Context, b *buildRow, data []byte, r
 	if err != nil {
 		return shownConfig(err, failed)
 	}
+	// A build gets the shared variables as they are when it starts (plan 0051 D8).
+	_, preview, err := currentSharedIDs(ctx, e.DB.R, b.service)
+	if err != nil {
+		return failed
+	}
+	// The log hides the parts of a filled-in value too: a tool may print a password alone.
+	pieces, _, err := Composed(ctx, e.DB.R, e.Box, b.service)
+	if err != nil {
+		return failed
+	}
+	req.Hide = pieces
+	if vars, err = resolveShared(ctx, e.DB.R, e.Box, vars, preview, f.shared); err != nil {
+		return shownConfig(err, failed)
+	}
 	var secrets []string
 	for _, v := range vars {
 		if v.Secret {
@@ -844,7 +859,8 @@ func (e *BuildEngine) useConfig(ctx context.Context, b *buildRow, data []byte, r
 			return err
 		}
 		b.configID = id
-		_, err = tx.ExecContext(ctx, `UPDATE builds SET config_file_id = ?, source_dir = COALESCE(NULLIF(?, ''), source_dir) WHERE id = ?`, id, folder, b.id)
+		_, err = tx.ExecContext(ctx, `UPDATE builds SET config_file_id = ?, source_dir = COALESCE(NULLIF(?, ''), source_dir), shared_project_id = ?, shared_environment_id = ? WHERE id = ?`,
+			id, folder, f.shared.project, f.shared.environment, b.id)
 		return err
 	})
 	if err != nil {
@@ -857,7 +873,7 @@ func (e *BuildEngine) useConfig(ctx context.Context, b *buildRow, data []byte, r
 		if v := vars[i].Value; len(v) > build.MaxBuildArgBytes || strings.ContainsRune(v, 0) {
 			return fmt.Errorf("%s: build.secrets: the value of %s is longer than %d bytes, or holds a NUL byte", appconfig.FileName, name, build.MaxBuildArgBytes)
 		}
-		req.BuildSecrets = append(req.BuildSecrets, build.BuildSecret{Name: name, Value: vars[i].Value})
+		req.BuildSecrets = append(req.BuildSecrets, build.BuildSecret{Name: name, Value: vars[i].Value, Unsearched: vars[i].Ref && len(vars[i].Value) < policy.MinSecretLen})
 	}
 	if file.Build.Dockerfile != nil {
 		req.Dockerfile = *file.Build.Dockerfile
@@ -908,6 +924,8 @@ type builtFrom struct {
 	folder string // the folder of the repository the image holds, "" when it was not built from one
 	// preview is the step of a preview's build.
 	preview *jobs.PreviewStep
+	// job is the build's job: one queued before a Stop queues no deploy (plan 0052).
+	job int64
 }
 
 // previewQueue is the scheduler's preview deploy: *jobs.Scheduler.
@@ -957,6 +975,14 @@ func (d *svcDeps) queueBuilt(ctx context.Context, c actions.Call, service int64,
 		}
 		if err := bindBuild(ctx, tx, c, r.id); err != nil {
 			return err
+		}
+		// A build queued before a Stop never leads to a deploy that starts the service. One
+		// queued after it was allowed to start it then.
+		if from.job != 0 {
+			if err := stoppedCheck(ctx, tx, r.id, from.job, deploys); err != nil {
+				return err
+			}
+			ctx = withStart(ctx, true)
 		}
 		if err := d.queueCheck(ctx, tx, r.id, snap, c.Actor); err != nil {
 			return err

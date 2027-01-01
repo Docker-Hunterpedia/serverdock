@@ -38,6 +38,7 @@ var previewRules = map[string]previewRule{
 	"databases.upgrade": previewRefused, "databases.upgrade_try": previewRefused, "databases.upgrade_undo": previewRefused,
 	"templates.install": previewRefused, "templates.update": previewRefused, "templates.claimed": previewRefused,
 	"projects.clone": previewRefused, "services.promote": previewRefused,
+	"projects.about_set": previewRefused, "projects.delete": previewRefused, "projects.layout_set": previewRefused, "projects.variables_set": previewRefused,
 	"moves.move": previewRefused, "moves.copy": previewRefused, "moves.go_back": previewRefused,
 	"environments.create": previewRefused, "environments.set": previewRefused, "environments.delete": previewRefused,
 	// The source, and builds and deploys by hand: ServerDock does them, from the pull request.
@@ -58,6 +59,9 @@ var previewRules = map[string]previewRule{
 
 	// A preview is a throwaway copy of an app: it can adopt nothing (plan 0044). adopt.list
 	// names nothing.
+	// Plan 0053: a preview's own networks may change; a shared one is refused by the action.
+	"networks.save": previewAllowed, "networks.delete": previewAllowed, "networks.preset": previewAllowed,
+	"services.networks_set": previewAllowed, "networks.test": previewAllowed,
 	"adopt.plan": previewRefused, "adopt.start": previewRefused, "adopt.go_back": previewRefused,
 	"adopt.close": previewRefused, "jobs.run_adopt": previewRefused, "adopt.list": previewAllowed,
 
@@ -98,6 +102,12 @@ var previewRules = map[string]previewRule{
 	"previews.remove_closed":      previewAllowed,
 	"jobs.run_move_cleanup":       previewAllowed,
 	"reconciler.finish_deploy":    previewAllowed,
+	"reconciler.start_outside":    previewAllowed,
+	"reconciler.stop_stopped":     previewAllowed,
+	"jobs.run_stop":               previewAllowed,
+	"jobs.run_start":              previewAllowed,
+	"services.stop":               previewRefused,
+	"services.start":              previewRefused,
 	"reconciler.remove_network":   previewAllowed,
 	"reconciler.remove_container": previewAllowed,
 }

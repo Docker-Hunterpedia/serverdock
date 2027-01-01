@@ -18,8 +18,10 @@
 	import { neutralName, consoleOff, OFF_SENTENCE, DECISIONS, FIELD_LABELS, focusStatus, reasonWord, takeViewedAddress, type Form } from '../../../../../../../lib/guard';
 	import { GuardForm } from '../../../../../../../lib/guardform.svelte';
 	import { can, isAdmin } from '../../../../../../../lib/me.svelte';
+	import { cpu, mem } from '../../../../../../../lib/runtime';
 	import { useService } from '../../../../../../../lib/servicectx.svelte';
 	import { absolute } from '../../../../../../../lib/time';
+	import { fieldTime } from '../../../../../../../lib/logtimes';
 
 	type S = components['schemas'];
 	type Line = S['RequestsSearchOutput']['lines'][number] & { row?: number };
@@ -79,7 +81,7 @@
 		ctx.extraRefresh = undefined;
 	});
 
-	const stamp = (t: string) => (t ? new Date(t).toISOString().replace(/\.\d{3}Z$/, 'Z') : undefined);
+	const stamp = (d: Date | undefined) => d?.toISOString().replace(/\.\d{3}Z$/, 'Z');
 
 	async function search(cursor?: string) {
 		ctrl?.abort();
@@ -91,8 +93,8 @@
 			const { from, to, literal, match_case, query, ...rest } = filter;
 			asked = {
 				service: ref,
-				from: stamp(from),
-				to: stamp(to),
+				from: stamp(fieldTime(from)),
+				to: stamp(fieldTime(to)),
 				...Object.fromEntries(Object.entries(rest).filter(([, v]) => v.trim() !== '')),
 				...(query ? { query, literal, match_case } : {})
 			};
@@ -161,7 +163,7 @@
 	}
 	const set = (k: keyof Form, v: string | boolean) => Object.assign(g.form!, { [k]: v });
 
-	const around = (l: Line) => ({ from: stamp(new Date(new Date(l.time).getTime() - 3_600_000).toISOString()), to: stamp(new Date(new Date(l.time).getTime() + 300_000).toISOString()) });
+	const around = (l: Line) => ({ from: stamp(new Date(new Date(l.time).getTime() - 3_600_000)), to: stamp(new Date(new Date(l.time).getTime() + 300_000)) });
 	const columns = [
 		{ key: 'time', label: 'Time' },
 		{ key: 'request', label: 'Request' },
@@ -186,6 +188,16 @@
 {/snippet}
 
 <div class="stack">
+	{#if !ctx.service?.static}
+		{const rt = $derived(ctx.runtime)}
+		<Card id="load" title="CPU and memory" testid="load-card">
+			{#if rt?.cpu_pct != null || rt?.mem_bytes != null}
+				<p>CPU {rt.cpu_pct != null ? `${cpu(rt.cpu_pct)} of one core` : 'unknown'} · Memory {rt.mem_bytes != null ? mem(rt.mem_bytes) : 'unknown'}{rt.containers.length > 1 ? ', all containers together' : ''}</p>
+			{:else}
+				<p class="note"><span aria-hidden="true">◌</span> {ctx.runtimeFailed ? 'Unknown: Docker could not be asked just now.' : rt ? 'Unknown: no sample in the last minute.' : 'Reading…'}</p>
+			{/if}
+		</Card>
+	{/if}
 	<Card id="requests" title="Requests" subpage testid="requests-card">
 		{#if g.guard && g.guard.settings?.log.mode === 'off'}<p class="unknown-note">This app keeps no request log. Switch it on below.</p>{/if}
 		<form
@@ -213,8 +225,8 @@
 					</div>
 					{@render q('ray', 'Cloudflare Ray ID', '')}
 					{@render q('query', 'Anywhere in the line', 'Plain text, or a pattern when "Plain text" is off.')}
-					<div class="field"><label for="q-from">From (your local time)</label><input id="q-from" type="datetime-local" bind:value={filter.from} /></div>
-					<div class="field"><label for="q-to">To (your local time)</label><input id="q-to" type="datetime-local" bind:value={filter.to} /></div>
+					<div class="field"><label for="q-from">From (UTC)</label><input id="q-from" type="datetime-local" bind:value={filter.from} /></div>
+					<div class="field"><label for="q-to">To (UTC)</label><input id="q-to" type="datetime-local" bind:value={filter.to} /></div>
 				</div>
 				<label class="chk"><input type="checkbox" bind:checked={filter.literal} /> Plain text</label>
 				<label class="chk"><input type="checkbox" bind:checked={filter.match_case} /> Match case</label>
@@ -332,7 +344,7 @@
 		</div>
 	{/if}
 	<div data-testid="trace">
-		<p id="trace-out" role="status" tabindex="-1" class:error={!!traceError}>{tracing ? 'Following the request…' : traceError || (trace ? `Trace ready: ${trace.output.length} ${trace.output.length === 1 ? 'line' : 'lines'} of output.` : '')}</p>
+		<p id="trace-out" role="status" tabindex="-1" class={{ error: !!traceError }}>{tracing ? 'Following the request…' : traceError || (trace ? `Trace ready: ${trace.output.length} ${trace.output.length === 1 ? 'line' : 'lines'} of output.` : '')}</p>
 		{#if trace}
 			<h3>Trace of {trace.id}</h3>
 			<p>Came in at {absolute(trace.at)}.</p>

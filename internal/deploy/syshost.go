@@ -3,6 +3,7 @@ package deploy
 import (
 	"context"
 	"os"
+	"strings"
 	"sync"
 	"time"
 
@@ -35,6 +36,7 @@ type SystemHostOut struct {
 
 	SampledAt      time.Time   `json:"sampled_at" doc:"when this answer was read (it is kept for 5 seconds); the UI's updated and since times use it"`
 	OSName         string      `json:"os_name,omitempty" doc:"the distribution's PRETTY_NAME (else NAME), cleaned and at most 64 characters; left out when ServerDock runs in a container"`
+	TimeZone       string      `json:"time_zone,omitempty" doc:"the zone of the server's clock, such as Europe/Berlin; left out when ServerDock runs in a container or when it cannot be read"`
 	UptimeSeconds  *int64      `json:"uptime_seconds,omitempty" doc:"seconds since the host started (/proc/uptime)"`
 	CPUCount       *int        `json:"cpu_count,omitempty" doc:"online CPUs (/sys/devices/system/cpu/online)"`
 	CPUUsedPct     *float64    `json:"cpu_used_pct,omitempty" doc:"share of all CPUs in use, 0 to 100 with one decimal, averaged over cpu_window_ms; present together with cpu_window_ms or not at all; absent for the first 15 seconds after start"`
@@ -55,7 +57,9 @@ type SystemHostDeps struct {
 	InContainer bool
 	// Hostname is os.Hostname by default.
 	Hostname func() (string, error)
-	Now      func() time.Time
+	// LocalTime is what /etc/localtime points at, by default.
+	LocalTime func() (string, error)
+	Now       func() time.Time
 	// HostCPU is the metrics collector's host CPU figure (Collector.HostCPU). nil, or ok
 	// false, leaves the CPU fields out: system.host never waits and never samples.
 	HostCPU func() (pct float64, window time.Duration, ok bool)
@@ -78,6 +82,9 @@ func RegisterSystemHost(r *actions.Registry, deps SystemHostDeps) {
 	}
 	if deps.Hostname == nil {
 		deps.Hostname = os.Hostname
+	}
+	if deps.LocalTime == nil {
+		deps.LocalTime = func() (string, error) { return os.Readlink("/etc/localtime") }
 	}
 	s := &sysHost{SystemHostDeps: deps, sem: make(chan struct{}, 1)}
 	actions.Register(r, actions.Def[actions.None, SystemHostOut]{
@@ -116,6 +123,9 @@ func (s *sysHost) get(ctx context.Context) (SystemHostOut, error) {
 		if h, err := s.Hostname(); err == nil {
 			out.Hostname = agent.CleanText(h, hostNameMax)
 		}
+		if to, err := s.LocalTime(); err == nil {
+			out.TimeZone = zoneOf(to)
+		}
 	}
 	var mi checks.Meminfo // read once; the swap fields come from it too
 	if b, err := s.FS.ReadFile("/proc/meminfo", meminfoMax); err == nil {
@@ -135,6 +145,20 @@ func (s *sysHost) get(ctx context.Context) (SystemHostOut, error) {
 	s.at, s.val, s.ok = out.SampledAt, out, true
 	s.mu.Unlock()
 	return out, nil
+}
+
+// zoneOf is the zone a link into the zone files names, or "" when it is not one.
+func zoneOf(link string) string {
+	_, zone, ok := strings.Cut(link, "/zoneinfo/")
+	if !ok || len(zone) > osNameMax {
+		return ""
+	}
+	for _, c := range zone {
+		if (c < 'a' || c > 'z') && (c < 'A' || c > 'Z') && (c < '0' || c > '9') && !strings.ContainsRune("/_+-", c) {
+			return ""
+		}
+	}
+	return zone
 }
 
 // readUsage adds the plan 0017 fields. Each read that fails leaves out only its own.

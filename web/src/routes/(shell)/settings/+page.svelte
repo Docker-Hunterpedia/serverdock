@@ -51,7 +51,7 @@
 	{#if admin}<div class="actions"><button type="button" onclick={() => void load()} aria-disabled={loading ? 'true' : undefined}>Refresh status</button></div>{/if}
 </div>
 {#if strip}
-	<div class="attn" role="note" class:err={strip.status.tone === 'error'}>
+	<div class={['attn', { err: strip.status.tone === 'error' }]} role="note">
 		<StatusIcon name={strip.status.icon} />
 		<p><b>Needs action:</b> {strip.card.title}. {strip.status.text}. <a href={strip.card.href}>Open {strip.card.title}</a></p>
 	</div>

@@ -165,11 +165,11 @@
 						<span class="acts top"><a class="button" href="{domainPath(ref, d.name)}/certificate">Upload certificate<span class="sr"> for {d.name}</span></a></span>
 					{/if}
 				{:else if key === 'cert'}
-					{@const c = certificateText(d)}
+					{const c = $derived(certificateText(d))}
 					{c.main}{#if c.sub}<span class="small">{c.sub}</span>{/if}
 				{:else if key === 'dns'}
 					{#if d.dns}
-						{@const dh = splitHeading(d.dns.message.heading, d.dns.message.code)}
+						{const dh = $derived(splitHeading(d.dns.message.heading, d.dns.message.code))}
 						<span><Mark symbol={dh.symbol} icon={dh.icon} />&nbsp;{dh.word}</span>
 					{:else}
 						<span><span aria-hidden="true">○</span>&nbsp;Not checked</span>

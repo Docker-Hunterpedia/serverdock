@@ -56,6 +56,8 @@ type PortLister interface {
 type ServiceDeps struct {
 	// Audit takes the rows about a move itself (RecordMove). Nil: none.
 	Audit audit.Appender
+	// NetLook asks a server what its Docker can keep apart (plan 0053). Nil: not asked.
+	NetLook func(ctx context.Context, server string) (agentops.NetworkSweepResult, error)
 	// PreviewKit, when set, is filled for previews (plan 0045).
 	PreviewKit *PreviewKit
 	// TemplateResets says which variables a copy of a template's project starts over with,
@@ -180,6 +182,7 @@ type ProjectOut struct {
 	Environment   string `json:"environment" doc:"production, or the name of the environment this project is"`
 	EnvironmentOf string `json:"environment_of" doc:"the production project this is an environment of; empty for production"`
 	Services      int    `json:"services"`
+	Title         string `json:"title" doc:"the production project's title; empty when it has none"`
 	CreatedAt     string `json:"created_at"`
 }
 
@@ -232,7 +235,9 @@ type ServiceOut struct {
 	// State is what the control plane sees now: not_deployed, moved, running, restarting,
 	// exited, missing, or unknown (the events stream is down, or the first resync
 	// has not finished).
-	State string `json:"state" doc:"not_deployed, moved (the app runs on another server now and its old version is kept for going back), running, restarting, exited, missing or unknown (the events stream is down or the first resync has not finished); a static site shows published, or missing while its files are gone"`
+	State string `json:"state" doc:"not_deployed, moved (the app runs on another server now and its old version is kept for going back), running, restarting, exited, missing, stopping, stopped, stop_failed, starting, start_failed or unknown (the events stream is down or the first resync has not finished); a static site shows published, or missing while its files are gone"`
+	// Stop is set while the service is wanted stopped, and while its last Start failed.
+	Stop *StopOut `json:"stop,omitempty" doc:"set while the service is wanted stopped (services.stop), and after a Start that failed"`
 	// Static is set for a static site: it has no container.
 	Static         *StaticSpec    `json:"static,omitempty" doc:"set for a static site: the folder it publishes and whether unknown paths get index.html"`
 	ActiveDeploy   *int           `json:"active_deploy" doc:"the number of the live deploy, if any"`
@@ -245,6 +250,7 @@ type ServiceOut struct {
 	MoveID      int64           `json:"move_id,omitempty" doc:"set on a moved app, one left by a failed move, and one whose move a restore ended: the move's id in moves.list"`
 	MoveLeft    string          `json:"move_left,omitempty" doc:"set on the new app of a move that failed: it starts nothing and is removed, at once or when its server is connected again"`
 	RefusedPush *RefusedPushOut `json:"refused_push,omitempty" doc:"a push that started nothing because a restore held the app or a move refused it, until a deploy other than a redeploy or a rollback goes live"`
+	PushCheck   *PushCheckOut   `json:"push_check,omitempty" doc:"set when the look for missed pushes after this start found a newer commit, could not ask, or warns about the repository"`
 	// DatabaseOpen stands beside NeedsAttention, not in it.
 	DatabaseOpen bool `json:"database_open,omitempty" doc:"the database accepted a wrong password over the network: its own access rules let anyone in"`
 	// DatabaseUnchecked is set until a recorded database answered the check.
@@ -278,7 +284,7 @@ type ServiceOut struct {
 	// PendingChanges names what was changed since the live deploy and applies at the
 	// next deploy: environment, storage, memory, cpus, no_new_privileges. Empty when
 	// nothing is live.
-	PendingChanges []string `json:"pending_changes,omitempty" doc:"what changed since the live deploy and applies at the next deploy: environment, files, storage, memory, cpus, no_new_privileges, command, run_options"`
+	PendingChanges []string `json:"pending_changes,omitempty" doc:"what changed since the live deploy and applies at the next deploy: environment, files, storage, memory, cpus, no_new_privileges, command, run_options, shared variables"`
 	// The limits as saved (the next deploy uses them; 0 is no limit) and the OOM entry.
 	MemoryMB        int  `json:"memory_mb,omitempty" doc:"the memory limit the next deploy uses, in MB; absent when there is none"`
 	CPUsMilli       int  `json:"cpus_milli,omitempty" doc:"the CPU limit the next deploy uses, in thousandths of a CPU (500 is half a CPU); absent when there is none"`
@@ -287,6 +293,8 @@ type ServiceOut struct {
 	Command []string `json:"command,omitempty" doc:"the argv the next deploy runs instead of the image's own command; $(NAME) names one of the service's variables and is filled in at container create (the value is never shown)"`
 	// Run is the run options the next deploy uses (plan 0044); absent: the image's own.
 	Run *RunOptions `json:"run,omitempty"`
+	// RecentMemoryMB is for the warning and the card of an out-of-memory deploy (plan 0067).
+	RecentMemoryMB int `json:"recent_memory_mb,omitempty" doc:"the most memory one container of the app held in the last 7 days, in MB, without the file cache; left out of services.list and when too little was measured"`
 	// LastOOMAt is when a process of the service last ran out of memory (the events
 	// stream saw it; at most one write a minute). An out-of-memory event during a gap in
 	// the stream is missed.
@@ -300,6 +308,7 @@ type ServiceOut struct {
 	Warnings    []Warning `json:"warnings"`
 	// Server is the enrolled server the service runs on; "local" for this server.
 	Server       string `json:"server" doc:"the server the service runs on: local, or the name of an enrolled server"`
+	ClockOffsetS int64  `json:"clock_offset_s,omitempty" doc:"how many seconds the clock of the app's server is ahead of ServerDock's (negative: behind); absent when within 10 seconds or not known"`
 	ServerStatus string `json:"server_status,omitempty" doc:"for a service on an enrolled server: connected, offline, revoked, syncing or another reason a deploy would be refused now"`
 	// A service on another server shows "unknown" unless that server's current session has finished
 	// its sync; the last state this process saw and its age say what was known.
@@ -330,6 +339,9 @@ type OOMOut struct {
 	Deploy   int    `json:"deploy,omitempty" doc:"the number of the deploy whose container was killed; absent when the event named none, in which case nothing is known about its limit"`
 	Live     bool   `json:"live,omitempty" doc:"that deploy is the service's live version (false: a candidate or an older version)"`
 	MemoryMB int    `json:"memory_mb,omitempty" doc:"the memory limit that deploy ran with; absent when it had none. Only meaningful when deploy is set"`
+	// The time around the kill by the clock of the app's server (plan 0069), for logs.search.
+	LogsFrom  string `json:"logs_from,omitempty" doc:"from when to read the output before the kill, by the clock of the app's server; absent when that clock differs too much or is not known"`
+	LogsUntil string `json:"logs_until,omitempty" doc:"until when"`
 }
 
 // LastDeployOut is the newest deploy of a service, enough for a list row and the
@@ -406,6 +418,7 @@ func (in ServiceRefIn) Validate() error { _, _, err := splitRef(in.Service); ret
 
 // RedeployIn is the input of services.redeploy.
 type RedeployIn struct {
+	Start   bool   `json:"start,omitempty" doc:"of a stopped service: also start it. An API token has to say true; what an administrator stopped needs an administrator"`
 	Service string `json:"service" doc:"<project>/<service>"`
 	Deploy  int    `json:"deploy,omitempty" doc:"the number of the live deploy you saw; when another version runs now, nothing is deployed (409 live_changed). Without it, whatever runs when the call arrives is deployed again"`
 }
@@ -820,6 +833,7 @@ func RegisterServiceActions(r *actions.Registry, deps ServiceDeps) CreateEnviron
 	registerInvestigate(r, d)
 	registerPromoteActions(r, d)
 	registerEnvironmentActions(r, d)
+	registerProjectDelete(r, d)
 	actions.Register(r, actions.Def[ServiceCreateIn, ServiceChangeOut]{
 		Name: "services.create", Summary: "Create a service from an image (creates the project if it is new). With deploy:true it also queues the first deploy.",
 		Risk: actions.RiskMutate, Scope: actions.ScopeAdmin, Target: ServiceCreateIn.target,
@@ -915,7 +929,13 @@ const serviceCols = `s.id, p.name, s.name, s.image_ref, s.container_port, s.publ
 	(SELECT COALESCE(m.to_server, '') FROM app_moves m WHERE m.to_service_id = s.id AND m.state = 'failed' AND m.reason_code IS NOT 'restored' LIMIT 1),
 	s.refused_push_at, s.refused_push_commit, s.refused_push_reason,
 	(SELECT m.id FROM app_moves m WHERE m.from_service_id = s.id AND (m.state = 'switched' AND m.mode = 'move' OR m.state = 'failed' AND m.reason_code = 'restored')
-		OR m.to_service_id = s.id AND m.state = 'failed' ORDER BY m.id DESC LIMIT 1)`
+		OR m.to_service_id = s.id AND m.state = 'failed' ORDER BY m.id DESC LIMIT 1),
+	s.stopped_at, s.stopped_by_admin, s.refused_push_stopped, ` + restoredStop + `,
+	(SELECT j.kind || char(31) || j.state || char(31) || EXISTS(SELECT 1 FROM jobs k WHERE k.lock_key = j.lock_key AND k.id > j.id
+		AND k.state = 'succeeded' AND k.kind IN ('deploy', 'restart', 'data_deploy')) || char(31) || COALESCE(j.error, '') FROM jobs j WHERE j.lock_key = 'service:' || s.id
+		AND j.kind IN ('service_stop', 'service_start') ORDER BY j.id DESC LIMIT 1),
+	(SELECT j.kind FROM jobs j WHERE j.lock_key = 'service:' || s.id AND j.state = 'running' LIMIT 1),
+	EXISTS(SELECT 1 FROM jobs j WHERE j.lock_key = 'service:' || s.id AND j.kind = 'deploy' AND j.state IN ('queued', 'running') AND j.id > s.stop_job_id)`
 
 const serviceFrom = ` FROM services s JOIN projects p ON p.id = s.project_id LEFT JOIN deploys d ON d.id = s.active_deploy_id
 	LEFT JOIN service_env_versions ev ON ev.id = s.env_version_id AND ev.service_id = s.id
@@ -984,6 +1004,11 @@ type svcRow struct {
 	refusedAt, refusedCommit, refusedReason sql.NullString
 	// moveID is the move that says why the app is moved, left behind or restored.
 	moveID sql.NullInt64
+	// Plan 0052: the wanted state, the newest Stop or Start job (its kind, state and error),
+	// the kind of the job that runs now, and whether a deploy queued after the Stop waits or runs.
+	stoppedAt, power, runningJob               sql.NullString
+	stoppedByAdmin, refusedStopped, startingUp bool
+	restoredStop                               bool
 }
 
 // lastRow is the newest deploy of a service (every field null when there is none).
@@ -1003,7 +1028,8 @@ func scanService(s rowScanner) (svcRow, error) {
 		&r.last.number, &r.last.kind, &r.last.status, &r.last.reasonCode, &r.last.appSafe, &r.last.imageRef, &r.last.created, &r.last.finished,
 		&r.activeSnap, &lost, &r.memoryMB, &r.cpusMilli, &nnp, &r.envID, &r.envNumber, &r.lastOOM, &r.lastOK, &r.oomDeploy, &r.oomNumber, &r.oomSnap, &r.command, &r.keepVersions, &r.server,
 		&maint, &r.maintenanceMsg, &r.beforeDeploy, &r.afterDeploy, &r.logins, &r.fileID, &r.filesLost, &r.engine,
-		&r.environment, &r.environmentOf, &r.replicas, &r.processes, &r.static, &r.databaseOpen, &r.unchecked, &r.run, &r.instances, &r.moved, &r.restoreHeld, &r.leftOn, &r.refusedAt, &r.refusedCommit, &r.refusedReason, &r.moveID)
+		&r.environment, &r.environmentOf, &r.replicas, &r.processes, &r.static, &r.databaseOpen, &r.unchecked, &r.run, &r.instances, &r.moved, &r.restoreHeld, &r.leftOn, &r.refusedAt, &r.refusedCommit, &r.refusedReason, &r.moveID,
+		&r.stoppedAt, &r.stoppedByAdmin, &r.refusedStopped, &r.restoredStop, &r.power, &r.runningJob, &r.startingUp)
 	r.envLost, r.nnp, r.maintenance = lost == 1, nnp == 1, maint == 1
 	r.database = r.engine != ""
 	if r.database { // plan 0042: the older ones too
@@ -1068,6 +1094,9 @@ func (d *svcDeps) out(ctx context.Context, r svcRow) (ServiceOut, error) {
 	if err := d.fillAutoUpdate(ctx, []svcRow{r}, []*ServiceOut{&o}); err != nil {
 		return ServiceOut{}, err
 	}
+	if err := d.fillPushChecks(ctx, []svcRow{r}, []*ServiceOut{&o}); err != nil {
+		return ServiceOut{}, err
+	}
 	if d.Builds != nil {
 		g, ok, err := loadGit(ctx, d.DB.R, r.id)
 		if err != nil {
@@ -1077,6 +1106,9 @@ func (d *svcDeps) out(ctx context.Context, r svcRow) (ServiceOut, error) {
 			o.Git = g.out()
 		}
 	}
+	// Every answer with the whole service says it, so that no dialog loses the warning after
+	// another setting was saved; services.list does not (plan 0067 D10).
+	d.fillMemoryUse(ctx, &o, r.id)
 	return o, nil
 }
 
@@ -1127,17 +1159,30 @@ func (d *svcDeps) outWith(ctx context.Context, r svcRow, mounts []SnapMount) Ser
 			o.NeedsAttention = AttentionSiteMissing
 		}
 	}
+	d.powerState(ctx, &o, r)
 	d.fillInstances(ctx, &o, r)
 	if r.server.Valid {
 		o.Server = r.server.String
 		o.Metrics = "not_available"
 		o.ServerStatus = d.serverStatus(r.server.String)
 	}
+	var offset time.Duration
+	offsetKnown := !r.server.Valid
+	if r.server.Valid && d.Servers != nil {
+		v := d.Servers.View(ctx, r.server.String)
+		offset, offsetKnown = v.Offset, v.OffsetKnown
+		if offsetKnown && offset.Abs() > 10*time.Second {
+			o.ClockOffsetS = int64(offset / time.Second)
+		}
+	}
 	o.EnvLost, o.FilesLost, o.Database = r.envLost, r.filesLost, r.database
 	o.DatabaseEngine = r.engine
 	o.RestoreHeld = r.restoreHeld
 	if r.refusedAt.Valid {
 		o.RefusedPush = &RefusedPushOut{At: r.refusedAt.String, Commit: r.refusedCommit.String, Reason: r.refusedReason.String}
+		if r.refusedStopped {
+			o.RefusedPush.Reason = RefusedStopped
+		}
 	}
 	o.MoveID = r.moveID.Int64
 	if r.leftOn.Valid {
@@ -1154,6 +1199,9 @@ func (d *svcDeps) outWith(ctx context.Context, r svcRow, mounts []SnapMount) Ser
 	f := frozenOf(r, mounts)
 	o.EffectiveStrategy, _ = effectiveStrategy(r.strategy, f.mounts)
 	o.PendingChanges = pendingChanges(d.asTheFileSays(ctx, r.id, f, r.activeSnap), r.activeSnap)
+	if pending, _ := sharedPending(ctx, d.DB.R, d.Box, r.id, r.activeSnap); pending {
+		o.PendingChanges = append(o.PendingChanges, "shared variables")
+	}
 	o.MemoryMB, o.CPUsMilli, o.NoNewPrivileges = f.memoryMB, f.cpusMilli, f.nnp
 	if f.replicas > 1 {
 		o.Replicas = f.replicas
@@ -1168,6 +1216,9 @@ func (d *svcDeps) outWith(ctx context.Context, r svcRow, mounts []SnapMount) Ser
 		o.LastOOMAt = r.lastOOM.String
 		if at, ok := OOMEntry(r.lastOOM.String, r.lastOK.String, d.Now()); ok {
 			o.OOM = oomOut(r, at)
+			if from, until, ok := crashWindow(at, offset, offsetKnown); ok {
+				o.OOM.LogsFrom, o.OOM.LogsUntil = from.UTC().Format(timeLayout), until.UTC().Format(timeLayout)
+			}
 		}
 	}
 	if r.last.number.Valid {
@@ -1271,7 +1322,7 @@ func SharesPanelAddressMessage(port int) string {
 // that run. It needs a state that was read now: for unknown there is nothing to count.
 func (d *svcDeps) fillInstances(ctx context.Context, o *ServiceOut, r svcRow) {
 	wanted := parseInstances(r.instances.String)
-	if len(wanted) < 2 || o.State == ServiceUnknown || !r.activeDeploy.Valid {
+	if len(wanted) < 2 || o.State == ServiceUnknown || !r.activeDeploy.Valid || r.stoppedAt.Valid { // a stopped service is not "0 of 2 running"
 		return
 	}
 	routes := d.Routes
@@ -1384,7 +1435,8 @@ func stateFromMap(routes *Routes, r svcRow) string {
 
 func (d *svcDeps) projects(ctx context.Context) (ProjectsOut, error) {
 	rs, err := d.DB.R.QueryContext(ctx, `SELECT p.name, p.environment, COALESCE(p.environment_of, ''), p.created_at,
-		(SELECT COUNT(*) FROM services s WHERE s.project_id = p.id) FROM projects p ORDER BY p.name`)
+		(SELECT COUNT(*) FROM services s WHERE s.project_id = p.id),
+		COALESCE((SELECT title FROM projects b WHERE b.name = p.environment_of), p.title) FROM projects p ORDER BY p.name`)
 	if err != nil {
 		return ProjectsOut{}, err
 	}
@@ -1392,7 +1444,7 @@ func (d *svcDeps) projects(ctx context.Context) (ProjectsOut, error) {
 	out := ProjectsOut{Projects: []ProjectOut{}}
 	for rs.Next() {
 		var p ProjectOut
-		if err := rs.Scan(&p.Name, &p.Environment, &p.EnvironmentOf, &p.CreatedAt, &p.Services); err != nil {
+		if err := rs.Scan(&p.Name, &p.Environment, &p.EnvironmentOf, &p.CreatedAt, &p.Services, &p.Title); err != nil {
 			return ProjectsOut{}, err
 		}
 		out.Projects = append(out.Projects, p)
@@ -1423,6 +1475,9 @@ func (d *svcDeps) list(ctx context.Context) (ServicesOut, error) {
 	}
 	d.fillDomains(ctx, ptrs)
 	if err := d.fillAutoUpdate(ctx, rows, ptrs); err != nil {
+		return ServicesOut{}, err
+	}
+	if err := d.fillPushChecks(ctx, rows, ptrs); err != nil {
 		return ServicesOut{}, err
 	}
 	return out, nil
@@ -1666,6 +1721,11 @@ func (d *svcDeps) create(ctx context.Context, c actions.Call, in ServiceCreateIn
 			vars := make([]envDocVar, len(in.Env))
 			for i, v := range in.Env {
 				vars[i] = envDocVar{Name: v.Name, Value: v.Value, Secret: v.Secret}
+			}
+			// As services.env_set: a value with the syntax is a reference, which only a signed-in
+			// administrator adds. Unmarked, the app would run the text itself.
+			if markRefs(nil, vars) && !signedInAdmin(c.Actor) {
+				return actions.Conflict("a value that refers to a shared variable is set by a signed-in administrator; a token cannot add or change one")
 			}
 			vid, err := insertEnvVersion(ctx, tx, d.Box, id, 1, vars, c.Actor, now)
 			if err != nil {

@@ -1,6 +1,6 @@
 import AxeBuilder from '@axe-core/playwright';
 import { expect, test as base, type Locator, type Page } from '@playwright/test';
-import { isDockerServer, signInWithRecoveryCode, startServer, totp, type Admin, type TestServer } from './server';
+import { isDockerServer, signInWithRecoveryCode, binaryVersion, startServer, totp, type Admin, type TestServer } from './server';
 
 /** The panel's one phone breakpoint (plan 0016 D6, R10): below 900 CSS px the top bar and Menu replace the sidebar. */
 export const PHONE_BELOW = 900;
@@ -43,7 +43,12 @@ export async function expectNoAxeViolations(page: Page, what: string) {
 	// Audited from the top of the page: a control that a test scrolled half under the sticky phone top bar is "partially
 	// obscured" by the bar's Menu button, and where that happens depends on the system font. Nothing is hidden by this:
 	// every rule still runs on the whole page.
-	await page.evaluate(() => window.scrollTo(0, 0));
+	// In a dialog on a phone the pinned button bar can cover a part of a field in the same way, so a dialog is audited from
+	// its end, where the bar lies in its own place.
+	await page.evaluate(() => {
+		window.scrollTo(0, 0);
+		for (const d of document.querySelectorAll('dialog[open]')) d.scrollTo(0, d.scrollHeight);
+	});
 	const { violations } = await new AxeBuilder({ page }).withTags(AXE_TAGS).analyze();
 	const summary = violations.map((v) => `${v.id} (${v.impact}): ${v.nodes.map((n) => n.target.join(' ')).join(', ')}`);
 	expect(summary, `axe violations on ${what}`).toEqual([]);
@@ -55,7 +60,8 @@ type Fixtures = { problems: string[]; server: TestServer; admin: Admin; allow5xx
 /** The M7b answer with nothing to say (passphrase set, an archive, no update): the default of every test. */
 export const QUIET_MAINTENANCE = {
 	backup: { passphrase_set: true, daily_on: true, local_only: true, directory: '/var/lib/serverdock/backups/state', archives: [], stale: false },
-	update: { current: 'test', check_on: true, newer: false, stale_file: false, releases_url: 'https://github.com/Docker-Hunterpedia/serverdock/releases', self_update: false },
+	// The running version, as the status in the footer says it: another one there means "read again" to the page.
+	update: { current: binaryVersion(), check_on: true, newer: false, stale_file: false, releases_url: 'https://github.com/Docker-Hunterpedia/serverdock/releases', self_update: false },
 	attention: []
 };
 /** The services.versions answer with nothing on the server (plan 0019): the default of every test, because a server without Docker answers 503. */

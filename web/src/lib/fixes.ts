@@ -8,8 +8,8 @@ export type Fix = {
 	note?: string;
 };
 
-export const UPDATES_HREF = '/settings/updates#server-updates';
-export const DISK_HREF = '/settings/housekeeping#disk-use';
+export const UPDATES_HREF = '/servers/local/updates';
+export const DISK_HREF = '/servers/local/disk';
 
 /** What the Server (Linux) updates card says when it has no buttons. */
 export const HOST_OFF = {

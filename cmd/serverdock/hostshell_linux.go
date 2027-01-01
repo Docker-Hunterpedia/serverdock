@@ -151,6 +151,28 @@ func dropRoot(a shellAccount) error {
 	return nil
 }
 
+// dropToUser gives up root for the user uid with gid as its only group, and checks that no
+// capability is left (plan 0049 D1).
+func dropToUser(uid, gid int) error {
+	if uid == 0 || gid == 0 {
+		return errors.New("that user is root")
+	}
+	if err := dropRoot(shellAccount{UID: uid, GID: gid, Groups: []int{gid}}); err != nil {
+		return err
+	}
+	hdr := unix.CapUserHeader{Version: unix.LINUX_CAPABILITY_VERSION_3}
+	var data [2]unix.CapUserData
+	if err := unix.Capget(&hdr, &data[0]); err != nil {
+		return fmt.Errorf("capget: %w", err)
+	}
+	for _, d := range data {
+		if d.Effective != 0 || d.Permitted != 0 {
+			return errors.New("a capability is left")
+		}
+	}
+	return nil
+}
+
 func peerUID(c *net.UnixConn) (int, error) {
 	raw, err := c.SyscallConn()
 	if err != nil {

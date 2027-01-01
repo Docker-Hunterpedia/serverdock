@@ -65,6 +65,8 @@ Adopting, going back and finishing are done in the panel: they need a signed-in 
 To send the folder you are in to an app, see: serverdock up --help
 
 APP is PROJECT/NAME. deploy, redeploy, rollback and promote wait for the end; --no-wait returns at once.
+A stopped app is not deployed unless you add --start, which starts it too. One that an administrator
+stopped needs an admin token.
 --json prints the panel's answer as it is.
 `
 

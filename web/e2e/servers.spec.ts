@@ -204,7 +204,6 @@ test.describe('Servers', () => {
 		await expect(apps).toContainText('1 project, 2 services');
 		await expect(apps.locator('[data-row="shop/worker"]:visible')).toContainText('Exited');
 		await expect(apps.getByText('blog/web')).toHaveCount(0); // a service on this server only
-		await expect(page.getByRole('status').filter({ hasText: 'web-2: Offline.' })).toBeVisible();
 		await expectNoAxeViolations(page, 'Server page, offline');
 	});
 
@@ -236,7 +235,8 @@ test.describe('Servers', () => {
 		await expect(live).not.toContainText('nothing needs attention');
 		await check.click();
 		await expect(page.getByRole('status').filter({ hasText: 'Checked web-2' })).toContainText('connected, its routes are applied and nothing needs attention');
-		await expect(page.getByTestId('server-attention')).toHaveCount(0);
+		// Only the app that has exited is left to look at.
+		await expect(page.getByTestId('server-attention').getByRole('listitem')).toHaveText([/shop\/worker has exited\./]);
 		await expect(page.getByTestId('server-status')).toContainText('Connected');
 		await expect(check).toHaveText('Check now'); // the label never changes while it runs
 	});
@@ -394,7 +394,8 @@ test.describe('Servers', () => {
 		await expect(page.getByRole('button', { name: 'New token for web-2' })).toBeVisible();
 	});
 
-	test('an unknown server says so, and this server has a page', async ({ page, server, admin }) => {
+	test('an unknown server says so, and this server has a page', async ({ page, server, admin, allow5xx }) => {
+		allow5xx(); // what can be freed is asked of Docker, which this server does not have
 		await mockAction(page, 'services.list', { services: remoteServices });
 		await signIn(page, server, admin);
 		await page.goto(`${server.baseURL}/servers/nope`);

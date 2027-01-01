@@ -12,10 +12,12 @@
 	import TunnelCard from '../../../../lib/TunnelCard.svelte';
 	import { serverAddrs } from '../../../../lib/domainflow.svelte';
 	import Alerts from '../../../../lib/Alerts.svelte';
-	import Badge from '../../../../lib/Badge.svelte';
 	import Card from '../../../../lib/Card.svelte';
 	import ConfirmDialog from '../../../../lib/ConfirmDialog.svelte';
-	import HostShell from '../../../../lib/terminal/HostShell.svelte';
+	import FreeSpace from '../../../../lib/host/FreeSpace.svelte';
+	import { canFree, free, readFree } from '../../../../lib/host/freeing.svelte';
+	import { readServices, sizeOf } from '../../../../lib/host/jobs';
+	import { readOwn, srv } from '../../../../lib/host/current.svelte';
 	import FormDialog from '../../../../lib/FormDialog.svelte';
 	import PageHeading from '../../../../lib/PageHeading.svelte';
 	import ResponsiveTable from '../../../../lib/ResponsiveTable.svelte';
@@ -25,6 +27,7 @@
 	import { removalLines, DNS_CHECK_STAYS, listZones, recordText, type Schemas, type Zones } from '../../../../lib/dns';
 	import { cpusText } from '../../../../lib/builds';
 	import { agentShape, canUpgrade, certDaysLeft, certNote, getServer, lastUpgradeText, reasonLines, size, statusMark, syncText, type ServerDetail, type SyncResult } from '../../../../lib/servers';
+	import { getHost } from '../../../../lib/overview';
 	import { listServices, loadErrorMessage, servicePath, type Service } from '../../../../lib/services';
 	import { absolute } from '../../../../lib/time';
 
@@ -61,11 +64,12 @@
 			const [d, list] = await Promise.all([getServer(n, c.signal), listServices(c.signal).catch((e) => (e instanceof DOMException && e.name === 'AbortError' ? Promise.reject(e) : undefined))]);
 			if (c !== ctrl) return;
 			const before = s?.status;
-			s = d;
+			srv.s = s = d;
 			services = list?.filter((x) => x.server === (d.kind === 'local' ? 'local' : d.name));
 			notFound = false;
 			loadError = null;
-			if (!quiet) status = `${d.kind === 'local' ? 'This server' : d.name}: ${statusMark(d.status).word}.${d.last_seen_at ? ` Last seen ${absolute(d.last_seen_at)}.` : ''}${announce ? (before === undefined || before === d.status ? ' Updated: no change in its status.' : ` Updated: its status was ${statusMark(before).word}, now ${statusMark(d.status).word}.`) : ''}`;
+			// The head says the state, so the first read is not announced: only Refresh is.
+			if (!quiet) status = !announce ? '' : `${d.kind === 'local' ? 'This server' : d.name}: ${statusMark(d.status).word}.${d.last_seen_at ? ` Last seen ${absolute(d.last_seen_at)}.` : ''}${before === undefined || before === d.status ? ' Updated: no change in its status.' : ` Updated: its status was ${statusMark(before).word}, now ${statusMark(d.status).word}.`}`;
 		} catch (e) {
 			if (c !== ctrl) return;
 			if (e instanceof ApiError && e.status === 404) {
@@ -97,6 +101,7 @@
 	beforeNavigate(() => confirmDialog?.close());
 	onDestroy(() => {
 		ctrl?.abort();
+		clearTimeout(cpuTimer);
 	});
 
 	const local = $derived(s?.kind === 'local');
@@ -105,6 +110,67 @@
 	const shownError = $derived(alert ?? (loadError ? `Status unknown: could not load this server. ${loadError}` : null));
 	const reasons = $derived(s ? reasonLines(label, s) : []);
 	const canCheck = $derived(!!s && !local && (s.status === 'connected' || s.status === 'syncing' || s.status === 'sync_failed' || s.status === 'offline' || s.status === 'too_old' || s.status === 'instance_changed'));
+	// What only this server says about itself: its figures, and what a button here can put right. Each is read softly: one
+	// that cannot be read is not shown, and the Check page says so.
+	let failed: string[] = $state([]);
+	let space: FreeSpace | undefined = $state();
+	const own = $derived(local && isAdmin());
+	const host = $derived(srv.host);
+	const pct = (part: number, all: number) => `${Math.round((part / all) * 100)} %`;
+	const apps = $derived((services ?? []).filter((x) => x.state !== 'not_deployed'));
+	const exited = $derived(apps.filter((x) => x.state === 'exited'));
+	const usage = $derived.by(() => {
+		const h = host;
+		if (!h) return [];
+		const out: { name: string; value: string; detail: string }[] = [];
+		if (typeof h.cpu_used_pct === 'number') out.push({ name: 'CPU', value: `${Math.round(h.cpu_used_pct)} %`, detail: h.cpu_count ? `${h.cpu_count} ${h.cpu_count === 1 ? 'core' : 'cores'}` : '' });
+		else out.push(cpuAgain ? { name: 'CPU', value: 'Unknown', detail: 'could not be measured' } : { name: 'CPU', value: '…', detail: 'measured after 15 seconds' });
+		if (h.mem_total_bytes && typeof h.mem_available_bytes === 'number') out.push({ name: 'Memory', value: sizeOf(h.mem_total_bytes - h.mem_available_bytes), detail: `of ${sizeOf(h.mem_total_bytes)}` });
+		if (h.disk_total_bytes && typeof h.disk_free_bytes === 'number') out.push({ name: 'Disk', value: pct(h.disk_total_bytes - h.disk_free_bytes, h.disk_total_bytes), detail: `${sizeOf(h.disk_free_bytes)} free` });
+		if (h.load_avg) out.push({ name: 'Load', value: h.load_avg[1].toFixed(2), detail: 'last 5 minutes' });
+		if (services) {
+			const running = apps.filter((x) => x.state === 'running').length;
+			out.push({ name: 'Apps', value: String(running), detail: running === apps.length ? 'all running' : `running, ${apps.length - running} not` });
+		}
+		return out;
+	});
+	// The first answer has no CPU figure yet. It is read once more, when the page said it would be there.
+	let cpuAgain = $state(false);
+	let cpuTimer: ReturnType<typeof setTimeout> | undefined;
+	$effect(() => {
+		if (!own || cpuTimer !== undefined || !srv.host || typeof srv.host.cpu_used_pct === 'number') return;
+		cpuTimer = setTimeout(async () => {
+			await getHost(ctrl?.signal).then(
+				(h) => Object.assign(srv, { host: h, hostAt: Date.now() }),
+				() => {}
+			);
+			cpuAgain = true;
+		}, 15_000);
+	});
+	const images = $derived(free.items.find((i) => i.id === 'images'));
+	const security = $derived(srv.updates?.state === 'on' ? srv.updates.security : 0);
+	const restartNeeded = $derived(srv.updates?.state === 'on' && srv.updates.restart_needed === 'on');
+	const canImages = $derived(own && !!images && canFree(images) && (images.bytes ?? 0) > 0);
+	const todo = $derived(reasons.length + exited.length + (own ? failed.length + (security ? 1 : 0) + (restartNeeded ? 1 : 0) + (canImages ? 1 : 0) : 0));
+	let asked = false;
+	$effect(() => {
+		if (!own || asked || (!srv.jobs && !srv.jobsError)) return;
+		asked = true;
+		void readFree(ctrl?.signal);
+		void readFailed();
+	});
+	async function readFailed() {
+		if (srv.jobs?.state !== 'on') return void (failed = []);
+		failed = await readServices().then(
+			(u) => u.services.filter((x) => x.active === 'failed').map((x) => x.name),
+			() => []
+		);
+	}
+	const refresh = () => {
+		if (own) void readOwn().then(() => Promise.all([readFree(), readFailed()]));
+		return load(true);
+	};
+	$effect(() => void (srv.gone = !!removed || notFound));
 	const projectsOf = $derived([...new Set((services ?? []).map((x) => x.project))]);
 
 	/** `short` leads the hub's own message ("The agent on X was not upgraded"). */
@@ -375,13 +441,6 @@
 <ConfirmDialog bind:this={confirmDialog} />
 <FormDialog bind:this={formDialog} />
 
-<nav aria-label="Breadcrumb">
-	<ol class="crumbs" role="list">
-		<li><a href="/servers">Servers</a></li>
-		<li><span aria-current="page">{label}</span></li>
-	</ol>
-</nav>
-
 {#if removed}
 	<PageHeading>{removed.name} was removed</PageHeading>
 	<Alerts error={shownError} {status} bind:this={alerts} />
@@ -395,26 +454,6 @@
 	<p>There is no server called <code>{name}</code>. It may have been removed.</p>
 	<p><a class="button" href="/servers">Back to Servers</a></p>
 {:else}
-	<div class="head">
-		<div>
-			<PageHeading>{label} {#if mark}<Badge symbol={mark.symbol} icon={mark.icon} word={mark.word} tone={s?.status === 'instance_changed' ? 'strong' : s?.status === 'revoked' || s?.status === 'pending' ? 'dashed' : 'normal'} />{/if}</PageHeading>
-			<p class="sub">{local ? 'The server ServerDock runs on' : 'An enrolled server'}</p>
-		</div>
-		<div class="actions">
-			<button type="button" onclick={() => load(true)}>Refresh</button>
-			{#if s && !local}
-				{#if canCheck}<button type="button" onclick={checkNow} aria-disabled={busy ? 'true' : undefined}>Check now</button>{/if}
-				{#if canUpgrade(s)}<button type="button" onclick={upgrade} aria-disabled={busy ? 'true' : undefined}>Upgrade agent<span class="sr"> on {s.name}</span></button>{/if}
-				{#if s.state === 'enrolled' && s.caps?.includes('identity/1') && (certDaysLeft(s) ?? -1) >= 0}<button type="button" onclick={renew} aria-disabled={busy ? 'true' : undefined}>Renew certificate<span class="sr"> of {s.name}</span></button>{/if}
-				{#if s.state === 'enrolled'}<button type="button" onclick={() => enroll?.open(s?.name, true)}>Re-enroll<span class="sr"> {s.name}</span></button>
-				{:else}<button type="button" onclick={() => enroll?.open(s?.name, false)}>New token<span class="sr"> for {s.name}</span></button>{/if}
-				{#if s.state !== 'revoked'}<button type="button" onclick={revoke}>Revoke<span class="sr"> {s.name}</span></button>
-				{:else}<button type="button" onclick={deleteRecords}>Delete its DNS records<span class="sr"> of {s.name}</span></button>
-				<button type="button" onclick={removeServer} aria-disabled={busy ? 'true' : undefined}>Remove<span class="sr"> {s.name}</span></button>{/if}
-			{/if}
-		</div>
-	</div>
-
 	<Alerts error={shownError} {status} bind:this={alerts} />
 	{#if revoked}
 		<div class="revoked" data-testid="revoked-records">
@@ -428,13 +467,30 @@
 	{:else if !s}
 		<p class="note">Loading the server…</p>
 	{:else}
-		{#if reasons.length > 0}
-			<Card id="attention" title="Needs attention" testid="server-attention" landmark={false}>
-				<ul class="rows" role="list">
-					{#each reasons as r (r)}<li><StatusIcon name={s.status === 'instance_changed' ? 'error' : 'warn'} /> {r}</li>{/each}
-				</ul>
-			</Card>
+		{#if own && usage.length}
+			<dl class="strip usage" data-testid="server-usage">
+				{#each usage as u (u.name)}
+					<div><dt>{u.name}</dt><dd><span class="fig">{u.value}</span><span class="small">{u.detail}</span></dd></div>
+				{/each}
+			</dl>
 		{/if}
+		{#if todo > 0}
+			<div class="stack">
+				<Card id="attention" title="Needs attention" testid="server-attention" landmark={false}>
+					<ul class="todo" role="list">
+						{#each reasons as r (r)}<li><StatusIcon name={s.status === 'instance_changed' ? 'error' : 'warn'} /> <span>{r}</span></li>{/each}
+						{#each exited as x (x.service)}<li><StatusIcon name="error" /> <span><b>{x.service}</b> has exited.</span> <a class="button" href={servicePath(x)}>Open app<span class="sr"> {x.service}</span></a></li>{/each}
+						{#if own}
+							{#each failed as f (f)}<li><StatusIcon name="error" /> <span><b>{f}</b> failed to run.</span> <a class="button" href="/servers/local/logs?unit={encodeURIComponent(f)}">View log<span class="sr"> of {f}</span></a></li>{/each}
+							{#if restartNeeded}<li><StatusIcon name="warn" /> <span>Installed updates start working after a restart.</span> <a class="button" href="/servers/local/updates?restart">Restart server</a></li>{/if}
+							{#if security}<li><StatusIcon name="warn" /> <span>{security} security {security === 1 ? 'update is' : 'updates are'} waiting.</span> <a class="button" href="/servers/local/updates">See updates</a></li>{/if}
+							{#if canImages}<li><StatusIcon name="info" /> <span>Unused images use up to {sizeOf(images?.bytes)}.</span> <button type="button" onclick={() => space?.clean('images')}>Free {sizeOf(images?.bytes)}</button></li>{/if}
+						{/if}
+					</ul>
+				</Card>
+			</div>
+		{/if}
+		{#if own}<FreeSpace bind:this={space} />{/if}
 
 		<div class="duo">
 		<Card id="status" title="Status" testid="server-status" landmark={false}>
@@ -477,7 +533,7 @@
 					<dt>Certificate</dt>
 					<dd>
 						{#if s.cert_not_after}
-							{@const note = certNote(s)}
+							{const note = $derived(certNote(s))}
 							<span>Expires {absolute(s.cert_not_after)}.</span>
 							{#if s.renewed_at}<span class="sl">Last renewed {absolute(s.renewed_at)}.</span>{/if}
 							{#if note}
@@ -513,15 +569,30 @@
 				<dt>Services</dt>
 				<dd>{s.services}</dd>
 			</dl>
+			<div class="actions">
+				<button type="button" onclick={refresh}>Refresh</button>
+				{#if !local}
+					{#if canCheck}<button type="button" onclick={checkNow} aria-disabled={busy ? 'true' : undefined}>Check now</button>{/if}
+					{#if canUpgrade(s)}<button type="button" onclick={upgrade} aria-disabled={busy ? 'true' : undefined}>Upgrade agent<span class="sr"> on {s.name}</span></button>{/if}
+					{#if s.state === 'enrolled' && s.caps?.includes('identity/1') && (certDaysLeft(s) ?? -1) >= 0}<button type="button" onclick={renew} aria-disabled={busy ? 'true' : undefined}>Renew certificate<span class="sr"> of {s.name}</span></button>{/if}
+					{#if s.state === 'enrolled'}<button type="button" onclick={() => enroll?.open(s?.name, true)}>Re-enroll<span class="sr"> {s.name}</span></button>
+					{:else}<button type="button" onclick={() => enroll?.open(s?.name, false)}>New token<span class="sr"> for {s.name}</span></button>{/if}
+					{#if s.state !== 'revoked'}<button type="button" onclick={revoke}>Revoke<span class="sr"> {s.name}</span></button>
+					{:else}<button type="button" onclick={deleteRecords}>Delete its DNS records<span class="sr"> of {s.name}</span></button>
+					<button type="button" onclick={removeServer} aria-disabled={busy ? 'true' : undefined}>Remove<span class="sr"> {s.name}</span></button>{/if}
+				{/if}
+			</div>
 		</Card>
 
+		<!-- One column of two short cards beside the long Status card. -->
+		<div>
 		{#if zones}
 			<Card id="address" title="Public address" landmark={false}>
 				<p class="hint">What ServerDock's DNS records of this server's domains point at.</p>
 				{#if local}
 					<AddressForm ipv4={zones.address.ipv4} ipv6={zones.address.ipv6} known={{ addrs: serverAddrs.list, from: 'what the last Check DNS saw' }} onsay={(t) => void said(t)} onsaved={() => load(false, true)} />
 				{:else}
-					{@const a = zones.server_addresses.find((x) => x.server === s?.name)}
+					{const a = $derived(zones.server_addresses.find((x) => x.server === s?.name))}
 					<AddressForm server={s.name} ipv4={a?.ipv4} ipv6={a?.ipv6} known={{ addrs: s.enrolled_from ? [s.enrolled_from] : [], from: 'the address it enrolled from' }} onsay={(t) => void said(t)} onsaved={() => load(false, true)} />
 				{/if}
 			</Card>
@@ -530,8 +601,8 @@
 			<Card id="tunnel" title="Cloudflare tunnel" landmark={false}>
 				{#key s.name}<TunnelCard server={local ? undefined : s.name} onsay={(t) => void said(t)} />{/key}
 			</Card>
-			{#if local}<HostShell />{/if}
 		{/if}
+		</div>
 		</div>
 
 		<Card id="apps" title="Projects and services on this server" testid="server-apps" landmark={false}>
@@ -570,13 +641,55 @@
 		max-width: 44rem;
 		overflow-wrap: anywhere;
 	}
-	.rows {
-		list-style: none;
+	/* Five figures: one row when there is room; in two columns the last one takes the whole row. */
+	.usage {
+		grid-template-columns: repeat(auto-fit, minmax(9rem, 1fr));
+	}
+	.usage .small {
+		display: block;
+	}
+	@media (max-width: 62rem) {
+		.usage {
+			grid-template-columns: repeat(2, minmax(0, 1fr));
+		}
+		.usage > :last-child:nth-child(odd) {
+			grid-column: 1 / -1;
+		}
+	}
+	.todo {
 		margin: 0;
 		padding: 0;
+		list-style: none;
 	}
-	.rows li {
-		margin: 0 0 0.5rem;
+	.todo li {
+		display: grid;
+		grid-template-columns: 1rem minmax(0, 1fr) auto;
+		align-items: center;
+		gap: 0.625rem;
+		min-height: var(--target);
+		padding: 0.5rem 0;
+		border-bottom: 1px solid var(--line);
+		overflow-wrap: anywhere;
+	}
+	.todo li:first-child {
+		padding-top: 0;
+	}
+	.todo li:last-child {
+		padding-bottom: 0;
+		border-bottom: 0;
+	}
+	.todo a.button,
+	.todo button {
+		min-width: 8rem;
+	}
+	@media (max-width: 56.24rem) {
+		.todo li {
+			grid-template-columns: 1rem minmax(0, 1fr);
+		}
+		.todo li > :nth-child(3) {
+			grid-column: 2;
+			justify-self: start;
+		}
 	}
 	.sl {
 		display: block;

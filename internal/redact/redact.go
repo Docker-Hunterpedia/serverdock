@@ -409,3 +409,16 @@ func scrubStruct(out map[string]any, v reflect.Value, depth int) {
 		out[name] = scrubAt(v.Field(i), depth+1)
 	}
 }
+
+// Plus is r with values hidden as they are too, with no other written forms of them.
+func (r *Redactor) Plus(values ...string) *Redactor {
+	if len(values) == 0 {
+		return r
+	}
+	if r == nil {
+		return New(values...)
+	}
+	out := New(append(slices.Clone(r.values), values...)...)
+	out.lines = r.lines
+	return out
+}

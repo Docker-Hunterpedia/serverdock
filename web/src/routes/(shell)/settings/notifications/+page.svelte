@@ -12,6 +12,8 @@
 	import Dialog from '../../../../lib/Dialog.svelte';
 	import ConfirmDialog from '../../../../lib/ConfirmDialog.svelte';
 	import Field from '../../../../lib/Field.svelte';
+	import GuideLink from '../../../../lib/GuideLink.svelte';
+	import { docUrl } from '../../../../lib/site';
 	import SettingsSection from '../../../../lib/SettingsSection.svelte';
 	import ResponsiveTable from '../../../../lib/ResponsiveTable.svelte';
 	import { listProjects, listServices, loadErrorMessage } from '../../../../lib/services';
@@ -58,6 +60,8 @@
 	/** Ticked in the open form and deleted since: they are unticked, and named. */
 	let dropped: string[] = $state([]);
 	let disabled = $state(false);
+	/** Also told when a deploy starts and how it ends (plan 0067). */
+	let deploys = $state(false);
 	let hadSecret = $state(false);
 	let replaceSecret = $state(false);
 	let errors: Record<string, string> = $state({});
@@ -169,6 +173,7 @@
 		from = c?.settings.from ?? '';
 		to = (c?.settings.to ?? []).join(', ');
 		disabled = c ? !c.enabled : false;
+		deploys = c?.deploys ?? false;
 		hadSecret = c?.has_secret ?? false;
 		replaceSecret = false;
 		errors = {};
@@ -214,7 +219,7 @@
 		if (busy) return;
 		const errs: Record<string, string> = {};
 		if (!/^[a-z]([a-z0-9-]{0,30}[a-z0-9])?$/.test(name.trim())) errs.name = 'Use 1 to 32 lowercase letters, digits or -, starting with a letter, for example ops.';
-		const input: ChannelSet = { name: name.trim(), kind, disabled, projects: picked, ...(pickedApps.length ? { apps: pickedApps } : {}) };
+		const input: ChannelSet = { name: name.trim(), kind, disabled, projects: picked, ...(pickedApps.length ? { apps: pickedApps } : {}), ...(deploys ? { deploys } : {}) };
 		if (kind === 'webhook') {
 			if (typingSecret) {
 				if (!/^https:\/\/[^\s/]+/.test(url.trim())) errs.url = 'Enter the full https:// address the alerts are posted to.';
@@ -403,6 +408,7 @@
 	<div class="stack">
 		<Card id="channels" title="Channels" testid="channels">
 			{#snippet actions()}
+				<GuideLink href={docUrl('guides/notifications/')} about="notifications" />
 				<button type="button" onclick={() => load(true)}>Refresh</button>
 			{/snippet}
 			{#if mode === 'closed'}<p><button type="button" class="primary" onclick={() => open('add')}>Add channel</button></p>{/if}
@@ -418,7 +424,7 @@
 				{#snippet cell(c: Channel, key: string)}
 					{#if key === 'name'}{c.name}
 					{:else if key === 'kind'}{KIND_WORDS[c.kind] ?? c.kind}
-					{:else if key === 'target'}<span class="wrap">{channelTarget(c)}</span>{#if c.projects?.length}<span class="small wrap">Only projects: {c.projects.join(', ')}</span>{/if}{#if c.apps?.length}<span class="small wrap">{c.projects?.length ? 'And apps' : 'Only apps'}: {c.apps.join(', ')}</span>{/if}{#if isEmptied(c)}<span class="small wrap"><StatusIcon name="warn" /> Only alerts about the server: its projects and apps are all deleted.</span>{/if}
+					{:else if key === 'target'}<span class="wrap">{channelTarget(c)}</span>{#if c.projects?.length}<span class="small wrap">Only projects: {c.projects.join(', ')}</span>{/if}{#if c.apps?.length}<span class="small wrap">{c.projects?.length ? 'And apps' : 'Only apps'}: {c.apps.join(', ')}</span>{/if}{#if c.deploys}<span class="small">Also told when deploys start and end</span>{/if}{#if isEmptied(c)}<span class="small wrap"><StatusIcon name="warn" /> Only alerts about the server: its projects and apps are all deleted.</span>{/if}
 					{:else if key === 'state'}
 						{#if !c.has_secret}<Badge icon="error" word="Secret missing: save it again" tone="strong" />
 						{:else if !c.enabled}<Badge symbol="○" word="Off" />
@@ -456,7 +462,7 @@
 					{:else if key === 'when'}{absolute(a.last_at)}
 					{:else if key === 'count'}{a.count}
 					{:else if key === 'sent'}
-						{@const d = delivery(a)}
+						{const d = $derived(delivery(a))}
 						<span class="wrap">{#if d.failed}<StatusIcon name="error" />{" "}{/if}{d.text}</span>{#if d.earlier}<span class="small wrap">{d.earlier}</span>{/if}{#if a.suppressed > 0}<span class="small">{a.suppressed} more not sent (at most one an hour)</span>{/if}
 					{:else if key === 'state'}
 						{#if a.resolved_at}<Badge icon="ok" word="Cleared" />{:else}<Badge icon="warn" word="Open" tone="strong" />{/if}
@@ -540,6 +546,11 @@
 							{/if}
 							<p class="note wrap" role="status">{uncovered.length ? `No channel gets the alerts of: ${uncovered.join(', ')}.` : ''}</p>
 						{/if}
+						<fieldset>
+							<legend>Deploy messages</legend>
+							<label class="chk"><input type="checkbox" bind:checked={deploys} aria-describedby="n-deploys-hint" /> Also tell this channel when a deploy starts and how it ends</label>
+							<p id="n-deploys-hint" class="hint">For the projects and apps of this channel, rollbacks included. Not for previews or automatic image updates. Sent silently where the service allows it, and not to devices under Settings &gt; Devices.</p>
+						</fieldset>
 						<label class="chk"><input type="checkbox" bind:checked={disabled} /> Paused: keep the channel but send nothing to it</label>
 						<div class="actions">
 							<button type="submit" class="primary" aria-disabled={busy ? 'true' : undefined}>{busy ? 'Saving…' : mode === 'add' ? 'Add channel' : 'Save changes'}</button>

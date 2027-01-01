@@ -199,7 +199,7 @@ func TestInstallMakesPasswordsAndOpensNothing(t *testing.T) {
 		t.Errorf("not registered: %v %s %s %s", err, engine, version, db)
 	}
 	list := g.must("templates.list", m{}).(ListOut)
-	if len(list.Installed) != 1 || list.Installed[0] != (Installed{Project: "stats", Template: "umami", Version: "1", Account: "unclaimed"}) {
+	if len(list.Installed) != 1 || list.Installed[0] != (Installed{Project: "stats", Template: "umami", Version: "2", Account: "unclaimed"}) {
 		t.Errorf("installed: %+v", list.Installed)
 	}
 	g.refused("databases.register", m{"service": "stats/db"}, "already")
@@ -343,7 +343,7 @@ func (g *rig) secrets(service string) map[string]string {
 func TestUpdateKeepsThePasswordsAndTakesTheTestedImage(t *testing.T) {
 	g := newRig(t)
 	g.session()
-	g.files.FS = edited(t, [3]string{"umami/compose.yaml", "umami:3.5.1", "umami:3.4.1"}, [3]string{"umami/template.toml", `version  = "1"`, `version  = "0"`},
+	g.files.FS = edited(t, [3]string{"umami/compose.yaml", "umami:3.5.1", "umami:3.4.1"}, [3]string{"umami/template.toml", `version  = "2"`, `version  = "1"`},
 		[3]string{"umami/template.toml", `umami = "3.4.1"`, `umami = "3.5.1"`})
 	g.must("templates.install", m{"template": "umami", "project": "stats"})
 	before := g.secrets("stats/umami")
@@ -352,7 +352,7 @@ func TestUpdateKeepsThePasswordsAndTakesTheTestedImage(t *testing.T) {
 	g.claim("stats", "umami")
 
 	status := g.must("templates.status", m{"project": "stats"}).(StatusOut)
-	if status.Installed != "0" || status.Available != "1" || strings.Join(status.Databases, " ") != "stats/db" {
+	if status.Installed != "1" || status.Available != "2" || strings.Join(status.Databases, " ") != "stats/db" {
 		t.Fatalf("%+v", status)
 	}
 	check := g.must("templates.update_check", m{"project": "stats"}).(UpdateCheckOut)
@@ -394,7 +394,7 @@ func TestUpdateKeepsThePasswordsAndTakesTheTestedImage(t *testing.T) {
 	if got := g.account("stats"); got != "claimed" {
 		t.Errorf("account: %s", got)
 	}
-	if got := g.must("templates.status", m{"project": "stats"}).(StatusOut); got.Installed != "1" {
+	if got := g.must("templates.status", m{"project": "stats"}).(StatusOut); got.Installed != "2" {
 		t.Errorf("%+v", got)
 	}
 }
@@ -405,7 +405,7 @@ func TestUpdateRefusesANewDatabaseMajorVersion(t *testing.T) {
 	g.session()
 	g.must("templates.install", m{"template": "umami", "project": "stats"})
 	g.claim("stats", "umami")
-	g.files.FS = edited(t, [3]string{"umami/compose.yaml", "postgres:17.6-alpine", "postgres:18.7-alpine"},
+	g.files.FS = edited(t, [3]string{"umami/compose.yaml", "postgres:17.11-alpine", "postgres:18.7-alpine"},
 		[3]string{"images.lock", "[images]", "[images]\n\"postgres:18.7-alpine\" = \"sha256:" + strings.Repeat("0", 64) + "\""})
 	check := g.must("templates.update_check", m{"project": "stats"}).(UpdateCheckOut)
 	if !strings.Contains(check.Refused, "databases.upgrade") {
@@ -413,7 +413,7 @@ func TestUpdateRefusesANewDatabaseMajorVersion(t *testing.T) {
 	}
 	g.refused("templates.update", m{"project": "stats", "digest": check.Digest}, "databases.upgrade")
 	var image string
-	if err := g.st.R.QueryRow(`SELECT image_ref FROM services WHERE name = 'db'`).Scan(&image); err != nil || image != "postgres:17.6-alpine" {
+	if err := g.st.R.QueryRow(`SELECT image_ref FROM services WHERE name = 'db'`).Scan(&image); err != nil || image != "postgres:17.11-alpine" {
 		t.Fatal(image, err)
 	}
 }
@@ -843,7 +843,7 @@ func TestEveryPublishingInputIsGuarded(t *testing.T) {
 func TestAHalfAppliedUpdateKeepsTheOldVersion(t *testing.T) {
 	g := newRig(t)
 	g.session()
-	g.files.FS = edited(t, [3]string{"umami/compose.yaml", "umami:3.5.1", "umami:3.4.1"}, [3]string{"umami/template.toml", `version  = "1"`, `version  = "0"`},
+	g.files.FS = edited(t, [3]string{"umami/compose.yaml", "umami:3.5.1", "umami:3.4.1"}, [3]string{"umami/template.toml", `version  = "2"`, `version  = "1"`},
 		[3]string{"umami/template.toml", `umami = "3.4.1"`, `umami = "3.5.1"`})
 	g.must("templates.install", m{"template": "umami", "project": "stats"})
 	g.claim("stats", "umami")
@@ -856,7 +856,7 @@ func TestAHalfAppliedUpdateKeepsTheOldVersion(t *testing.T) {
 		return nil
 	})
 	g.refused("templates.update", m{"project": "stats", "digest": check.Digest}, "no")
-	if got := g.must("templates.status", m{"project": "stats"}).(StatusOut); got.Installed != "0" {
+	if got := g.must("templates.status", m{"project": "stats"}).(StatusOut); got.Installed != "1" {
 		t.Errorf("%+v", got)
 	}
 }
@@ -868,7 +868,7 @@ func TestRegisterJudgesWhatIsThere(t *testing.T) {
 	make := func(t *testing.T) *rig {
 		g := newRig(t)
 		g.session()
-		g.must("services.create", m{"project": "p", "name": "db", "image_ref": "postgres:17.6-alpine", "container_port": 5432,
+		g.must("services.create", m{"project": "p", "name": "db", "image_ref": "postgres:17.11-alpine", "container_port": 5432,
 			"env": []m{{"name": "POSTGRES_PASSWORD", "value": login, "secret": true}}})
 		g.exec(`INSERT INTO service_volumes(service_id, kind, name, target, created_at) SELECT id, 'volume', 'data', '/var/lib/postgresql/data', 'now' FROM services`)
 		return g
@@ -1126,7 +1126,7 @@ func TestAnUpdateKilledAtEveryStepCanBeRepeated(t *testing.T) {
 	for kill := 1; ; kill++ {
 		g := newRig(t)
 		g.session()
-		g.files.FS = edited(t, [3]string{"umami/compose.yaml", "umami:3.5.1", "umami:3.4.1"}, [3]string{"umami/template.toml", `version  = "1"`, `version  = "0"`},
+		g.files.FS = edited(t, [3]string{"umami/compose.yaml", "umami:3.5.1", "umami:3.4.1"}, [3]string{"umami/template.toml", `version  = "2"`, `version  = "1"`},
 			[3]string{"umami/template.toml", `umami = "3.4.1"`, `umami = "3.5.1"`})
 		g.must("templates.install", m{"template": "umami", "project": "stats"})
 		g.claim("stats", "umami")
@@ -1160,7 +1160,7 @@ func TestAnUpdateKilledAtEveryStepCanBeRepeated(t *testing.T) {
 			t.Fatalf("killed at %d: %+v", kill, again)
 		}
 		g.must("templates.update", m{"project": "stats", "digest": again.Digest, "deploy": true})
-		if got := g.must("templates.status", m{"project": "stats"}).(StatusOut); got.Installed != "1" || got.Account != "claimed" {
+		if got := g.must("templates.status", m{"project": "stats"}).(StatusOut); got.Installed != "2" || got.Account != "claimed" {
 			t.Errorf("killed at %d: %+v", kill, got)
 		}
 		var image string
@@ -1233,7 +1233,7 @@ func TestUpdateDetails(t *testing.T) {
 	old := func(t *testing.T) *rig {
 		g := newRig(t)
 		g.session()
-		g.files.FS = edited(t, [3]string{"umami/compose.yaml", "umami:3.5.1", "umami:3.4.1"}, [3]string{"umami/template.toml", `version  = "1"`, `version  = "0"`},
+		g.files.FS = edited(t, [3]string{"umami/compose.yaml", "umami:3.5.1", "umami:3.4.1"}, [3]string{"umami/template.toml", `version  = "2"`, `version  = "1"`},
 			[3]string{"umami/template.toml", `umami = "3.4.1"`, `umami = "3.5.1"`})
 		g.must("templates.install", m{"template": "umami", "project": "stats"})
 		g.claim("stats", "umami")
@@ -1241,7 +1241,7 @@ func TestUpdateDetails(t *testing.T) {
 		return g
 	}
 	newer := func(t *testing.T) fstest.MapFS {
-		return edited(t, [3]string{"umami/compose.yaml", "postgres:17.6-alpine", "postgres:18.7-alpine"},
+		return edited(t, [3]string{"umami/compose.yaml", "postgres:17.11-alpine", "postgres:18.7-alpine"},
 			[3]string{"images.lock", "[images]", "[images]\n\"postgres:18.7-alpine\" = \"sha256:" + strings.Repeat("0", 64) + "\""})
 	}
 	check := func(g *rig) UpdateCheckOut {

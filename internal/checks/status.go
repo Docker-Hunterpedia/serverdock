@@ -271,7 +271,7 @@ func interpretService(show map[string]string) ServiceView {
 		v.Meaning = "ServerDock refused to start (exit status 78) and systemd will not retry, because a retry would refuse again."
 		v.Fix = journal + ". Fix the cause it names, then: sudo serverdock start"
 	case v.ActiveState == "failed" && v.NRestarts > 0:
-		// Five fast failures end as failed with the last result (exit-code), not start-limit-hit (spike 04).
+		// As many fast failures as the start limit allows end as failed with the last result (exit-code), not start-limit-hit (spike 04).
 		v.State = SvcFailed
 		v.Meaning = fmt.Sprintf("systemd gave up restarting it: ServerDock failed again after %d automatic restarts (result: %s, exit status %d), and systemd will not start it again by itself.", v.NRestarts, orWord(v.Result), v.ExecMainStatus)
 		v.Fix = journal + ". When the cause is fixed: sudo systemctl reset-failed serverdock, then sudo serverdock start"

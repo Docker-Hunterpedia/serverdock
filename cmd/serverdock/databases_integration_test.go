@@ -105,12 +105,13 @@ func (r *dbRig) wait(what string, d time.Duration, ok func() bool) {
 	}
 }
 
-// settled waits until no job is queued or running (a schedule's next run aside).
+// settled waits until no job is queued or running (a schedule's next run and the look for
+// missed pushes, 2 to 3 minutes after the start, aside).
 func (r *dbRig) settled() {
 	r.t.Helper()
 	r.wait("the jobs to end", 15*time.Minute, func() bool {
 		var n int
-		r.scan(`SELECT COUNT(*) FROM jobs WHERE state IN ('queued', 'running') AND kind <> 'housekeeping'`, &n)
+		r.scan(`SELECT COUNT(*) FROM jobs WHERE state IN ('queued', 'running') AND kind NOT IN ('housekeeping', 'missed_pushes')`, &n)
 		return n == 0
 	})
 }

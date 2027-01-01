@@ -7,7 +7,7 @@
 </script>
 
 <div class="auth-page">
-	<main class="card auth" class:wide>
+	<main class={['card auth', { wide }]}>
 		<p class="brand"><Logo big />ServerDock</p>
 		{@render children()}
 	</main>

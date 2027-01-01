@@ -1,6 +1,6 @@
 <script lang="ts">
 	// Settings > Backups > Overview (plan 0010, 0027): the daily panel backup, the passphrase (a dialog), the copies off this
-	// server and the dismissed notices. The passphrase is never kept by the server; restore is a console command.
+	// server and the dismissed notices. The passphrase is never kept by the server; restore has its own page (plan 0054).
 	import { getContext } from 'svelte';
 	import Card from '../../../../lib/Card.svelte';
 	import Dialog from '../../../../lib/Dialog.svelte';
@@ -10,7 +10,6 @@
 	import { tick } from 'svelte';
 	import { MIN_PASSPHRASE, runNow, setPassphrase, setTask, showDismissed } from '../../../../lib/maintenance';
 	import type { MaintView } from '../../../../lib/maintview.svelte';
-	import { docUrl } from '../../../../lib/site';
 	import { absolute } from '../../../../lib/time';
 
 	const view = getContext<MaintView>('maint');
@@ -116,7 +115,6 @@
 			'Nothing was changed: '
 		);
 	const strengthWords = (s: string) => (s === 'strong' ? 'Strong enough for off-site copies' : s === 'weak' ? 'Weak: off-site copies wait for a stronger passphrase' : 'Not checked: set it again so ServerDock can check it');
-	const SECRET_RESTORE_URL = docUrl('guides/restore-from-s3/');
 </script>
 
 {#if !m}
@@ -153,7 +151,7 @@
 		</Card>
 
 		{#if m.backup.remote}
-			{@const r = m.backup.remote}
+			{const r = $derived(m.backup.remote)}
 			<Card id="offsite" title="Copies off this server">
 				<p class="txt">Each copy holds everything needed to rebuild this server, including its master key and every secret, encrypted with your backup passphrase. Anyone who can read the bucket and knows the passphrase can open it.</p>
 				<dl class="kv" data-testid="offsite">
@@ -170,9 +168,13 @@
 					<button type="button" onclick={toggleOffsite} aria-disabled={view.busy ? 'true' : undefined}>Turn off-site copies {r.enabled ? 'off' : 'on'}</button>
 					<a href="/settings/backups/storage" class="button">Open Storage</a>
 				</div>
-				<div class="acts"><a href={SECRET_RESTORE_URL} target="_blank" rel="noopener noreferrer">Restore from S3 (opens the website)</a></div>
 			</Card>
 		{/if}
+
+		<Card id="restore" title="Restore">
+			<p class="txt">Bring ServerDock back from one of these backups, after a practice run that changes nothing.</p>
+			<div class="acts"><a href="/settings/backups/restore" class="button">Restore ServerDock…</a></div>
+		</Card>
 
 		<Card id="notices" title="Notices">
 			<p class="txt">A notice you dismissed on the Projects page stays hidden in every browser, and so does the Getting started checklist.</p>

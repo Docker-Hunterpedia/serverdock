@@ -1,7 +1,8 @@
 <script lang="ts">
+	import { tabRemove } from '../../lib/tabstore';
 	import { goto } from '$app/navigation';
 	import { page } from '$app/state';
-	import { onMount, tick, onDestroy } from 'svelte';
+	import { onMount, tick, onDestroy, untrack } from 'svelte';
 	import { logout, signedOutReason } from '../../lib/api';
 	import ConfirmDialog from '../../lib/ConfirmDialog.svelte';
 	import { guard } from '../../lib/flow.svelte';
@@ -10,14 +11,19 @@
 	import InfraServers from '../../lib/InfraServers.svelte';
 	import ProjectBar from '../../lib/ProjectBar.svelte';
 	import type QuickSearch from '../../lib/QuickSearch.svelte';
+	import type UpdateDialog from '../../lib/UpdateDialog.svelte';
+	import { glanceAtUpdate, updateState, keepFocus } from '../../lib/update.svelte';
+	import { isAdmin } from '../../lib/me.svelte';
 	import { areaOf, areas, currentItem, type NavItem } from '../../lib/nav';
 	import { screen, setSidebar, sidebar } from '../../lib/screen.svelte';
 	import Sidebar from '../../lib/Sidebar.svelte';
 	import { bar } from '../../lib/bar.svelte';
 	import Logo from '../../lib/Logo.svelte';
-	import { closed } from '../../lib/me.svelte';
+	import { closed, me } from '../../lib/me.svelte';
 	import NeedsAdmin from '../../lib/NeedsAdmin.svelte';
+	import RestoreNotice from '../../lib/RestoreNotice.svelte';
 	import { confirmThisBrowser, forgetConfirmation } from '../../lib/push';
+	import StatusIcon from '../../lib/StatusIcon.svelte';
 	import SelfStatus from '../../lib/SelfStatus.svelte';
 	import StateBadge from '../../lib/StateBadge.svelte';
 
@@ -27,6 +33,8 @@
 	// The shell is there right after a sign-in (plan 0047): a push subscription in this browser is tied to the new
 	// session, and another person's is deleted. A browser without one sends nothing.
 	onMount(() => void confirmThisBrowser().catch(() => {}));
+	// Signed in again: what the restore page left for the sign-in screen is done with.
+	onMount(() => tabRemove('sd-restore-help'));
 	onDestroy(forgetConfirmation);
 	let menuOpen = $state(false);
 	let menuButton: HTMLButtonElement | undefined = $state();
@@ -60,6 +68,36 @@
 		search?.show();
 	}
 	const mac = /Mac|iPhone|iPad/.test(navigator.platform);
+
+	// The update button and its dialog (plan 0054 D9): one read when the shell loads, the dialog only when it is opened.
+	// The pages' own reads come first (their onMount runs before this one), so the shell asks with them.
+	let Update: typeof UpdateDialog | undefined = $state();
+	let updater: UpdateDialog | undefined = $state();
+	async function openUpdate(closed?: () => unknown) {
+		try {
+			Update ??= (await import('../../lib/UpdateDialog.svelte')).default;
+		} catch {
+			// The file has another name in a newer version, which this page is older than: load anew.
+			return void location.assign('/settings/updates');
+		}
+		await tick();
+		updater?.show(async () => {
+			await closed?.();
+			await tick();
+			// The button that opened it can be gone, after an update that worked: focus is not left on the page.
+			if (document.activeElement === document.body) document.querySelector<HTMLElement>('h1[tabindex="-1"]')?.focus();
+		});
+	}
+	const offer = $derived(updateState.newer && isAdmin());
+	// The Update button can go by itself (an update made elsewhere): focus that was on it is not left on the body.
+	$effect.pre(() => {
+		void offer;
+		untrack(keepFocus);
+	});
+	onMount(() => {
+		updateState.open = openUpdate;
+		if (isAdmin()) glanceAtUpdate();
+	});
 
 	// The phone menu is the sidebar itself (D23). A route change closes it (focus then goes to the new page's h1,
 	// as before); Escape closes it and returns focus to Menu; a click or tap outside the panel closes it and
@@ -112,7 +150,15 @@
 		mainEl?.scrollIntoView();
 	}
 
+	/** The server did not confirm the sign-out. Said until the person goes elsewhere or tries again. */
+	let stillIn = $state(false);
+	$effect(() => {
+		void page.url.pathname;
+		stillIn = false;
+	});
 	async function signOut() {
+		stillIn = false;
+		const { unsavedCodes, unsavedSecret } = guard;
 		// Unsaved recovery codes are shown once: ask before ending the session, not after.
 		if (guard.unsavedCodes) {
 			const ok = await confirmDialog?.ask({
@@ -135,7 +181,9 @@
 		try {
 			await logout();
 		} catch {
-			/* the server clears the cookie even when the audit log is down; go on */
+			Object.assign(guard, { unsavedCodes, unsavedSecret });
+			stillIn = true;
+			return;
 		}
 		await goto('/signed-out?reason=signed_out');
 	}
@@ -181,6 +229,7 @@
 
 <ConfirmDialog bind:this={confirmDialog} />
 {#if Search}<Search bind:this={search} />{/if}
+{#if Update}<Update bind:this={updater} />{/if}
 
 <div class="shell">
 	<header class="bar" bind:this={barEl}>
@@ -192,7 +241,10 @@
 					{#each all as a (a.id)}<a href={a.href} aria-current={a.id === area ? (path === a.href ? 'page' : 'true') : undefined}>{a.title}</a>{/each}
 				</nav>
 			{/if}
-			<button type="button" class="find" onclick={openSearch}><Icon name="search" /><span>Search or jump to…</span><kbd aria-hidden="true">{mac ? '⌘' : 'Ctrl '}K</kbd></button>
+			{#if offer}
+				<button type="button" class="update" onclick={() => openUpdate()}><span class="dot" aria-hidden="true"></span><Icon name="download" /><span>Update</span><span class="sr"> ServerDock: version {updateState.latest} is ready</span></button>
+			{/if}
+			<button type="button" class={['find', { after: offer }]} onclick={openSearch}><Icon name="search" /><span>Search or jump to…</span><kbd aria-hidden="true">{mac ? '⌘' : 'Ctrl '}K</kbd></button>
 			<AccountMenu {signOut} {path} />
 		{:else}
 			{#if bar.title}
@@ -208,12 +260,17 @@
 	</header>
 
 	{#if !screen.wide}
-		<div id="main-nav" class="drawer" class:open={menuOpen} bind:this={navEl}>
+		<div id="main-nav" class={['drawer', { open: menuOpen }]} bind:this={navEl}>
 			<nav aria-label="Main">
 				<div class="drawer-top">
 					<button type="button" onclick={openSearch}><Icon name="search" /> Search</button>
 					<button type="button" onclick={() => closeMenu(true)}><Icon name="close" /> Close navigation</button>
 				</div>
+				{#if offer}
+					<ul class="extra">
+						<li><button type="button" class="update" onclick={() => { menuOpen = false; menuButton?.focus(); void openUpdate(); }}><span class="dot" aria-hidden="true"></span><Icon name="download" /><span>Update ServerDock to {updateState.latest}</span></button></li>
+					</ul>
+				{/if}
 				{#each all as a (a.id)}
 					<p class="group" id="g-{a.id}">{a.title}</p>
 					<ul aria-labelledby="g-{a.id}">
@@ -226,17 +283,19 @@
 
 	<div class="body">
 		{#if screen.wide && sidebar.open}<Sidebar areas={all} {area} {path} {server} onclose={() => toggleSidebar(false)} />{/if}
-		<div class="col" class:beside={screen.wide && sidebar.open}>
+		<div class={['col', { beside: screen.wide && sidebar.open }]}>
 			{#if screen.wide && project}
-				<div class="sub"><ProjectBar {project} app={page.params.name} database={path.startsWith('/databases/')} {path} /></div>
+				<div class="sub"><ProjectBar {project} app={page.params.name} database={path.startsWith('/databases/')} /></div>
 			{:else if screen.wide && !sidebar.open && here && area !== 'settings' && here.items.length > 1}
 				<nav class="sub" aria-label="{here.title} pages">
 					{#each here.items as it (it.href)}<a href={it.href} aria-current={currentItem(here.items, path) === it ? (path === it.href ? 'page' : 'true') : undefined}>{it.label}</a>{/each}
 				</nav>
 			{/if}
-			<div class="page" class:infra={screen.wide && !sidebar.open && server}>
+			{#if me.role === 'admin'}<RestoreNotice />{/if}
+			<div class={['page', { infra: screen.wide && !sidebar.open && server }]}>
 				{#if screen.wide && !sidebar.open && server}<InfraServers {path} {server} />{/if}
 				<main id="main" tabindex="-1" bind:this={mainEl}>
+					{#if stillIn}<p role="alert"><StatusIcon name="error" /> You may still be signed in: the server did not confirm it. Try again.</p>{/if}
 					{#if closed(path)}<NeedsAdmin />{:else}
 						<!-- Another service, database or project is another page: nothing read or typed for one is shown or sent for the next. -->
 						{#key `${JSON.stringify(page.params)}${page.url.searchParams.get('project')}`}{@render children()}{/key}
@@ -321,6 +380,43 @@
 		background: var(--surface);
 		color: var(--muted);
 		font-weight: 400;
+	}
+	.update {
+		display: inline-flex;
+		align-items: center;
+		gap: 0.5rem;
+		margin-left: auto;
+		border-radius: 999px;
+	}
+	.update :global(.icon) {
+		width: 1rem;
+		height: 1rem;
+	}
+	.dot {
+		width: 0.5rem;
+		height: 0.5rem;
+		flex: none;
+		/* a border, so the colour is kept by the icon-and-border rule of the status colours */
+		border: 0.25rem solid var(--ok);
+		border-radius: 50%;
+	}
+	.find.after {
+		margin-left: -0.75rem;
+	}
+	.extra {
+		margin-top: 0.75rem;
+	}
+	.extra .update {
+		width: 100%;
+		justify-content: flex-start;
+		border-radius: 0.5rem;
+		padding: 0 0.625rem;
+		gap: 0.625rem;
+	}
+	@media (forced-colors: active) {
+		.dot {
+			border-color: CanvasText;
+		}
 	}
 	.find span {
 		overflow: hidden;

@@ -30,7 +30,7 @@
 
 <div class="field">
 	<label for={id} class="center">{label}</label>
-	<div class="otp" class:bad={invalid}>
+	<div class={['otp', { bad: invalid }]}>
 		<input
 			bind:this={el}
 			{id}
@@ -51,7 +51,7 @@
 		{#each [0, 3] as start (start)}
 			<span class="grp" aria-hidden="true">
 				{#each [0, 1, 2] as k (k)}
-					<span class="cell" class:filled={start + k < value.length} class:cur={focused && start + k === active}>{value[start + k] ?? ''}</span>
+					<span class={['cell', { filled: start + k < value.length, cur: focused && start + k === active }]}>{value[start + k] ?? ''}</span>
 				{/each}
 			</span>
 		{/each}

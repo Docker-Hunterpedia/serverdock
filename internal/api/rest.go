@@ -12,6 +12,7 @@ import (
 	"github.com/Docker-Hunterpedia/serverdock/internal/actions"
 	"github.com/Docker-Hunterpedia/serverdock/internal/audit"
 	"github.com/Docker-Hunterpedia/serverdock/internal/auth"
+	"github.com/Docker-Hunterpedia/serverdock/internal/connproof"
 	"github.com/Docker-Hunterpedia/serverdock/internal/domains"
 	"github.com/Docker-Hunterpedia/serverdock/internal/hub"
 	"github.com/Docker-Hunterpedia/serverdock/internal/limits"
@@ -160,15 +161,31 @@ func (s *Server) runAction(w http.ResponseWriter, r *http.Request) {
 		RequestID: reqID, // always generated here, never taken from the client
 	}
 	report := func(error) {}
-	// The one action that takes a one-time code itself: guessing is slowed here as at reauth.
-	if name == "terminal.open_host" && p.Kind == SessionPrincipal && !dry && s.cfg.Auth != nil && s.cfg.Auth.CodeTry != nil {
+	// The actions that take a one-time code themselves: guessing is slowed here as at reauth.
+	if actions.TakesOwnCode(name) && p.Kind == SessionPrincipal && !dry && s.cfg.Auth != nil && s.cfg.Auth.CodeTry != nil {
 		var ok bool
 		if report, ok = s.cfg.Auth.CodeTry(w, r, p.Session.UserID); !ok {
 			return
 		}
 	}
-	res, err := s.cfg.Actions.Invoke(r.Context(), actor, name, raw, opts)
+	// The connection of this request, for Keep of a firewall change (plan 0050 D5). Only
+	// what our own proxy says on its socket counts.
+	conn := &connproof.Conn{}
+	if limits.FromProxy(r.Context()) {
+		if a, perr := limits.ParseForwarded(r.Header); perr == nil {
+			conn.Client = a.Unmap().String()
+		}
+		if v := r.Header.Values(connproof.HeaderAccepted); len(v) == 1 {
+			if at, perr := strconv.ParseInt(v[0], 10, 64); perr == nil && at > 0 {
+				conn.Accepted = at
+			}
+		}
+	}
+	res, err := s.cfg.Actions.Invoke(connproof.With(r.Context(), conn), actor, name, raw, opts)
 	report(err)
+	if conn.Reconnect {
+		w.Header().Set(connproof.HeaderReconnect, "1")
+	}
 
 	unrecorded := false
 	switch {

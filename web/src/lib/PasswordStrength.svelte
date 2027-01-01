@@ -7,12 +7,12 @@
 </script>
 
 	<div class="strength" aria-hidden="true">
-		{#each [1, 2, 3, 4] as n (n)}<i class:on={strength.segments >= n}></i>{/each}
+		{#each [1, 2, 3, 4] as n (n)}<i class={{ on: strength.segments >= n }}></i>{/each}
 	</div>
 	<p class="hint" id="pw-strength">{#if strength.count}<b>{strength.word}:</b> {strength.count} {strength.count === 1 ? 'character' : 'characters'}.{' '}{/if}A few ordinary words work well.</p>
 	<ul class="rules" role="list" id="pw-rules" aria-label="Password rules">
 		{#each strength.rules as r (r.text)}
-			<li class:met={r.met}>
+			<li class={{ met: r.met }}>
 				{#if r.met}<StatusIcon name="ok" />{:else}<span class="g" aria-hidden="true">○</span>{/if}
 				{r.text} <span class="s">{r.met ? 'Met' : 'Not yet'}</span>
 			</li>

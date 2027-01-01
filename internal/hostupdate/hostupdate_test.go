@@ -627,3 +627,5 @@ func TestHostChangeArmedIsConsulted(t *testing.T) {
 		t.Error("the root runner does not ask HostChangeArmed")
 	}
 }
+
+func (f *fakeJobs) HostJobActive(context.Context) (bool, error) { return false, nil }

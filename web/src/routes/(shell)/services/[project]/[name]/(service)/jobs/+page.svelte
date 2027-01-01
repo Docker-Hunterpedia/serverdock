@@ -241,7 +241,7 @@
 <RunOutput bind:this={output} />
 
 {#snippet result(r: TaskRun)}
-	{@const m = runMark(r)}
+	{const m = $derived(runMark(r))}
 	<Mark symbol={m.symbol} icon={m.icon} /> {m.word}{#if r.reason}<span class="small">{r.reason}</span>{/if}
 {/snippet}
 

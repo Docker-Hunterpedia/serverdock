@@ -753,6 +753,22 @@ func TestDeploysListAndGet(t *testing.T) {
 	} else if got := out.(DeploysGetOut).Deploy.Strategy; got != "stop_first" {
 		t.Errorf("the snapshot's strategy = %q", got)
 	}
+	// A deploy that changes the service's data says so: the page offers no button to run it again (plan 0055).
+	for snap, want := range map[string]bool{
+		`{"v":1,"image_ref":"nginx:1"}`:                               false,
+		`{"v":1,"image_ref":"nginx:1","switch":{"reason":"restore"}}`: true,
+		`{"v":1,"image_ref":"nginx:1","move":7}`:                      true,
+	} {
+		mustExec(t, g.st, `UPDATE deploys SET snapshot_json = ? WHERE id = ?`, snap, live)
+		out, err := g.invoke(rigRead, "deploys.get", m{"service": "p/web", "number": 1})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := out.(DeploysGetOut).ChangesData; got != want {
+			t.Errorf("changes_data of %s = %v, want %v", snap, got, want)
+		}
+	}
+	mustExec(t, g.st, `UPDATE deploys SET snapshot_json = ? WHERE id = ?`, `{"v":1,"image_ref":"nginx:1","strategy":"stop_first"}`, live)
 	if l.Deploys[0].TriggeredBy != "user" || l.Deploys[0].SupersededBy != 0 {
 		t.Errorf("triggered_by / superseded_by: %+v", l.Deploys[0])
 	}
@@ -1364,5 +1380,21 @@ func TestWithoutFirstOutput(t *testing.T) {
 	}
 	if kept, first = withoutFirstOutput(head); first != "" || len(kept) != 2 {
 		t.Errorf("no output: %q %q", kept, first)
+	}
+}
+
+// The connection to the server ends while the log is read: what came is kept and marked,
+// not taken for all of it.
+func TestDeployLogKeptWhenTheConnectionEnds(t *testing.T) {
+	g := newLogRig(t)
+	d := addDeploy(t, g.st, g.svc, 1, "failed", "10.250.0.2")
+	g.src.gen = func(string) io.Reader {
+		return io.MultiReader(strings.NewReader("the app started\nand then"), readerFunc(func([]byte) (int, error) { return 0, io.ErrUnexpectedEOF }))
+	}
+	if err := g.dl.Keep(context.Background(), d, "c1"); err != nil {
+		t.Fatal(err)
+	}
+	if text := g.text(d); !strings.Contains(text, "the app started\n") || !strings.Contains(text, logBrokenNote) {
+		t.Errorf("kept: %q", text)
 	}
 }

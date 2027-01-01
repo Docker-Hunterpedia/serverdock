@@ -44,6 +44,7 @@ type fakeProg struct {
 	// out maps the joined argv to lines; exit maps it to an exit status.
 	out    map[string][]string
 	exit   map[string]int
+	errs   map[string]error
 	during func(argv []string)
 }
 
@@ -58,7 +59,7 @@ func (f *fakeProg) RunProg(_ context.Context, argv, env []string, line func(raw,
 	for _, l := range f.out[key] {
 		line(l, "")
 	}
-	return f.exit[key], nil
+	return f.exit[key], f.errs[key]
 }
 
 func (f *fakeProg) joined() []string {

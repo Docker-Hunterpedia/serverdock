@@ -57,7 +57,7 @@
 		<p>Your sign-in was set up over a self-signed connection, which someone on the network could have watched. {onChecklistDomain ? `At https://${checklist.domain}:` : `You are on ${location.host}. Each link opens https://${checklist.domain} in this tab, where you sign in again and do the step there.`}</p>
 		<ul class="checklist">
 			{#each checklist.items ?? [] as it (it.action)}
-				{@const target = TARGETS[it.action] ?? 'panel-heading'}
+				{const target = $derived(TARGETS[it.action] ?? 'panel-heading')}
 				<li>
 					{#if onChecklistDomain}
 						<a href={pathOf(target)}>{it.label}</a>

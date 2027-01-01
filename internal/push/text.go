@@ -55,8 +55,14 @@ func text(kind string) (sentence, lead string, ok bool) {
 		return "Two machines connected as one server", "", true
 	case alerts.KindServerOldCert:
 		return "A replaced server certificate is still used", "", true
+	case alerts.KindServerAccess:
+		return "Access to the server changed", "", true
 	case alerts.KindPersonJoined:
 		return "A person joined", "", true
+	case alerts.KindNetworks:
+		return "Networks are not applied on a server", "", true
+	case alerts.KindLoginReset:
+		return "A login was reset on the server", "", true
 	case alerts.KindAdminAdded:
 		return "A person became an administrator", "", true
 	case alerts.KindDNSTokenFailed:
@@ -89,10 +95,11 @@ func text(kind string) (sentence, lead string, ok bool) {
 	return "", "", false
 }
 
-// members get the kinds about apps; administrators get every kind.
+// members get the kinds about apps, and a reset login (plan 0055: the person it was done to
+// has no device left, so everybody else hears of it); administrators get every kind.
 func membersGet(kind string) bool {
 	switch kind {
-	case alerts.KindDeployFailed, alerts.KindUnhealthy, alerts.KindHighMemory, alerts.KindHighCPU, alerts.KindTaskFailed:
+	case alerts.KindDeployFailed, alerts.KindUnhealthy, alerts.KindHighMemory, alerts.KindHighCPU, alerts.KindTaskFailed, alerts.KindLoginReset:
 		return true
 	}
 	return false

@@ -220,6 +220,11 @@ func runInstall(ctx context.Context, e *installEnv, o installOpts) int {
 		return ref.Exit
 	}
 	defer unlock()
+	// Looked at again under the lock: a change may have begun during a download.
+	if e.firewallWaits(ctx) {
+		e.say("serverdock install: %s", textFirewallWaits)
+		return 1
+	}
 
 	tgt := e.verifyTarget(o)
 	st, endCode, ended, err := e.gatherSettled(ctx, o)
@@ -489,7 +494,10 @@ func (e *installEnv) place(ctx, sig context.Context, st hostState, pl plan, o in
 			if err := e.refreshHostShellUnits(); err != nil {
 				return err
 			}
-			return e.placeHostUnits(u, o)
+			if err := e.placeHostUnits(u, o); err != nil {
+				return err
+			}
+			return e.placeHostJobUnits(ctx, o)
 		}},
 		{"apparmor", func() error { return e.ensureBuildKitProfile(ctx) }},
 		{"floor", func() error { return e.writeFloor(st, o, m) }},

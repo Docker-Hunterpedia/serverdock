@@ -35,7 +35,12 @@ type Payload struct {
 	// FollowSeq > 0 makes a follow-only job (ServerDock restarted mid-run): it writes no
 	// request, it follows run FollowSeq to its end and records the outcome.
 	FollowSeq int64 `json:"follow_seq,omitempty"`
+	// EnableJobs: this check is the one that turns the server buttons on (plan 0049 D13).
+	EnableJobs bool `json:"enable_jobs,omitempty"`
 }
+
+// enableRequest is the second request file of a check that turns the server buttons on.
+const enableRequest = "enable-jobs"
 
 func decodePayload(b []byte) (Payload, error) {
 	var p Payload
@@ -64,6 +69,9 @@ func (d *Deps) Refuse(ctx context.Context, kind string, jobID int64) string {
 	if jobID == 0 && d.Jobs != nil {
 		if active, err := d.Jobs.HostUpdateActive(ctx); err != nil || active {
 			return TextAlreadyActive
+		}
+		if active, err := d.Jobs.HostJobActive(ctx); err != nil || active {
+			return TextServerJob
 		}
 	}
 	// An upgrade restarts Docker and a reboot stops everything: neither may land in the
@@ -143,6 +151,20 @@ func (d *Deps) RunJob(ctx context.Context, j jobs.Job) error {
 	}
 	req := d.requests() + "/" + p.Kind
 	reqAt := d.now()
+	// A plain check never turns the server buttons on: a leftover goes first. The one that
+	// does writes it before the check, which is what starts root.
+	enable := d.requests() + "/" + enableRequest
+	if p.Kind == checks.UpdateCheck {
+		if err := os.Remove(enable); err != nil && !errors.Is(err, os.ErrNotExist) {
+			return d.end(ctx, j, p, 0, failure{text: "An earlier request could not be withdrawn."})
+		}
+		defer func() { _ = os.Remove(enable) }()
+	}
+	if p.EnableJobs {
+		if _, err := writeRequest(enable); err != nil {
+			return d.end(ctx, j, p, 0, failure{text: "The request could not be written."})
+		}
+	}
 	ctime, err := writeRequest(req)
 	if err != nil {
 		text := "The request could not be written."
@@ -151,12 +173,69 @@ func (d *Deps) RunJob(ctx context.Context, j jobs.Job) error {
 		}
 		return d.end(ctx, j, p, 0, failure{text: text})
 	}
-	run, perr := d.pickUp(ctx, p, req, reqAt, ctime)
-	if perr != nil {
-		return d.end(ctx, j, p, 0, perr)
+	var seq int64
+	run, ferr := d.pickUp(ctx, p, req, reqAt, ctime)
+	if ferr == nil {
+		seq, ferr = run.Seq, d.follow(ctx, p, run)
 	}
-	ferr := d.follow(ctx, p, run)
-	return d.end(ctx, j, p, run.Seq, ferr)
+	if p.EnableJobs && ctx.Err() == nil {
+		ferr = d.enabled(reqAt, ferr)
+	}
+	return d.end(ctx, j, p, seq, ferr)
+}
+
+// enabled is the result of the check that turns the server buttons on: what root recorded
+// about the buttons, whatever became of the check for updates itself.
+func (d *Deps) enabled(since time.Time, checkErr error) error {
+	if d.EnableOutcome != nil {
+		on, text, found := d.EnableOutcome(since)
+		switch {
+		case found && on:
+			return nil
+		case found:
+			return failure{text: text}
+		}
+	}
+	if checkErr != nil {
+		return checkErr
+	}
+	return failure{text: TextNotEnabled}
+}
+
+// EnableServerButtons queues the check that turns the server buttons on (plan 0049 D13).
+// The caller has checked that it may; the queue allows one job on the server at a time.
+func (d *Deps) EnableServerButtons(ctx context.Context, requestedBy string) (int64, error) {
+	if d.Queue == nil {
+		return 0, actions.Unavailable("server updates are not available on this server")
+	}
+	if text := d.Refuse(ctx, checks.UpdateCheck, 0); text != "" {
+		return 0, actions.Conflict("%s", text)
+	}
+	h, err := d.Status()
+	if err != nil {
+		return 0, actions.Conflict("%s", textBadStatus)
+	}
+	raw, _ := json.Marshal(Payload{Kind: checks.UpdateCheck, SeqBefore: h.Seq, BootID: d.CurrentBootID(), RequestedBy: requestedBy, EnableJobs: true})
+	id, inserted, err := d.Queue.EnqueueHostUpdate(ctx, raw)
+	if err != nil {
+		return 0, busyError(err)
+	}
+	if !inserted {
+		return 0, actions.Conflict("%s", TextAlreadyActive)
+	}
+	return id, nil
+}
+
+// busyError words the queue's refusal of a second job on the server.
+func busyError(err error) error {
+	var busy *jobs.HostBusyError
+	if !errors.As(err, &busy) {
+		return err
+	}
+	if busy.Kind == jobs.KindUpdate {
+		return actions.Conflict("%s", TextSelfUpdate)
+	}
+	return actions.Conflict("%s", TextServerJob)
 }
 
 // writeRequest creates the empty request file: O_EXCL and O_NOFOLLOW, 0600. Nothing is

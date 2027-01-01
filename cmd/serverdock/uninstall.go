@@ -19,6 +19,7 @@ import (
 	"github.com/Docker-Hunterpedia/serverdock/internal/agent/dockerapi"
 	"github.com/Docker-Hunterpedia/serverdock/internal/build"
 	"github.com/Docker-Hunterpedia/serverdock/internal/checks"
+	"github.com/Docker-Hunterpedia/serverdock/internal/hostfw"
 	"github.com/Docker-Hunterpedia/serverdock/internal/store"
 	"github.com/Docker-Hunterpedia/serverdock/internal/tunnel"
 )
@@ -114,6 +115,11 @@ type uninstallPlan struct {
 	Unit      bool     // our unit file
 	HostUnits bool     // our server update units or the opt-out marker (plan 0030 D6)
 	HostShell bool     // the server shell's permission file or units (plan 0047 B)
+	HostJobs  bool     // the server buttons' units, user and markers, and the next three
+	AutoFiles bool     // the settings of the automatic updates (plan 0049)
+	Swap      bool     // our swap file or its unit
+	Folders   bool     // the list and the drop-in of the backup folders
+	Firewall  bool     // the firewall's table, units, files or marker (plan 0050 D8)
 	DropIns   bool     // left alone, only named
 	Bin       []string // names in DATA/bin to remove
 	Wrapper   bool
@@ -127,7 +133,7 @@ type uninstallPlan struct {
 }
 
 func (p uninstallPlan) empty() bool {
-	return !p.Unit && !p.HostUnits && !p.HostShell && len(p.Bin) == 0 && !p.Wrapper && !p.AppArmor && !p.Cache && len(p.KeyFiles) == 0 && !p.Data && !p.Etc && !p.User && len(p.Tunnel) == 0
+	return !p.Unit && !p.HostUnits && !p.HostShell && !p.HostJobs && !p.Firewall && len(p.Bin) == 0 && !p.Wrapper && !p.AppArmor && !p.Cache && len(p.KeyFiles) == 0 && !p.Data && !p.Etc && !p.User && len(p.Tunnel) == 0
 }
 
 var (
@@ -182,7 +188,9 @@ func (e *installEnv) planUninstall(st hostState, o uninstallOpts) uninstallPlan 
 	var p uninstallPlan
 	p.Unit = st.UnitKind == "file" && st.UnitOurs
 	k, _, _ := lstatKind(e.p(instDropIns))
-	p.DropIns = k != ""
+	// Ours (the backup folders') is removed; only somebody else's is named as left.
+	_, ours := e.foldersDropInOurs()
+	p.DropIns = k != "" && !(ours && len(e.listNames(instDropIns)) == 1)
 	if st.DataKind == "dir" {
 		if st.BinKind == "dir" {
 			for _, n := range e.listNames(instData + "/bin") {
@@ -207,6 +215,16 @@ func (e *installEnv) planUninstall(st hostState, o uninstallOpts) uninstallPlan 
 		ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
 		defer cancel()
 		p.HostShell = e.shellLeft(ctx)
+	}
+	p.HostJobs = e.hostJobsLeft()
+	p.AutoFiles, p.Swap, p.Folders = e.autoLeft(), e.swapLeft(), e.foldersLeft()
+	if ours, _ := e.firewall().Units(); ours {
+		p.Firewall = true
+	}
+	for _, abs := range []string{hostfw.Dir, hostfw.OffMarker} {
+		if k, _, _ := lstatKind(e.p(abs)); k != "" {
+			p.Firewall = true
+		}
 	}
 	p.Wrapper = e.ourWrapper()
 	p.AppArmor = e.ourAppArmorProfile()
@@ -245,6 +263,24 @@ func (e *installEnv) printUninstallPlan(p uninstallPlan, o uninstallOpts) {
 	if p.HostShell {
 		e.say("  - the shell on the server: it is turned off, open shells end, and its two units are removed")
 	}
+	if p.Firewall {
+		e.say("  - the server's firewall: its rules are removed, with its units and files. The server is then open again")
+		if e.firewall().UFWOff(context.Background()) {
+			e.say("    " + textUFWOffToo)
+		}
+	}
+	if p.HostJobs {
+		e.say("  - the server buttons (serverdock-host-read and serverdock-host-job): their sockets are stopped, the four unit files, the user %s and the \"turned off\" markers in %s are removed", checks.JournalUser, instEtc)
+	}
+	if p.AutoFiles {
+		e.say("  - the settings for automatic updates from the dashboard: from then on this server's own apt settings count, and they may install no security updates")
+	}
+	if p.Swap {
+		e.say("  - the swap file %s: it is turned off first, and stays when that is not safe", swapFile)
+	}
+	if p.Folders {
+		e.say("  - the permission to write to the backup folders you allowed (the folders and the backups in them stay)")
+	}
 	if len(p.Bin) > 0 && !p.Data {
 		e.say("  - the program and its signed manifests in %s/bin (%s)", instData, strings.Join(p.Bin, ", "))
 	}
@@ -279,9 +315,13 @@ func (e *installEnv) printUninstallPlan(p uninstallPlan, o uninstallOpts) {
 	if k, _, _ := lstatKind(e.p(checks.HostUpdatesDir)); k != "" {
 		e.say("  - the server update status and output in %s (root's own files, outside what uninstall removes). Remove them with: sudo rm -rf -- %s", checks.HostUpdatesDir, shQuote(checks.HostUpdatesDir))
 	}
+	if k, _, _ := lstatKind(e.p(checks.HostJobsDir)); k != "" {
+		e.say("  - the record of the server's jobs in %s (root's own files, outside what uninstall removes). Remove them with: sudo rm -rf -- %s", checks.HostJobsDir, shQuote(checks.HostJobsDir))
+	}
 	if p.DropIns {
 		e.say("  - the drop-ins in %s (they are never touched)", instDropIns)
 	}
+	e.say("  - the SSH keys of this server's accounts, also those added in the dashboard: they still let people in")
 	e.say("  - the apps' containers, networks and volumes in Docker. They keep running but nothing manages them, and their domains do not answer.")
 	e.say("")
 }
@@ -390,6 +430,10 @@ func runUninstall(ctx context.Context, e *installEnv, o uninstallOpts) int {
 			return ref.Exit
 		}
 		defer unlock()
+	}
+	if !o.DryRun && e.firewallWaits(ctx) {
+		e.say("serverdock uninstall: %s", textFirewallWaits)
+		return 1
 	}
 	st, err := e.gather(ctx, installOpts{})
 	if err != nil {
@@ -670,6 +714,12 @@ func (e *installEnv) uninstallSteps(ctx context.Context, st hostState, p uninsta
 			}
 			return removeIfExists(e.p(checks.HostUpdatesOffMarker))
 		}})
+	}
+	if p.Firewall {
+		steps = append(steps, step{name: "firewall", fn: func() error { return e.firewall().Remove(ctx) }})
+	}
+	if p.HostJobs {
+		steps = append(steps, step{name: "host-jobs", fn: func() error { return e.removeHostJobs(ctx) }})
 	}
 	if p.AppArmor {
 		steps = append(steps, step{name: "apparmor", fn: func() error {

@@ -93,7 +93,8 @@ func newSHRig(t *testing.T, inContainer bool) *shRig {
 	}}, now: time.Date(2026, 12, 9, 9, 0, 0, 0, time.UTC), host: "vps-01"}
 	g.reg = actions.New(nopSink{}, slog.New(slog.NewTextHandler(io.Discard, nil)))
 	RegisterSystemHost(g.reg, SystemHostDeps{FS: g.fs, Data: dataPath, InContainer: inContainer, Now: g.clock, HostCPU: func() (float64, time.Duration, bool) { return g.cpu() },
-		Hostname: func() (string, error) { g.mu.Lock(); defer g.mu.Unlock(); g.hosts++; return g.host, nil }})
+		Hostname:  func() (string, error) { g.mu.Lock(); defer g.mu.Unlock(); g.hosts++; return g.host, nil },
+		LocalTime: func() (string, error) { return "../usr/share/zoneinfo/Europe/Berlin", nil }})
 	return g
 }
 
@@ -114,7 +115,7 @@ func TestSystemHostReturnsTheFacts(t *testing.T) {
 		t.Fatalf("system.host: %+v", info)
 	}
 	out, raw := g.call(t, readTok)
-	if out.Hostname != "vps-01" || *out.MemTotalBytes != 1016852<<10 || *out.MemAvailableBytes != 600000<<10 ||
+	if out.TimeZone != "Europe/Berlin" || out.Hostname != "vps-01" || *out.MemTotalBytes != 1016852<<10 || *out.MemAvailableBytes != 600000<<10 ||
 		*out.DiskTotalBytes != 40<<30 || *out.DiskFreeBytes != 10<<30 {
 		t.Fatalf("%s", raw)
 	}
@@ -185,7 +186,7 @@ func TestSystemHostCleansAndCapsTheName(t *testing.T) {
 func TestSystemHostInContainerHasNoHostname(t *testing.T) {
 	g := newSHRig(t, true)
 	out, raw := g.call(t, readTok)
-	if out.Hostname != "" || strings.Contains(raw, "hostname") || g.hosts != 0 {
+	if out.Hostname != "" || out.TimeZone != "" || strings.Contains(raw, "hostname") || g.hosts != 0 {
 		t.Fatalf("a container id was presented as the host: %s (hostname called %d times)", raw, g.hosts)
 	}
 	if out.MemTotalBytes == nil || out.DiskTotalBytes == nil {
@@ -396,6 +397,17 @@ func TestSystemHostCacheReadsNoNewFileWithinTTL(t *testing.T) {
 	for k := range once {
 		if g.fs.fileRd[k] != 2 {
 			t.Errorf("%s after the TTL: %d reads", k, g.fs.fileRd[k])
+		}
+	}
+}
+
+func TestZoneOf(t *testing.T) {
+	for link, want := range map[string]string{
+		"/usr/share/zoneinfo/Etc/UTC": "Etc/UTC", "../usr/share/zoneinfo/America/Port-au-Prince": "America/Port-au-Prince",
+		"/etc/other": "", "/usr/share/zoneinfo/<b>": "", "/usr/share/zoneinfo/" + strings.Repeat("a", 65): "",
+	} {
+		if got := zoneOf(link); got != want {
+			t.Errorf("%s: %q", link, got)
 		}
 	}
 }

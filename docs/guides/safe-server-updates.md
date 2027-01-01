@@ -4,13 +4,13 @@ ServerDock runs your apps on a server you own. That server needs updates too. Th
 
 ## 1. What ServerDock does and does not do
 
-ServerDock can run the updates for you: **Settings › Updates › Server (Linux) updates** checks, installs and restarts the server from the panel. It needs a signed-in administrator, and the server's name typed to confirm an install or a restart. Nothing runs until you ask.
+ServerDock can run the updates for you: **Servers › This server › Updates** checks, installs and restarts the server from the panel. It needs a signed-in administrator, and a code from your authenticator for an install or a restart. Nothing runs until you ask.
 
-- **Panel path (first choice).** Click **Check for server updates**, read the list (**Show the N packages**), then **Install updates…**. If a restart is needed, click **Restart server…**. The panel shows the live output. After a restart it reconnects by itself and never says "done" until the server answers.
+- **Panel path (first choice).** Click **Check for updates**, read the list, then **Install N updates**. If a restart is needed, the page says so with a **Restart server** button. The panel shows the live output. After a restart it reconnects by itself and never says "done" until the server answers.
 
-  ![The Server (Linux) updates card with four pending updates, the last check and whether a restart is needed.](images/safe-server-updates-card.webp)
+  ![The Updates tab with four waiting updates and the note that a restart is needed.](images/safe-server-updates-card.webp)
 
-- **SSH path.** Use sections 2 to 5 below. This is also the way when the panel path is turned off (`sudo serverdock host-updates disable`), not set up (run `sudo serverdock upgrade`) or not available (containers, and distributions other than Debian and Ubuntu).
+- **SSH path.** Use sections 2 to 5 below. This is also the way when the panel path is turned off (under **Settings** of the server, or with `sudo serverdock host-updates disable`), not set up (run `sudo serverdock upgrade`) or not available (containers, and distributions other than Debian and Ubuntu).
 - **If the server does not come back** after a restart, use your provider's console.
 
 ServerDock also tells you:
@@ -19,7 +19,7 @@ ServerDock also tells you:
 - when a restart is needed (**Restart needed**);
 - whether your services came back after Docker or the server restarted.
 
-A warning on ShieldDock, or under **Needs attention** on the Projects page, has a button: **Install updates** or **Restart server**. It opens **Settings › Updates**, where you confirm. When the panel cannot do it, the warning says why and shows the command instead.
+A warning on ShieldDock, or under **Needs attention** on the Projects page, has a button: **Install updates** or **Restart server**. It opens the **Updates** tab of the server, where you confirm. When the panel cannot do it, the warning says why and shows the command instead.
 
 ## 2. Before you start
 
@@ -67,7 +67,7 @@ It shows that the service is running, that the installed program is the running 
 
 ## 6. If "Restart needed" shows
 
-Choose **Restart server…** in **Settings › Updates** when server updates from the panel are on. Otherwise run `sudo reboot` (or use your provider's console). Your apps stop, usually for a minute or two. After the boot, Docker starts the containers that have a restart policy, ServerDock starts the rest, records "Server restarted", and checks every service two minutes later.
+Choose **Restart server** on the **Updates** tab of the server when server updates from the panel are on. Otherwise run `sudo reboot` (or use your provider's console). Your apps stop, usually for a minute or two. After the boot, Docker starts the containers that have a restart policy, ServerDock starts the rest, records "Server restarted", and checks every service two minutes later.
 
 ## 7. Confirm the services are healthy
 
@@ -77,5 +77,6 @@ Choose **Restart server…** in **Settings › Updates** when server updates fro
 
 ## 8. Troubleshooting
 
+- **"An update was interrupted".** Some packages are half installed. Choose **Repair update**, or run `sudo dpkg --configure -a` on the server.
 - **"Restart needed" says "Not checked on this system".** ServerDock runs in a container, the system is not Ubuntu or Debian, or the restart flag cannot be read. Check yourself with `ls /run/reboot-required`.
 - **Docker restarts are not detected** (snap or rootless Docker). ServerDock still sees the connection drop and says "Docker connection lost and restored".

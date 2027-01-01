@@ -32,19 +32,19 @@
 	const plain = { spellcheck: false, autocomplete: 'off', autocapitalize: 'none', autocorrect: 'off' } as const;
 </script>
 
-<div class="env" class:hide={hidden}>
+<div class={['env', { hide: hidden }]}>
 	<div class="in">
 		<div class="gutter">
 			{#each lines as _, i (i)}
-				{@const r = byLine.get(i + 1)}
-				<div class:bad={bad.has(i + 1)}>
+				{const r = $derived(byLine.get(i + 1))}
+				<div class={{ bad: bad.has(i + 1) }}>
 					<span aria-hidden="true">{i + 1}</span>
-					{#if r}<button type="button" class:on={r.secret} aria-pressed={r.secret} aria-label="Secret: {r.name}" title={r.secret ? `${r.name} is a secret: hidden after you save` : `${r.name} is not a secret: anyone who can open this page reads it`} onclick={() => mark(r.name, !r.secret)}><Icon name={r.secret ? 'lock' : 'unlock'} /></button>{/if}
+					{#if r}<button type="button" class={{ on: r.secret }} aria-pressed={r.secret} aria-label="Secret: {r.name}" title={r.secret ? `${r.name} is a secret: hidden after you save` : `${r.name} is not a secret: anyone who can open this page reads it`} onclick={() => mark(r.name, !r.secret)}><Icon name={r.secret ? 'lock' : 'unlock'} /></button>{/if}
 				</div>
 			{/each}
 		</div>
 		<div class="paper">
-			<pre aria-hidden="true">{#each lines as l, i (i)}<span class="l" class:bad={bad.has(i + 1)}>{#each l as p, n (n)}<span class={p.kind}>{p.text}</span>{/each}{'\n'}</span>{/each}</pre>
+			<pre aria-hidden="true">{#each lines as l, i (i)}<span class={['l', { bad: bad.has(i + 1) }]}>{#each l as p, n (n)}<span class={p.kind}>{p.text}</span>{/each}{'\n'}</span>{/each}</pre>
 			<textarea id="{idp}-text" aria-label={label} bind:value={text} oninput={onedit} {...plain} wrap="off" placeholder="NAME=value" aria-invalid={errors.length ? 'true' : undefined} aria-describedby="{idp}-hint{errors.length ? ` ${idp}-errors` : ''}"></textarea>
 		</div>
 	</div>

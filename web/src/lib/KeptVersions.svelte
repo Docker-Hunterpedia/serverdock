@@ -189,7 +189,7 @@
 				{:else if key === 'size'}
 					{sizeCell(v.size)}
 				{:else if key === 'state'}
-					{@const w = stateWords(v)}
+					{const w = $derived(stateWords(v))}
 					<Badge symbol={w.symbol} icon={w.icon} word={w.word} tone={w.tone} />
 					{#if v.shared_with?.length}<span class="small">Also used by {v.shared_with.join(', ')}</span>{/if}
 				{:else if key === 'rollback'}

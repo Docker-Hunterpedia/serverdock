@@ -128,7 +128,7 @@
 			{:else}
 				<ul class="plain" role="list">
 					{#each users as u (u.domain.name)}
-						{@const m = stateMark(u.domain)}
+						{const m = $derived(stateMark(u.domain))}
 						<li>
 							<a href={domainPath(u.domain.service, u.domain.name)}>{u.domain.name}</a>:
 							{#if m.icon}<StatusIcon name={m.icon} />{:else if m.symbol}<span aria-hidden="true">{m.symbol}</span>{/if} {m.word}

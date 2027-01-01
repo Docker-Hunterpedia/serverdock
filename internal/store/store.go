@@ -304,6 +304,16 @@ func (s *Store) Close() error {
 		}
 	}
 	rerr := s.R.Close()
+	// The last connection to close merges the write-ahead log, but not one whose last query was
+	// interrupted, and the driver closes each of those at once: a stop that cut off both a write
+	// and a read left the log unmerged. So the last one to close is one that has just read.
+	if s.W.Stats().InUse == 0 {
+		ctx, cancel := context.WithTimeout(context.Background(), CloseWait)
+		if _, err := s.W.ExecContext(ctx, `SELECT 1 FROM sqlite_schema LIMIT 1`); err != nil {
+			slog.Warn("store: the write-ahead log may stay unmerged until the next start", "err", err.Error())
+		}
+		cancel()
+	}
 	werr := s.W.Close()
 	if s.lock != nil {
 		unlock(s.lock)
@@ -327,6 +337,8 @@ const VolumeBeingRemoved = "being removed"
 // The notes put before the reason of a failed data deploy whose container was started: what
 // was written to it then is only in the volume it ran on. Fixed words, which an alert repeats.
 const (
-	NewDataNote   = "the new version may have run: what was written to it then is in its kept volume, not in the database that runs now"
+	NewDataNote = "the new version may have run: what was written to it then is in its kept volume, not in the database that runs now"
+	// LockWaitNote starts the reason of a backup that gave up on a locked table (plan 0067).
+	LockWaitNote  = "the dump waited 30 minutes for a locked table and gave up."
 	OtherDataNote = "the volume switched to may have been started on: what was written to it then is only there, not in what runs now"
 )

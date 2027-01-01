@@ -22,6 +22,7 @@ import (
 	"time"
 
 	"github.com/Docker-Hunterpedia/serverdock/internal/checks"
+	"github.com/Docker-Hunterpedia/serverdock/internal/hostfw"
 	"github.com/Docker-Hunterpedia/serverdock/internal/installsteps"
 	"github.com/Docker-Hunterpedia/serverdock/internal/release"
 	"github.com/Docker-Hunterpedia/serverdock/internal/store"
@@ -64,6 +65,7 @@ type installOpts struct {
 	DockerGroup     string
 	Data            string
 	NoHostUpdates   bool // --no-host-updates: write the opt-out marker (plan 0030 D6)
+	NoHostJobs      bool // --no-host-jobs: write the opt-out marker (plan 0049 D13)
 }
 
 type userInfo struct {
@@ -73,9 +75,11 @@ type userInfo struct {
 
 // installEnv is everything the installer touches.
 type installEnv struct {
-	Root    string // "" on a real host; a temporary directory in a test
-	EUID    int
-	RootUID int // the uid root-owned files must have (0)
+	// Firewall is the server's firewall (nil: the real one; a test gives its own).
+	Firewall *hostfw.Host
+	Root     string // "" on a real host; a temporary directory in a test
+	EUID     int
+	RootUID  int // the uid root-owned files must have (0)
 
 	Run checks.Runner // systemctl, useradd: fixed PATH, no shell, no stdin
 	// Detached runs a program in a new session with no controlling terminal and kills its
@@ -171,12 +175,18 @@ func realInstallEnv(out io.Writer, o installOpts) (*installEnv, error) {
 	// The runner's own timeout is only a backstop above the longest limit a caller gives
 	// (the stop's 150 seconds); every call site sets its own limit through installEnv.run.
 	run := checks.ExecRunner{Timeout: 160 * time.Second, OwnGroup: true}
-	e := &installEnv{
+	var e *installEnv
+	e = &installEnv{
 		EUID: os.Geteuid(), RootUID: 0, Run: run, Exec: execFile,
 		Detached: checks.ExecRunner{Timeout: limitBinary, NewSession: true},
 		Ask:      askTTY, LocalAddrs: interfaceAddrs,
 		LookupUser: lookupOSUser,
 		Checks: func(ctx context.Context) *checks.Report {
+			// An install over an earlier one keeps the group that was chosen then; the check
+			// still holds it against the socket.
+			if o.DockerGroup == "" {
+				o.DockerGroup = e.unitDockerGroup()
+			}
 			env, closeDocker := systemEnv(checks.ModeInstall, instData, o.DockerGroup, o.Skip)
 			defer closeDocker()
 			return checks.Run(ctx, env)

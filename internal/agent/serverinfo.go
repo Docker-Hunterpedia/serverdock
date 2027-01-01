@@ -51,6 +51,9 @@ const (
 	// CapRun (plan 0044): a create request may carry the run options (entrypoint, user,
 	// working directory, init, shared memory, health check), and an inspect tells the health.
 	CapRun = "run/1"
+	// CapStop (plan 0052): the agent is new enough to keep a stopped service stopped. It names
+	// no operation: ServerDock refuses Stop on a server whose agent does not send it.
+	CapStop = "stop/1"
 	// CapBuild (plan 0045) is the capability of build_run, CapImage that of image_in and
 	// built_images_remove. No agent lists build/1 yet (track 45-C).
 	CapBuild = "build/1"
@@ -64,6 +67,8 @@ const (
 	CapSiteCerts = "site_certs/1"
 	// CapLogs (plan 0047): the one-shot logs op takes since, until and timestamps.
 	CapLogs = "logs/1"
+	// CapNetworks (plan 0053): own and shared networks, "no internet" and the connection test.
+	CapNetworks = "networks/1"
 	// MaxCaps and MaxCapLen bound the capability list. A hub refuses the whole answer of an
 	// agent that lists more, so the limit has to be raised a release before it is needed.
 	MaxCaps   = 32

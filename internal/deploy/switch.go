@@ -75,6 +75,8 @@ type RouteControl interface {
 	Rest(ctx context.Context, service int64, ip string) error
 	// RestartProgress records which container a restart is at, for the service's page.
 	RestartProgress(service int64, at, of int, resting string)
+	// StopProgress records that a stop was asked of Docker and how long it may take.
+	StopProgress(service int64, longest time.Duration)
 }
 
 func (rn *run) trace(event string) {
@@ -407,6 +409,12 @@ func (rn *run) commitTx(ctx context.Context) error {
 		if n, _ := res.RowsAffected(); n != 1 {
 			return errors.New("the service changed while this deploy was running")
 		}
+		// Plan 0052: a deploy queued after the Stop brings the service up, from here on. One
+		// queued before it (past its switch when the Stop came) leaves it stopped.
+		if _, err := tx.ExecContext(ctx, `UPDATE services SET stopped_at = NULL, stop_job_id = NULL, stopped_by_kind = NULL, stopped_by_id = NULL,
+			stopped_by_admin = 0 WHERE id = ? AND stopped_at IS NOT NULL AND stop_job_id < ?`, rn.svc.id, rn.job.ID); err != nil {
+			return err
+		}
 		// A redeploy or a rollback puts no pushed version live: the note of a refused push stays.
 		if rn.svc.kind != "redeploy" && rn.svc.kind != deployKindRollback {
 			if err := clearRefusedPush(ctx, tx, rn.svc.id); err != nil {
@@ -484,6 +492,17 @@ func (rn *run) commitTx(ctx context.Context) error {
 	if err == nil {
 		rn.committed = true
 		rn.trace("commit")
+	}
+	// Plan 0053: the new version's networks are settled. A move may have swapped names of
+	// projects, and with them a name in a shared network (D2): connected again.
+	if err == nil && rn.r.cfg.Nets != nil {
+		rn.r.cfg.Nets.Settle(context.WithoutCancel(ctx), rn.r.server.Name, rn.svc.id)
+		if rn.snap.Move != 0 {
+			rn.r.cfg.Nets.RepairSoon(rn.r.server.Name)
+		} else {
+			// The app may have been the one that ran outside ServerDock since a restore.
+			rn.r.cfg.Nets.repairIfRestored(ctx, rn.r.server.Name)
+		}
 	}
 	if err == nil && rn.snap.Switch != nil {
 		pausePoint("data_commit:after")
@@ -893,6 +912,9 @@ func (rn *run) finishCommitted(f *failure) error {
 		}
 	}
 	rn.recordSucceeded()
+	if rn.stoppedOutside {
+		rn.forgetOutside()
+	}
 	return nil
 }
 

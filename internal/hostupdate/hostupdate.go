@@ -59,6 +59,10 @@ const (
 	TextAdopting      = "An app is being adopted. Try again when that has finished."
 	TextNoName        = "The server name is unknown, so an install or a restart cannot be confirmed."
 	TextNotOn         = "Server updates from the panel are not on for this server."
+	TextServerJob     = "Another job on the server is running."
+	TextNotEnabled    = "The server did not turn the buttons on."
+
+	textBadStatus = "The status file of server updates is not what root writes, so its answers cannot be trusted. Run `sudo serverdock upgrade` on the server."
 )
 
 var hostnameRe = sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9.-]{0,252}$`) })
@@ -114,6 +118,9 @@ type Deps struct {
 	Now   func() time.Time
 	// Sleep waits d or until ctx ends (nil: a timer that exists only while a job follows a run).
 	Sleep func(ctx context.Context, d time.Duration) error
+	// EnableOutcome is what root recorded about turning the server buttons on since a time
+	// (plan 0049 D13).
+	EnableOutcome func(since time.Time) (on bool, text string, found bool)
 	// InContainer says ServerDock runs in a container (read once).
 	InContainer bool
 }
@@ -121,6 +128,7 @@ type Deps struct {
 // JobInfo is the part of the jobs store the refusals use.
 type JobInfo interface {
 	HostUpdateActive(ctx context.Context) (bool, error)
+	HostJobActive(ctx context.Context) (bool, error)
 	AdoptionUnderWay(ctx context.Context) (bool, error)
 	OtherRunning(ctx context.Context, bootID string, except int64) ([]jobs.RunningJob, error)
 	LatestHostUpdate(ctx context.Context) (jobs.HostJob, bool, error)
@@ -219,6 +227,15 @@ func (d *Deps) gone(r *checks.UpdateRun) bool {
 		return true
 	}
 	return r.State == checks.RunRunning && d.RunnerAlive != nil && !d.RunnerAlive()
+}
+
+// RunUnderWay says that the last update of the system has not ended and is still going.
+func (d *Deps) RunUnderWay() (bool, error) {
+	h, err := d.Status()
+	if err != nil || h == nil {
+		return false, err
+	}
+	return h.Run != nil && !h.Run.Terminal() && !d.gone(h.Run), nil
 }
 
 // interruptedText is the fixed text of a run that was stopped under itself, with the dpkg hint when it applies.

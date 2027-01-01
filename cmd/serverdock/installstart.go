@@ -276,6 +276,11 @@ func (e *installEnv) start(ctx, sig context.Context, pl plan, tgt target) int {
 	// Server updates from the panel (plan 0030 D6): the path units are turned on (or off, with the
 	// opt-out marker) here, after the daemon-reload above; the Place step only wrote files.
 	e.hostUnitsStart(ctx)
+	// The server buttons' sockets likewise (plan 0049 D13).
+	buttonsOpen := e.hostJobsStart(ctx)
+	if buttonsOpen != nil {
+		e.say("The server buttons are NOT fully off: %v", buttonsOpen)
+	}
 	if sig.Err() != nil {
 		e.say("%s", rerunNote)
 		return 1
@@ -308,6 +313,10 @@ func (e *installEnv) start(ctx, sig context.Context, pl plan, tgt target) int {
 		return code
 	}
 	e.printSuccess(ctx, pl, tgt)
+	if buttonsOpen != nil {
+		e.say("ServerDock runs, but the server buttons are NOT fully off: %v. After fixing it, run: sudo serverdock host-jobs disable", buttonsOpen)
+		return 1
+	}
 	return 0
 }
 

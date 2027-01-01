@@ -126,7 +126,7 @@ export function attentionEntries(i: AttentionInput): Entry[] {
 	const out: Entry[] = [];
 	// A service on a server that is not connected has one entry for the server, not one per service (its state is not current).
 	const listed = new Set((i.servers ?? []).filter(needsAttention).map((x) => x.name));
-	for (const s of i.services ?? []) if (!s.server_status || s.server_status === 'connected' || !listed.has(s.server)) for (const it of attentionOf(s)) out.push({ key: `service:${s.service}:${it.text}`, kind: 'service', symbol: it.symbol, icon: it.icon, text: it.text, service: s });
+	for (const s of i.services ?? []) if (!s.server_status || s.server_status === 'connected' || !listed.has(s.server)) for (const it of attentionOf(s)) out.push({ key: `service:${s.service}:${it.text}`, kind: 'service', symbol: it.symbol, icon: it.icon, text: it.text, service: s, ...(it.link ? { href: it.link.href, hrefText: it.link.text } : {}) });
 	if (i.docker?.changed && i.docker.engine) {
 		out.push({ key: 'docker', kind: 'docker', symbol: '◆', text: `Docker changed from ${i.docker.acknowledged || 'an earlier version'} to ${i.docker.engine} since you last acknowledged it. Check that your services still run as expected.` });
 	}
@@ -274,8 +274,8 @@ export function factsOf(i: FactInput): Fact[] {
 	const others = new Map<string, number>();
 	for (const s of list) {
 		if (s.state === 'running') continue;
-		const several = severalMark(s.instances);
-		const word = several && several.word !== 'Stopped' ? 'partly running' : stateInfo(s.state).word.toLowerCase();
+		const several = severalMark(s.instances, false, s.state);
+		const word = several && several.word !== 'Exited' ? 'partly running' : stateInfo(s.state).word.toLowerCase();
 		others.set(word, (others.get(word) ?? 0) + 1);
 	}
 	out.push({ key: 'services', label: 'Services', href: '/services', text: apps ? `${running} of ${apps} running` : published ? `${published} published` : list.length ? `${list.length} moved` : 'None yet', sub: [[...others].map(([w, n]) => `${n} ${w}`).join(', ')].filter(Boolean) });

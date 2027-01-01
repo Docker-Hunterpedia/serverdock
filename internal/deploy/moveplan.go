@@ -12,6 +12,7 @@ import (
 
 	"github.com/Docker-Hunterpedia/serverdock/internal/actions"
 	"github.com/Docker-Hunterpedia/serverdock/internal/agent"
+	"github.com/Docker-Hunterpedia/serverdock/internal/agentops"
 	"github.com/Docker-Hunterpedia/serverdock/internal/appconfig"
 	"github.com/Docker-Hunterpedia/serverdock/internal/domains"
 	"github.com/Docker-Hunterpedia/serverdock/internal/jobs"
@@ -33,9 +34,12 @@ const busyMessage = "a deploy, restart or other job of this app is queued or run
 const (
 	tickImage    = "image_unconfirmed"
 	tickSiblings = "siblings"
+	tickLeaves   = "leaves_shared"     // shared networks cannot follow to another server
+	tickJoins    = "joins_network"     // a network of the same name in the project it moves into
 	tickTwice    = "runs_twice"        // a copy only
 	tickLive     = "files_may_not_fit" // a copy of volumes only
 	tickSource   = "source_changed"
+	tickShared   = "shared_differ"
 	// tickLess is accepted after a try in which less than half of a volume arrived; no plan
 	// asks for it.
 	tickLess = "less_arrived"
@@ -190,8 +194,10 @@ type moveSubject struct {
 	fromPin, toPin machine
 	live           int64
 	snap           Snapshot
-	ref            string // the image reference the new server pulls
-	commit         string // set instead of ref: the recorded commit that is built again
+	shared         sharedIDs // the shared variables a deploy of the app would use now
+	destShared     sharedIDs // with keep_name: the current sets of the project it goes to
+	ref            string    // the image reference the new server pulls
+	commit         string    // set instead of ref: the recorded commit that is built again
 	mode, secrets  string
 	volumes        int
 }
@@ -285,6 +291,7 @@ func (d *svcDeps) judgeMove(ctx context.Context, q moveQuerier, in MoveIn, own i
 	for _, c := range []struct{ query, why string }{
 		{`SELECT EXISTS (SELECT 1 FROM databases WHERE service_id = ?1)`, database},
 		{`SELECT EXISTS (SELECT 1 FROM db_poolers WHERE service_id = ?1)`, "a database's connection pooler cannot be moved"},
+		{`SELECT EXISTS (SELECT 1 FROM services WHERE id = ?1 AND stopped_at IS NOT NULL)`, stoppedMessage},
 		{`SELECT EXISTS (SELECT 1 FROM compose_stacks c JOIN services s ON s.project_id = c.project_id WHERE s.id = ?1)`, "an app of a Compose project cannot be moved"},
 		{`SELECT EXISTS (SELECT 1 FROM domains WHERE service_id = ?1 AND kind = 'panel')`, "the panel's domain does not move"},
 		{`SELECT EXISTS (SELECT 1 FROM spare_volumes WHERE service_id = ?1 AND state = 'found')`, foundVolumeMessage},
@@ -457,6 +464,9 @@ func (d *svcDeps) judgeMove(ctx context.Context, q moveQuerier, in MoveIn, own i
 		return out, s, err
 	}
 	s.volumes = len(out.Volumes)
+	if err := d.judgeNetworks(ctx, q, &out, s); err != nil {
+		return out, s, err
+	}
 	if s.mode == modeCopy {
 		out.Outage = fmt.Sprintf("%s keeps running on %s; nothing of it is stopped or changed.", in.Service, out.From)
 		if s.volumes > 0 {
@@ -496,6 +506,9 @@ func (d *svcDeps) judgeMove(ctx context.Context, q moveQuerier, in MoveIn, own i
 	if short {
 		out.Ticks = append(out.Ticks, MoveTick{tickLess, "Last time less than half of a volume arrived, so the new app was not started. This time take what arrives, however little."})
 	}
+	if s.shared, _, err = currentSharedIDs(ctx, q, s.app); err != nil {
+		return out, s, err
+	}
 	if err := d.moveHolds(ctx, q, &out, s.app); err != nil {
 		return out, s, err
 	}
@@ -504,6 +517,24 @@ func (d *svcDeps) judgeMove(ctx context.Context, q moveQuerier, in MoveIn, own i
 	}
 	if err := d.moveTarget(ctx, q, in, &out, &s); err != nil {
 		return out, s, err
+	}
+	if s.newProject != 0 && s.newProject != s.projectID && d.Box != nil && in.KeepName {
+		replaced, ids, err := d.sharedReplaced(ctx, q, s.projectID, s.newProject)
+		if err != nil {
+			return out, s, err
+		}
+		s.destShared = ids
+		if len(replaced) > 0 {
+			out.Ticks = append(out.Ticks, MoveTick{tickShared, "With the name, the shared variables of " + s.project + " replace those of " + s.newName + ": " + strings.Join(replaced[:min(len(replaced), 10)], ", ") + "."})
+		}
+	} else if s.newProject != 0 && s.newProject != s.projectID && d.Box != nil {
+		differ, err := d.sharedMissing(ctx, q, s.app, s.newProject, s.shared)
+		if err != nil {
+			return out, s, err
+		}
+		if len(differ) > 0 {
+			out.Ticks = append(out.Ticks, MoveTick{tickShared, "The project it goes to keeps its own shared variables: " + strings.Join(differ[:min(len(differ), 10)], "; ") + "."})
+		}
 	}
 	if err := judgeKeepName(ctx, q, in, &out, s); err != nil {
 		return out, s, err
@@ -547,6 +578,26 @@ func (d *svcDeps) copyContents(ctx context.Context, tx *sql.Tx, out *MovePlanOut
 		swaps = nil
 	} else if err := dropPasswords(ctx, tx, s.app, swaps, note, false); err != nil {
 		return err
+	}
+	// A project made for the copy gets no shared variables with names only: say which.
+	if s.newProject == 0 && s.secrets == CloneSecretNames && d.Box != nil {
+		rows, err := loadSharedRows(ctx, tx, "id", s.projectID)
+		if err != nil {
+			return err
+		}
+		for _, scope := range sharedScopes {
+			cur, err := currentShared(ctx, tx, d.Box, rows.owner(scope), scope)
+			if err != nil {
+				return err
+			}
+			var names []string
+			for _, v := range cur.Doc.Vars {
+				names = append(names, v.Name)
+			}
+			if len(names) > 0 {
+				note("shared variables of the %s are not copied, set them again: %s", scope, strings.Join(names, ", "))
+			}
+		}
 	}
 	in := CloneIn{Secrets: s.secrets}
 	vars, err := cloneVars(in, sources[i], swaps, note)
@@ -785,7 +836,7 @@ func (d *svcDeps) moveSiblings(ctx context.Context, q moveQuerier, out *MovePlan
 		if err != nil {
 			return errEnvUnreadable()
 		}
-		for _, v := range doc.Vars {
+		for _, v := range resolvedNow(ctx, q, d.Box, a.id, doc.Vars) {
 			for _, other := range apps {
 				if other.id == a.id || (a.id != s.app && other.id != s.app) || !namesHost(v.Value, other.name) {
 					continue
@@ -808,6 +859,108 @@ func (d *svcDeps) moveSiblings(ctx context.Context, q moveQuerier, out *MovePlan
 		out.Ticks = append(out.Ticks, MoveTick{tickSiblings, strings.Join(found[:min(len(found), 10)], "; ") + ". They will not reach each other across servers."})
 	}
 	return nil
+}
+
+func namesOf(ctx context.Context, q moveQuerier, query string, args ...any) ([]string, error) {
+	rows, err := q.QueryContext(ctx, query, args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []string
+	for rows.Next() {
+		var s string
+		if err := rows.Scan(&s); err != nil {
+			return nil, err
+		}
+		out = append(out, s)
+	}
+	return out, rows.Err()
+}
+
+// judgeTarget asks the new server whether it can keep what the app has: Docker's version for
+// "no internet", and whether it filters between containers at all.
+func (d *svcDeps) judgeTarget(ctx context.Context, out *MovePlanOut, s moveSubject) {
+	if d.NetLook == nil || s.to == s.from {
+		return
+	}
+	var own, offline bool
+	if err := d.DB.R.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM network_members m JOIN networks n ON n.id = m.network_id WHERE m.service_id = ?1 AND n.project_id IS NOT NULL),
+		(SELECT no_internet FROM services WHERE id = ?1)`, s.app).Scan(&own, &offline); err != nil || !own && !offline {
+		if err != nil {
+			out.Blocks = append(out.Blocks, "the app's networks could not be read")
+		}
+		return
+	}
+	res, err := d.NetLook(ctx, s.to)
+	switch {
+	case err != nil:
+		out.Blocks = append(out.Blocks, cmpOr(s.to, "this server")+" did not say whether it can keep the app's networks")
+	case offline && !policy.InternalDNSSafe(res.Filtering.Engine):
+		out.Blocks = append(out.Blocks, cmpOr(s.to, "this server")+": "+agentops.MsgDockerTooOld)
+	case res.Filtering.FilterOff != "":
+		out.Blocks = append(out.Blocks, "networks do not separate anything on "+cmpOr(s.to, "this server")+": "+agent.CleanText(res.Filtering.FilterOff, 200))
+	}
+}
+
+// judgeNetworks says what a move or copy does to the app's networks (plan 0053 D7): own
+// networks go along, shared ones cannot, and the new server must be able to keep them.
+func (d *svcDeps) judgeNetworks(ctx context.Context, q moveQuerier, out *MovePlanOut, s moveSubject) error {
+	var own, shared, offline int
+	if err := q.QueryRowContext(ctx, `SELECT count(n.project_id), count(*) - count(n.project_id), (SELECT no_internet FROM services WHERE id = ?1)
+		FROM network_members m JOIN networks n ON n.id = m.network_id WHERE m.service_id = ?1`, s.app).Scan(&own, &shared, &offline); err != nil {
+		return err
+	}
+	if (own > 0 || offline > 0) && s.to != "" && s.to != s.from && d.Gate != nil {
+		if err := d.Gate.Check(ctx, RemoteServer(s.to), agent.CapDeploy, agent.CapNetworks); err != nil {
+			out.Blocks = append(out.Blocks, "the app has networks of its own or no internet, and "+s.to+" cannot keep that: update its agent")
+		}
+	}
+	// Into a project that exists, the app joins that project's networks of the same names.
+	if own > 0 && s.newProject != 0 && s.newProject != s.projectID {
+		joined, err := namesOf(ctx, q, `SELECT n.name || ' (with ' || ifnull((SELECT group_concat(v.name, ', ') FROM network_members o JOIN services v ON v.id = o.service_id
+				WHERE o.network_id = n.id), 'nothing else') || ')' FROM networks n WHERE n.project_id = ?2 AND n.name IN
+				(SELECT x.name FROM network_members m JOIN networks x ON x.id = m.network_id WHERE m.service_id = ?1 AND x.project_id IS NOT NULL) ORDER BY n.name`, s.app, s.newProject)
+		if err != nil {
+			return err
+		}
+		if len(joined) > 0 {
+			out.Ticks = append(out.Ticks, MoveTick{tickJoins, "In that project it joins the network " + strings.Join(joined, ", ") + ": they reach each other."})
+		}
+	}
+	// A shared network is never joined by a move, not even one of the same name over there.
+	if s.to != s.from {
+		same, err := namesOf(ctx, q, `SELECT n.name FROM networks n WHERE n.project_id IS NULL AND ifnull(n.server_name, '') = ?2 COLLATE NOCASE AND n.name IN
+				(SELECT x.name FROM network_members m JOIN networks x ON x.id = m.network_id WHERE m.service_id = ?1 AND x.project_id IS NULL) ORDER BY n.name`, s.app, s.to)
+		if err != nil {
+			return err
+		}
+		for _, name := range same {
+			out.Stays = append(out.Stays, "membership of shared networks: "+cmpOr(s.to, "this server")+" has one called "+name+" too, which the app does not join by itself")
+		}
+	}
+	if shared == 0 || s.mode == modeCopy {
+		return nil
+	}
+	rows, err := q.QueryContext(ctx, `SELECT n.name, ifnull((SELECT group_concat(p.name || '/' || v.name, ', ') FROM network_members o JOIN services v ON v.id = o.service_id
+			JOIN projects p ON p.id = v.project_id WHERE o.network_id = n.id AND o.service_id <> ?1), 'nothing else')
+		FROM network_members m JOIN networks n ON n.id = m.network_id WHERE m.service_id = ?1 AND n.project_id IS NULL ORDER BY n.name`, s.app)
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	var lost []string
+	for rows.Next() {
+		var name, others string
+		if err := rows.Scan(&name, &others); err != nil {
+			return err
+		}
+		lost = append(lost, "the shared network "+name+" (with "+others+")")
+	}
+	if len(lost) > 0 {
+		out.Ticks = append(out.Ticks, MoveTick{tickLeaves, "It leaves " + strings.Join(lost, ", ") + ". They will not reach each other across servers."})
+	}
+	return rows.Err()
 }
 
 // namesHost reports whether value names the app as a host: the name with no other letter,
@@ -964,6 +1117,9 @@ func (d *svcDeps) judgeServers(ctx context.Context, out *MovePlanOut, s moveSubj
 			out.Blocks = append(out.Blocks, agent.CleanText(err.Error(), 300))
 			reachable = false
 		}
+	}
+	if reachable {
+		d.judgeTarget(ctx, out, s)
 	}
 	// Room for the data, while nothing is stopped yet.
 	if s.volumes > 0 && reachable {

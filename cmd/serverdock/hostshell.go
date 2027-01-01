@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/Docker-Hunterpedia/serverdock/internal/checks"
+	"github.com/Docker-Hunterpedia/serverdock/internal/hostjob"
 )
 
 // The shell on the server (plan 0047, track B). It exists only after root has turned it on
@@ -102,14 +103,7 @@ func yesNo(b bool) string {
 }
 
 // validAccountName is a name as useradd makes it; it goes into root's file and sudo's argv.
-func validAccountName(s string) bool {
-	if s == "" || len(s) > 32 || s[0] == '-' || s[0] == '.' {
-		return false
-	}
-	return !strings.ContainsFunc(s, func(r rune) bool {
-		return !(r == '_' || r == '-' || r == '.' || r >= '0' && r <= '9' || r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z')
-	})
-}
+func validAccountName(s string) bool { return hostjob.ValidAccount(s) }
 
 var errShellOff = errors.New("the shell on the server is off")
 
@@ -306,6 +300,16 @@ func statGID(st os.FileInfo) (int, bool) {
 // canBecomeRoot says why the account is root in practice; empty when it is not. An answer
 // that cannot be had counts as yes.
 func (e *installEnv) canBecomeRoot(ctx context.Context, a shellAccount) []string {
+	return e.canBecomeRootWith(a, func() ([]byte, error) { return e.sudoList(ctx, a.Name) })
+}
+
+// sudoList is what `sudo -l` says of the account.
+func (e *installEnv) sudoList(ctx context.Context, name string) ([]byte, error) {
+	return e.run(ctx, limitProgram, "sudo", "-n", "-l", "-U", name)
+}
+
+// canBecomeRootWith is canBecomeRoot for a caller that has asked sudo already, or asks once.
+func (e *installEnv) canBecomeRootWith(a shellAccount, sudoList func() ([]byte, error)) []string {
 	var why []string
 	if a.UID == 0 {
 		why = append(why, "it has user id 0")
@@ -330,7 +334,7 @@ func (e *installEnv) canBecomeRoot(ctx context.Context, a shellAccount) []string
 	} else if empty {
 		why = append(why, "it has an empty password")
 	}
-	if s := e.sudoWithoutPassword(ctx, a, groups); s != "" {
+	if s := sudoWithoutPassword(a, groups, sudoList); s != "" {
 		why = append(why, s)
 	}
 	return why
@@ -349,11 +353,11 @@ func (e *installEnv) emptyPassword(name string) (empty bool, err error) {
 
 // sudoWithoutPassword reads `sudo -n -l -U NAME`. sudo-rs prints the NOPASSWD tags and no
 // defaults (it has neither !authenticate nor exempt_group).
-func (e *installEnv) sudoWithoutPassword(ctx context.Context, a shellAccount, groups map[string]groupEntry) string {
+func sudoWithoutPassword(a shellAccount, groups map[string]groupEntry, sudoList func() ([]byte, error)) string {
 	if a.UID == 0 {
 		return ""
 	}
-	out, err := e.run(ctx, limitProgram, "sudo", "-n", "-l", "-U", a.Name)
+	out, err := sudoList()
 	if errors.Is(err, checks.ErrNotFound) {
 		return "" // no sudo, so no sudo rules
 	}
@@ -575,8 +579,13 @@ func runHostShellCmd(ctx context.Context, e *installEnv, action string, o hostSh
 	ctx = context.WithoutCancel(ctx)
 
 	if action == "disable" {
+		// The marker first: what the console turns off, only the console turns on (plan 0049 D13).
+		marked := e.writeMarker(checks.HostShellOffMarker, hostShellOffText)
 		if err := e.hostShellOff(ctx); err != nil {
 			return fail("the shell on the server is NOT fully off: %v", err)
+		}
+		if marked != nil {
+			return fail("the shell on the server is off, but the marker %s could not be written (%v), so this is not recorded. Run this again.", checks.HostShellOffMarker, marked)
 		}
 		e.say("The shell on the server is off. %s", hostShellLeft)
 		return 0
@@ -647,6 +656,10 @@ func runHostShellCmd(ctx context.Context, e *installEnv, action string, o hostSh
 		if out, err := e.systemctl(ctx, step...); err != nil {
 			return undo("systemctl %s failed (%v %s). The shell is off.", step[0], err, strings.TrimSpace(string(out)))
 		}
+	}
+	// Last, so that a failed enable leaves the console's "off" as it was.
+	if err := removeIfExists(e.p(checks.HostShellOffMarker)); err != nil {
+		return undo("the marker %s could not be removed: %v. The shell is off.", checks.HostShellOffMarker, err)
 	}
 	e.say("The shell on the server is on, as %s. Turn it off with: sudo serverdock host-shell disable", acct.Name)
 	return 0

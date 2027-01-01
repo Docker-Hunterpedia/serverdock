@@ -125,25 +125,40 @@ Big features added by the maintainer on 2026-12-11 ("record all the features for
 
 ## Phase 3 — No SSH, move in, protect, many servers
 
-Set by the maintainer on 2026-12-28, in four parts, each released by itself: [plan 0048](plans/0048-phase-3.md). AI works through MCP only: no API key and no chat in the panel ([ADR 0053](decisions/0053-ai-through-mcp-only.md)). Everything new ships with its guide on the website. Details of the server care items are in [features.md §15](features.md#15-server-care-and-shielddock-maintainer-2026-12-28).
+Set by the maintainer on 2026-12-28, in four parts: [plan 0048](plans/0048-phase-3.md). 3A is v0.3.0. Since 2026-12-31 the other parts are split by what is ready: **v0.4.0** brings database health, load data, known problems with end of support and app dependencies, SSH protection, missed pushes caught up by themselves and the deploy lock; **v0.5.0 or later** brings moving in, uptime and the status page, rollouts and the rest. AI works through MCP only: no API key and no chat in the panel ([ADR 0053](decisions/0053-ai-through-mcp-only.md)). Everything new ships with its guide on the website. Details of the server care items are in [features.md §15](features.md#15-server-care-and-shielddock-maintainer-2026-12-28).
 
 ### 3A — No SSH, project page, guides
 
-- [ ] **Every server command as a button** ([ADR 0054](decisions/0054-root-helper-for-buttons.md)): a page for each server with system services, logs, check and repair, firewall, updates, disk, terminal and settings. Risky ones ask for a 2FA code. Only the first install and resetting a lost login stay commands
-- [ ] **Restore ServerDock from a backup** in the panel, with a try first
-- [ ] Update button in the top bar when a new version is out
-- [ ] **New project page:** canvas and grid, one menu for each service, a service page with sections and a filter
-- [ ] **Shared variables** for a project and for an environment
-- [ ] **Networks** ([ADR 0056](decisions/0056-networks-of-ones-own.md)): the automatic ones shown, own ones in a project, shared ones between projects
+- [x] **Every server command as a button** ([ADR 0054](decisions/0054-root-helper-for-buttons.md)): a page for each server with system services, logs, check and repair, firewall, updates, disk, terminal and settings. Risky ones ask for a 2FA code. Only the first install and resetting a lost login stay commands
+- [x] **Restore ServerDock from a backup** in the panel, with a try first
+- [x] Update button in the top bar when a new version is out
+- [x] **New project page:** canvas and grid, one menu for each service, a service page with sections and a filter
+- [x] **Shared variables** for a project and for an environment
+- [x] **Networks** ([ADR 0056](decisions/0056-networks-of-ones-own.md)): the automatic ones shown, own ones in a project, shared ones between projects
 - [ ] **Plain explanations without AI** for common failures, such as "stopped because it reached its 512 MB limit", and **"Ask your AI"**, which copies a ready question for the MCP client a person already uses
+- [x] **Missed pushes are shown** after a restart or an update of ServerDock: "a newer commit is there", with a Deploy button ([plan 0066](plans/0066-missed-pushes.md))
+- [x] **A backup does not wait for hours on a locked table**, and names it; **a warning when a memory limit is lower than what the app uses**; **a "Deploy started" notification**, off by default ([plan 0067](plans/0067-locks-limits-and-deploy-started.md))
+- [x] **Logs by time** ("since" and "until") in the panel and for MCP, and **the seconds passed while a service stops** ([plan 0069](plans/0069-logs-by-time-and-time-while-stopping.md))
+- [x] **Restore tests:** a damaged archive or a cut-off download never touches live data and is never called a success; binary MySQL data comes back complete
 - [ ] **Guides on the website** for every topic, and a link from each panel page to its guide *(31 guides are live since 2026-12-28)*
 
 **Exit:** a new server cared for during a week without SSH after the install; a firewall change that locks the browser out goes back by itself.
+
+### Website, right after v0.3.0
+
+- [ ] **Live demo** of the dashboard with sample data, inside the browser and on its own address ([plan 0072](plans/0072-live-demo.md))
+- [ ] **Compare page** with CapRover and Dokku, every cell with a source and a date ([plan 0073](plans/0073-compare-page-caprover-dokku.md))
+- [ ] **Changelog page** on the website instead of the link to GitHub (plan 0076)
 
 ### 3B — Moving in
 
 - [ ] **Import from Dokploy, then Coolify** (moved from Phase 5), to a new server or on the same one ([ADR 0055](decisions/0055-moving-in-beside-the-old-panel.md)): a check step first that says what was found and what can move, then copy and test, switch app by app with a way back, and the ports last. CapRover only if people ask
 - [ ] Load a database dump, and files into a volume
+- [ ] Free space for the upload and for the unpacked data checked before a load, with both numbers ([plan 0057](plans/0057-load-data.md))
+- [ ] **Deploy on a Git tag**, with name patterns for each service, and **a preview of any branch** without a pull request ([plan 0070](plans/0070-deploy-on-a-tag-and-branch-previews.md))
+- [ ] **Missed pushes are caught up by themselves**, also for open previews ([plan 0066](plans/0066-missed-pushes.md), part 2)
+- [ ] **Deploy lock** for a service, with a reason and who set it ([plan 0074](plans/0074-deploy-lock.md))
+- [ ] **The page for an app that is not available** or in maintenance reloads by itself, spread out ([plan 0075](plans/0075-unavailable-page-reloads.md))
 - [ ] Project export/import between ServerDock installs
 
 **Exit:** a real Dokploy moved on the same server and to another one, with every domain answering, and one app moved back.
@@ -155,6 +170,8 @@ Set by the maintainer on 2026-12-28, in four parts, each released by itself: [pl
 - [ ] **Vulnerable app dependencies:** read an app's lock files when it is built from Git (opt-in), beside image vulnerability scanning (opt-in, on the builder)
 - [ ] SSH hardening and alerts for failed SSH sign-ins; fail2ban and CrowdSec add-ons ([plan 0015](plans/0015-abuse-and-host-protection.md) P3-0 to P3-8; its firewall is in 3A)
 - [ ] MCP with real AI clients, and a prompt-injection review
+- [ ] **"Is this blocked, and why?"** in ShieldDock: an address, a range or a URL, the ban or rule that applies, and a button to lift the ban ([plan 0068](plans/0068-is-this-blocked.md))
+- [ ] **MCP sign-in with OAuth** beside tokens, approved by the person and revoked at once ([plan 0071](plans/0071-mcp-sign-in-with-oauth.md))
 
 Built earlier: the server security checks (pending updates, restart needed, SSH password login, open ports, firewall) are ShieldDock's host checks since Phase 1.
 
@@ -178,7 +195,9 @@ Daily comfort (moved from Phase 3 on 2026-12-28):
 - [ ] Postgres point-in-time recovery; one-click DB password rotation
 - [ ] Azure DevOps, Codeberg sources
 - [ ] Prometheus/OTLP export; request analytics; Coolify's templates (Dokploy's are in, [ADR 0051](decisions/0051-community-templates.md))
+- [ ] **Own error and maintenance pages** for each app: text and logo, no scripts (added by the maintainer, 2026-12-30)
 - [ ] Volume file browser; registry cache; optional built-in registry (Zot)
+- [ ] Compose files and adoption keep networks that separate services; until then they are refused with the reason ([ADR 0056](decisions/0056-networks-of-ones-own.md), point 5)
 
 Teams:
 

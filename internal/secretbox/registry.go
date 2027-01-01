@@ -64,6 +64,7 @@ func exact(want string) func(string) bool { return func(aad string) bool { retur
 func AdminColumns() []Column {
 	return []Column{
 		{Table: "users", Column: "totp_seed", Class: "users", Key: []string{"id"}, AAD: joinAAD("users/", "/totp_seed"), Match: shape("users", "/totp_seed")},
+		{Table: "login_resets", Column: "pending_seed", Class: "users", Key: []string{"user_id"}, AAD: joinAAD("login_resets/", "/pending_seed"), Match: shape("login_resets", "/pending_seed")},
 		{Table: "users", Column: "totp_pending_seed", Class: "users", Key: []string{"id"}, AAD: joinAAD("users/", "/totp_pending_seed"), Match: shape("users", "/totp_pending_seed")},
 		{Table: "setup_state", Column: "pending_seed", Class: "setup_state", Key: []string{"id"}, AAD: joinAAD("setup_state/", "/pending_seed"), Match: shape("setup_state", "/pending_seed")},
 		{Table: "member_invites", Column: "pending_seed", Class: "member_invites", Key: []string{"id"}, AAD: joinAAD("member_invites/", "/pending_seed"), Match: shape("member_invites", "/pending_seed")}, // plan 0039
@@ -91,6 +92,15 @@ func AppColumns() []Column {
 	return []Column{
 		versioned("service_env_versions"),
 		versioned("service_file_versions"), // plan 0038: config files
+		// Plan 0051: shared variables, known by their id. The AAD does not name the project, so
+		// a name swap can move a row without sealing it again.
+		{Table: "shared_env_versions", Column: "ciphertext", Class: "shared_env_versions", Key: []string{"id", "scope"},
+			AAD: func(k []string) string { return "shared_env_versions/" + k[0] + "/" + k[1] }, Guard: "shared_env_versions_immutable",
+			Match: func(aad string) bool {
+				rest, ok := strings.CutPrefix(aad, "shared_env_versions/")
+				id, scope, _ := strings.Cut(rest, "/")
+				return ok && id != "" && scope != "" && !strings.Contains(scope, "/")
+			}},
 		{Table: "registries", Column: "secret", Class: "registries", Key: []string{"host"}, AAD: joinAAD("registries/", "/secret"), Match: shape("registries", "/secret")},
 		// Stored certificates (plan 0027). The old table keeps its entry until the next minor
 		// release drops it, so the start check and `admin reset` see both.

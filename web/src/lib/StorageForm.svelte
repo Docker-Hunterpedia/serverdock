@@ -295,7 +295,7 @@
 			</thead>
 			<tbody>
 				{#each shown as r (r.key)}
-					{@const st = STATE_WORDS[r.state]}
+					{const st = $derived(STATE_WORDS[r.state])}
 					<tr data-mount={sourceOf(r)}>
 						<th scope="row"><span class="kind">{r.kind === 'bind' ? 'Bind' : 'Volume'}</span> <code>{sourceOf(r)}</code></th>
 						<td data-label="Path in the container"><code>{r.target}</code></td>

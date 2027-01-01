@@ -36,6 +36,7 @@ import (
 	"github.com/Docker-Hunterpedia/serverdock/internal/deploy"
 	"github.com/Docker-Hunterpedia/serverdock/internal/dockerview"
 	"github.com/Docker-Hunterpedia/serverdock/internal/explorer"
+	"github.com/Docker-Hunterpedia/serverdock/internal/hostpanel"
 	"github.com/Docker-Hunterpedia/serverdock/internal/hostupdate"
 	"github.com/Docker-Hunterpedia/serverdock/internal/housekeeping"
 	"github.com/Docker-Hunterpedia/serverdock/internal/hub"
@@ -43,6 +44,7 @@ import (
 	"github.com/Docker-Hunterpedia/serverdock/internal/notify"
 	"github.com/Docker-Hunterpedia/serverdock/internal/previews"
 	"github.com/Docker-Hunterpedia/serverdock/internal/push"
+	"github.com/Docker-Hunterpedia/serverdock/internal/restore"
 	"github.com/Docker-Hunterpedia/serverdock/internal/secretbox"
 	"github.com/Docker-Hunterpedia/serverdock/internal/servers"
 	"github.com/Docker-Hunterpedia/serverdock/internal/shield"
@@ -196,6 +198,7 @@ func registerServiceActions(reg *actions.Registry, st *store.Store, now func() t
 	shield.Register(reg, shield.Deps{Checks: shield.NewHostChecks(shield.HostChecksDeps{FS: checks.OSFS{Root: os.TempDir()}, Now: now}),
 		Access: shield.NewAccess(context.Background(), shield.AccessDeps{Store: st, Now: now}), Surge: &shield.Surge{}, Now: now})
 	hostupdate.Register(reg, &hostupdate.Deps{FS: checks.OSFS{Root: os.TempDir()}, GID: 1, Hostname: "testhost"})
+	hostpanel.Register(reg, &hostpanel.Deps{FS: checks.OSFS{Root: os.TempDir()}, GID: 1})
 	box, err := secretbox.New(bytes.Repeat([]byte{7}, 32))
 	if err != nil {
 		panic(err)
@@ -211,7 +214,7 @@ func registerServiceActions(reg *actions.Registry, st *store.Store, now func() t
 	deploy.RegisterSystemHost(reg, deploy.SystemHostDeps{FS: checks.OSFS{}, Data: os.TempDir(), Now: now})
 	deploy.RegisterActivityRecent(reg, deploy.ActivityDeps{DB: st, Now: now})
 	deploy.RegisterDeployReadActions(reg, deploy.DeployReadDeps{DB: st})
-	deploy.RegisterEnvActions(reg, deploy.EnvDeps{DB: st, Box: box, Now: now})
+	deploy.RegisterEnvActions(reg, deploy.EnvDeps{DB: st, Box: box, Now: now, Codes: anyCode{}})
 	deploy.RegisterRegistryActions(reg, deploy.RegistryDeps{Resolver: &deploy.RegistryResolver{DB: st, Box: box}, Now: now})
 	housekeeping.RegisterActions(reg, housekeeping.StubDeps())
 	terminal.RegisterActions(reg, terminal.New(terminal.Config{DB: st, Registry: &terminal.Registry{}, Now: now, Log: slogDiscard(),
@@ -254,6 +257,8 @@ func registerM8Actions(reg *actions.Registry, st *store.Store) {
 	}
 	deploy.RegisterMetricsActions(reg, deploy.MetricsDeps{DB: st})
 	deploy.RegisterRuntimeActions(reg, deploy.RuntimeDeps{DB: st})
+	deploy.RegisterOutsideActions(reg, &deploy.Runner{})
+	restore.Register(reg, restore.NewWeb(restore.Config{}))
 	notify.Register(reg, &notify.Store{DB: st, Box: box, Sender: &notify.Sender{}})
 	alerts.Register(reg, st)
 	deploy.RegisterHousekeepingActions(reg, &deploy.Housekeeping{DB: st})
@@ -263,6 +268,9 @@ func registerM8Actions(reg *actions.Registry, st *store.Store) {
 	dockerview.RegisterReads(reg, dv)
 	dockerview.RegisterPrune(reg, dv)
 	servers.Register(reg, servers.Deps{Registry: &servers.Registry{DB: st}})
+	deploy.RegisterNetworkActions(reg, deploy.NetworkDeps{Nets: deploy.NewNets(deploy.NetsConfig{DB: st, Host: func(context.Context, string) (deploy.NetHost, error) {
+		return deploy.NetHost{}, errors.New("no server")
+	}})})
 	deploy.RegisterNetdataActions(reg, &deploy.GuardDeps{DB: st})
 	deploy.RegisterGuardActions(reg, &deploy.GuardDeps{DB: st})
 	deploy.RegisterRequestActions(reg, &deploy.GuardDeps{DB: st})
@@ -360,6 +368,22 @@ func validInput(name string) string {
 		return in
 	}
 	switch name {
+	case "projects.networks":
+		return `{"project":"p"}`
+	case "networks.save":
+		return `{"project":"p"}`
+	case "networks.delete":
+		return `{"project":"p","network":1}`
+	case "networks.preset":
+		return `{"project":"p","preset":"open"}`
+	case "services.networks_set":
+		return `{"service":"p/x","networks":[],"internet":true}`
+	case "networks.shared_create":
+		return `{"name":"n"}`
+	case "networks.shared_delete":
+		return `{"network":1}`
+	case "networks.test":
+		return `{"from":{"project":"p","service":"x"},"to":{"project":"p","service":"y"}}`
 	case "builds.upload_info":
 		return `{"service":"p/x"}`
 	case "builds.upload_begin":
@@ -414,6 +438,38 @@ func validInput(name string) string {
 		return `{"containers":["` + strings.Repeat("0", 64) + `"],"digest":"` + strings.Repeat("0", 64) + `","project":"p"}`
 	case "jobs.run_adopt":
 		return `{"job":1,"project":"p"}`
+	case "host.firewall_set":
+		return `{"on":false,"ssh":"everybody","addresses":[],"keep":[]}`
+	case "host.firewall_keep", "host.firewall_back":
+		return `{"id":"0123456789abcdef0123456789abcdef"}`
+	case "host.firewall_recorded":
+		return `{"event":"went_back"}`
+	case "host.service_control":
+		return `{"unit":"nginx.service","op":"restart"}`
+	case "host.service_control_important":
+		return `{"unit":"docker.service","op":"restart"}`
+	case "host.logs":
+		return `{"source":"docker"}`
+	case "host.logs_follow":
+		return `{"token":"x.y"}`
+	case "host.ssh_key_add":
+		return `{"account":"deploy","key":"ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA","code":"123456"}`
+	case "host.ssh_key_remove":
+		return `{"account":"deploy","fingerprint":"SHA256:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"}`
+	case "host.terminal_on":
+		return `{"account":"deploy","code":"123456"}`
+	case "host.folder_allow", "host.folder_remove":
+		return `{"path":"/srv/backups"}`
+	case "host.updates_set":
+		return `{"on":false}`
+	case "host.timezone_set":
+		return `{"zone":"Europe/Berlin"}`
+	case "host.swap_make":
+		return `{"size_gb":2}`
+	case "host.autoupdates_set":
+		return `{"on":true,"day":"sun","hour":4}`
+	case "host.job_recorded":
+		return `{"job":"unit.restart","values":{"unit":"serverdock.service"},"state":"succeeded","request_id":"0123456789abcdef0123456789abcdef"}`
 	case "host.updates_upgrade":
 		return `{"list_sha256":"` + strings.Repeat("ab", 32) + `"}`
 	case "attention.dismiss":
@@ -431,10 +487,18 @@ func validInput(name string) string {
 	case "auth.passkey_register":
 		return `{"name":"laptop","response":{"credential_id":"AA","client_data_json":"AA","authenticator_data":"AA","public_key":"AA","algorithm":-7}}`
 	// The service actions: bodies that validate, against the fixture's service p/x.
-	case "services.get", "services.runtime", "services.retry_port", "services.deploy", "services.redeploy", "services.restart", "services.delete", "services.env_get", "services.files_get", "services.auto_update_off":
+	case "services.get", "services.runtime", "services.retry_port", "services.deploy", "services.redeploy", "services.restart", "services.stop", "services.start", "services.delete", "services.env_get", "services.files_get", "services.auto_update_off":
 		return `{"service":"p/x"}`
-	case "projects.links":
+	case "projects.links", "projects.variables":
 		return `{"project":"p"}`
+	case "projects.about_set", "projects.delete":
+		return `{"project":"p"}`
+	case "projects.layout_set":
+		return `{"project":"p","arrange":true}`
+	case "projects.variables_set":
+		return `{"project":"p","scope":"project","base_version":0,"set":[{"name":"A","value":"b"}]}`
+	case "projects.variables_reveal":
+		return `{"project":"p","scope":"project","code":"000000"}`
 	case "services.env_set":
 		return `{"service":"p/x","base_version":0,"vars":[]}`
 	case "services.files_set":
@@ -769,6 +833,10 @@ func TestRESTActionPolicyMatrix(t *testing.T) {
 						want = 409 // the fixture's service is a database: no CI job deploys it
 					case "moves.get":
 						want = 404 // the fixture has no move
+					case "host.services", "host.logs", "host.server_settings", "host.ssh_keys", "host.firewall":
+						want = 409 // the server buttons are not on in the fixture
+					case "host.logs_follow":
+						want = 409 // the fixture's token is not of an opening
 					}
 				}
 				if info.Name == "builds.upload_info" && cred == "token write" {
@@ -1275,3 +1343,8 @@ func TestRESTRevokeThatCannotCancelJobsIsReportedAndRolledBack(t *testing.T) {
 		}
 	}
 }
+
+// anyCode takes every one-time code: the matrix asks who may, not which code.
+type anyCode struct{}
+
+func (anyCode) UseCode(context.Context, string, string) error { return nil }

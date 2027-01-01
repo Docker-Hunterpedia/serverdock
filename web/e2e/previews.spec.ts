@@ -65,11 +65,11 @@ async function open(page: Page, server: TestServer, admin: Admin) {
 }
 const goto = async (page: Page, server: TestServer) => {
 	await page.goto(`${server.baseURL}/services/previews?project=shop`);
-	await expect(page.getByRole('heading', { level: 1, name: 'Previews of shop' })).toBeVisible();
+	await expect(page.getByRole('heading', { level: 1, name: 'shop', exact: true })).toBeVisible();
 };
 
 /** A link of the page's own top that leaves it inside the app: the crumb on a phone, the name of the product on a wide screen. */
-const toHome = (page: Page) => (isPhone(page) ? page.getByRole('navigation', { name: 'Breadcrumb' }).getByRole('link', { name: 'Projects' }) : page.getByRole('banner').getByRole('link', { name: 'ServerDock' }));
+const toHome = (page: Page) => (isPhone(page) ? page.getByRole('main').getByRole('link', { name: 'Projects', exact: true }) : page.getByRole('banner').getByRole('link', { name: 'ServerDock' }));
 
 test('empty state, set up through the real server, the webhook secret once, switch off', async ({ page, server, admin }) => {
 	await open(page, server, admin);
@@ -219,6 +219,70 @@ test('[mocked previews] every state in words; rebuild and remove name what they 
 	expect(calls.map((c) => c.action)).toEqual(['previews.rebuild', 'previews.remove']);
 	await expect.poll(() => page.evaluate(() => document.activeElement === document.body)).toBe(false);
 	expect(calls[1]).toMatchObject({ input: { project: 'shop', number: 14 }, confirm: 'shop-pr-14' });
+});
+
+test('[mocked previews] a ready preview is opened with its first action, and its address is copied', async ({ page, server, admin }) => {
+	await open(page, server, admin);
+	const two = preview(20, { preview: 'shop-pr-20', addresses: ['pr-20-web-shop.preview.example.com', 'pr-20-admin-shop.preview.example.com'], behind_login: true });
+	await mock(page, [...STATES, two], SETTINGS);
+	await page.context().route('https://*.preview.example.com/**', (route) => route.fulfill({ contentType: 'text/html', body: '<title>The preview</title>' }));
+	await page.addInitScript(() => {
+		const w = window as unknown as { copied: string[] };
+		w.copied = [];
+		// The admin address (20) is refused, as a browser without the right to the clipboard does.
+		Object.defineProperty(navigator, 'clipboard', { value: { writeText: async (t: string) => { if (t.includes('admin')) throw new Error('refused'); w.copied.push(t); } } });
+	});
+	await goto(page, server);
+	const card = page.getByTestId('card-previews');
+	const one = card.getByRole('link', { name: 'Open preview of pull request 14 (opens in a new tab)' });
+	await expect(one).toHaveAttribute('href', 'https://pr-14-web-shop.preview.example.com');
+	await expect(one).toHaveAttribute('rel', 'noopener noreferrer');
+	// The first action of the row, also where a newer commit waits for approval.
+	for (const n of [13, 14]) {
+		const first = await card.getByRole('button', { name: `Remove pull request ${n}` }).evaluate((b) => b.parentElement!.querySelector('a, button')!.textContent);
+		expect(first).toContain('Open preview');
+	}
+	// Only a preview that is ready is opened.
+	await expect(card.getByText('Open preview', { exact: false }).filter({ visible: true })).toHaveCount(3);
+	const opened = page.context().waitForEvent('page');
+	await one.click();
+	await expect(await opened).toHaveURL('https://pr-14-web-shop.preview.example.com/');
+	await (await opened).close();
+
+	// The address looks like a link, and is copied with a button of its own.
+	const address = card.getByRole('link', { name: 'pr-14-web-shop.preview.example.com (opens the preview in a new tab)' });
+	expect(await address.evaluate((a) => getComputedStyle(a).textDecorationColor === getComputedStyle(a).color)).toBe(true);
+	await card.getByRole('button', { name: 'Copy pr-14-web-shop.preview.example.com' }).click();
+	await expect(page.getByRole('status').filter({ hasText: 'Copied https://pr-14-web-shop.preview.example.com.' })).toBeVisible();
+	expect(await page.evaluate(() => (window as unknown as { copied: string[] }).copied)).toEqual(['https://pr-14-web-shop.preview.example.com']);
+
+	await card.getByRole('button', { name: 'Copy pr-20-admin-shop.preview.example.com' }).click();
+	await expect(page.getByRole('status').filter({ hasText: 'Could not copy. Select the address and copy it yourself.' })).toBeVisible();
+	await expect(card.getByText('Not copied. Select the address and copy it yourself.').filter({ visible: true })).toHaveCount(1);
+
+	// Several addresses: a menu.
+	const menu = card.getByRole('button', { name: 'Open preview of pull request 20' });
+	await menu.focus();
+	await page.keyboard.press('Enter');
+	await expect(menu).toHaveAttribute('aria-expanded', 'true');
+	const links = card.getByRole('list', { name: 'Open preview of pull request 20' }).getByRole('link');
+	await expect(links).toHaveText([/^pr-20-web-shop\.preview\.example\.com/, /^pr-20-admin-shop\.preview\.example\.com/]);
+	await expect(links.last()).toHaveAttribute('href', 'https://pr-20-admin-shop.preview.example.com');
+	await expect(links.last()).toHaveAttribute('target', '_blank');
+	await noHScroll(page);
+	await expectNoAxeViolations(page, 'previews, the menu of the addresses');
+	await page.keyboard.press('Escape');
+	await expect(links).toHaveCount(0);
+	await expect(menu).toBeFocused();
+	// The page stays open behind the new tab, with the focus where it was.
+	await page.keyboard.press('Enter');
+	await links.last().focus();
+	const second = page.context().waitForEvent('page');
+	await page.keyboard.press('Enter');
+	await expect(await second).toHaveURL('https://pr-20-admin-shop.preview.example.com/');
+	await (await second).close();
+	await expect(links).toHaveCount(0);
+	await expect(menu).toBeFocused();
 });
 
 test('[mocked previews] approve: what the code can reach, the typed code, by keyboard', async ({ page, server, admin }) => {
@@ -574,7 +638,7 @@ test('[mocked previews] the line at the top of a preview project', async ({ page
 	await page.goto(`${server.baseURL}/services/shop-pr-13/web`);
 	const line = page.getByTestId('preview-line');
 	await expect(line).toContainText('Preview of shop, pull request 13, from a fork or a bot. Deleted on');
-	await expect(line.getByRole('link', { name: 'shop' })).toHaveAttribute('href', '/services/previews?project=shop');
+	await expect(line.getByRole('link', { name: 'shop' })).toHaveAttribute('href', '/projects/shop/previews');
 	await expect(line.getByRole('link', { name: /Pull request 13/ })).toHaveAttribute('href', 'https://gitlab.example.com/acme/shop/-/merge_requests/13');
 	await expectNoAxeViolations(page, 'a preview project, the line');
 	// Reading the service again does not read the preview again.
@@ -638,7 +702,7 @@ async function twoProjects(page: Page, server: TestServer, admin: Admin) {
 }
 async function jump(page: Page) {
 	await page.evaluate(() => history.go(-2));
-	await expect(page.getByRole('heading', { level: 1, name: 'Previews of beta' })).toBeVisible();
+	await expect(page.getByRole('heading', { level: 1, name: 'beta', exact: true })).toBeVisible();
 	await expect(page.getByTestId('card-previews')).toBeVisible();
 }
 
@@ -650,7 +714,7 @@ test('[mocked previews] a question about one project does not stay over another'
 	await jump(page);
 	await expect(page.getByRole('dialog')).toHaveCount(0);
 	await page.evaluate(() => history.go(2));
-	await expect(page.getByRole('heading', { level: 1, name: 'Previews of shop' })).toBeVisible();
+	await expect(page.getByRole('heading', { level: 1, name: 'shop', exact: true })).toBeVisible();
 	await card.getByRole('button', { name: 'Approve pull request 12' }).click();
 	await expect(page.getByRole('dialog', { name: 'Approve this commit' })).toContainText('of shop, pull request 12');
 	await jump(page);
@@ -728,7 +792,7 @@ test('[mocked previews] a save that makes a new webhook secret holds the page un
 	await form.getByRole('button', { name: 'Save settings' }).click();
 	await page.evaluate(() => history.go(-2));
 	await expect(page.getByRole('status').filter({ hasText: 'Wait for the answer: a secret in it is shown once.' })).toBeVisible();
-	await expect(page.getByRole('heading', { level: 1, name: 'Previews of shop' })).toBeVisible();
+	await expect(page.getByRole('heading', { level: 1, name: 'shop', exact: true })).toBeVisible();
 	answer();
 	await expect(page.getByTestId('preview-secret')).toContainText('the-new-secret');
 });

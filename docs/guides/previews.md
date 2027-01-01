@@ -24,9 +24,11 @@ Off by default. When on, they run only on a connected server that is kept for th
 
 ## Working with previews
 
+When a preview says **Ready**, press **Open preview**: it opens the app in a new tab. A preview with several addresses shows them in a small menu. The button beside an address copies it, so that you can send it to somebody. On the preview's own project page, the address on a service's card opens it too.
+
 A push builds the new commit; a close or merge removes the preview. **Rebuild** builds the same commit again, **Remove** takes the preview and its volumes away. From a terminal: `serverdock app previews shop` and `serverdock app previews shop rebuild 12` ([command line](cli.md)); approving is only possible in the panel. A push to production can wait for one running preview build or deploy.
 
-![Three previews: one waiting for approval, one ready behind a login and one whose build failed.](images/previews-list.webp)
+![Three previews: one waiting for approval, one ready behind a login, with Open preview and a copy button beside its address, and one whose build failed.](images/previews-list.webp)
 
 A project that deploys a Compose file from Git needs no extra setup: the file at the pull request's commit is read, `build:` is accepted for the pull request's own repository, host ports are left out and folder mounts are refused.
 
@@ -80,7 +82,7 @@ that has waited longest first.
 
 A push that reaches ServerDock while it is down, for example during its own update, is
 lost unless the Git host sends it again: the preview goes on showing the commit before.
-Push again, or send the delivery again from the webhook's page at the Git host. An event
+Push again, or send the delivery again from the webhook's page at the Git host. (For an app's own branch ServerDock [shows a newer commit after a start](missed-pushes.md); previews are not looked at.) An event
 that ServerDock failed to record is answered with an error, so that the host's list shows
 it. A lost close is made good by the maximum age.
 

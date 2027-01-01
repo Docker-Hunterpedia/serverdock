@@ -104,7 +104,7 @@
 				{#if key === 'name'}
 					{#if s.kind === 'local'}<a href={serverPath('local')} data-server="local">This server</a>{:else}<a href={serverPath(s.name)}><code data-server={s.name}>{s.name}</code></a>{/if}
 				{:else if key === 'status'}
-					{@const m = statusMark(s.status, expired(s))}
+					{const m = $derived(statusMark(s.status, expired(s)))}
 					<Badge symbol={m.symbol} icon={m.icon} word={m.word} tone={s.status === 'instance_changed' ? 'strong' : s.status === 'revoked' || s.status === 'pending' ? 'dashed' : 'normal'} />
 					{#if s.status === 'pending' && s.token_expires_at}<span class="sub2">Token works until {absolute(s.token_expires_at)}</span>{/if}
 					{#if s.attention}<span class="sub2">{s.attention}</span>{/if}
@@ -118,7 +118,7 @@
 					{#if s.kind === 'local'}Not applicable
 					{:else if s.cert_not_after}
 						{absolute(s.cert_not_after)}
-						{@const days = certDaysLeft(s) ?? 0}
+						{const days = $derived(certDaysLeft(s) ?? 0)}
 						{#if days <= CERT_WARN_DAYS}<strong class="sub2">{expiresText(days)}{days < 0 ? ': re-enroll it' : ''}</strong>{/if}
 					{:else}None{/if}
 				{:else if s.kind === 'local'}Now

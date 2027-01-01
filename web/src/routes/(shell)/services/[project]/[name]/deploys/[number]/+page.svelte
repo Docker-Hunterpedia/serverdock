@@ -8,14 +8,18 @@
 	// the polling lives in DeployWatch. Polling never moves focus; one status region
 	// announces stage changes and success, one alert announces a failure, once.
 	import { FOLDER_REASON, isAdmin, me, usesServerFolder } from '../../../../../../../lib/me.svelte';
-	import { getService } from '../../../../../../../lib/services';
+	import { memoryWarnings, getService } from '../../../../../../../lib/services';
 	import { beforeNavigate, goto } from '$app/navigation';
 	import { page } from '$app/state';
 	import { onDestroy, tick, untrack } from 'svelte';
 	import Alerts from '../../../../../../../lib/Alerts.svelte';
 	import Badge from '../../../../../../../lib/Badge.svelte';
 	import Card from '../../../../../../../lib/Card.svelte';
+	import { arriveAt } from '../../../../../../../lib/arrive';
 	import ConfirmDialog from '../../../../../../../lib/ConfirmDialog.svelte';
+	import FailedDeploy from '../../../../../../../lib/FailedDeploy.svelte';
+	import GuideLink from '../../../../../../../lib/GuideLink.svelte';
+	import { docUrl } from '../../../../../../../lib/site';
 	import RunOutput from '../../../../../../../lib/RunOutput.svelte';
 	import PageHeading from '../../../../../../../lib/PageHeading.svelte';
 	import { ApiError, changedSince, runAction, signedOutReason } from '../../../../../../../lib/api';
@@ -112,13 +116,15 @@
 	// that was moved, or is held after a restore, is not started from here.
 	let folder = $state(false);
 	let noStart = $state(false);
+	let stopped = $state(false);
 	$effect(() => {
 		const of = ref;
-		folder = noStart = false;
+		folder = noStart = stopped = false;
 		getService(of).then((s) => {
 			if (of !== ref) return;
 			folder = !isAdmin() && usesServerFolder(s);
 			noStart = cannotStart(s, isAdmin());
+			stopped = !!s.stop && s.state !== 'stop_failed'; // a Stop that failed: it still runs
 		}, () => {});
 	});
 	const unfinished = $derived(d ? isUnfinished(d.status) : false);
@@ -127,7 +133,7 @@
 	const staleWhy = 'The status is unknown right now: this page could not reach the server. Use Check again.';
 	const stage = $derived(watch.data ? currentStage(watch.data) : '');
 	const pulling = $derived(!!watch.data && unfinished && d?.stage === 'pull' && watch.data.stages.find((s) => s.stage === 'pull')?.state === 'running');
-	const safety = $derived(d && watch.data ? appSafetyText(d, watch.previous, hasStarted(watch.data)) : undefined);
+	const safety = $derived(d && watch.data ? appSafetyText(d, watch.previous, hasStarted(watch.data), stopped) : undefined);
 	/** What is shown may be out of date: nothing on the page can be acted on until the server answers again. */
 	const stale = $derived(watch.unknown || !!watch.refused);
 	const retrying = $derived(watch.data?.stages.find((s) => isRetrying(s)));
@@ -140,6 +146,14 @@
 	const cfg = $derived(watch.data?.config ?? undefined);
 	const file = $derived(watch.data?.config_file ?? undefined);
 	const logParts = $derived(watch.log.kind === 'text' ? splitLog(watch.log.log.text ?? '') : undefined);
+	// A link to the log arrives once the card shows what there is, also that nothing was kept (plan 0069, D7).
+	let arrivedAt = '';
+	$effect(() => {
+		const at = `${ref}#${d?.number}`;
+		if (unfinished || watch.log.kind === 'none' || watch.log.kind === 'loading' || arrivedAt === at) return;
+		arrivedAt = at;
+		arriveAt('log');
+	});
 
 	async function say(error: string) {
 		watch.status = '';
@@ -200,7 +214,8 @@
 			return;
 		}
 		// A static site has no container and no strategy; if the service cannot be read, the usual words stay.
-		const site = !!(await getService(forRef).catch(() => undefined))?.static;
+		const read = await getService(forRef).catch(() => undefined);
+		const site = !!read?.static;
 		if (forRef !== ref) return;
 		const ok = await dialog?.ask({
 			title: `Redeploy ${forRef}?`,
@@ -209,6 +224,7 @@
 				`Redeploys the live version of ${forRef}: deploy #${cur.number} (${cur.image_ref}). It starts a new deploy that reuses that exact image with its settings${site ? '' : ', in a fresh container'}. Nothing is pulled again.`,
 				site ? 'The old files keep being served until the new ones are ready.' : strategyConsequence(cur.strategy || 'blue_green')
 			],
+			warnings: memoryWarnings(read),
 			confirm: 'Redeploy'
 		});
 		if (!ok || forRef !== ref) return;
@@ -292,6 +308,7 @@
 			</PageHeading>
 			{#if d}<p class="sub">{KIND_WORDS[d.kind] ?? d.kind} · {strategyWord(strategy)} · created {absolute(d.created_at)}</p>{/if}
 		</div>
+		{#if d?.status === 'failed'}<div class="actions"><GuideLink href={docUrl('guides/why-a-deploy-failed/')} about="why a deploy failed" /></div>{/if}
 	</div>
 
 	{#if just}
@@ -327,6 +344,9 @@
 	{/if}
 
 	{#if d && watch.data && safety}
+		{#if d.status === 'failed'}
+			{#key `${ref}#${d.number}`}<FailedDeploy data={watch.data} {project} {name} {stale} {staleWhy} announce={(t) => watch.announce(t)} {say} hasOutput={!unfinished && !!logParts?.output.trim()} />{/key}
+		{/if}
 		<div class="row">
 		<Card id="what" title="What happened" testid="what-happened">
 			<dl class="kv">
@@ -339,21 +359,15 @@
 				{#if d.status === 'superseded'}
 					<dt>Reason</dt>
 					<dd data-testid="deploy-reason">{supersededText(watch.data)}</dd>
-				{:else if d.status === 'failed' || (d.reason && d.status !== 'cancelled')}
+				{:else if d.status !== 'failed' && d.reason && d.status !== 'cancelled'}
 					<dt>Reason</dt>
-					<dd data-testid="deploy-reason">{d.reason ? sentence(d.reason) : 'No reason was recorded.'}{#if d.reason_code === 'oom'}{' '}<span data-testid="oom-hint">{#if isAdmin()}Raise the limit under <a href="{servicePath({ project, name })}/settings">Settings › Resources</a>, or find out why the app uses so much memory.{:else}An administrator can raise the limit; or find out why the app uses so much memory.{/if}</span>{/if}</dd>
+					<dd data-testid="deploy-reason">{sentence(d.reason)}</dd>
 				{:else if d.status === 'cancelled'}
 					<dt>Reason</dt>
 					<dd data-testid="deploy-reason">It was cancelled.</dd>
 				{/if}
 			</dl>
 			<div class="cardtext">
-			{#if d.reason_code === 'disk_full'}
-				<p class="warn" data-testid="disk-full"><StatusIcon name="error" /> The server's disk is full. Free some space on the server (for example remove unused images and stopped containers), then deploy again. The app was not changed by running out of space.</p>
-			{/if}
-			{#if d.reason_code === 'interrupted'}
-				<p class="warn" data-testid="interrupted"><span aria-hidden="true">◌</span> ServerDock stopped while this deploy was running, so it cannot say how far it got. Check the service, then deploy again if needed.</p>
-			{/if}
 			{#if retrying && unfinished}
 				<p class="warn" data-testid="waiting-retry"><span aria-hidden="true">○</span> {stageLabel(retrying.stage)} did not succeed and is waiting to retry. The reason is in the stage list below.</p>
 			{/if}
@@ -407,7 +421,7 @@
 		<section aria-labelledby="h-stages" class="stack">
 			<h2 id="h-stages" class="sr">Stages</h2>
 			{#if d.status === 'queued' && watch.data.waits_for_build}
-				{@const ahead = watch.data.waits_for_build}
+				{const ahead = $derived(watch.data.waits_for_build)}
 				<p data-testid="waits-for-build">Waits for <a href="/services/{ahead.service.split('/').map(encodeURIComponent).join('/')}/builds">build #{ahead.build} of {ahead.service}</a>, which can be cancelled there.</p>
 			{/if}
 			{#if watch.data.stages.length === 0}
@@ -415,8 +429,8 @@
 			{:else}
 				<ol class="stagegrid" role="list" data-testid="stages">
 					{#each watch.data.stages as s, i (s.stage)}
-						{@const v = stageView(s, !unfinished)}
-						<li data-testid="stage-{s.stage}" data-state={s.state} class:skip={v.word === 'Skipped'} aria-current={unfinished && s.stage === stage ? 'step' : undefined}>
+						{const v = $derived(stageView(s, !unfinished))}
+						<li data-testid="stage-{s.stage}" data-state={s.state} class={{ skip: v.word === 'Skipped' }} aria-current={unfinished && s.stage === stage ? 'step' : undefined}>
 							<span class="small">{i + 1} · {stageLabel(s.stage)}<span class="sr">: </span></span>
 							<strong><Mark symbol={v.symbol} icon={v.icon} /> {v.word}</strong>
 							{#if s.detail}<span class="small">{s.detail}</span>{/if}
@@ -430,12 +444,12 @@
 			{/if}
 
 			{#if pulling && !retrying}
-				{@const p = watch.data.progress}
-				{@const known = !!p && p.bytes_total > 0}
+				{const p = $derived(watch.data.progress)}
+				{const known = $derived(!!p && p.bytes_total > 0)}
 				<div class="pull" data-testid="pull-progress">
 					{#if known}
 						<label for="pull-bar">Image pull progress</label>
-						<progress id="pull-bar" aria-describedby="pull-text" max={p.bytes_total} value={p.bytes}></progress>
+						<progress id="pull-bar" aria-describedby="pull-text" max={p?.bytes_total} value={p?.bytes}></progress>
 					{:else}
 						<!-- No bar without a size: an animated indeterminate bar cannot be paused (WCAG 2.2.2); the text says it. -->
 						<p id="pull-label" class="label">Image pull progress</p>
@@ -468,8 +482,8 @@
 				<Card id="cmds" title="Commands" testid="deploy-commands">
 					<ul class="rows act" role="list">
 						{#each watch.data.commands as r (r.id)}
-							{@const m = runMark(r)}
-							{@const what = stageLabel(r.kind)}
+							{const m = $derived(runMark(r))}
+							{const what = $derived(stageLabel(r.kind))}
 							<li>
 								<span><Mark symbol={m.symbol} icon={m.icon} /> {what}: {m.word}<span class="small">{[r.reason, took(r) && `took ${took(r)}`].filter(Boolean).join(' · ')}</span></span>
 								{#if r.has_output}<button type="button" onclick={() => output?.show(ref, r, what.toLowerCase())}>Show output<span class="sr"> of {what.toLowerCase()}</span></button>{/if}
@@ -492,7 +506,7 @@
 				<p class="note" data-testid="log-message">{watch.log.message}</p>
 				<p data-vanishes><button type="button" data-testid="log-retry" onclick={() => void watch.loadLog()}>Try again</button></p>
 			{:else if logParts}
-				{@const out = fullLog ? logParts.output : tailLines(logParts.output, 40)}
+				{const out = $derived(fullLog ? logParts.output : tailLines(logParts.output, 40))}
 				<p class="hint">Container output is shown as plain text, exactly as the container printed it. It can contain secrets: do not share it.</p>
 				{#if watch.log.log.truncated}<p class="note" data-testid="log-truncated">The log file holds more than 1 MiB: only the first 1 MiB is shown.</p>{/if}
 				<div class="logbox">

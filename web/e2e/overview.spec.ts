@@ -339,7 +339,7 @@ test.describe('Overview structure', () => {
 		for (const kind of ['service', 'docker', 'engine', 'check', 'exposure', 'domain']) await expect(attentionKind(page, kind), kind).toHaveCount(1);
 		await expect(attentionKind(page, 'service')).toContainText('The live version has exited');
 		await expect(attentionKind(page, 'check')).toContainText('Problem: Free disk space');
-		await expect(attentionKind(page, 'check').getByRole('link', { name: 'Clean up disk space', exact: true })).toHaveAttribute('href', '/settings/housekeeping#disk-use');
+		await expect(attentionKind(page, 'check').getByRole('link', { name: 'Clean up disk space', exact: true })).toHaveAttribute('href', '/servers/local/disk');
 		await expect(attentionKind(page, 'check').getByRole('link')).toHaveCount(1);
 		await expect(attentionKind(page, 'engine')).toContainText('Docker 27.9.0 is older than 28');
 		await expect(attentionKind(page, 'engine').getByRole('link', { name: /Read about this/ })).toHaveAttribute('target', '_blank');
@@ -512,7 +512,7 @@ test.describe('Recent activity (D15 to D17, R14)', () => {
 			text += await act.innerText();
 			if (i === 0) {
 				// Times are absolute and carry their zone; a time not from today also carries its day.
-				await expect(act.locator('time').first()).toHaveText(/^(\d{1,2} [A-Z][a-z]{2}, )?\d{2}:\d{2} UTC$/);
+				await expect(act.locator('time').first()).toHaveText(/^(\d{1,2} [A-Z][a-z]{2}( \d{4})?, )?\d{2}:\d{2} UTC$/);
 				await expect(act.locator('time').first()).toHaveAttribute('datetime', '2026-11-22T10:04:00Z');
 			}
 			// Links: the deploy, the service, a domain that exists; none for what is gone.
@@ -583,7 +583,7 @@ test.describe('Recent activity (D15 to D17, R14)', () => {
 		const first = act.locator('li').first();
 		await expect(first).toContainText('Signed in × 12');
 		await expect(first.locator('.sr')).toHaveText(', 12 times');
-		await expect(first.locator('time')).toHaveText(/^(22 Nov, )?10:14–(22 Nov, )?12:15 UTC$/);
+		await expect(first.locator('time')).toHaveText(/^(22 Nov( 2026)?, )?10:14–(22 Nov( 2026)?, )?12:15 UTC$/);
 		await expect(first.locator('time')).toHaveAttribute('datetime', at(0));
 		await expectNoAxeViolations(page, 'Overview, collapsed activity');
 	});

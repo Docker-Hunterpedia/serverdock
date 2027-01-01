@@ -131,8 +131,8 @@
 						{#if key === 'app'}<a class="long" href={hrefOf(r.service)}>{r.service}</a>
 						{:else if key === 'server'}{r.server && r.server !== 'local' ? r.server : 'This server'}
 						{:else if key === 'state'}
-							{@const st = r.app?.status ?? { state: 'off', reason: undefined }}
-							<span class="long" data-state={st.state}><span aria-hidden="true" class:icon-ok={st.state === 'enforcing'}>{stateMark(st.state).symbol}</span> {stateMark(st.state).word}{st.reason ? `: ${st.reason}` : ''}</span>
+							{const st = $derived(r.app?.status ?? { state: 'off', reason: undefined })}
+							<span class="long" data-state={st.state}><span aria-hidden="true" class={{ 'icon-ok': st.state === 'enforcing' }}>{stateMark(st.state).symbol}</span> {stateMark(st.state).word}{st.reason ? `: ${st.reason}` : ''}</span>
 						{:else if key === 'attack'}{r.app?.attack_until ? `Until ${absolute(r.app.attack_until)}` : 'Off'}
 						{:else if isOn(r)}<a class="button" href={hrefOf(r.service)}>Settings<span class="sr"> of the protection of {r.service}</span></a>
 						{:else if r.app && consoleOff(r.app.status)}<a class="button" href={hrefOf(r.service)}>Switch on again<span class="sr"> for {r.service}</span></a>

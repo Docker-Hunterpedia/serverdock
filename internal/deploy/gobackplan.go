@@ -151,6 +151,34 @@ func changedText(changed []string) string {
 	return "The old app comes back without what was changed since the move: " + strings.Join(changed, "; ") + "."
 }
 
+// backShared says the references of the app that is left are filled in now with other values
+// than the version that comes back was deployed with (plan 0051).
+func (d *svcDeps) backShared(ctx context.Context, q moveQuerier, m backMove) (bool, error) {
+	var raw sql.NullString
+	var env sql.NullInt64
+	err := q.QueryRowContext(ctx, `SELECT p.snapshot_json, s.env_version_id FROM app_moves a JOIN deploys p ON p.id = a.from_deploy_id
+		JOIN services s ON s.id = a.to_service_id WHERE a.id = ? AND s.id = ?`, m.id, m.to).Scan(&raw, &env)
+	if errors.Is(err, sql.ErrNoRows) || err == nil && (!raw.Valid || !env.Valid) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	was, err := ParseSnapshot(raw.String)
+	if err != nil {
+		return false, nil // the other differences say what cannot be compared
+	}
+	now, _, err := currentSharedIDs(ctx, q, m.to)
+	if err != nil {
+		return false, err
+	}
+	_, doc, err := openEnvVersion(ctx, q, d.Box, m.to, env.Int64)
+	if err != nil {
+		return false, nil // "the variables cannot be compared" is already said
+	}
+	return hasRefs(doc.Vars) && sharedRefsDiffer(ctx, q, d.Box, doc.Vars, was.sharedIDs(), now), nil
+}
+
 // backChanges names what differs between the app that is left and the one that comes back.
 // What cannot be compared is named too.
 func (d *svcDeps) backChanges(ctx context.Context, q moveQuerier, m backMove) ([]string, error) {
@@ -206,7 +234,7 @@ func (d *svcDeps) backChanges(ctx context.Context, q moveQuerier, m backMove) ([
 				vars[i] = nil
 			} else {
 				for _, v := range doc.Vars {
-					vars[i][v.Name] = fmt.Sprint(v.Secret, v.Value)
+					vars[i][v.Name] = fmt.Sprint(v.Secret, v.Ref, v.Value)
 				}
 			}
 		}
@@ -237,6 +265,13 @@ func (d *svcDeps) backChanges(ctx context.Context, q moveQuerier, m backMove) ([
 	} else {
 		diff("variables", vars[0], vars[1])
 	}
+	differ, err := d.backShared(ctx, q, m)
+	if err != nil {
+		return nil, err
+	}
+	if differ {
+		out = append(out, "shared variables")
+	}
 	if files[0] == nil || files[1] == nil {
 		out = append(out, "the config files cannot be compared")
 	} else {
@@ -253,7 +288,8 @@ func (d *svcDeps) backChanges(ctx context.Context, q moveQuerier, m backMove) ([
 		{"protection rules", "guard_rules", "name", []string{"id", "created_at", "updated_at"}},
 		{"protection settings", "app_guard", "", []string{"version", "created_at", "updated_at"}},
 		// The status token goes with the app at the switch and back again: it is no change.
-		{"source", "git_sources", "", []string{"auto_deploy", "status_provider", "status_credential_id", "created_at", "updated_at"}},
+		{"source", "git_sources", "", []string{"auto_deploy", "status_provider", "status_credential_id", "created_at", "updated_at",
+			"repo_id", "check_at", "check_commit", "check_result", "repo_warning", "repo_warning_at"}},
 	} {
 		var rows [2]map[string]string
 		for i, id := range []int64{m.from, m.to} {

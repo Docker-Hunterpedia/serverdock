@@ -70,12 +70,27 @@ func ResolveInterrupted(ctx context.Context, st *store.Store, bootID string, now
 				// server settles it after this pass, before archiving the file.
 				continue
 			}
+			if j.kind == jobs.KindStateRestore {
+				// A state restore takes its outcome from its journal (plan 0054): the server
+				// settles it right after this pass.
+				continue
+			}
 			if j.kind == jobs.KindHostUpdate {
 				// A server update takes its outcome from root's status file (plan 0030 D8):
 				// hostupdate.SettleInterrupted settles it right after this pass.
 				continue
 			}
+			if j.kind == jobs.KindHostJob {
+				// A server job takes its outcome from root's record (plan 0049 D3):
+				// hostjob.SettleInterrupted settles it right after this pass.
+				continue
+			}
 			jobState, jobErr := jobs.StateFailed, "interrupted by restart"
+			if j.kind == jobs.KindServiceStop || j.kind == jobs.KindServiceStart {
+				// Plan 0052: the wanted state is written and the resync does the rest, so the
+				// job did not fail: what is shown follows what is seen.
+				jobState = jobs.StateCancelled
+			}
 			if j.kind == jobs.KindDeploy || j.kind == jobs.KindDataDeploy {
 				var dep int64
 				err := tx.QueryRowContext(ctx, `SELECT id FROM deploys WHERE job_id = ?`, j.id).Scan(&dep)
@@ -110,7 +125,7 @@ func ResolveInterrupted(ctx context.Context, st *store.Store, bootID string, now
 							reason = 'finished after a restart: the previous version is stopped at start-up' WHERE id = ? AND status IN ('queued', 'running')`, ts, dep); err != nil {
 							return err
 						}
-					} else if _, err := tx.ExecContext(ctx, `UPDATE deploys SET status = 'failed', finished_at = ?, reason_code = 'interrupted',
+					} else if _, err := tx.ExecContext(ctx, `UPDATE deploys SET status = 'failed', finished_at = ?, reason_code = '`+CodeInterrupted+`',
 						reason = CASE WHEN EXISTS (SELECT 1 FROM spare_volumes v WHERE v.job_id = deploys.job_id AND v.state = 'ready' AND v.reason = 'upgrade') THEN ? || '; '
 							WHEN json_valid(snapshot_json) AND json_extract(snapshot_json, '$.switch.reason') IN ('restore', 'undo')
 							AND EXISTS (SELECT 1 FROM deploy_stages g WHERE g.deploy_id = deploys.id AND g.stage IN ('before_deploy', 'start') AND g.state IN ('running', 'ok', 'failed')) THEN ? || '; '
@@ -137,7 +152,7 @@ func ResolveInterrupted(ctx context.Context, st *store.Store, bootID string, now
 			if j.kind == jobs.KindBuild {
 				// A build cut off by a restart left no image to deploy (or one that nothing
 				// deploys): it ends failed; the user starts it again.
-				if _, err := tx.ExecContext(ctx, `UPDATE builds SET status = 'failed', reason_code = 'interrupted', reason = 'interrupted by restart',
+				if _, err := tx.ExecContext(ctx, `UPDATE builds SET status = 'failed', reason_code = '`+CodeInterrupted+`', reason = 'interrupted by restart',
 					finished_at = ? WHERE job_id = ? AND status IN ('queued', 'running')`, ts, j.id); err != nil {
 					return err
 				}
@@ -194,7 +209,7 @@ func resolveIntent(ctx context.Context, st *store.Store, aud audit.Appender, j s
 	var id int64
 	var executor string
 	err := st.R.QueryRowContext(ctx, `SELECT id, actor_kind, actor_id, COALESCE(executor, ''), action, target, risk, args_json FROM audit_log
-		WHERE phase = ? AND request_id = ? AND action IN ('jobs.run_deploy', 'jobs.run_data_deploy', 'jobs.run_auto_update', 'jobs.run_restart', 'jobs.run_service_delete',
+		WHERE phase = ? AND request_id = ? AND action IN ('jobs.run_deploy', 'jobs.run_data_deploy', 'jobs.run_auto_update', 'jobs.run_restart', 'jobs.run_service_delete', 'jobs.run_stop', 'jobs.run_start',
 		'jobs.run_preview_step', 'previews.remove_closed', 'jobs.run_move_cleanup')
 		AND NOT EXISTS (SELECT 1 FROM audit_log o WHERE o.phase = ? AND o.intent_id = audit_log.id)
 		ORDER BY id DESC LIMIT 1`, audit.PhaseIntent, j.reqID, audit.PhaseOutcome).

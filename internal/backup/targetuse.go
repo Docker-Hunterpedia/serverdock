@@ -44,7 +44,7 @@ func (d *Deps) SettleInterrupted(ctx context.Context, since time.Time) {
 	}
 	for _, c := range list {
 		if c.kind == "scheduled" && d.OnFinished != nil && c.service > 0 {
-			d.OnFinished(c.service, true, true)
+			d.OnFinished(c.service, true, true, c.id)
 		}
 	}
 	for _, c := range list {

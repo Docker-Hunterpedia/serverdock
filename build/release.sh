@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # The one-command release: make release VERSION=X.Y.Z [CHECK=1] (RELEASING.md, "The one command").
 # It does steps 1 to 6 of the runbook and leaves to the person: reading the changes, the tag key's
-# passphrase, the approval on GitHub in the browser, Touch ID for the two signatures and the final word.
+# passphrase, the approval on GitHub in the browser, Touch ID for each signature and the final word.
 #
 # It keeps no state of its own: every step looks at git, GitHub and the files first, so running the same
 # command again continues. It must run with macOS's bash 3.2.
@@ -20,6 +20,9 @@ PREFLIGHT_LIMIT=5400
 CHECK_LIMIT=5400
 
 MANIFESTS="serverdock-release.txt serverdock-agent-release.txt"
+# The text of the update dialog (plan 0054). The build writes it only when CHANGELOG.md has a part for it;
+# when it did, it is signed, uploaded and checked like the manifests.
+NEWS=serverdock-news.txt
 # The assets that must be on the draft, byte for byte as they are here.
 VERIFIED_ASSETS="serverdock-linux-amd64 serverdock-linux-arm64 serverdock-agent-linux-amd64 serverdock-agent-linux-arm64 install.sh docker.asc serverdock-release.txt serverdock-agent-release.txt serverdock-release.txt.sig serverdock-agent-release.txt.sig"
 # The other assets a draft may hold. Anything else stops the release.
@@ -39,6 +42,11 @@ have_terminal() { [ -t 0 ] && [ -t 1 ]; }
 origin_url() { git -C "$REPO_DIR" remote get-url "$@" origin; }
 g() { git -C "$REPO_DIR" "$@"; }
 sha256_of() { openssl dgst -sha256 -r "$1" | awk '{ print $1 }'; }
+# signed_files: what gets a signature. Your build decides about the news file, never the draft.
+signed_files() {
+	printf '%s' "$MANIFESTS"
+	if [ -f "$CLONE/dist/$NEWS" ]; then printf ' %s' "$NEWS"; fi
+}
 is_final() { case $VERSION in *-*) return 1 ;; *) return 0 ;; esac; }
 
 # ask_exact PROMPT ANSWER: goes on only when the person types exactly ANSWER.
@@ -218,26 +226,25 @@ run_jobs() {
 # ---- step 3: the gates ----
 
 # A full ci run is one in which everything ran. A short run (a pull request, a push to main) reports
-# the full-only jobs as "skipped", so the test is: no job is skipped, and every job succeeded. The one job
-# that may be skipped is integration-m10b-full, which by design runs only on the schedule and by hand, so
-# a full run of a release/** push skips it. A job added to ci.yml later is covered without a change here.
-# The names that must be there guard against an empty or cut-off list.
+# the full-only jobs as "skipped", so the test is: every job succeeded and none is skipped. A job added
+# to ci.yml later is covered without a change here. The names that must be there guard against an empty
+# or cut-off list.
 full_ci_jobs() {
 	jq -e '
 		.jobs as $j
 		| ($j | length) > 0
-		and all($j[]; .conclusion == "success" or (.conclusion == "skipped" and .name == "integration-m10b-full"))
-		and all(("compose-suite", "e2e", "bench-gate", "lint-test", "go-test (heavy)"); . as $n | any($j[]; .name == $n and .conclusion == "success"))
+		and all($j[]; .conclusion == "success")
+		and all(("compose-suite", "e2e", "bench-gate", "lint-test", "go-test (testhooks)"); . as $n | any($j[]; .name == $n and .conclusion == "success"))
 		and any($j[]; (.name | startswith("install-scripts (")) and .conclusion == "success")
 	' "$1" >/dev/null
 }
 
-# gate_state ci.yml|templates.yml: sets GATE to ok, running, red or missing, and GATE_URL.
+# gate_state ci.yml|install-e2e.yml|templates.yml: sets GATE to ok, running, red or missing, and GATE_URL.
 gate_state() {
 	local list wf=$1 ids id
 	GATE_URL=""
 	list=$(runs "$wf") || return 1
-	if [ "$wf" = ci.yml ]; then
+	if [ "$wf" != templates.yml ]; then
 		# Only these events can start a full run of the commit itself.
 		list=$(printf '%s' "$list" | jq -c '[.[] | select(.event == "workflow_dispatch" or .event == "schedule" or (.event == "push" and (.headBranch | startswith("release/"))))]')
 	fi
@@ -255,11 +262,13 @@ $ids
 EOF
 		return 0
 	fi
-	# For ci any full green run of the commit is enough.
+	# For ci and install-e2e any full green run of the commit is enough.
 	ids=$(printf '%s' "$list" | jq -r '.[] | select(.status == "completed" and .conclusion == "success") | .databaseId')
 	for id in $ids; do
-		run_jobs "$id" "$TMP/jobs.json"
-		full_ci_jobs "$TMP/jobs.json" || continue
+		if [ "$wf" = ci.yml ]; then
+			run_jobs "$id" "$TMP/jobs.json"
+			full_ci_jobs "$TMP/jobs.json" || continue
+		fi
 		GATE=ok
 		return 0
 	done
@@ -306,13 +315,24 @@ check_changelog_and_version() {
 		die "the version $VERSION does not fit (see above)."
 	(cd "$REPO_DIR" && go run ./internal/release/reltool notes --version "$VERSION" --changelog "$TMP/CHANGELOG.md" --out "$TMP/notes.md" 2>&1 | clean) ||
 		die "CHANGELOG.md of the commit has no section for $TAG (RELEASING.md, \"Before every release\")."
+	# A text of the update dialog that does not fit must stop here, not after the tag is pushed.
+	if ! (cd "$REPO_DIR" && go run ./internal/release/reltool news --version "$VERSION" --changelog "$TMP/CHANGELOG.md" --out "$TMP/news-check.txt") >"$TMP/news.log" 2>&1; then
+		clean <"$TMP/news.log" >&2
+		die "the \"What you get.\" part of $TAG does not fit the update dialog (see above)."
+	fi
+	if [ -f "$TMP/news-check.txt" ]; then
+		say "The update dialog will say:"
+		sed -n 's/^- /  - /p' "$TMP/news-check.txt" | clean
+	else
+		say "The update dialog will show no list: the section has no \"What you get.\" part."
+	fi
 }
 
 gates() {
 	step "Checking the gates on $COMMIT"
 	check_changelog_and_version
 	local wf missing="" running="" head
-	for wf in ci.yml templates.yml; do
+	for wf in ci.yml install-e2e.yml templates.yml; do
 		gate_state "$wf" || die "cannot read the runs of $wf. Run this again."
 		case $GATE in
 		ok) say "$wf: green" ;;
@@ -453,14 +473,14 @@ confirm_read() {
 	ask_exact "Read the changes above. Typing the version says that you have read them and want to release them." "$VERSION"
 }
 
-# signed_on_draft: both signatures are on the draft and verify against the finished build here, so the
+# signed_on_draft: all signatures are on the draft and verify against the finished build here, so the
 # questions about the changes were answered in an earlier run.
 signed_on_draft() {
 	local m
 	release_state
 	[ "$RELEASE_STATE" = draft ] || return 1
 	clone_is_at_tag && build_matches || return 1
-	for m in $MANIFESTS; do
+	for m in $(signed_files); do
 		[ -n "$(asset_field "$m.sig" name)" ] || return 1
 		rm -rf "$TMP/dl"
 		mkdir "$TMP/dl"
@@ -475,7 +495,7 @@ tag_and_push() {
 	if [ -n "$REMOTE_TAG" ]; then
 		signer=$(tag_signer "$TAG" "$COMMIT" "$COMMIT") || die "$TAG on origin is not signed by a key listed in docs/release-keys/tag-signers. Do not go on; find out who made it."
 		if signed_on_draft; then
-			say "$TAG is on origin, signed by $signer, and both signatures are on the draft"
+			say "$TAG is on origin, signed by $signer, and the signatures are on the draft"
 			return 0
 		fi
 		say "$TAG is already on origin: commit $COMMIT, signed by $signer"
@@ -661,33 +681,40 @@ verify_draft() {
 		die "release-verify did not say OK. Do not sign and do not publish. Find out why first (RELEASING.md, \"The required rebuild\")."
 }
 
-# ---- step 9: the two signatures ----
+# ---- step 9: the signatures ----
 
 signature_is_good() {
 	openssl dgst -sha256 -verify "$CLONE/internal/release/keys/current.pem" -signature "$2" "$1" >/dev/null 2>&1
 }
 
 sign_and_upload() {
-	step "Signing your manifests"
-	local m dist="$CLONE/dist" upload=""
+	step "Signing your files"
+	local m what dist="$CLONE/dist" upload=""
 	release_state
 	[ "$RELEASE_STATE" = draft ] || die "$TAG is not a draft any more."
-	for m in $MANIFESTS; do
+	# Shown before the first Touch ID, so there is time to read them.
+	if [ -f "$dist/$NEWS" ] && [ ! -f "$dist/$NEWS.sig" ] && [ -z "$(asset_field "$NEWS.sig" name)" ]; then
+		say "These lines are what people read before they update. Your signature of $NEWS says they are right:"
+		clean <"$dist/$NEWS" || die "cannot read $dist/$NEWS."
+	fi
+	for m in $(signed_files); do
+		what=manifest
+		if [ "$m" = "$NEWS" ]; then what="news file"; fi
 		if [ -n "$(asset_field "$m.sig" name)" ]; then
 			rm -rf "$TMP/dl"
 			mkdir "$TMP/dl"
 			gh release download "$TAG" -R "$SLUG" --pattern "$m.sig" --dir "$TMP/dl" 2>&1 >/dev/null | clean >&2 || die "cannot download $m.sig from the draft. Run this again."
 			signature_is_good "$dist/$m" "$TMP/dl/$m.sig" ||
-				die "the draft already holds a $m.sig that does not verify against your manifest. Do not publish; find out who uploaded it."
+				die "the draft already holds a $m.sig that does not verify against your $what. Do not publish; find out who uploaded it."
 			if [ -f "$dist/$m.sig" ] && ! signature_is_good "$dist/$m" "$dist/$m.sig"; then
-				die "$dist/$m.sig does not verify against your manifest. Remove it and run this again."
+				die "$dist/$m.sig does not verify against your $what. Remove it and run this again."
 			fi
 			cp "$TMP/dl/$m.sig" "$dist/$m.sig"
 			say "$m.sig is on the draft and verifies"
 			continue
 		fi
 		if [ -f "$dist/$m.sig" ]; then
-			signature_is_good "$dist/$m" "$dist/$m.sig" || die "$dist/$m.sig does not verify against your manifest. Remove it and run this again."
+			signature_is_good "$dist/$m" "$dist/$m.sig" || die "$dist/$m.sig does not verify against your $what. Remove it and run this again."
 			say "Using the signature of $m that is already here"
 		else
 			say "Touch ID: signing $m"
@@ -846,8 +873,10 @@ preflight() {
 	step "The preflight of the draft"
 	local since list line status result url attempt start=1
 	release_state
-	since=$(printf '%s' "$RELEASE_JSON" | jq -r '[.assets[] | select(.name == "serverdock-release.txt.sig" or .name == "serverdock-agent-release.txt.sig") | .updatedAt] | if length == 2 then max else empty end')
-	[ -n "$since" ] || die "the two signatures are not on the draft. Run this again."
+	# The newest upload of a signature: a preflight older than that did not see this draft.
+	since=$(printf '%s' "$RELEASE_JSON" | jq -r --arg files "$(signed_files)" '($files | split(" ") | map(. + ".sig")) as $sigs
+		| [.assets[] | select(.name as $n | any($sigs[]; . == $n)) | .updatedAt] | if length == ($sigs | length) then max else empty end')
+	[ -n "$since" ] || die "not every signature is on the draft. Run this again."
 	list=$(runs release-preflight.yml) || die "cannot read the preflight runs. Run this again."
 	line=$(printf '%s' "$list" | jq -r --arg b "$TAG" --arg s "$since" '[.[] | select(.event == "workflow_dispatch" and .headBranch == $b and .createdAt >= $s)][0] // empty | "\(.databaseId) \(.status) \(.conclusion | if . == null or . == "" then "-" else . end) \(.url)"')
 	if [ -n "$line" ]; then
@@ -882,9 +911,10 @@ Read it first. Start a new preflight?" "preflight again"
 # assets_match: the release holds nothing that does not belong there, and every verified file has the bytes
 # that are here. When it does not, PROBLEM says what is wrong.
 assets_match() {
-	local name want have allowed names
+	local name want have allowed names verified="$VERIFIED_ASSETS"
 	PROBLEM=""
-	allowed=" $VERIFIED_ASSETS $OTHER_ASSETS "
+	if [ -f "$CLONE/dist/$NEWS" ]; then verified="$verified $NEWS $NEWS.sig"; fi
+	allowed=" $verified $OTHER_ASSETS "
 	names=$(printf '%s' "$RELEASE_JSON" | jq -r '.assets[].name') || die "GitHub's list of assets cannot be read."
 	while IFS= read -r name; do
 		case $name in *" "* | "") PROBLEM="it has an asset that does not belong there." ;; esac
@@ -896,7 +926,7 @@ assets_match() {
 	done <<EOF
 $names
 EOF
-	for name in $VERIFIED_ASSETS; do
+	for name in $verified; do
 		want=sha256:$(sha256_of "$CLONE/dist/$name")
 		have=$(asset_field "$name" digest)
 		if [ "$have" != "$want" ]; then
@@ -941,7 +971,7 @@ check_published() {
 	release_state
 	check_prerelease_flag
 	if clone_is_at_tag && build_matches; then
-		for m in $MANIFESTS; do
+		for m in $(signed_files); do
 			signature_is_good "$CLONE/dist/$m" "$CLONE/dist/$m.sig" || verified=0
 		done
 	else

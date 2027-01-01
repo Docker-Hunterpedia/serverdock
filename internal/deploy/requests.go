@@ -617,12 +617,21 @@ func (g *GuardDeps) traceService(ctx context.Context, ref string, out *TraceOut)
 		return actions.Unavailable("its output was not searched: the agent did not answer")
 	}
 	defer rc.Close()
-	sc := bufio.NewScanner(io.LimitReader(rc, searchReadCap))
+	// As in logs.search: a last line without its end is not shown when the read broke there.
+	read := &cutReader{r: agent.WithoutHalfLine(rc), left: searchReadCap}
+	sc := bufio.NewScanner(read)
 	sc.Buffer(make([]byte, 64<<10), 1<<20)
+	sc.Split(read.lines)
 	for sc.Scan() {
 		if line := cleanLogLine(rd, sc.Text()); strings.Contains(line, out.ID) && len(out.Output) < traceMatches {
 			out.Output = append(out.Output, SearchMatch{Service: ref, Line: line})
 		}
+	}
+	switch err := sc.Err(); {
+	case errors.Is(err, io.ErrUnexpectedEOF):
+		return actions.Unavailable("its output was read only in part: the connection to this server ended")
+	case err != nil:
+		return actions.Unavailable("its output was read only in part")
 	}
 	return nil
 }

@@ -19,6 +19,9 @@ import (
 // hostUnitTimeouts are the services' TimeoutStartSec. Killing dpkg halfway is worse than waiting.
 var hostUnitTimeouts = map[string]string{checks.UpdateCheck: "20min", checks.UpdateUpgrade: "2h", checks.UpdateReboot: "2min"}
 
+const hostPanelOffText = checks.HostUpdatesPanelOff + "\n" +
+	"# Turn them on there, or with: sudo serverdock host-updates enable\n"
+
 const hostOffText = "# Written by `serverdock host-updates disable` or --no-host-updates.\n" +
 	"# Server updates from the panel are turned off on this server.\n" +
 	"# Turn them on with: sudo serverdock host-updates enable\n"
@@ -116,11 +119,36 @@ func (e *installEnv) ensureHostRequestsDir(u userInfo) error {
 	return secureDir(filepath.Dir(p), filepath.Base(p), u.UID, u.GID)
 }
 
-func (e *installEnv) writeHostMarker() error {
+func (e *installEnv) writeHostMarker() error { return e.writeHostMarkerText(hostOffText) }
+
+func (e *installEnv) writeHostMarkerText(text string) error {
 	if err := os.MkdirAll(e.p(instEtc), 0o755); err != nil {
 		return err
 	}
-	return e.writeSystemFile(checks.HostUpdatesOffMarker, []byte(hostOffText), 0o644)
+	return e.writeSystemFile(checks.HostUpdatesOffMarker, []byte(text), 0o644)
+}
+
+// hostMarkerByPanel says the dashboard wrote the marker, so it may take it away again. A
+// marker that cannot be read counts as the console's.
+func (e *installEnv) hostMarkerByPanel() bool {
+	b, err := readCapped(e.p(checks.HostUpdatesOffMarker), 4<<10)
+	return err == nil && strings.HasPrefix(string(b), checks.HostUpdatesPanelOff+"\n")
+}
+
+// hostUpdatesSetUp writes and enables the units. The caller holds the install lock and has
+// taken the marker away.
+func (e *installEnv) hostUpdatesSetUp(ctx context.Context, u userInfo) error {
+	if err := e.ensureHostRequestsDir(u); err != nil {
+		return err
+	}
+	if err := e.writeHostUnitFiles(); err != nil {
+		return err
+	}
+	e.logf("systemctl daemon-reload")
+	if out, err := e.run(ctx, limitProgram, "systemctl", "daemon-reload"); err != nil {
+		return fmt.Errorf("systemctl daemon-reload failed (%v %s)", err, strings.TrimSpace(string(out)))
+	}
+	return e.hostUnitsEnable(ctx)
 }
 
 // placeHostUnits is the Place step "host-units" (D6): it only writes files, and only on a
@@ -130,7 +158,7 @@ func (e *installEnv) placeHostUnits(u userInfo, o installOpts) error {
 	if !e.hostSupported() {
 		return nil
 	}
-	if o.NoHostUpdates && !e.hostMarker() {
+	if o.NoHostUpdates && (!e.hostMarker() || e.hostMarkerByPanel()) {
 		if err := e.writeHostMarker(); err != nil {
 			return err
 		}
@@ -260,20 +288,7 @@ func runHostUpdatesCmd(ctx context.Context, e *installEnv, action string) int {
 			e.say("serverdock host-updates enable: the marker could not be removed: %v", err)
 			return 1
 		}
-		if err := e.ensureHostRequestsDir(u); err != nil {
-			e.say("serverdock host-updates enable: %v", err)
-			return 1
-		}
-		if err := e.writeHostUnitFiles(); err != nil {
-			e.say("serverdock host-updates enable: %v", err)
-			return 1
-		}
-		e.logf("systemctl daemon-reload")
-		if out, err := e.run(ctx, limitProgram, "systemctl", "daemon-reload"); err != nil {
-			e.say("serverdock host-updates enable: systemctl daemon-reload failed (%v %s)", err, strings.TrimSpace(string(out)))
-			return 1
-		}
-		if err := e.hostUnitsEnable(ctx); err != nil {
+		if err := e.hostUpdatesSetUp(ctx, u); err != nil {
 			e.say("serverdock host-updates enable: %v", err)
 			return 1
 		}

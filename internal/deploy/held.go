@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"slices"
 	"strings"
 
 	"github.com/Docker-Hunterpedia/serverdock/internal/actions"
@@ -20,11 +21,16 @@ const (
 	heldProject                    // "project": every service of it
 	heldFrom                       // "from": a project that is copied
 	heldDomain                     // "name": the app a domain sends to
+	heldMembers                    // "members": the services put in a shared network
+	heldNetwork                    // "network": the services that are in it
 )
 
 // heldRules holds every registered action that is not a read and takes no "service". A test
 // goes over the registry, so a new one fails until someone decides here.
 var heldRules = map[string]heldRef{
+	// Plan 0053: a held app's networks are not changed.
+	"networks.save": heldProject, "networks.delete": heldProject, "networks.preset": heldProject,
+	"networks.shared_create": heldMembers, "networks.shared_delete": heldNetwork, "networks.test": heldNone,
 	"compose.deploy":      heldProject,
 	"databases.create":    heldProject,
 	"services.create":     heldProject,
@@ -35,6 +41,11 @@ var heldRules = map[string]heldRef{
 	"environments.delete": heldProject,
 	"environments.set":    heldProject,
 	"projects.clone":      heldFrom,
+	"projects.layout_set": heldNone,    // layout only
+	"projects.about_set":  heldNone,    // labels only
+	"projects.delete":     heldProject, // it deletes every service
+	// Plan 0051: it changes what a next deploy gets, and a held app is not deployed by it.
+	"projects.variables_set": heldNone,
 
 	"domains.dns_fix":         heldDomain,
 	"domains.dns_set":         heldDomain,
@@ -53,6 +64,7 @@ var heldRules = map[string]heldRef{
 	// Plan 0046 G.
 	"domains.use_internal_ca":     heldDomain,
 	"certificates.renew_internal": heldDomain,
+	"auth.login_reset":            heldNone, // one person's login, console only
 	"internal_ca.create":          heldNone,
 	"internal_ca.replace":         heldNone,
 	"internal_ca.remove":          heldNone,
@@ -61,7 +73,9 @@ var heldRules = map[string]heldRef{
 
 	"services.promote": heldNone, // "from" and "to" are services
 
+	"state.outside_remove":      heldNone, // an app without a row
 	"services.confirm_restored": heldNone, // ends a restore's hold only; the resync still leaves a held app alone
+	"missed_pushes.run":         heldNone, // system only; notes commits and changes no app
 
 	// Previews (plan 0045): previews copy a project, so they are not set up on a held one.
 	// An event and a new hook secret change no service (settle asks before it copies).
@@ -93,7 +107,15 @@ var heldRules = map[string]heldRef{
 	"git_tokens.delete": heldNone, "git_tokens.set": heldNone,
 	"github.complete": heldNone, "github.disconnect": heldNone, "github.manifest": heldNone,
 	"guard.settings_set": heldNone, "shield.console_apply": heldNone, "state.set_passphrase": heldNone,
-	"host.reboot": heldNone, "host.update_recorded": heldNone, "host.updates_check": heldNone, "host.updates_upgrade": heldNone,
+	"state.upload_begin": heldNone, "state.restore_try": heldNone, "state.restore": heldNone, "state.restore_back": heldNone,
+	"host.reboot": heldNone, "host.jobs_enable": heldNone, "host.job_recorded": heldNone,
+	"host.autoupdates_set": heldNone, "host.disk_clean_logs": heldNone, "host.disk_clean_packages": heldNone,
+	"host.service_control": heldNone, "host.service_control_important": heldNone, "host.swap_make": heldNone,
+	"host.swap_remove": heldNone, "host.timezone_set": heldNone, "host.updates_set": heldNone,
+	"host.ssh_key_add": heldNone, "host.ssh_key_remove": heldNone, "host.terminal_on": heldNone, "host.terminal_off": heldNone,
+	"host.folder_allow": heldNone, "host.folder_remove": heldNone, "host.repair_serverdock": heldNone, "host.repair_packages": heldNone,
+	"host.firewall_set": heldNone, "host.firewall_keep": heldNone, "host.firewall_back": heldNone, "host.firewall_recorded": heldNone,
+	"host.update_recorded": heldNone, "host.updates_check": heldNone, "host.updates_upgrade": heldNone,
 	"housekeeping.run_now": heldNone, "housekeeping.set": heldNone, "housekeeping.set_task": heldNone,
 	"members.invite": heldNone, "members.invite_cancel": heldNone, "members.remove": heldNone,
 	"members.set_role": heldNone, "members.sign_out": heldNone,
@@ -110,9 +132,10 @@ var heldRules = map[string]heldRef{
 	"tunnel.create": heldNone, "tunnel.remove": heldNone, "tunnel.retry": heldNone,
 	// Only the scheduler runs these, for a job that was judged when it was queued and picked.
 	"backups.run_scheduled": heldNone, "backups.run_scheduled_test": heldNone, "volumes.run_scheduled": heldNone, "autoupdate.run": heldNone,
-	"jobs.run_backup": heldNone, "jobs.run_restart": heldNone, "jobs.run_restore_test": heldNone,
+	"jobs.run_backup": heldNone, "jobs.run_restart": heldNone, "jobs.run_stop": heldNone, "jobs.run_start": heldNone, "jobs.run_restore_test": heldNone,
 	"jobs.run_volume_backup": heldNone, "jobs.run_volume_restore": heldNone, "jobs.run_preview_step": heldNone,
-	"reconciler.remove_network": heldNone, "reconciler.finish_deploy": heldNone, "reconciler.remove_container": heldNone, // the resync leaves a held app alone
+	"reconciler.remove_network": heldNone, "reconciler.finish_deploy": heldNone, "reconciler.stop_stopped": heldNone, "reconciler.remove_container": heldNone, // the resync leaves a held app alone
+	"reconciler.start_outside": heldNone, // it starts only what its own deploy stopped
 }
 
 // HeldDecided reports whether the guard knows how a changing action without a "service" in
@@ -169,6 +192,21 @@ func (d *svcDeps) actionServices(ctx context.Context, name string, in any) ([]in
 		if err := ofProject(project); err != nil {
 			return nil, err
 		}
+		if name == "networks.save" { // it may name a service of another project
+			join, _ := refs["join"].([]any)
+			leave, _ := refs["leave"].([]any)
+			for _, m := range slices.Concat(join, leave) {
+				f, _ := m.(map[string]any)
+				other, _ := f["project"].(string)
+				service, _ := f["service"].(string)
+				if other == "" {
+					continue // a service of the project, taken above
+				}
+				if err := add(`SELECT s.id FROM services s JOIN projects p ON p.id = s.project_id WHERE p.name = ? AND s.name = ?`, other, service); err != nil {
+					return nil, err
+				}
+			}
+		}
 		if name == "environments.create" {
 			from, _ := refs["from"].(string)
 			source, err := environmentProject(ctx, d.DB.R, project, from)
@@ -180,6 +218,21 @@ func (d *svcDeps) actionServices(ctx context.Context, name string, in any) ([]in
 				if err := ofProject(source); err != nil {
 					return nil, err
 				}
+			}
+		}
+	case heldNetwork:
+		id, _ := refs["network"].(float64)
+		if err := add(`SELECT service_id FROM network_members WHERE network_id = ?`, int64(id)); err != nil {
+			return nil, err
+		}
+	case heldMembers:
+		members, _ := refs["members"].([]any)
+		for _, m := range members {
+			f, _ := m.(map[string]any)
+			project, _ := f["project"].(string)
+			service, _ := f["service"].(string)
+			if err := add(`SELECT s.id FROM services s JOIN projects p ON p.id = s.project_id WHERE p.name = ? AND s.name = ?`, project, service); err != nil {
+				return nil, err
 			}
 		}
 	case heldFrom:
@@ -225,5 +278,5 @@ func (d *svcDeps) heldGuard(ctx context.Context, name string, in any) error {
 // deletesReturned: what stays possible for an app that was given back, the only way out of
 // that adoption. The job of a delete runs through the registry too.
 func deletesReturned(action string) bool {
-	return action == "services.delete" || action == "jobs.run_service_delete" || action == "environments.delete"
+	return action == "services.delete" || action == "jobs.run_service_delete" || action == "environments.delete" || action == "projects.delete"
 }

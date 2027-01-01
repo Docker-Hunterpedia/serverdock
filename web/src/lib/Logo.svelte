@@ -4,7 +4,7 @@
 	let { big = false }: { big?: boolean } = $props();
 </script>
 
-<svg class="logo" class:big viewBox="150 28 242 268" aria-hidden="true" focusable="false">
+<svg class={['logo', { big }]} viewBox="150 28 242 268" aria-hidden="true" focusable="false">
 	<path
 		d="M174 38H258C332 38 382 89 382 162C382 235 332 286 258 286H174L208 245H255C305 245 335 211 335 162C335 113 305 79 255 79H208Z"
 		fill="currentColor"

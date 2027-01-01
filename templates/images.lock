@@ -4,6 +4,7 @@
 [images]
 "ghcr.io/umami-software/umami:3.5.1" = "sha256:3a7d6bc4a873db874c0674fd38cddb2507d416dc7beccacd19e2d196d02222a0"
 "ghcr.io/umami-software/umami:3.4.1" = "sha256:e69d1a7932e9dab0fc523edc7be1f3a53f3c261f57856fc2167ae74a8fc022e8"
+"postgres:17.11-alpine" = "sha256:e5d2edd28b1f8d40a0a6c0c9cdc545b19b56a0d5d88f94bc11a97d970d4700d0"
 "postgres:17.6-alpine" = "sha256:ef257d85f76e48da1c64832459b59fcaba1a4dac97bf5d7450c77753542eee94"
 "ghcr.io/louislam/uptime-kuma:2.5.13" = "sha256:d4cc60d8f4f2b103425ae4206ddbb2f2cc8f01b3280c7b9f9b4f1a5dc9eb279e"
 "ghcr.io/louislam/uptime-kuma:2.5.12" = "sha256:8e4b6bef96417ec98a35dc103c99cc64fc229a01e584e56d95d9004d2003c02a"

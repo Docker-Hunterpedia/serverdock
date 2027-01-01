@@ -20,6 +20,7 @@
 	import { deletionRecords } from '../../../../lib/dns';
 	import { PRODUCTION, adoptable, environmentNameError, isPreview, onlyChannels, type ProjectRef } from '../../../../lib/environments';
 	import { promoteFlow, type Promoted } from '../../../../lib/promote';
+	import { lastServiceLines } from '../../../../lib/sharedvars';
 	import { deployPath, getService, listServices, loadErrorMessage, mutationMessage, servicePath, type Service } from '../../../../lib/services';
 
 	type Schemas = components['schemas'];
@@ -27,6 +28,7 @@
 	type Env = NonNullable<Info['environments']>[number];
 	type EnvService = NonNullable<Env['services']>[number];
 	type Diff = Schemas['EnvironmentsDiffOutput'];
+	type SharedSets = Schemas['ProjectsVariablesOutput'];
 
 	const project = $derived(page.url.searchParams.get('project') ?? '');
 
@@ -307,13 +309,16 @@
 		const name = env.project;
 		const list = (env.services ?? []).map((s) => s.name);
 		const p = shown;
+		if (!list.length) return removeEmpty(env);
 		const lock = begin('Reading what the delete touches…');
 		if (!lock) return;
 		let after: string[];
 		let dns: Awaited<ReturnType<typeof deletionRecords>>;
 		let found: Service[];
+		let variables: string[] = [];
 		try {
 			after = await channelLines(name);
+			variables = await runAction<SharedSets>('projects.variables', { project: name }).then((v) => lastServiceLines(v, true)).catch(() => []);
 			dns = await deletionRecords(list.map((s) => `${name}/${s}`));
 			// Read now, the detached ones too (only services.get lists them): these are what may be deleted.
 			found = await Promise.all(list.map((s) => getService(`${name}/${s}`)));
@@ -335,7 +340,8 @@
 				...(why ? [why] : []),
 				`This deletes every service of ${name}: ${list.join(', ')}. Their containers stop, and their deploy history and logs go. Databases are deleted last. This cannot be undone.`,
 				`The environment goes with its last service. A service created in ${name} again makes a project that stands alone, with SD_ENV=production.`,
-				...dns.lines
+				...dns.lines,
+				...variables
 			],
 			option: dns.option,
 			...(volumes.length ? { list: { heading: 'Volumes of these services:', items: volumes.map((v) => v.words) } } : {}),
@@ -390,6 +396,28 @@
 		if (now) await remove(now, changed);
 	}
 
+	/** An environment with no service: only its name goes. */
+	async function removeEmpty(env: Env) {
+		const name = env.project;
+		const p = shown;
+		const ok = await confirmDialog?.ask({ title: `Delete the ${env.environment} environment?`, lines: [`It has no services. The project ${name} goes, with the variables of this environment.`], confirm: `Delete ${name}` });
+		if (!ok || shown !== p) return;
+		const end = begin('Delete request sent, waiting for the answer…');
+		if (!end) return;
+		try {
+			await runAction('environments.delete', { project: name, services: [] }, undefined, name);
+			if (shown !== p) return;
+			await load(false);
+			await report(`${name} is deleted.`);
+		} catch (e) {
+			if (shown !== p) return;
+			await load(false);
+			await failure(e, 'Nothing was deleted.');
+		} finally {
+			end();
+		}
+	}
+
 	const canAdd = $derived(!!info && !gone && !loadFailed && !info.production_missing && isAdmin());
 	const clonePath = (p: string, extra = '') => `/services/clone?project=${encodeURIComponent(p)}${extra}`;
 </script>
@@ -439,7 +467,7 @@
 	{/if}
 
 	{#if promoted}
-		{@const [pp, pn] = promoted.to.split('/')}
+		{const [pp, pn] = $derived(promoted.to.split('/'))}
 		<p class="banner" data-testid="promoted"><a href={deployPath(pp, pn, promoted.deploy)}>Follow deploy #{promoted.deploy} of {promoted.to}</a>{#if promoted.notice}. {promoted.notice}{/if}</p>
 	{/if}
 	{#if adopted}
@@ -449,7 +477,7 @@
 				<p>Open each app to redeploy it:</p>
 				<ul>
 					{#each adopted.services as ref (ref)}
-						{@const [ap, an] = ref.split('/')}
+						{const [ap, an] = $derived(ref.split('/'))}
 						<li><a href={servicePath({ project: ap, name: an })}>{ref}</a></li>
 					{/each}
 				</ul>
@@ -472,13 +500,13 @@
 				{#if key === 'service'}
 					<span class="wrap">{name}</span>
 				{:else}
-					{@const c = cellOf(key, name)}
+					{const c = $derived(cellOf(key, name))}
 					{#if !c.svc}
 						<span class="muted">Not in {c.env.environment}</span>
 					{:else}
-						{@const ref = `${c.env.project}/${name}`}
-						{@const row = byRef.get(ref)}
-						{@const to = promoteTarget(c.env, c.svc)}
+						{const ref = $derived(`${c.env.project}/${name}`)}
+						{const row = $derived(byRef.get(ref))}
+						{const to = $derived(promoteTarget(c.env, c.svc))}
 						<span class="line"><a href={servicePath({ project: c.env.project, name })}><span class="sr">{ref}: </span>{c.svc.deploy == null ? 'Not live' : `Deploy #${c.svc.deploy}`}</a> <StateBadge state={c.svc.state} /></span>
 						<span class="small wrap"><code>{c.svc.image}</code>{#if c.svc.commit}{' '}commit <code>{c.svc.commit.slice(0, 7)}</code>{/if}</span>
 						{#if row?.database}<span class="small">Database: not promoted</span>{/if}

@@ -14,6 +14,7 @@
 	import EnvironmentSwitcher from '../../../../../lib/EnvironmentSwitcher.svelte';
 	import Field from '../../../../../lib/Field.svelte';
 	import FormDialog from '../../../../../lib/FormDialog.svelte';
+	import GuideLink from '../../../../../lib/GuideLink.svelte';
 	import { focusStatus } from '../../../../../lib/focus';
 	import TargetSelect from '../../../../../lib/TargetSelect.svelte';
 	import { leftWords, type Target, type Targets, type TargetUse } from '../../../../../lib/targets';
@@ -24,7 +25,7 @@
 	import ResponsiveTable from '../../../../../lib/ResponsiveTable.svelte';
 	import { upgradeNews } from '../../../../../lib/upgrades';
 	import { previewNumber } from '../../../../../lib/previews';
-	import { PRESETS, backupState, engineLabel, kindWord, listDatabases, presetOf, scheduleWords, size, testWords, type Backup, type BackupList, type Database, type Queued, type ScheduleOutput } from '../../../../../lib/databases';
+	import { PRESETS, backupState, engineLabel, kindWord, listDatabases, presetOf, scheduleWords, size, testWords, LOCKED_BACKUP_URL, LOCK_WAIT, type Backup, type BackupList, type Database, type Queued, type ScheduleOutput } from '../../../../../lib/databases';
 	import { DATABASE_OPEN, DATABASE_UNCHECKED, listServices, loadErrorMessage } from '../../../../../lib/services';
 	import { absolute } from '../../../../../lib/time';
 	import { takeDbCreated } from '../../../../../lib/flow.svelte';
@@ -378,7 +379,7 @@
 
 	<Card id="backups" title="Backups" wide>
 		{#if list}
-			{@const t = list.restore_test}
+			{const t = $derived(list.restore_test)}
 			<p class="tested"><StatusIcon name={t?.state === 'failed' ? 'error' : t?.state === 'passed' ? 'ok' : 'info'} /> <span>{testWords(t, loadedAt)}</span></p>
 			{#if may && !preview}
 				<div class="actions">
@@ -405,7 +406,7 @@
 					{#if key === 'id'}
 						{b.id}
 					{:else if key === 'state'}
-						{@const s = backupState(b.state)}
+						{const s = $derived(backupState(b.state))}
 						{#if b.state === 'missing'}
 							<span class="gone"
 								><svg class="goneicon" viewBox="0 0 16 16" aria-hidden="true" focusable="false"><circle cx="8" cy="8" r="6.75" /><path d="M3.3 12.7 12.7 3.3" /></svg>{s.word}</span
@@ -415,6 +416,7 @@
 							<Badge symbol={s.symbol} icon={s.icon} word={s.word} tone={s.tone} />
 						{/if}
 						{#if b.error}<p class="small">{b.error}</p>{/if}
+						{#if b.error?.startsWith(LOCK_WAIT)}<GuideLink href={LOCKED_BACKUP_URL} about="a backup that waits for a locked table" />{/if}
 					{:else if key === 'kind'}
 						{kindWord(b.kind)}
 					{:else if key === 'size'}
@@ -437,7 +439,7 @@
 		<Card id="restores" title="Restores">
 			<ul class="rows restores">
 				{#each list.restores as r (r.id)}
-					{@const s = backupState(r.state)}
+					{const s = $derived(backupState(r.state))}
 					<li>
 						<Badge symbol={s.symbol} icon={s.icon} word={s.word} tone={s.tone} /> From backup {r.backup}, {absolute(r.started_at)}{#if r.pre_backup}; backup {r.pre_backup} was taken just before{/if}.
 						{#if r.error}<p class="small">{r.error}</p>{/if}

@@ -80,6 +80,7 @@ Legend: **P1** MVP · **P2** multi-server & builds · **P3** switching, ShieldDo
 | Local server managed in-process (single binary) | P1 | Beszel/PocketBase model |
 | Remote servers via **outbound agent** (works behind NAT/CGNAT, no inbound ports, no stored SSH keys) | P2 | Portainer Edge, Komodo. **Built (M10a/M10b, plans 0028 and 0031, ADR 0027, ADR 0030):** per-server enrollment and certificate, no shared token; image services deployed to an enrolled server with the same health gate, blue-green or stop-first switch and rollback; each remote server serves its own domains with `serverdock agent --proxy`; honest per-server state (never healthy unseen, "not available" for metrics); the Servers page. Since then also there: builds from Git and from a folder you send (plan 0045), volume backups (plan 0042), the Docker page and moving apps (plan 0046). Not yet for remote servers: Compose services, databases, public ports, static sites, bind mounts, templates, adoption, uploaded certificates, metrics and crash alerts |
 | One-time SSH-assisted agent install (key used once, then discarded) | P2 | ours (**built**, M10c, plan 0032, shipped in v0.1.1) |
+| The server's own pages: overview, services, logs, updates, disk, terminal, settings, check everything with fixes, repair (**built, plan 0049**, [guide](guides/your-server.md); on the server ServerDock runs on, connected servers come with 3D) | P1 | [ADR 0054](decisions/0054-root-helper-for-buttons.md) |
 | Server overview: Docker info, disk, cgroup, OS updates available (Docker of connected servers **built, plan 0046**; system updates of connected servers open) | P2 | |
 | Private networking between servers (WireGuard mesh) | P5 | Uncloud |
 | Cloud provisioning (Hetzner first) | P5 | Coolify |
@@ -150,7 +151,7 @@ These are features competitors have that the first draft missed. They were found
 | Feature | Phase | From |
 |---|---|---|
 | Private registry credentials (GHCR, Docker Hub, self-hosted) | P1 | all |
-| Persistent volumes & bind mounts (policy-checked), per-project private network with service DNS names | P1 | all, Uncloud |
+| Persistent volumes & bind mounts (policy-checked), per-project private network with service DNS names | P1 | all, Uncloud. Own and shared networks and "no internet" per service (plan 0053; [guide](guides/networks.md)) |
 | Automatic disk cleanup: old images (per-service versions kept, 1–10), with a disk-use breakdown; never removes what ServerDock did not pull | P1 | common pain (disk full) |
 | Docker resources view: all containers, images, volumes, networks on a server (incl. ones ServerDock didn't create), prune with preview | P1 | Dokploy, Portainer. **Built (plan 0022, ADR 0025):** a read-only Docker page with four tabs; clean-up of foreign objects only by an admin after a preview, a typed confirmation, in a signed-in session; never unattended |
 | Multiple processes from one repo (web + worker), replicas on one server (**built, plan 0043**; [guide](guides/workers-and-copies.md)) | P2 | Dokku (Procfile), Coolify |
@@ -163,12 +164,14 @@ These are features competitors have that the first draft missed. They were found
 | Custom proxy config snippets (advanced escape hatch) | P4 | Coolify |
 | Project export/import between ServerDock instances | P3 | Dokploy, Coolify |
 | Server hardening checks: pending security updates, SSH password login, open ports, firewall status | **P1** | 1Panel, Coolify (OS patching). Moved to P1 by QSEC-1 and built as ShieldDock's host checks ([plan 0015](plans/0015-abuse-and-host-protection.md) P1-1); installing and restarting are run from the panel (next row) |
-| Server (Linux) updates from the panel: check, install (`apt-get upgrade`) and restart from Settings › Updates, with a live log; root runs three fixed operations behind dormant path units | **P1** | Plan 0030, [ADR 0028](decisions/0028-host-updates-from-the-panel.md); opt out with `--no-host-updates` |
+| Server (Linux) updates from the panel: check, install (`apt-get upgrade`) and restart from the server's Updates tab, with a live log; root runs three fixed operations behind dormant path units | **P1** | Plan 0030, [ADR 0028](decisions/0028-host-updates-from-the-panel.md); opt out with `--no-host-updates` |
 | Scriptable procedures / multi-step actions (built on the action registry) | P5 | Komodo |
 | Same app on several servers with load balancing | P5 | Coolify, Dokploy (Swarm) |
 | "Deploy to ServerDock" shareable links / buttons | P5 | Openship |
 | GitHub Actions self-hosted runners on builder servers | P5 | Coolify |
 | Error tracking (Sentry-compatible) as an optional plugin, not core | P5 | Temps |
+
+**Built (plan 0051):** one page per project (canvas, grid, previews, variables, settings), shared variables for a project or environment, title and description, empty environments, delete a whole project.
 
 ### Coverage check
 

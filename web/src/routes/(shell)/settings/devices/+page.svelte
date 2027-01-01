@@ -164,7 +164,7 @@
 			{:else if can === 'blocked'}
 				<p><StatusIcon name="warn" /> Notifications are blocked in your browser for this site. Allow them in the browser's settings, then reload this page.</p>
 			{:else if on}
-				{@const mine = devices.find((d) => d.id === here?.id)}
+				{const mine = $derived(devices.find((d) => d.id === here?.id))}
 				<p><StatusIcon name="ok" /> This device gets your alerts.</p>
 				{#if mine}<div class="actions"><button type="button" onclick={() => void remove(mine, 'c-this-title')}>Switch off on this device</button></div>{/if}
 			{:else}

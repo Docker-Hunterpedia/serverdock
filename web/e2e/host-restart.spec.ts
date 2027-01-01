@@ -87,7 +87,7 @@ test.describe('Restart needed', () => {
 		const shown = await entry.innerText();
 		expect(shown).toContain('…'); // the detail is cut
 		expect(shown).not.toContain('start them again');
-		await expect(entry.getByRole('link', { name: 'Restart server', exact: true })).toHaveAttribute('href', '/settings/updates#server-updates');
+		await expect(entry.getByRole('link', { name: 'Restart server', exact: true })).toHaveAttribute('href', '/servers/local/updates');
 		await expect(entry.getByRole('link')).toHaveCount(2);
 		await expect(entry.locator('code')).toHaveCount(0);
 		const guide = entry.getByRole('link', { name: GUIDE_NAME, exact: true });

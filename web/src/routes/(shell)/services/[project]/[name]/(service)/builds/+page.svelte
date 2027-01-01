@@ -30,6 +30,13 @@
 	import { getConfigFile, mark, overriddenNotice, type ConfigFile } from '../../../../../../../lib/configfile';
 	import ConfirmDialog from '../../../../../../../lib/ConfirmDialog.svelte';
 	import FormDialog from '../../../../../../../lib/FormDialog.svelte';
+	import GuideLink from '../../../../../../../lib/GuideLink.svelte';
+	import WhyCard from '../../../../../../../lib/WhyCard.svelte';
+	import { deployLines } from '../../../../../../../lib/pushcheck';
+	import { takeBuildQueued } from '../../../../../../../lib/flow.svelte';
+	import { closed } from '../../../../../../../lib/me.svelte';
+	import { docUrl } from '../../../../../../../lib/site';
+	import { whyBuildFailed } from '../../../../../../../lib/whyfailed';
 	import GitSourceForm from '../../../../../../../lib/GitSourceForm.svelte';
 	import ResponsiveTable from '../../../../../../../lib/ResponsiveTable.svelte';
 	import WebhookCard from '../../../../../../../lib/WebhookCard.svelte';
@@ -169,7 +176,12 @@
 			if (isAdmin()) void loadBuilders();
 		};
 		void loadHook();
-		void loadBuilds();
+		const queued = takeBuildQueued(ctx.ref);
+		void loadBuilds().then(async () => {
+			if (queued === undefined) return;
+			await select(queued);
+			ctx.say(`Build #${queued} is queued; it deploys when it succeeds.`);
+		});
 		void loadChoices();
 		if (isAdmin()) void loadBuilders();
 		return () => {
@@ -228,6 +240,11 @@
 	async function startBuild() {
 		if (!git || !ctx.idle()) return;
 		const ref = ctx.ref;
+		const check = svc.push_check;
+		if (check?.warning) {
+			const ok = await confirmDialog?.ask({ title: `Build and deploy ${ref}?`, lines: deployLines(check), confirm: 'Build and deploy' });
+			if (!ok || ctx.ref !== ref) return;
+		}
 		const end = ctx.begin('Build request sent, waiting for the answer…');
 		if (!end) return;
 		try {
@@ -315,6 +332,7 @@
 <FormDialog bind:this={formDialog} />
 
 <div class="stack"><Card landmark={false} id="c-source" title="Source" subpage testid="card-source">
+	{#snippet actions()}<GuideLink href={docUrl('guides/missed-pushes/')} about="pushes missed while ServerDock was down" />{/snippet}
 	{#if editing}
 		<GitSourceForm initial={git} {tokens} {github} busy={saving} confirm={git ? 'Save source' : 'Save and build from git'} onsave={saveGit} oncancel={() => showSource(false)} dockerfileMark={mark(config, 'build.dockerfile')} railpack={!svc.static || svc.static.dir.startsWith('/')} />
 	{:else if git}
@@ -422,12 +440,12 @@
 					{#if key === 'number'}
 						<button type="button" class="linklike" aria-pressed={selected === b.number} onclick={() => void select(b.number)}>{#if selected === b.number}<span class="mark" aria-hidden="true">▸</span>{/if}Build #{b.number}<span class="sr"> (show its log)</span>{#if selected === b.number}<!-- the pressed state already says it to a screen reader; the word says it to the eye, also in forced colours --><span aria-hidden="true" class="open">(open)</span>{/if}</button>
 					{:else if key === 'state'}
-						{@const s = buildState(b.status)}
+						{const s = $derived(buildState(b.status))}
 						<Badge symbol={s.symbol} icon={s.icon} word={s.word} tone={tone(b.status)} class="build-state" />
 					{:else if key === 'commit' && b.source === 'upload'}
 						Uploaded folder
 					{:else if key === 'commit'}
-						{@const href = commitURL(git?.repo_url, b.commit)}
+						{const href = $derived(commitURL(git?.repo_url, b.commit))}
 						{#if href}<a {href} target="_blank" rel="noopener noreferrer"><code>{shortCommit(b.commit)}</code><span class="sr"> (opens GitHub)</span></a>{:else if shortCommit(b.commit)}<code>{shortCommit(b.commit)}</code>{:else}<span class="muted"><span aria-hidden="true">◌</span> Not fetched</span>{/if}
 					{:else if key === 'trigger'}
 						{triggerWord(b.trigger)}
@@ -447,8 +465,8 @@
 				{#if !detail}
 					<p class="note">Loading the build…</p>
 				{:else}
-					{@const b = detail.build}
-					{@const s = buildState(b.status)}
+					{const b = $derived(detail.build)}
+					{const s = $derived(buildState(b.status))}
 					<dl class="kv wide">
 						<dt>State</dt>
 						<dd><Badge symbol={s.symbol} icon={s.icon} word={s.word} tone={tone(b.status)} class="build-state" />{#if buildUnfinished(b.status) && stageWord(b.stage)}{' '}<span class="muted">· {stageWord(b.stage)}</span>{/if}</dd>
@@ -475,11 +493,22 @@
 						<dd>{b.finished_at ? absolute(b.finished_at) : buildUnfinished(b.status) ? 'Not finished' : 'Unknown'}</dd>
 					</dl>
 					{#if b.status === 'queued' && detail.waits_for_build}
-						{@const ahead = detail.waits_for_build}
+						{const ahead = $derived(detail.waits_for_build)}
 						<p data-testid="waits-for-build">Waits for <a href="/services/{ahead.service.split('/').map(encodeURIComponent).join('/')}/builds">build #{ahead.build} of {ahead.service}</a>, which can be cancelled there.</p>
 					{/if}
 					{#if b.status === 'failed' || b.status === 'cancelled' || b.status === 'superseded'}
-						<p class="warn" data-testid="build-reason"><StatusIcon name="error" /> {b.reason || (b.status === 'failed' ? 'The build failed. The log below may say why.' : `The build was ${s.word.toLowerCase()}.`)}</p>
+						{#if b.status === 'failed'}
+							{const why = $derived(whyBuildFailed({ project: ctx.project, name: ctx.name, build: b, server: svc.server, admin: isAdmin(), open: (href) => !closed(href) }))}
+							<div class="why" data-testid="why-failed">
+								<div class="why-head">
+									<h4>Why it failed</h4>
+									<GuideLink href={docUrl('guides/why-a-deploy-failed/')} about="why a build failed" />
+								</div>
+								{#key b.number}<WhyCard {why} reason={b.reason || 'The build failed. The log below may say why.'} reasonTestid="build-reason" />{/key}
+							</div>
+						{:else}
+							<p class="warn" data-testid="build-reason"><StatusIcon name="error" /> {b.reason || `The build was ${s.word.toLowerCase()}.`}</p>
+						{/if}
 						{#if b.source === 'upload'}<p>The uploaded files are not kept. Run <code>serverdock up</code> again to try once more.</p>{/if}
 					{/if}
 					{#if b.deploy}<p>It queued <a href={deployPath(ctx.project, ctx.name, b.deploy)}>deploy #{b.deploy}</a>.</p>{/if}
@@ -522,6 +551,25 @@
 	}
 	.muted {
 		color: var(--muted);
+	}
+	.why {
+		margin: 0.75rem 0;
+		padding: 0.75rem 1rem;
+		border: 1px solid var(--line);
+		border-radius: 0.75rem;
+		min-width: 0;
+	}
+	.why-head {
+		display: flex;
+		flex-wrap: wrap;
+		align-items: center;
+		justify-content: space-between;
+		gap: 0.5rem;
+		margin-bottom: 0.5rem;
+	}
+	.why-head h4 {
+		margin: 0;
+		font-size: 0.9375rem;
 	}
 	.warn {
 		font-weight: 600;

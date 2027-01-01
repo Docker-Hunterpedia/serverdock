@@ -183,6 +183,9 @@ type ContainerState struct {
 	// Volumes are the named volumes an owned container mounts (plan 0042), from the local
 	// agent, and from an enrolled one that is asked only: ServerDock looks for data its records do not know.
 	Volumes []StateVolume `json:"volumes,omitempty"`
+	// Process names the extra process (plan 0043) a container is of. From the local agent only:
+	// only this server's containers are measured (plan 0067 D6).
+	Process string `json:"process,omitempty"`
 }
 
 // LabelConvert (the deploy) and LabelConvertService (the service) mark a database helper of an
@@ -493,6 +496,8 @@ type ProjectNetworkArgs struct {
 	Name    string `json:"name"`
 	Subnet  string `json:"subnet"`
 	Project int64  `json:"project"`
+	// Avoid are recorded ranges the agent keeps clear of when it picks one (plan 0053).
+	Avoid []string `json:"avoid,omitempty"`
 }
 
 // ProjectNetworkResult is the project_network_ensure result.

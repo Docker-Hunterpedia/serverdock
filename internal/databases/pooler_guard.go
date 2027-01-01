@@ -29,6 +29,9 @@ const (
 // poolerRules decides every service action that is not a read. A test goes over the registered
 // actions.
 var poolerRules = map[string]int{
+	// Plan 0053: its own handler refuses a pooler, which is always in its database's networks.
+	// The guard's words would send the person to the card, which has no network setting.
+	"services.networks_set": poolerAllowed,
 	// Running what is there, its limits and its end.
 	"services.create":          poolerAllowed, // of a new service: there is no pooler yet
 	"services.delete":          poolerAllowed,
@@ -36,6 +39,8 @@ var poolerRules = map[string]int{
 	"services.redeploy":        poolerAllowed,
 	"services.rollback":        poolerAllowed, // the card then says what the live one lacks
 	"services.restart":         poolerAllowed,
+	"services.stop":            poolerAllowed, // an administrator's (services.stop refuses a member)
+	"services.start":           poolerAllowed,
 	"services.set_resources":   poolerAllowed,
 	"services.remove_versions": poolerAllowed,
 	"services.auto_update_off": poolerAllowed,

@@ -12,6 +12,7 @@
 	import ProjectCard from '../../lib/ProjectCard.svelte';
 	import ViewToggle from '../../lib/ViewToggle.svelte';
 	import { groupProjects } from '../../lib/projects';
+	import type { ProjectRef } from '../../lib/environments';
 	import { isDeploying } from '../../lib/serviceslist';
 	import { ApiError, runAction, signedOutReason } from '../../lib/api';
 	import { listServers, type ServerRow } from '../../lib/servers';
@@ -39,7 +40,7 @@
 		getDocker,
 		getChecks,
 		getExposure,
-		listServices,
+		listProjectRefs, listServices,
 		loadErrorMessage,
 		safeDocs,
 		servicePath,
@@ -116,7 +117,7 @@
 		clearTimeout(clearTimer);
 		status = announce ? 'Refreshing the projects…' : '';
 		try {
-			const [list, exp, dock, chk, dl, pn, mnt, shd, stp, svr, chg] = await Promise.all([
+			const [list, exp, dock, chk, dl, pn, mnt, shd, stp, svr, chg, prj] = await Promise.all([
 				listServices(c.signal),
 				ask('system.exposure', () => getExposure(c.signal)),
 				ask('system.docker', () => getDocker(c.signal)),
@@ -135,7 +136,8 @@
 				ask('shield.status', () => getShield(c.signal)),
 				ask('overview.setup', () => getSetup(c.signal)),
 				ask('servers.list', () => listServers(c.signal)),
-				ask('changes.list', () => runAction<{ pending: number }>('changes.list', { brief: true }, c.signal))
+				ask('changes.list', () => runAction<{ pending: number }>('changes.list', { brief: true }, c.signal)),
+				ask('projects.list', () => listProjectRefs(c.signal))
 			]);
 			// Secure sign-in is read only while the checklist shows; if it cannot be read the item is left out.
 			// Whether the panel can install or restart is read only when a warning would offer it.
@@ -154,6 +156,7 @@
 			host = hu?.x;
 			serverRows = svr.x?.servers;
 			requests = chg.x?.pending;
+			refs = prj.x ?? [];
 			setup = stp.x;
 			loadedAt = new Date().toISOString();
 			if (announce) {
@@ -324,9 +327,10 @@
 	let newProject: NewProject | undefined = $state();
 	let query = $state('');
 	type Show = 'all' | 'deploying' | 'attention';
+	let refs: ProjectRef[] = $state.raw([]);
 	let show: Show = $state('all');
 	const attn = (s: Service) => attentionOf(s).length > 0;
-	const projects = $derived(groupProjects(services ?? [], attn));
+	const projects = $derived(groupProjects(services ?? [], attn, refs));
 	const deploying = $derived((services ?? []).filter(isDeploying));
 	const failed = $derived((services ?? []).filter((s) => s.last_deploy?.status === 'failed'));
 	const running = $derived((services ?? []).filter((s) => s.state === 'running').length);
@@ -339,7 +343,7 @@
 	]);
 	const q = $derived(query.trim().toLowerCase());
 	const shown = $derived(
-		projects.filter((p) => (show === 'all' || (show === 'deploying' ? p.deploying > 0 : p.bad > 0)) && (q === '' || p.name.toLowerCase().includes(q) || p.services.some((s) => `${s.name} ${s.image_ref} ${s.domains?.map((d) => d.name).join(' ') ?? ''}`.toLowerCase().includes(q))))
+		projects.filter((p) => (show === 'all' || (show === 'deploying' ? p.deploying > 0 : p.bad > 0)) && (q === '' || p.name.toLowerCase().includes(q) || p.title.toLowerCase().includes(q) || p.services.some((s) => `${s.name} ${s.image_ref} ${s.domains?.map((d) => d.name).join(' ') ?? ''}`.toLowerCase().includes(q))))
 	);
 	const connected = $derived((serverRows ?? []).filter((s) => s.status === 'connected' || s.kind === 'local').length);
 	const count = (n: number, one: string) => `${n} ${one}${n === 1 ? '' : 's'}`;
@@ -391,14 +395,14 @@
 	<p class="note">Loading the projects…</p>
 {:else}
 	{#if steps}
-		{@const doneN = steps.filter((x) => x.done).length}
+		{const doneN = $derived(steps.filter((x) => x.done).length)}
 		<div class="stack">
 			<Card id="gs" title="Getting started: {doneN} of {steps.length} done" testid="getting-started">
 				{#snippet actions()}<button type="button" class="quiet" onclick={hideSetup} aria-disabled={dismissBusy ? 'true' : undefined}>Hide this checklist</button>{/snippet}
 				<meter class="gsbar" aria-hidden="true" min="0" max={steps.length} value={doneN}></meter>
 				<ol class="steps" role="list">
 					{#each steps as st (st.id)}
-						<li class:done={st.done}>
+						<li class={{ done: st.done }}>
 							<span class="st"><span aria-hidden="true">{st.done ? '✓' : '○'}</span> {st.done ? 'Done' : 'To do'}</span>
 							<b>{st.title}</b>
 							{#if st.why}<span class="why">{st.why}</span>{/if}
@@ -443,6 +447,7 @@
 								{#if e.notice}<span class="wordtag">Notice</span>{/if}
 								{#if e.kind === 'service' && e.service}
 									<a href={servicePath(e.service)}>{e.service.service}</a>: {e.text}
+									{#if e.href}<div class="acts"><a href={e.href}>{e.hrefText}<span class="sr"> ({e.service.service})</span></a></div>{/if}
 								{:else if e.kind === 'check' && e.check}
 									<strong>{e.text}</strong>
 									{#if e.fix?.button}
@@ -454,7 +459,7 @@
 									{e.text}
 									<div class="acts"><button type="button" onclick={acknowledge} aria-disabled={ackBusy ? 'true' : undefined}>Acknowledge Docker version change ({docker.engine})</button></div>
 								{:else if e.kind === 'domain' && e.domain}
-									{@const d = e.domain}
+									{const d = $derived(e.domain)}
 									{e.text}
 									<div class="acts">
 										<a href={domainPath(d.service, d.name)}>Open details<span class="sr"> for {d.name}</span></a>

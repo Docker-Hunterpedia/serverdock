@@ -6,6 +6,7 @@ import (
 	"database/sql"
 	"errors"
 	"log/slog"
+	"os"
 	"strings"
 	"sync"
 	"testing"
@@ -336,4 +337,36 @@ func TestWriteTxDurableRestoreFailureKeepsTheCommitAndDropsTheConnection(t *test
 	if got := pragma(t, wc, "synchronous"); got != "1" {
 		t.Fatalf("the writer connection is still at synchronous=%s", got)
 	}
+}
+
+// A stop that cuts off a write and a read at the same time still merges the write-ahead log:
+// the commands that only read refuse a database with an unmerged one.
+func TestCloseMergesAfterInterruptedQueries(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.Chmod(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	st, err := Open(context.Background(), dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.W.Exec(`INSERT INTO meta(key, value) VALUES('x', 'y')`); err != nil {
+		t.Fatal(err)
+	}
+	for name, db := range map[string]*sql.DB{"write": st.W, "read": st.R} {
+		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Millisecond)
+		_, err := db.ExecContext(ctx, `WITH RECURSIVE c(n) AS (SELECT 1 UNION ALL SELECT n+1 FROM c WHERE n < 1000000000) SELECT max(n) FROM c`)
+		cancel()
+		if err == nil {
+			t.Fatalf("control: the query of the %s side was not cut off", name)
+		}
+	}
+	if err := st.Close(); err != nil {
+		t.Fatal(err)
+	}
+	ro, err := OpenReadOnly(dir, ReadOnlyOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = ro.Close()
 }

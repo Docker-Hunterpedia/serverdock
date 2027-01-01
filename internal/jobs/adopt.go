@@ -43,8 +43,8 @@ func adoptBusy(ctx context.Context, tx *sql.Tx, adoption int64, now string) erro
 		return &BusyError{"another adoption is under way"}
 	}
 	var kind string
-	err = tx.QueryRowContext(ctx, `SELECT kind FROM jobs WHERE (kind IN `+longKindsSQL()+` OR kind IN (?, ?, ?))
-		AND (state = 'running' OR state = 'queued' AND run_after <= ?) LIMIT 1`, KindUpdate, KindHostUpdate, KindAdoptReturn, now).Scan(&kind)
+	err = tx.QueryRowContext(ctx, `SELECT kind FROM jobs WHERE (kind IN `+longKindsSQL()+` OR kind IN (?, ?, ?, ?))
+		AND (state = 'running' OR state = 'queued' AND run_after <= ?) LIMIT 1`, KindUpdate, KindHostUpdate, KindHostJob, KindAdoptReturn, now).Scan(&kind)
 	switch {
 	case errors.Is(err, sql.ErrNoRows):
 		return nil

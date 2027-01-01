@@ -53,7 +53,7 @@
 </div>
 <p class="actions"><button type="button" onclick={ask} aria-disabled={busy ? 'true' : undefined}>Ask Cloudflare</button></p>
 <div data-testid="cf-result">
-	<p role="status" id="{id}-result" tabindex="-1" class:error={!!error}>{busy ? 'Asking Cloudflare…' : error || (out ? `Cloudflare answered: ${out.events.length} ${out.events.length === 1 ? 'event' : 'events'}.` : '')}</p>
+	<p role="status" id="{id}-result" tabindex="-1" class={{ error: !!error }}>{busy ? 'Asking Cloudflare…' : error || (out ? `Cloudflare answered: ${out.events.length} ${out.events.length === 1 ? 'event' : 'events'}.` : '')}</p>
 	{#if out}
 		<p>From {absolute(out.from)} to {absolute(out.to)}. {out.sampled} {out.scope}</p>
 		{#if out.cut}<p class="unknown-note">The time range was cut to what this zone allows: from {absolute(out.from)} to {absolute(out.to)}.</p>{/if}

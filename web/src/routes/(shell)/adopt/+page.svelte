@@ -273,7 +273,7 @@
 				{/if}
 
 				{#each plan.services as s (s.container_id)}
-					{@const id = s.container_id}
+					{const id = $derived(s.container_id)}
 					<section class="svc" aria-labelledby="{id}-h">
 						<h3 id="{id}-h">{s.container}{s.name && s.name !== s.container ? ` becomes ${plan.project}/${s.name}` : ''}</h3>
 						<p>{s.running ? 'Running' : 'Stopped'}. Image <code>{s.image ?? 'not read'}</code>{s.changed_files < 0 ? '. Whether files changed inside the container is not known; such files are not copied' : s.changed_files > 0 ? `. ${s.changed_files}${s.changed_files_more ? ' or more' : ''} files changed inside the container are not copied` : ''}.</p>
@@ -302,14 +302,14 @@
 								{/each}
 							{/if}
 							{#each s.commands ?? [] as c (c.field)}
-								{@const k = at(id, c.field)}
+								{const k = $derived(at(id, c.field))}
 								<fieldset>
 									<legend>{s.container}: {fieldWord(c.field)}{c.shell ? ' (a shell line)' : ''}</legend>
 									<ol class="args">{#each c.args as arg, n (n)}<li><code>{arg}</code></li>{/each}</ol>
 									{#each c.args as _, arg (arg)}
-										{@const hidden = (c.hidden ?? []).filter((h) => h.arg === arg)}
+										{const hidden = $derived((c.hidden ?? []).filter((h) => h.arg === arg))}
 										{#each hidden.length ? hidden : [{ arg, part: -1, name: '' }] as h (h.part)}
-											{@const m = at(k, arg, h.part)}
+											{const m = $derived(at(k, arg, h.part))}
 											<Field id={m} label={h.part < 0 ? `Move argument ${arg + 1} to a variable named (optional)` : `Variable for the hidden text${h.name ? ` after ${h.name}` : ''} in argument ${arg + 1}`} bind:value={() => move[m] ?? '', (v) => (move[m] = v)} autocomplete="off" error={open.has(m) ? 'Name the variable for the hidden text.' : undefined} />
 											{#if move[m]?.trim()}<label class="chk"><input type="checkbox" bind:checked={plain[m]} /> <span>That text is under 8 characters: store it as a plain variable</span></label>{/if}
 										{/each}

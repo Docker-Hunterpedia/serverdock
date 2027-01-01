@@ -365,7 +365,7 @@ func (s *Store) AdminReset(ctx context.Context, forgetApp bool) (ResetResult, er
 		for _, t := range []struct {
 			name string
 			out  *int64
-		}{{"recovery_codes", nil}, {"sessions", &res.SessionsDeleted}, {"auth_pending", &res.PendingDeleted}, {"auth_known_ips", nil}, {"setup_state", nil}, {"member_invites", nil}, {"passkeys", &res.PasskeysDeleted}} {
+		}{{"recovery_codes", nil}, {"sessions", &res.SessionsDeleted}, {"auth_pending", &res.PendingDeleted}, {"auth_known_ips", nil}, {"setup_state", nil}, {"member_invites", nil}, {"login_resets", nil}, {"passkeys", &res.PasskeysDeleted}} {
 			if err := del(t.name, t.out); err != nil {
 				return err
 			}
@@ -408,6 +408,11 @@ func (s *Store) AdminReset(ctx context.Context, forgetApp bool) (ResetResult, er
 				return err
 			}
 			res.EnvVersionsDeleted, _ = r.RowsAffected()
+			// Shared variables (plan 0051): a deploy that names a variable that is gone
+			// fails and says which, so no flag is needed.
+			if _, err = tx.ExecContext(ctx, `DELETE FROM shared_env_versions`); err != nil {
+				return err
+			}
 			// Config files (plan 0038): the same, with their own flag and the same refusals.
 			if r, err = tx.ExecContext(ctx, `UPDATE services SET file_version_id = NULL, files_lost = 1
 				WHERE file_version_id IS NOT NULL OR id IN (SELECT service_id FROM service_file_versions)`); err != nil {

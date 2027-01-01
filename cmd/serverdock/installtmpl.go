@@ -14,6 +14,8 @@ const unitHeader = checks.UnitHeader
 // unitTemplate is the unit of plan 0009 (as step 1 tested it, with Type=notify and the
 // Revision 3 memory lines). GROUP is replaced by the checked Docker group; nothing else varies.
 // internal/checks' unitWanted must stay true for it (TestUnitMatchesDoctorsExpectations).
+// StartLimitBurst: an update that is rolled back is update.MaxAttempts+1 starts. There is room for two of
+// those and two other starts; systemd refuses the next one for good, and the panel and every site stay down.
 const unitTemplate = unitHeader + `
 # Put your changes in a drop-in (systemctl edit serverdock) or in /etc/serverdock/server.env.
 [Unit]
@@ -22,7 +24,7 @@ Documentation=https://github.com/Docker-Hunterpedia/serverdock/blob/main/docs/in
 Wants=network-online.target docker.service
 After=network-online.target docker.service
 StartLimitIntervalSec=10min
-StartLimitBurst=5
+StartLimitBurst=10
 
 [Service]
 Type=notify
@@ -40,6 +42,7 @@ TimeoutStartSec=120s
 TimeoutStopSec=60s
 MemoryHigh=256M
 MemoryMax=384M
+OOMPolicy=continue
 OOMScoreAdjust=-500
 AmbientCapabilities=CAP_NET_BIND_SERVICE
 CapabilityBoundingSet=CAP_NET_BIND_SERVICE
@@ -112,8 +115,15 @@ umask 077
 vlt() { awk -v a="$1" -v b="$2" 'function c(s, r) { sub(/-.*/, "", s); split(s, r, "."); return 0 } BEGIN { c(a, x); c(b, y); for (i = 1; i <= 3; i++) { if (x[i] + 0 < y[i] + 0) exit 0; if (x[i] + 0 > y[i] + 0) exit 1 } if (a ~ /-/ && b !~ /-/) exit 0; exit 1 }'; }
 bad() { die "the installed binary does not match a signed manifest; repair with install.sh --reinstall (verify it first: docs/install.md)"; }
 [ -d "$CLI" ] && [ ! -L "$CLI" ] && [ "$(stat -c %u:%a "$CLI")" = 0:700 ] || die "$CLI is not a root-only directory"
+# Only old temp folders of this wrapper: the second folder is shared, so there only its own name.
 find "$CLI" -maxdepth 1 -name 'tmp.*' -mmin +60 -exec rm -rf {} + 2>/dev/null || true
-T=$(mktemp -d "$CLI/tmp.XXXXXX"); trap 'rm -rf "$T"' EXIT; trap 'exit 130' INT TERM
+find /run -maxdepth 1 -name 'serverdock-cli.*' -mmin +60 -exec rm -rf {} + 2>/dev/null || true
+B=; T=$(mktemp -d "$CLI/tmp.XXXXXX") || T=; trap 'rm -rf $T $B' EXIT; trap 'exit 130' INT TERM
+# Only with no room left, the two small manifest files go to /run: "serverdock firewall off" must start on a full disk.
+if ! { [ -n "$T" ] && head -c 65536 /dev/zero >"$T/room" 2>/dev/null && rm "$T/room"; }; then
+  [ -z "$T" ] || rm -rf "$T"
+  T=$(mktemp -d /run/serverdock-cli.XXXXXX)
+fi
 floor=0.0.0; [ ! -f /etc/serverdock/floor ] || floor=$(head -c 64 /etc/serverdock/floor | tr -d ' \n')
 hashes=; sizes=; cnt=0; n=0
 for m in "$DATA"/bin/serverdock-release-*.txt; do
@@ -128,6 +138,8 @@ for m in "$DATA"/bin/serverdock-release-*.txt; do
     printf %s "$id" | grep -qx '[0-9a-f]\{16\}' || continue
     ! tr -d ' \t\r' 2>/dev/null <"$KEYS/retired" | grep -qxF "$id" || continue
     out=$(openssl dgst -sha256 -verify "$k" -signature "$T/$n.sig" "$T/$n.txt" 2>&1) && [ "$out" = "Verified OK" ] || continue
+    # The keys sign other files too (the news file): only a manifest, of any format number, is read.
+    head -n 1 "$T/$n.txt" | grep -aqx 'serverdock-release-manifest [0-9][0-9]*' || break
     v=$(sed -n 's/^version \(.*\)$/\1/p' "$T/$n.txt" | head -n 1)
     ! vlt "$v" "$floor" || break
     line=$(sed -n "s/^file serverdock-linux-$A linux $A \([0-9]*\) \([0-9a-f]\{64\}\)\$/\1 \2/p" "$T/$n.txt")
@@ -142,15 +154,16 @@ if [ "$cnt" -eq 1 ] && [ -f "$CLI/cache/$first" ] && [ ! -L "$CLI/cache/$first" 
 fi
 [ -f "$BIN" ] && [ ! -L "$BIN" ] || die "no installed binary"
 cap=0; for s in $sizes; do [ "$s" -le "$cap" ] || cap=$s; done
-timeout --foreground 30 head -c $((2 * cap + 1)) "$BIN" >"$T/bin" || bad
-[ "$(wc -c <"$T/bin")" -le $((2 * cap)) ] || bad
-chmod 0700 "$T/bin"
-g=$(sha256sum "$T/bin" | cut -d' ' -f1)
+B=$(mktemp -d "$CLI/tmp.XXXXXX")
+timeout --foreground 30 head -c $((2 * cap + 1)) "$BIN" >"$B/bin" || bad
+[ "$(wc -c <"$B/bin")" -le $((2 * cap)) ] || bad
+chmod 0700 "$B/bin"
+g=$(sha256sum "$B/bin" | cut -d' ' -f1)
 case $g in *[!0-9a-f]*) bad ;; esac
 [ "${#g}" -eq 64 ] || bad
 case "$hashes " in *" $g "*) ;; *) bad ;; esac
 mkdir -m 0700 "$CLI/cache" 2>/dev/null || [ -d "$CLI/cache" ] || die "cannot create the cache"
-mv "$T/bin" "$CLI/cache/$g"
+mv "$B/bin" "$CLI/cache/$g"
 find "$CLI/cache" -type f ! -name "$g" -delete
-rm -rf "$T"; trap - EXIT INT TERM; exec "$CLI/cache/$g" "$@"
+rm -rf "$T" "$B"; trap - EXIT INT TERM; exec "$CLI/cache/$g" "$@"
 `

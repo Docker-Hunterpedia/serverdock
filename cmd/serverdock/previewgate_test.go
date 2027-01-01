@@ -77,6 +77,15 @@ func TestEveryActionOnAServiceOrProjectIsDecidedForPreviews(t *testing.T) {
 				if !deploy.PreviewDecided(a.Name) {
 					t.Errorf("%s takes %q: say in deploy.previewRules whether a preview refuses it", a.Name, name)
 				}
+				// Plan 0051: an action that moves a service or brings back a version says how
+				// shared variables stay with whoever may connect them.
+				decided, person := deploy.SharedDecided(a.Name)
+				if !decided {
+					t.Errorf("%s takes %q: say in deploy.sharedRules how shared variables are kept", a.Name, name)
+				}
+				if person && !a.SessionOnly && !a.Sensitive {
+					t.Errorf("%s: sharedPerson, and the registry lets a token run it", a.Name)
+				}
 			}
 		}
 	}

@@ -95,11 +95,15 @@ type Def[In Validator, Out any] struct {
 	// SessionOnly actions refuse every actor except a user session (token, auth
 	// and user management).
 	SessionOnly bool
+	// MergeAudit writes no rows when the log already holds a successful row for the same
+	// actor, action and target in the last MergeWindow (plan 0051 D12): for a change that
+	// is repeated many times in a row and changes layout only. pinned.go must name it.
+	MergeAudit bool
 	// RecentCode marks an action that changes how a person signs in, who administers, or who can read the server's keys (ADR 0052): the
 	// session must have given a two-factor code in the last few minutes. Only pinned.go
 	// may name such an action.
 	RecentCode bool
-	// OwnCode marks a destructive action that takes a one-time code in its input and
+	// OwnCode marks a destructive or sensitive action that takes a one-time code in its input and
 	// checks and uses it up itself (plan 0047): the session's recent code is not
 	// asked for, so that one who shares the session cannot use the owner's. Only
 	// pinned.go may name such an action; Execute must refuse without a good code.
@@ -227,6 +231,7 @@ type action struct {
 	sensitive     bool
 	auditRead     bool
 	sessionOnly   bool
+	mergeAudit    bool
 	ownCode       bool
 	recentCode    bool
 	consoleOnly   bool
@@ -349,7 +354,7 @@ func eraseDef(v reflect.Value, inType, outType reflect.Type) *erased {
 	f := func(name string) reflect.Value { return v.FieldByName(name) }
 	e := &erased{
 		name: f("Name").String(), summary: f("Summary").String(), risk: Risk(f("Risk").Int()), scope: Scope(f("Scope").Int()),
-		sensitive: f("Sensitive").Bool(), auditRead: f("AuditRead").Bool(), sessionOnly: f("SessionOnly").Bool(), ownCode: f("OwnCode").Bool(), recentCode: f("RecentCode").Bool(),
+		sensitive: f("Sensitive").Bool(), auditRead: f("AuditRead").Bool(), sessionOnly: f("SessionOnly").Bool(), ownCode: f("OwnCode").Bool(), mergeAudit: f("MergeAudit").Bool(), recentCode: f("RecentCode").Bool(),
 		system: f("System").String(), removesAccess: f("RemovesAccess").Bool(), consoleOnly: f("ConsoleOnly").Bool(),
 		jobOnly: f("JobOnly").Bool(), webhookOK: f("WebhookAllowed").Bool(), webhookOnly: f("WebhookOnly").Bool(), inType: inType, outType: outType,
 	}
@@ -404,6 +409,7 @@ type erased struct {
 	sensitive     bool
 	auditRead     bool
 	sessionOnly   bool
+	mergeAudit    bool
 	ownCode       bool
 	recentCode    bool
 	system        string
@@ -452,8 +458,11 @@ func register(r *Registry, d *erased) {
 		mustf("WebhookOnly needs WebhookAllowed and excludes ConsoleOnly, JobOnly and a System reason")
 	}
 	want, isPinned := pinnedOf(d.name)
-	if isPinned && (pinned{risk: d.risk, scope: d.scope, sensitive: d.sensitive, sessionOnly: d.sessionOnly, auditRead: d.auditRead, ownCode: d.ownCode, recentCode: d.recentCode}) != want {
+	if isPinned && (pinned{risk: d.risk, scope: d.scope, sensitive: d.sensitive, sessionOnly: d.sessionOnly, auditRead: d.auditRead, ownCode: d.ownCode, recentCode: d.recentCode, mergeAudit: d.mergeAudit}) != want {
 		mustf("its risk, scope, sensitivity, session-only, audit, own code and recent code are pinned (pinned.go)")
+	}
+	if d.mergeAudit && !want.mergeAudit {
+		mustf("only an action that pinned.go names may merge its audit rows")
 	}
 	if d.ownCode && !want.ownCode {
 		mustf("only an action that pinned.go names may take a code of its own")
@@ -494,7 +503,7 @@ func register(r *Registry, d *erased) {
 	}
 
 	a := &action{name: d.name, summary: d.summary, risk: d.risk, scope: d.scope, sensitive: d.sensitive, auditRead: d.auditRead,
-		sessionOnly: d.sessionOnly, ownCode: d.ownCode, recentCode: d.recentCode, consoleOnly: d.consoleOnly, jobOnly: d.jobOnly, removesAccess: d.removesAccess, system: d.system, webhookOK: d.webhookOK, webhookOnly: d.webhookOnly, hasUnchanged: d.unchanged != nil, inType: inType, outType: d.outType, auditActor: d.auditActor}
+		sessionOnly: d.sessionOnly, ownCode: d.ownCode, mergeAudit: d.mergeAudit, recentCode: d.recentCode, consoleOnly: d.consoleOnly, jobOnly: d.jobOnly, removesAccess: d.removesAccess, system: d.system, webhookOK: d.webhookOK, webhookOnly: d.webhookOnly, hasUnchanged: d.unchanged != nil, inType: inType, outType: d.outType, auditActor: d.auditActor}
 	a.prepare = func(raw []byte) (*prepared, error) {
 		in, err := d.decode(raw)
 		if err != nil {
@@ -796,6 +805,22 @@ func (r *Registry) check(ctx context.Context, actor Actor, executor string, act 
 	return err
 }
 
+// MergeWindow is how long one audit row stands for the repeats of a MergeAudit action.
+const MergeWindow = 5 * time.Minute
+
+// merged says the call is a repeat that the log already stands for. A log that cannot say
+// so writes a row.
+func (r *Registry) merged(ctx context.Context, actor Actor, name, target string) bool {
+	log, ok := r.sink.(interface {
+		HasOK(ctx context.Context, since time.Time, actorKind, actorID, action, target string) (bool, error)
+	})
+	if !ok {
+		return false
+	}
+	has, err := log.HasOK(ctx, time.Now().Add(-MergeWindow), string(actor.kind), actor.id, name, target)
+	return err == nil && has
+}
+
 func (r *Registry) invoke(ctx context.Context, actor Actor, executor, name string, raw json.RawMessage, opts Options) (Result, error) {
 	res, err := r.run(ctx, actor, executor, name, raw, opts)
 	// builds.upload_info answers only paths of the token's own app: a folder named like
@@ -858,6 +883,14 @@ func (r *Registry) run(ctx context.Context, actor Actor, executor, name string, 
 	}
 	if act.risk == RiskRead && !act.sensitive && !act.auditRead {
 		res, err := protect(ctx, run) // plain reads are not audited (Sensitive and AuditRead reads are)
+		return res, redactExec(p.rd, err)
+	}
+	if act.mergeAudit && !opts.DryRun && r.merged(ctx, actor, act.name, p.auditTarget) {
+		res, err := protect(ctx, run)
+		if err != nil {
+			// The row before it says ok: the failure is at least in the server's log.
+			r.log.Warn("repeated action failed, with no audit row of its own", "action", act.name, "target", p.target, "request_id", call.RequestID)
+		}
 		return res, redactExec(p.rd, err)
 	}
 	intent := audit.Entry{ActorKind: string(actor.kind), ActorID: actor.id, Executor: executor, Action: act.name, Target: p.auditTarget,

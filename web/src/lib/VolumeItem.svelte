@@ -223,7 +223,7 @@
 		<p>No copy yet.</p>
 	{/if}
 	{#if v.last_restore}
-		{@const r = v.last_restore}
+		{const r = $derived(v.last_restore)}
 		<div data-testid="last-restore">
 			<p>{#if r.state === 'failed'}<StatusIcon name="error" /> {/if}{restoreWords(r)}</p>
 			{#if r.reason}<p><bdi>{r.reason}</bdi></p>{/if}

@@ -30,7 +30,7 @@ import (
 func unitWanted() [][2]string {
 	return [][2]string{
 		{"Type", "notify"}, {"NotifyAccess", "main"}, {"User", "serverdock"}, {"Group", "serverdock"},
-		{"StartLimitBurst", "5"},
+		{"StartLimitBurst", "10"},
 		{"Restart", "always"}, {"RestartPreventExitStatus", "78"},
 		{"NoNewPrivileges", "yes"}, {"ProtectSystem", "strict"}, {"ProtectHome", "read-only"},
 		{"PrivateTmp", "yes"}, {"PrivateDevices", "yes"}, {"PrivateIPC", "yes"}, {"RemoveIPC", "yes"},
@@ -42,6 +42,8 @@ func unitWanted() [][2]string {
 		{"LockPersonality", "yes"}, {"MemoryDenyWriteExecute", "yes"},
 		{"SystemCallArchitectures", "native"}, {"SystemCallErrorNumber", "1"}, {"UMask", "0077"},
 		{"MemoryHigh", "268435456"}, {"MemoryMax", "402653184"}, {"OOMScoreAdjust", "-500"},
+		// A helper process killed for memory must not take the panel, and every site, with it.
+		{"OOMPolicy", "continue"},
 		{"AmbientCapabilities", "cap_net_bind_service"}, {"CapabilityBoundingSet", "cap_net_bind_service"},
 		{"RestrictAddressFamilies", "AF_INET AF_INET6 AF_NETLINK AF_UNIX"},
 	}
@@ -153,8 +155,13 @@ func (r *runner) checkUnitOverrides() []Result {
 	} else if p := syscallFilterProblem(got); p != "" {
 		diffs = append(diffs, p)
 	}
+	// The backup folders root allowed make ReadWritePaths longer, and that is meant.
+	folders, ferr := ReadHostFolders(r.env.fs(), 0)
 	for _, kv := range unitWanted() {
 		got, ok := show[kv[0]]
+		if ok && kv[0] == "ReadWritePaths" && ferr == nil {
+			got = withoutFolders(got, folders)
+		}
 		switch {
 		case !ok:
 			missing = append(missing, kv[0])
@@ -400,7 +407,7 @@ func (r *runner) checkBinaryHash() []Result {
 		}
 	}
 
-	names, derr := fsys.ReadDir(bin)
+	names, derr := readDirPrefix(fsys, bin, "serverdock-release-")
 	if derr != nil {
 		res.State, res.Detail = Unknown, "Could not list "+bin+"."
 		return []Result{res}
@@ -671,27 +678,8 @@ func flagsFromEnvFile(b []byte) string {
 	return flags
 }
 
-// bindRootsFromEnvFile reads --bind-root values from the SERVERDOCK_FLAGS= line of
-// server.env (the last such line wins; the flags are split on white space).
-func bindRootsFromEnvFile(b []byte) []string {
-	flags := flagsFromEnvFile(b)
-	var roots []string
-	f := strings.Fields(flags)
-	for i := 0; i < len(f) && len(roots) < 64; i++ {
-		tok := strings.TrimLeft(f[i], "-")
-		if len(f[i])-len(tok) < 1 || len(f[i])-len(tok) > 2 {
-			continue
-		}
-		switch {
-		case tok == "bind-root" && i+1 < len(f):
-			roots = append(roots, f[i+1])
-			i++
-		case strings.HasPrefix(tok, "bind-root="):
-			roots = append(roots, strings.TrimPrefix(tok, "bind-root="))
-		}
-	}
-	return roots
-}
+// bindRootsFromEnvFile reads the --bind-root values of server.env.
+func bindRootsFromEnvFile(b []byte) []string { return FlagValues(b, "bind-root") }
 
 // checkBindRoots reports, for each bind root, the nosuid and nodev flags of the mount
 // that holds it, read from the HOST's mount table (F1: inside the service every mount

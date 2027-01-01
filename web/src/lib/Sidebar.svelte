@@ -25,7 +25,7 @@
 			<button type="button" id="sidebar-close" onclick={onclose} title="Close sidebar"><Icon name="collapse" /><span class="sr">Close sidebar</span></button>
 		</div>
 		{#each areas as a (a.id)}
-			{@const now = currentItem(a.items, path)}
+			{const now = $derived(currentItem(a.items, path))}
 			<p class="eyebrow group" id="s-{a.id}">{a.title}</p>
 			{#if a.id === 'settings' && area === 'settings'}
 				<label class="sr" for="set-q">Search settings</label>

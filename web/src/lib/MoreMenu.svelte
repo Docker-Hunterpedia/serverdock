@@ -34,7 +34,7 @@
 		<button type="button" bind:this={button} aria-expanded={open} title="More" onclick={() => (open = !open)}><Icon name="more" /><span class="sr">{label}</span></button>
 		{#if open}
 			<ul role="list">
-				{#each items as it (it.href)}<li><a href={it.href} class:danger={it.danger} onclick={() => (open = false)}><Icon name={it.icon} /> {it.label}</a></li>{/each}
+				{#each items as it (it.href)}<li><a href={it.href} class={{ danger: it.danger }} onclick={() => (open = false)}><Icon name={it.icon} /> {it.label}</a></li>{/each}
 			</ul>
 		{/if}
 	</div>

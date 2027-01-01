@@ -197,8 +197,7 @@ test('logs: nothing is read until Start; live lines arrive; search; axe', async 
 	await signIn(page, server, admin);
 	await page.goto(`${server.baseURL}/services/shop/api/logs`);
 	await expect(page.getByRole('heading', { level: 2, name: 'Live output' })).toBeVisible();
-	await expect(page.getByRole('navigation', { name: 'Service sections' }).getByRole('link', { name: 'Logs' })).toHaveAttribute('aria-current', 'true');
-	await expect(page.getByRole('navigation', { name: 'Logs pages' }).getByRole('link', { name: 'Logs' })).toHaveAttribute('aria-current', 'page');
+	await expect(page.getByRole('navigation', { name: 'Service sections' }).getByRole('link', { name: 'Logs' })).toHaveAttribute('aria-current', 'page');
 	await page.waitForTimeout(500);
 	expect(opened, 'no stream before Start').toBe(0);
 	await expectNoAxeViolations(page, 'logs, idle');

@@ -2,29 +2,37 @@
 	// Settings > Updates (plan 0010, 0027): the running and newest versions, the daily check and Update now,
 	// with what happens said first: apps keep running, the proxy and the panel are away for seconds, a failed trial rolls
 	// back by itself.
-	import { onDestroy, onMount } from 'svelte';
+	import { onDestroy, onMount, untrack } from 'svelte';
 	import Alerts from '../../../../lib/Alerts.svelte';
 	import Card from '../../../../lib/Card.svelte';
-	import HostUpdates from '../../../../lib/HostUpdates.svelte';
-	import ConfirmDialog from '../../../../lib/ConfirmDialog.svelte';
+	import GuideLink from '../../../../lib/GuideLink.svelte';
 	import Mark from '../../../../lib/Mark.svelte';
 	import SettingsSection from '../../../../lib/SettingsSection.svelte';
 	import StatusIcon from '../../../../lib/StatusIcon.svelte';
-	import { runAction } from '../../../../lib/api';
-	import { checkUpdate, releasePage, setTask, startUpdate } from '../../../../lib/maintenance';
+	import { checkUpdate, releasePage, setTask } from '../../../../lib/maintenance';
 	import { MaintView } from '../../../../lib/maintview.svelte';
 	import { sentence } from '../../../../lib/services';
+	import { docUrl } from '../../../../lib/site';
 	import { absolute } from '../../../../lib/time';
+	import { keepFocus, updateState } from '../../../../lib/update.svelte';
 
 	const view = new MaintView();
 	let alerts: Alerts | undefined = $state();
-	let confirmDialog: ConfirmDialog | undefined = $state();
 	view.focusAlerts = () => alerts?.focus();
 	onMount(() => {
 		void view.load();
 	});
 	onDestroy(() => {
 		view.abort();
+	});
+	// The shell or the update dialog can learn of another version, or of the update's end, before this page does.
+	$effect(() => {
+		const last = updateState.last;
+		untrack(() => {
+			if (!view.m || !last || view.m === last) return;
+			keepFocus();
+			view.m = last;
+		});
 	});
 
 	const m = $derived(view.m);
@@ -55,39 +63,19 @@
 			},
 			'Could not check for updates: '
 		);
-	async function update() {
-		const v = m?.update.latest ?? '';
-		// The restart cuts every open terminal (plan 0047): say how many. Not knowing does not stop the update.
-		const list = await runAction<{ terminals: { state: string; kind: string }[] }>('terminal.list').then(
-			(o) => o.terminals.filter((t) => t.state !== 'ended'),
-			() => undefined
-		);
-		const open = list?.length ?? 0;
-		const ok = await confirmDialog?.ask({
-			title: `Update to ${v}?`,
-			lines: [
-				...(list ? [] : ['The open terminals could not be counted: the update ends any there are.']),
-				'Apps keep running. The proxy and this panel are away for a few seconds while ServerDock restarts, longer if its database is migrated.',
-				...(open ? [open === 1 ? '1 terminal is open: the update ends it.' : `${open} terminals are open: the update ends them.`] : []),
-				...(list?.some((t) => t.kind === 'host') ? ['The shell on the server is open: what runs in it is cut off.'] : []),
-				'It first waits for running jobs (up to 10 minutes), verifies the signed release and checks the new program.',
-				'If the new version fails its trial, ServerDock puts the current version back by itself, and changes made during the trial are discarded.'
-			],
-			confirm: `Update to ${v}`
-		});
-		if (ok) await view.run('Starting the update…', async () => (await startUpdate(v), await view.load(), 'The update is queued. This page says when it has finished; use Refresh.'), 'The update was not started: ');
-	}
+	// The dialog is the shell's, the same as the top bar opens; what happened shows here when it is closed.
+	const update = () => updateState.open(() => view.load());
 </script>
 
 <SettingsSection section="Updates" description="The version running, the daily check and the last update." />
 <Alerts error={view.error} links={view.links} status={view.status} bind:this={alerts} />
-<ConfirmDialog bind:this={confirmDialog} />
 
 {#if !m}
 	{#if !view.error}<p class="note">Loading…</p>{:else}<div class="actions"><button type="button" onclick={() => view.load()}>Try again</button></div>{/if}
 {:else}
 	<Card id="updates" title="ServerDock updates">
 		{#snippet actions()}
+			<GuideLink href={docUrl('guides/update-serverdock/')} about="updating ServerDock" />
 			<button type="button" onclick={() => view.load(true)}>Refresh</button>
 		{/snippet}
 		<dl class="kv">
@@ -107,19 +95,24 @@
 		{#if m.update.stale_file}<p class="txt"><StatusIcon name="warn" /> An update file for another version was found and ignored. Run <code>sudo serverdock status</code> on the server.</p>{/if}
 		{#if m.update.newer && !job?.busy}
 			{#if m.update.self_update}
-				<p class="txt">Apps keep running. The proxy and this panel are away for a few seconds while ServerDock restarts. A failed trial rolls back by itself.
+				<p class="txt">Your apps keep running, but visitors may not reach them while ServerDock restarts. A failed trial rolls back by itself.
 					{#if notes}<a href={notes} target="_blank" rel="noopener noreferrer">Release notes for {m.update.latest} (opens GitHub)</a>{/if}</p>
 			{:else}
 				<p class="txt"><span aria-hidden="true">◇</span> This install cannot update itself (its program is not in the data directory). Update it with <code>sudo serverdock upgrade</code> on the server.</p>
 			{/if}
 		{/if}
 		<div class="acts">
-			{#if m.update.newer && !job?.busy && m.update.self_update}<button type="button" class="primary" onclick={update} aria-disabled={view.busy ? 'true' : undefined}>Update to {m.update.latest}</button>{/if}
+			{#if m.update.newer && !job?.busy && m.update.self_update}<button type="button" class="primary" onclick={update}>Update to {m.update.latest}</button>{/if}
 			<button type="button" onclick={check} aria-disabled={view.busy ? 'true' : undefined}>Check now</button>
 			<button type="button" onclick={toggle} aria-disabled={view.busy ? 'true' : undefined}>Turn the daily check {m.update.check_on ? 'off' : 'on'}</button>
 		</div>
 	</Card>
-	<HostUpdates />
+	<Card id="server-updates" title="Server (Linux) updates">
+		<div class="textrow">
+			<p class="note">The updates of the server itself, its restart and its automatic security updates are on the page of the server.</p>
+			<a class="button" href="/servers/local/updates">Open server updates</a>
+		</div>
+	</Card>
 {/if}
 
 <style>
