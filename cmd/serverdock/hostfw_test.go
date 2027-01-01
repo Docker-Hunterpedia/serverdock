@@ -97,7 +97,9 @@ func TestHostJobsWaitForTheFirewall(t *testing.T) {
 		"waiting": {"9000000000000000000", true},
 		"overdue": {"1", false},
 	} {
-		for _, req := range []string{restartReq, setReq} {
+		// ssh.set is refused like any other job (one gate for the two changes).
+		sshReq := `{"id":"` + jobID + `","job":"ssh.set","values":{"password":"off","root":"own","seen":"` + jobID + `","session":"s1"}}`
+		for _, req := range []string{restartReq, setReq, sshReq} {
 			r := newJobRig(t)
 			p := r.p(checks.HostFirewallChange)
 			if err := os.MkdirAll(filepath.Dir(p), 0o750); err != nil {

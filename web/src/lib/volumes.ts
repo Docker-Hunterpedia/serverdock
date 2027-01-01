@@ -69,15 +69,17 @@ export const SPARE_STATE: Record<string, string> = { filling: 'Being filled', re
 // `reason` is why the row was made. On a kept volume it is the switch that set it aside: a kept one with 'restore' was
 // in use before a restored copy took its place, and 'undo' is any switch back, not only of an upgrade.
 function origin(s: Spare): string {
-	if (s.state === 'kept' && s.reason === 'restore') return 'In use until a restored copy was switched in';
+	if (s.state === 'kept' && s.reason === 'restore') return 'In use until a restored or loaded copy was switched in';
 	if (s.state === 'kept' && s.reason === 'undo') return 'In use until another volume was switched in';
+	if (s.reason === 'load') return 'Loaded from a file';
 	if (s.reason === 'restore') return s.backup ? `Restored from copy ${s.backup}` : 'Restored from a copy';
 	return s.reason === 'upgrade' ? 'From an upgrade' : 'Found earlier';
 }
 
 /** State and origin, to tell one volume from another before it is deleted: "Kept. Restored from copy 3." */
 export function spareKind(s: Spare): string {
-	return `${SPARE_STATE[s.state] ?? s.state}. ${origin(s)}.`;
+	const state = s.state === 'ready' && s.reason === 'load' ? 'Loaded and ready' : (SPARE_STATE[s.state] ?? s.state);
+	return `${state}. ${origin(s)}.`;
 }
 
 /** Why a volume exists beside the one in use. */

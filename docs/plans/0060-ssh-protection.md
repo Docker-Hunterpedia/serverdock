@@ -94,7 +94,7 @@ An administrator turns off SSH sign-in by password, limits root's sign-in, and s
 | `ssh_root_only` | Root off, and no other account with `sudo` has a usable key |
 | `ssh_methods` | Password off and `PubkeyAuthentication no`, or a key alone is not enough (`Alone("publickey")` is false, also `publickey,keyboard-interactive`) |
 | `ssh_changed` | The settings are not the ones the person saw (digest) |
-| `change_waiting` | An SSH or a firewall change waits. Both jobs look at both folders |
+| `change_waiting` | An SSH change waits. While a firewall change waits, the firewall's reason is said. One gate refuses every job for either |
 | `ssh_console_off` | The marker of D7 exists |
 
 `without-password` (what `sshd -T` prints) and `prohibit-password` are **one value** everywhere.
@@ -324,7 +324,25 @@ S3 is the risky one: `security` and `systems` see it before it is merged, with t
 | Systems 9, tests | the played systemd answers as the real one; `TestE2EHostSSH` in the workflow; the restarts are `TestHostSSHBoot*` |
 | Should: marker under the lock, upgrade asks again, unfinished change, `KillMode`, record size, alert per address and "not judged" | done |
 
-The piece shared with the firewall (one gate without exemptions, one overdue rule, `internal/hostpanel`) is built after the firewall is merged.
+The piece shared with the firewall is built (after its merge):
+
+| Shared | Where |
+|---|---|
+| One gate, no job is exempt, both past-their-time changes end first | `waitingChange`, `runHostJob`; `TestHostJobsWaitForTheFirewall`, `TestFirewallSetWaitsForSSH` |
+| One look for upgrade, install, uninstall; self-update ends an overdue change too | `waitingChange`, `startUpdate`; `TestSelfUpdateEndsAChangeThatIsPastItsTime` |
+| No restore while either waits, each said by name | `SSHWaits`; `TestNoRestoreWhileAnSSHChangeWaits`, `TestSSHAndFirewallWaitingAreToldApart` |
+| Lock, transient timer, file write | `internal/hostchange` |
+| The Keep bar | `KeepBar.svelte`, with `backOnly` for a change that was not finished |
+
+The gate keeps the firewall's own reason when its change waits, not one reason for both, so that the firewall's screens say what they did before.
+
+An alert is closed only on a complete reading: a log that reaches back a day, and a port SSH was seen to listen on.
+
+## Found on Ubuntu 22.04 after the firewall merge
+
+- A reload that kills the daemon kills it again at the way back's own reload, so the undo unit fails although the old files are back and the plain start that follows answers. This is "the old settings are back" (`ssh_died`), not `ssh_not_restored`: the undo unit's failure is cleared when the daemon was dead, SSH answers and the files are as before. `TestSSHReloadThatKills`.
+- There `ssh.socket` and `ssh.service` conflict, and the socket starts a daemon for every connection (`Accept=yes`). So a change in socket mode restarts nothing: the container test leaves out the failing restart there, and expects no notice about a file that was not loaded.
+- **The start limit (Ubuntu 24.04, and any socket start that restarts the service).** systemd refuses the fifth quick restart of `ssh.service` and then fails `ssh.socket` too (`service-start-limit-hit`): nothing listens until someone runs `reset-failed`. A few changes and ways back within seconds, then an uninstall, closed port 22 in the container. So every restart, in the program and in the units, is preceded by `systemctl reset-failed ssh.service`; it restarts only a unit that runs, so it hides no dead one. `TestSSHRestartsStayUnderTheStartLimit`, and `changes-in-a-row` in the container test.
 
 ## Guide
 

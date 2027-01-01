@@ -80,7 +80,7 @@ const AutoUpdateTimeoutS = 5*BackupJobTimeoutS + 3600
 // IsSystemKind reports whether kind is a system job kind.
 func IsSystemKind(kind string) bool {
 	switch kind {
-	case KindDomainsPause, KindDomainsResume, KindHousekeeping, KindUpdate, KindAutoUpdate, KindRestartCheck, KindHostUpdate, KindHostJob, KindServerOffline, KindNetdataRefresh, KindStateRestore, KindMissedPushes:
+	case KindDomainsPause, KindDomainsResume, KindHousekeeping, KindUpdate, KindAutoUpdate, KindRestartCheck, KindHostUpdate, KindHostJob, KindServerOffline, KindNetdataRefresh, KindStateRestore, KindMissedPushes, KindSecurityCheck, KindDepsCheck:
 		return true
 	}
 	return false

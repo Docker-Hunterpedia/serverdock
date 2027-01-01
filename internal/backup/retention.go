@@ -30,6 +30,13 @@ func (r *Runner) prune(ctx context.Context, service int64) {
 	if err != nil {
 		return
 	}
+	// Nothing is deleted while a load left the database incomplete: the copy from before it is
+	// the way back, and copies of the half database must not push out the good ones.
+	var half bool
+	if err := d.DB.R.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM services s JOIN loads l ON l.service_id = s.id AND l.state = 'incomplete' WHERE s.id = ? AND s.needs_attention = ?)`,
+		service, deploy.AttentionRestoreInterrupted).Scan(&half); err != nil || half {
+		return
+	}
 	cutoff := d.Now().Add(-PreRestoreKeep).UTC().Format(timeLayout)
 	// `keep` counts for each target by itself, and copies at a removed target count for
 	// nothing: copies that cannot be reached never push out copies that can. The backups of API

@@ -45,6 +45,7 @@ var passwordPause = 30 * time.Second // tests change it
 // outcome is already recorded no longer counts, so that the try after it is not refused by it.
 const dataOnItsWay = `EXISTS(SELECT 1 FROM jobs j JOIN services z ON j.lock_key = 'service:' || z.id WHERE z.project_id = %s AND j.state IN ('queued', 'running')
 	AND (j.kind = 'restore' AND NOT EXISTS(SELECT 1 FROM restores r WHERE r.job_id = j.id AND r.finished_at IS NOT NULL)
+		OR j.kind = 'database_load' AND NOT EXISTS(SELECT 1 FROM loads l WHERE l.job_id = j.id AND l.finished_at IS NOT NULL)
 		OR j.kind = 'data_deploy' AND NOT EXISTS(SELECT 1 FROM deploys k WHERE k.job_id = j.id AND k.status NOT IN ('queued', 'running'))))`
 
 var errTooSoon = actions.Conflict("the app was asked less than half a minute ago and it did not work: try again in a moment")
@@ -235,7 +236,7 @@ func (d Deps) recipeGuard(ctx context.Context, name, project string, publishes b
 		return err
 	}
 	switch name {
-	case "backups.restore", "volumes.restore", "volumes.switch", "databases.upgrade_undo", "services.set_volumes":
+	case "backups.restore", "volumes.restore", "volumes.switch", "databases.upgrade_undo", "services.set_volumes", "databases.load", "volumes.load":
 		// Old or empty data has the published password again.
 		open, err := d.openAt(ctx, project, false)
 		if err != nil {

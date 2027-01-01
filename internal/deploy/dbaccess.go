@@ -12,6 +12,7 @@ import (
 	"fmt"
 	"net"
 	"slices"
+	"strconv"
 	"sync"
 	"time"
 
@@ -455,4 +456,23 @@ func (r *Routes) HoldDatabase(ctx context.Context, service int64) (release func(
 		return func() {}, fmt.Errorf("the database's port could not be closed first: %w", err)
 	}
 	return release, nil
+}
+
+// CheckSignIn runs DatabaseCheck on the running database of this server, whether or not it is
+// open to the outside: a load asks it afterwards (plan 0057, D3 step 9).
+func (r *Routes) CheckSignIn(ctx context.Context, service int64) error {
+	if r.DatabaseCheck == nil {
+		return errors.New("databases cannot be checked here")
+	}
+	var engine string
+	var deploy int64
+	if err := r.db.R.QueryRowContext(ctx, `SELECT x.engine, s.active_deploy_id FROM services s JOIN databases x ON x.service_id = s.id WHERE s.id = ? AND s.active_deploy_id IS NOT NULL`, service).Scan(&engine, &deploy); err != nil {
+		return err
+	}
+	for _, c := range r.state.snapshot() {
+		if c.Service == service && c.Deploy == deploy && c.State == StateRunning && c.IP != "" {
+			return r.DatabaseCheck(ctx, service, net.JoinHostPort(c.IP, strconv.Itoa(DatabasePort(engine))))
+		}
+	}
+	return errors.New("the database has no running container")
 }

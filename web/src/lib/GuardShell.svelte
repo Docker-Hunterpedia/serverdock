@@ -6,9 +6,10 @@
 	import Alerts from './Alerts.svelte';
 	import ShieldTabs from './ShieldTabs.svelte';
 	import PageHeading from './PageHeading.svelte';
+	import GuideLink from './GuideLink.svelte';
 	import { ApiError, UNREACHABLE, signedOutReason, unknownOutcome } from './api';
 
-	let { title, sub, onrefresh, children }: { title: string; sub: string; onrefresh: () => void; children: Snippet } = $props();
+	let { title, sub, onrefresh, guide, children }: { title: string; sub: string; onrefresh: () => void; guide?: { href: string; about: string }; children: Snippet } = $props();
 	let alerts: Alerts | undefined = $state();
 	let error: string | null = $state(null);
 	let status = $state('');
@@ -44,7 +45,7 @@
 		<PageHeading>{title}</PageHeading>
 		<p class="sub">{sub}</p>
 	</div>
-	<div class="actions"><button type="button" onclick={onrefresh}>Refresh</button></div>
+	<div class="actions">{#if guide}<GuideLink href={guide.href} about={guide.about} />{/if}<button type="button" onclick={onrefresh}>Refresh</button></div>
 </div>
 
 <ShieldTabs />

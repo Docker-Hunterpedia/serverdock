@@ -94,7 +94,7 @@ test('copies, restore, switch and delete: queued is never said as done', async (
 	await expect(section(page)).toContainText('may be missing');
 	await expect(section(page)).toContainText('The schedule is paused');
 	await expect(section(page)).toContainText('much smaller');
-	await expect(page.getByTestId('spare').first()).toContainText('In use until a restored copy was switched in. It is kept');
+	await expect(page.getByTestId('spare').first()).toContainText('In use until a restored or loaded copy was switched in. It is kept');
 	await expect(page.getByTestId('spare').nth(1).getByRole('button')).toHaveCount(0);
 	await page.getByRole('button', { name: 'Copies of data' }).click();
 	await expect(section(page)).toContainText('could not be read to its end');
@@ -119,9 +119,9 @@ test('copies, restore, switch and delete: queued is never said as done', async (
 	expect(sent[0]).toMatchObject({ volume: 'data', to: 11 });
 
 	await mockActionError(page, 'volumes.remove_kept', 409, 'conflict', 'the data of this app is being switched');
-	await page.getByRole('button', { name: 'Delete volume 11 of data. Kept. In use until a restored copy was switched in.' }).click();
+	await page.getByRole('button', { name: 'Delete volume 11 of data. Kept. In use until a restored or loaded copy was switched in.' }).click();
 	const del = page.getByRole('dialog', { name: 'Delete the volume beside data?' });
-	await expect(del).toContainText('Kept. In use until a restored copy was switched in. Takes about 3.0 MB');
+	await expect(del).toContainText('Kept. In use until a restored or loaded copy was switched in. Takes about 3.0 MB');
 	await del.getByRole('textbox').fill('shop/web');
 	await del.getByRole('button', { name: 'Delete volume' }).click();
 	await expect(alert(page)).toContainText('is being switched');

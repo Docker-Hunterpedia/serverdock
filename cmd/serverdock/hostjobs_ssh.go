@@ -10,6 +10,7 @@ import (
 	"path"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -151,14 +152,12 @@ func (h *hostJobEnv) sshdState(ctx context.Context) sshState {
 	case err != nil:
 		add(hostjob.UnsureUnreadable)
 	default:
-		for l := range strings.Lines(string(b)) {
-			// The daemon's own arguments may set anything: `sshd -T` above did not get them.
-			if v, ok := strings.CutPrefix(strings.TrimSpace(l), "SSHD_OPTS="); ok && strings.Trim(v, `"' `) != "" {
-				add(hostjob.UnsureOptions)
-			}
+		// The daemon's own arguments may set anything: `sshd -T` above did not get them.
+		if hasSSHDOptions(b) {
+			add(hostjob.UnsureOptions)
 		}
 	}
-	if e.sshUnitOptions() {
+	if e.sshUnitOptions() || h.sshRunOptions(ctx) {
 		add(hostjob.UnsureOptions)
 	}
 	var standard bool
@@ -170,8 +169,9 @@ func (h *hostJobEnv) sshdState(ctx context.Context) sshState {
 	return s
 }
 
-// sshUnitOptions says a drop-in of sshd's unit starts it with arguments that set options
-// (-o) or name another configuration (-f), as cloud images do. `sshd -T` does not see them.
+// sshUnitOptions says a unit file of sshd's, or a drop-in of one, starts it with arguments
+// that set options (-o) or name another configuration (-f), as cloud images do. `sshd -T`
+// does not see them.
 func (e *installEnv) sshUnitOptions() bool {
 	for _, dir := range []string{"/etc/systemd/system", "/run/systemd/system"} {
 		for _, unit := range []string{"ssh.service", "sshd.service", "ssh@.service", "sshd@.service"} {
@@ -179,24 +179,118 @@ func (e *installEnv) sshUnitOptions() bool {
 			if err != nil {
 				return true
 			}
-			for _, f := range found {
+			// A whole unit file replaces the packaged one.
+			for _, f := range append(found, e.unitFileToRead(dir+"/"+unit)) {
+				if f == "" {
+					continue
+				}
 				b, err := readCapped(f, 64<<10)
+				if errors.Is(err, fs.ErrNotExist) {
+					continue
+				}
 				if err != nil {
 					return true // what cannot be read cannot be ruled out
 				}
 				for l := range strings.Lines(strings.ReplaceAll(string(b), "\\\n", " ")) {
-					v, ok := strings.CutPrefix(strings.TrimSpace(l), "ExecStart=")
-					if !ok {
-						continue
-					}
-					args := strings.Fields(v)
-					if len(args) > 1 && slices.ContainsFunc(args[1:], func(a string) bool {
-						return strings.HasPrefix(a, "-o") || strings.HasPrefix(a, "-f")
-					}) {
+					if v, ok := strings.CutPrefix(strings.TrimSpace(l), "ExecStart="); ok && setsOptions(v) {
 						return true
 					}
 				}
 			}
+		}
+	}
+	return false
+}
+
+// unitFileToRead is the path to read for a unit file. A link to the packaged unit is an
+// alias (Debian's sshd.service) and a link to /dev/null a mask: neither sets anything, so
+// there is nothing to read (""). Another link is followed.
+func (e *installEnv) unitFileToRead(abs string) string {
+	target, err := os.Readlink(e.p(abs))
+	if err != nil {
+		return e.p(abs) // not a link
+	}
+	if !path.IsAbs(target) {
+		target = path.Join(path.Dir(abs), target)
+	}
+	switch path.Dir(target) {
+	case "/usr/lib/systemd/system", "/lib/systemd/system":
+		return ""
+	}
+	if target == "/dev/null" {
+		return ""
+	}
+	return e.p(target)
+}
+
+// setsOptions says a command line of sshd has -o or -f, alone or grouped with other flags,
+// as in "-Df file".
+func setsOptions(command string) bool {
+	args := strings.Fields(command)
+	return len(args) > 1 && slices.ContainsFunc(args[1:], func(a string) bool {
+		flags, ok := strings.CutPrefix(a, "-")
+		if !ok || strings.HasPrefix(flags, "-") {
+			return false
+		}
+		for _, f := range flags {
+			switch {
+			case f == 'f' || f == 'o':
+				return true
+			case strings.ContainsRune("bCcEghkpu", f):
+				return false // the rest is its value
+			}
+		}
+		return false
+	})
+}
+
+// sshRunOptions asks systemd what it really runs: the command, its environment and the
+// files of it. SSHD_OPTS that is not empty, or a variable of another name, may set anything.
+func (h *hostJobEnv) sshRunOptions(ctx context.Context) bool {
+	e := h.Install
+	for _, unit := range []string{"ssh.service", "sshd.service"} {
+		lines, err := h.lines(ctx, hostProgEnv, "systemctl", "show", "-p", "ExecStart", "-p", "Environment", "-p", "EnvironmentFiles", "--", unit)
+		if err != nil {
+			return true
+		}
+		for _, l := range lines {
+			key, v, _ := strings.Cut(l, "=")
+			switch key {
+			case "ExecStart":
+				_, argv, ok := strings.Cut(v, "argv[]=")
+				if !ok {
+					continue
+				}
+				argv, _, _ = strings.Cut(argv, " ; ")
+				if setsOptions(argv) || strings.Contains(strings.NewReplacer("$SSHD_OPTS", "", "${SSHD_OPTS}", "").Replace(argv), "$") {
+					return true
+				}
+			case "Environment":
+				for _, f := range strings.Fields(v) {
+					if opts, ok := strings.CutPrefix(strings.Trim(f, `"`), "SSHD_OPTS="); ok && opts != "" {
+						return true
+					}
+				}
+			case "EnvironmentFiles":
+				file, _, _ := strings.Cut(v, " ")
+				b, err := readCapped(e.p(file), 16<<10)
+				if errors.Is(err, fs.ErrNotExist) {
+					continue
+				}
+				if err != nil || hasSSHDOptions(b) {
+					return true
+				}
+			}
+		}
+	}
+	return false
+}
+
+// hasSSHDOptions says an environment file gives the daemon arguments.
+func hasSSHDOptions(b []byte) bool {
+	for l := range strings.Lines(string(b)) {
+		if v, ok := strings.CutPrefix(strings.TrimSpace(l), "SSHD_OPTS="); ok && strings.Trim(v, `"' `) != "" {
+			return true
 		}
 	}
 	return false
@@ -348,14 +442,24 @@ func (h *hostJobEnv) readKeys(ctx context.Context, s sshState, a sshAccount) []k
 	return ans.Files
 }
 
-// passwordLogin says whether somebody who can act as root can sign in with a password.
+// passwordLogin says whether somebody who can act as root can sign in with a password:
+// with PasswordAuthentication, or with keyboard-interactive, where PAM asks for it. "off"
+// only when neither works.
 func passwordLogin(s sshState, accounts []sshAccount) string {
 	c := s.conf
-	switch {
-	case !c.OK || len(s.unsure) > 0:
+	if !c.OK || len(s.unsure) > 0 {
 		return hostjob.PasswordUnknown
-	case !c.PasswordAuth || !c.Alone("password"):
-		return hostjob.PasswordOff
+	}
+	plain := c.PasswordAuth && c.Alone("password")
+	asked := c.KbdInteractive == "yes" && c.Alone("keyboard-interactive")
+	if !plain {
+		switch {
+		case c.KbdInteractive == "no" || c.KbdInteractive == "yes" && !asked:
+			return hostjob.PasswordOff
+		case c.KbdInteractive != "yes" || !c.UsePAM:
+			// Not reported, or a way of asking that ServerDock does not know.
+			return hostjob.PasswordUnknown
+		}
 	}
 	for _, a := range accounts {
 		if a.password && (a.root && c.PermitRootLogin == "yes" || a.sudo) {
@@ -365,16 +469,83 @@ func passwordLogin(s sshState, accounts []sshAccount) string {
 	return hostjob.PasswordOff
 }
 
-// usableKeys counts the keys that are sure to let somebody in who can act as root: no
-// options, in a file sshd reads and would not ignore, of an account that sshd lets in and
-// that is root or may use sudo. What cannot be said for sure counts as none.
-func usableKeys(s sshState, a sshAccount, files []keysFile, without string) (n int) {
+// acceptsPasswords says whether sshd takes a password from anyone: it asks no account,
+// for one that ServerDock does not count may be root all the same. "off" only when neither
+// way of asking works.
+func acceptsPasswords(s sshState) string {
 	c := s.conf
-	if !c.OK || len(s.unsure) > 0 || !c.PubkeyAuth || !c.Alone("publickey") || !a.admin() || a.bang && !c.UsePAM {
+	if !c.OK || len(s.unsure) > 0 {
+		return hostjob.PasswordUnknown
+	}
+	// Named: a list of AuthenticationMethods has the method, or there is none.
+	named := func(method string) bool {
+		return len(c.AuthMethods) == 0 || slices.ContainsFunc(c.AuthMethods, func(list string) bool {
+			return list == "any" || slices.ContainsFunc(strings.Split(list, ","), func(m string) bool {
+				m, _, _ = strings.Cut(m, ":")
+				return m == method
+			})
+		})
+	}
+	asked := named("keyboard-interactive") && c.KbdInteractive != "no"
+	switch {
+	case c.PasswordAuth && named("password"), asked && c.KbdInteractive == "yes" && c.UsePAM:
+		return hostjob.PasswordOn
+	case asked:
+		return hostjob.PasswordUnknown
+	}
+	return hostjob.PasswordOff
+}
+
+// otherSSHServer says an sshd that is not SSH's own listens on the server: ServerDock does
+// not change that one. A session's forwarded ports (its parent is sshd) and an sshd in a
+// container's own network are not one.
+func (g sshGuard) otherSSHServer(ctx context.Context) bool {
+	legit := g.listens(ctx, g.active(ctx))
+	main := 0
+	if lines, err := g.run(ctx, "systemctl", "show", "-p", "MainPID", "ssh.service"); err == nil && len(lines) > 0 {
+		main, _ = strconv.Atoi(strings.TrimPrefix(strings.TrimSpace(lines[0]), "MainPID="))
+	}
+	procs := g.sshdProcesses()
+	for _, pid := range procs {
+		if pid == main || slices.Contains(procs, g.parent(pid)) {
+			continue
+		}
+		if slices.ContainsFunc(g.listeningOf(pid), func(p string) bool { return !slices.Contains(legit, p) }) {
+			return true
+		}
+	}
+	return false
+}
+
+func (g sshGuard) parent(pid int) int {
+	b, err := readCapped(g.e.p("/proc/"+strconv.Itoa(pid)+"/stat"), 1<<10)
+	if err != nil {
 		return 0
 	}
-	if a.root && c.PermitRootLogin != "yes" && c.PermitRootLogin != "prohibit-password" && c.PermitRootLogin != "without-password" {
+	// The name is in brackets and may hold blanks: the fields are counted after it.
+	f := strings.Fields(string(b[bytes.LastIndexByte(b, ')')+1:]))
+	if len(f) < 2 {
 		return 0
+	}
+	n, _ := strconv.Atoi(f[1])
+	return n
+}
+
+// usableKeys counts the keys that are sure to let somebody in who can act as root.
+func usableKeys(s sshState, a sshAccount, files []keysFile, without string) int {
+	return len(usableFingerprints(s, a, files, without))
+}
+
+// usableFingerprints are those keys: no options, in a file sshd reads and would not ignore,
+// of an account that sshd lets in and that is root or may use sudo. What cannot be said for
+// sure counts as none.
+func usableFingerprints(s sshState, a sshAccount, files []keysFile, without string) (out []string) {
+	c := s.conf
+	if !c.OK || len(s.unsure) > 0 || !c.PubkeyAuth || !c.Alone("publickey") || !a.admin() || a.bang && !c.UsePAM {
+		return nil
+	}
+	if a.root && rootRank(c.PermitRootLogin) < rankKeys {
+		return nil
 	}
 	for _, f := range files {
 		if f.Unreadable || f.Unsafe && c.StrictModes {
@@ -382,21 +553,29 @@ func usableKeys(s sshState, a sshAccount, files []keysFile, without string) (n i
 		}
 		for _, k := range f.Keys {
 			if !k.Restricted && k.Fingerprint != without && c.Accepts(k.Type) && (k.Type != "ssh-rsa" || k.Bits >= 1024) {
-				n++
+				out = append(out, k.Fingerprint)
 			}
 		}
 	}
-	return n
+	return out
 }
 
 // sshKeys is the root read "sshkeys.list".
 func sshKeys(ctx context.Context, h *hostJobEnv) (any, string) {
+	// A change that is past its time with no timer left goes back now (plan 0060 D3).
+	h.sshGuard().overdue(ctx)
 	s := h.sshdState(ctx)
 	accounts, err := h.signInAccounts(ctx, s)
 	if err != nil {
 		return nil, hostjob.ReasonCommand
 	}
+	other := h.sshGuard().otherSSHServer(ctx)
+	accepts := acceptsPasswords(s)
+	if other {
+		accepts = hostjob.PasswordUnknown
+	}
 	out := hostjob.SSHData{Accounts: []hostjob.SSHAccount{}, SSH: hostjob.SSHInfo{
+		AcceptsPasswords: accepts, OtherServer: other,
 		PasswordLogin: passwordLogin(s, accounts), Changeable: s.changeable, KeyCommand: s.conf.KeysCommand != "",
 		PubkeyOff: s.conf.OK && !s.conf.PubkeyAuth, KeyFiles: []string{}, Unsure: append([]string{}, s.unsure...)}}
 	for _, f := range s.conf.KeyFiles {
@@ -433,6 +612,7 @@ func sshKeys(ctx context.Context, h *hostJobEnv) (any, string) {
 		}
 		out.Accounts = append(out.Accounts, acc)
 	}
+	out.Protection = h.sshGuard().protection(ctx, s, accounts)
 	// Out of time, what sudo and the children did not say reads as "no": nothing is shown.
 	if ctx.Err() != nil {
 		return nil, hostjob.ReasonStopped

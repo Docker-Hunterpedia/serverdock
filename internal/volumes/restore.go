@@ -70,7 +70,7 @@ func (d *Deps) copyToRestore(ctx context.Context, service, backup int64) (stored
 // settleDeadRestores ends the rows of restores whose job is over and whose outcome could not be
 // written (a full disk): left filling, they would refuse every later restore.
 func (d *Deps) settleDeadRestores(ctx context.Context, service int64) error {
-	_, err := d.DB.W.ExecContext(ctx, `UPDATE spare_volumes SET state = 'failed', error = 'the restore did not finish', since = ? WHERE service_id = ? AND state = 'filling' AND reason = 'restore'
+	_, err := d.DB.W.ExecContext(ctx, `UPDATE spare_volumes SET state = 'failed', error = 'the restore did not finish', since = ? WHERE service_id = ? AND state = 'filling' AND reason IN ('restore', 'load')
 		AND NOT EXISTS (SELECT 1 FROM jobs j WHERE j.id = spare_volumes.job_id AND j.state IN ('queued', 'running'))`, d.Now().UTC().Format(timeLayout), service)
 	return err
 }
@@ -89,7 +89,7 @@ func (d *Deps) restorable(ctx context.Context, service, backup int64) (storedCop
 		return c, v, err
 	}
 	var waiting int
-	if err := d.DB.R.QueryRowContext(ctx, `SELECT count(*) FROM spare_volumes WHERE service_id = ? AND volume = ? AND reason = 'restore' AND state IN ('filling', 'ready')`, service, c.volume).Scan(&waiting); err != nil {
+	if err := d.DB.R.QueryRowContext(ctx, `SELECT count(*) FROM spare_volumes WHERE service_id = ? AND volume = ? AND reason IN ('restore', 'load') AND state IN ('filling', 'ready')`, service, c.volume).Scan(&waiting); err != nil {
 		return c, v, err
 	}
 	if waiting > 0 {

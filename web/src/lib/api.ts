@@ -321,8 +321,10 @@ let askStepUp: AskStepUp | undefined;
  * accepted. Those change how one signs in, who administers, the panel's address or the backup passphrase (ADR 0052).
  * Elsewhere a 403 "mfa_required" is shown in the server's words.
  */
-export function setStepUpHandler(fn: AskStepUp | undefined) {
+export function setStepUpHandler(fn: AskStepUp | undefined): AskStepUp | undefined {
+	const before = askStepUp;
 	askStepUp = fn;
+	return before;
 }
 
 /** Runs fn; on 403 mfa_required asks for a fresh code and retries once. Throws Cancelled if declined. */
@@ -343,6 +345,38 @@ export async function withStepUp<T>(fn: () => Promise<T>): Promise<T> {
 			again = undefined;
 		}
 	}
+}
+
+/**
+ * Sends a file as the body of a PUT (plan 0057). fetch tells nothing about how much was sent, so this is an
+ * XMLHttpRequest. The server answers only after it has read the whole file once, which can take minutes.
+ */
+export function putFile(path: string, file: Blob, sent: (bytes: number) => void, signal: AbortSignal): Promise<void> {
+	return new Promise((resolve, reject) => {
+		// An abort that happened before is not told to a listener added now.
+		if (signal.aborted) return reject(new Cancelled());
+		const x = new XMLHttpRequest();
+		const stop = () => x.abort();
+		x.open('PUT', path);
+		x.setRequestHeader('Accept', 'application/json');
+		x.setRequestHeader('Content-Type', 'application/octet-stream');
+		if (csrf) x.setRequestHeader('X-SD-CSRF', csrf);
+		x.upload.onprogress = (e) => sent(e.loaded);
+		x.onloadend = () => {
+			signal.removeEventListener('abort', stop);
+			if (x.status >= 200 && x.status < 300) return resolve();
+			if (!x.status) return reject(signal.aborted ? new Cancelled() : new ApiError(0, 'network', NETWORK_MESSAGE));
+			let env: { code?: string; message?: string } | undefined;
+			try {
+				env = (JSON.parse(x.responseText) as { error?: { code?: string; message?: string } }).error;
+			} catch {
+				/* not JSON */
+			}
+			reject(new ApiError(x.status, env?.code ?? 'error', env?.message ?? x.statusText));
+		};
+		signal.addEventListener('abort', stop);
+		x.send(file);
+	});
 }
 
 /** Step-up: a TOTP code extends the fresh-2FA window by 5 minutes. */

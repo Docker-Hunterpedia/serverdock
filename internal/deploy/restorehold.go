@@ -42,6 +42,10 @@ func HoldRestored(ctx context.Context, db *store.Store, now time.Time) (held int
 			return err
 		}
 		held, _ = res.RowsAffected()
+		// Sending dependency names out was decided for the installation as it was (plan 0061).
+		if _, err := tx.ExecContext(ctx, `UPDATE dependency_checks SET waiting = 'restored'`); err != nil {
+			return err
+		}
 		if _, err := tx.ExecContext(ctx, `UPDATE services SET stopped_by_kind = NULL WHERE restore_hold = 1 AND stopped_at IS NOT NULL`); err != nil {
 			return err
 		}

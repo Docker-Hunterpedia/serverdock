@@ -48,6 +48,9 @@ const (
 	KindVolumeBackup          = "volume_backup"
 	KindVolumeBackupScheduled = "volume_backup_scheduled"
 	KindVolumeRestore         = "volume_restore"
+	// Plan 0057: a person's dump into a database, and an archive into a new volume.
+	KindDatabaseLoad = "database_load"
+	KindVolumeLoad   = "volume_load"
 	// KindDataDeploy is a deploy that switches the service's data: a switch, an upgrade or an
 	// undo. It neither replaces a waiting deploy nor is replaced by one.
 	KindDataDeploy = "data_deploy"
@@ -67,7 +70,8 @@ const (
 // concurrency setting of plan 0007 D13 (builds now run one at a time).
 var LongKinds = []string{KindBuild, KindBackup, KindBackupScheduled, KindRestore, KindRestoreTest, KindRestoreTestScheduled, KindHousekeeping, KindAutoUpdate, KindNetdataRefresh,
 	KindVolumeBackup, KindVolumeBackupScheduled, KindVolumeRestore, KindDataDeploy, KindAdopt,
-	KindPreviewRead, KindPreviewSeed, KindMissedPushes}
+	KindPreviewRead, KindPreviewSeed, KindMissedPushes,
+	KindDatabaseLoad, KindVolumeLoad, KindSecurityCheck, KindDepsCheck}
 
 // Job states. There is deliberately no "unknown": a job interrupted by a restart
 // is always resolved by the boot pass (failed or succeeded).

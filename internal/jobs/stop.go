@@ -96,7 +96,7 @@ func (s *Store) enqueuePower(ctx context.Context, kind string, n PowerJob) (Powe
 		if kind == KindServiceStop {
 			var busy bool
 			if err := tx.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM jobs WHERE lock_key = ? AND state IN ('queued', 'running')
-				AND kind IN ('data_deploy', 'restore', 'volume_restore'))`, lock).Scan(&busy); err != nil {
+				AND kind IN ('data_deploy', 'restore', 'volume_restore', 'database_load', 'volume_load'))`, lock).Scan(&busy); err != nil {
 				return err
 			}
 			if busy {

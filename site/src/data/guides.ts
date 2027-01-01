@@ -42,6 +42,8 @@ const list: [title: string, guides: [slug: string, label: string, text: string][
 	]],
 	['Databases and backups', [
 		['databases', 'Configure a managed database', 'See what is held fixed on a database ServerDock created, and which variables you may set.'],
+		['database-health', 'Find out why a database is slow', 'Read connections, size, memory and slow queries, only when you ask.'],
+		['loading-data', 'Load a dump or files', 'Bring a database dump or an archive of files into an app from somewhere else.'],
 		['database-upgrades', 'Upgrade a database major version', 'Copy Postgres, MySQL or Redis data to a new version and keep the old volume.'],
 		['volume-backups', 'Back up app volumes', 'Copy an app’s files on a schedule, encrypted, and restore them.'],
 		['restore-from-s3', 'Restore ServerDock from a backup', 'Bring ServerDock back from the dashboard or the console, and go back if needed.'],
@@ -57,6 +59,10 @@ const list: [title: string, guides: [slug: string, label: string, text: string][
 		['lost-login', 'Get back in after losing your login', 'Reset one login on the server, without removing anyone or stopping an app.'],
 		['app-protection', 'Protect your apps from unwanted traffic', 'Limit requests, block addresses or countries, and stop scanners.'],
 		['server-shell', 'Use the shell on the server', 'Turn on an admin shell for the server and open it from the panel.'],
+		['vulnerabilities', 'Check your server for known problems', 'Compare the installed packages with published security lists.'],
+		['end-of-support', 'See when software stops getting fixes', 'Know the date your system, databases and apps get no more security fixes.'],
+		['app-dependencies', 'Check the packages your apps use', 'Switch on a check of an app’s lock file for known problems.'],
+		['ssh-protection', 'Protect SSH sign-in', 'Turn password sign-in off, limit root, and see failed sign-ins, with a way back.'],
 	]],
 	['Servers', [
 		['your-server', 'Manage your server from the dashboard', 'Restart services, read logs, free space, change settings and repair ServerDock with buttons.'],

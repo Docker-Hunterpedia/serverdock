@@ -212,12 +212,22 @@ func (c *Client) ExecCreate(ctx context.Context, container string, argv, env []s
 	return c.execCreate(ctx, container, argv, env, false, false)
 }
 
+// ExecCreateUser is ExecCreate (with stdin attached when asked) as a user of the image instead
+// of its default. The caller's code names the user; no input does.
+func (c *Client) ExecCreateUser(ctx context.Context, container, user string, argv, env []string, stdin bool) (string, error) {
+	return c.execCreateAs(ctx, container, user, argv, env, stdin, false)
+}
+
 // ExecCreateStdin is ExecCreate with stdin attached: ExecStdin then feeds it.
 func (c *Client) ExecCreateStdin(ctx context.Context, container string, argv, env []string) (string, error) {
 	return c.execCreate(ctx, container, argv, env, true, false)
 }
 
 func (c *Client) execCreate(ctx context.Context, container string, argv, env []string, stdin, tty bool) (string, error) {
+	return c.execCreateAs(ctx, container, "", argv, env, stdin, tty)
+}
+
+func (c *Client) execCreateAs(ctx context.Context, container, user string, argv, env []string, stdin, tty bool) (string, error) {
 	if !ValidFullID(container) {
 		return "", errors.New("dockerapi: invalid container id")
 	}
@@ -242,7 +252,8 @@ func (c *Client) execCreate(ctx context.Context, container string, argv, env []s
 		Tty          bool     `json:"Tty"`
 		Cmd          []string `json:"Cmd"`
 		Env          []string `json:"Env,omitempty"`
-	}{stdin, true, true, tty, argv, env})
+		User         string   `json:"User,omitempty"`
+	}{stdin, true, true, tty, argv, env, user})
 	st, resp, err := c.call(ctx, c.short, http.MethodPost, "/containers/"+container+"/exec", body)
 	if err != nil {
 		return "", err

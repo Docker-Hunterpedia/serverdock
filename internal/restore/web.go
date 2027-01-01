@@ -131,6 +131,8 @@ type Config struct {
 	// FirewallWaits says that a change of the server's firewall waits for Keep (plan 0050).
 	// A restart here would leave nobody to press it, and the restored state not know of it.
 	FirewallWaits func() bool
+	// SSHWaits says the same of a change of SSH sign-in (plan 0060).
+	SSHWaits func() bool
 	// Placeable is statebackup.Placeable; a test sets it.
 	Placeable func(data string) error
 	// InKept is how long a fetched or uploaded file stays; an hour when 0.

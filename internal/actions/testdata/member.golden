@@ -9,6 +9,9 @@ app cron.run
 app cron.runs
 app cron.stop
 app databases.list
+app dependencies.check
+app dependencies.findings
+app dependencies.status
 app deploys.cancel
 app deploys.get
 app deploys.list

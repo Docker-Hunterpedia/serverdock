@@ -18,6 +18,8 @@
 		change?: string;
 		/** Why Keep is not possible yet, "" when it is. */
 		blocked?: string;
+		/** Why there is no Keep at all (canKeep is false), when it is not that another session made the change. */
+		backOnly?: string;
 		busy: boolean;
 		/** The id of the heading that takes the focus when the bar goes. */
 		returnTo: string;
@@ -27,7 +29,7 @@
 		onkeep: (stillWaiting: () => boolean) => void;
 		onback: () => void;
 	};
-	let { state: answer, read, error = '', change = '', blocked = '', busy, returnTo, children, onkeep, onback }: Props = $props();
+	let { state: answer, read, error = '', change = '', blocked = '', backOnly = '', busy, returnTo, children, onkeep, onback }: Props = $props();
 
 	const waiting = $derived(!!answer?.waiting);
 	let left = $state(0);
@@ -84,7 +86,7 @@
 			if (!shown) {
 				shown = true;
 				left = a.seconds;
-				announce = a.canKeep ? `Keep this change? It goes back by itself in ${a.seconds} seconds.` : `A change waits. Only the session that made it can keep it. It goes back by itself in ${a.seconds} seconds.`;
+				announce = a.canKeep ? `Keep this change? It goes back by itself in ${a.seconds} seconds.` : `A change waits. ${backOnly || 'Only the session that made it can keep it.'} It goes back by itself in ${a.seconds} seconds.`;
 			} else count(a.seconds);
 			lost = false;
 			let n = 0;
@@ -110,7 +112,7 @@
 			{#if answer.canKeep}<button type="button" class="primary" bind:this={keepButton} onclick={() => !busy && !blocked && !over && onkeep(() => left > 0)} aria-disabled={busy || blocked || over ? 'true' : undefined} aria-describedby={blocked ? 'keep-blocked' : undefined}>Keep</button>{/if}
 			<button type="button" onclick={() => !busy && onback()} aria-disabled={busy ? 'true' : undefined}>Go back</button>
 		</div>
-		{#if !answer.canKeep}<p class="full">Another session made this change. Only it can keep it. You can press Go back.</p>{/if}
+		{#if !answer.canKeep}<p class="full">{backOnly || 'Another session made this change. Only it can keep it. You can press Go back.'}</p>{/if}
 		{#if blocked}<p class="full" id="keep-blocked">{blocked}</p>{/if}
 		{#if children && answer.canKeep}<div class="full">{@render children()}</div>{/if}
 		<div class="full" role="alert">

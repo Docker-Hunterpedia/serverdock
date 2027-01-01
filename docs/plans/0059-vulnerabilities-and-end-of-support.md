@@ -64,7 +64,7 @@ The switch is **not** a housekeeping switch (those are on unless stored off). It
 - The `fetch` rules of `internal/deploy/netdata.go`: HTTPS, status 200, no redirect, a time limit of 3 minutes, public addresses only. They move to `internal/fetch`. Caps: 32 MB for Ubuntu, 8 MB for the others.
 - The body goes to a temporary file, never into memory. The old file stays in force until the new one was read well.
 - Only `If-Modified-Since` is sent, and only where the host gives `Last-Modified`. **No ETag is sent back**: it is a value the other side chooses and could recognise a server by after its address changed.
-- A file is refused when it is cut, is for another release, or has under half the entries of the last good one **of the same release**. A smaller file that is still that small at the third daily try is accepted. No button.
+- A file is refused when it is cut, is for another release, or has under half the entries of the last good one **of the same release**. It is refused for as long as it stays that small, and the last good one is kept; switching the check off and on forgets the last one. No button. (Changed after the third security review: a list accepted on the third day could close alerts it had only stopped naming.) A list in which an expected part is missing is an error too: in Ubuntu's file a problem with a CVE, a priority and a criterion that names a test and its source, and a kernel version test with a version; in Debian's a name for every problem a row points at; in CISA's identifiers that begin with `CVE-` and names.
 - **The content has its own date**, saved as `content_date`: the generator's time in Ubuntu's file, `dateReleased` in CISA's, `Last-Modified` for Debian. A file older than the last good one is refused. A 304 confirms the fetch, never the content's age.
 - After a good read the distribution file is **kept**: reading again after an update needs no download.
 
@@ -135,7 +135,7 @@ S1 also compares the findings with Ubuntu's `pro security-status` and Debian's `
 
 ### D7 — Alerts
 
-One new episode source `known_vulnerability` with one key for the server, looked at after each check. **Loud** when a problem is used in attacks, or is high or critical **with a published fix** (not one that needs Ubuntu Pro). The waiting updates are not looked at: they are known only after somebody asks, and the alert would close by itself a day later. The daily task closes the alert when the check is off, and an end-of-support alert whose database is gone. The text gives counts and at most three package names. High or critical without a fix is shown, not alerted: nobody can act on it. A newly listed problem while the episode is open makes no second alert, except that the first "used in attacks" raises its own key once. `Unknown` neither opens nor closes an episode.
+One new episode source `known_vulnerability`, looked at after each check. (Changed after the systems review: it has three keys. `used`: loud while a problem is used in attacks; not observed while CISA's list is unknown. `server`: loud while another problem is high or critical with a fix. `stale`: quiet when the check is on and has had no current answer for more than three days. The mark `security_used_alerted` is gone. While a `used` alert is open, a further problem adds no message.) As first written: **Loud** when a problem is used in attacks, or is high or critical **with a published fix** (not one that needs Ubuntu Pro). The waiting updates are not looked at: they are known only after somebody asks, and the alert would close by itself a day later. The daily task closes the alert when the check is off, and an end-of-support alert whose database is gone. The text gives counts and at most three package names. High or critical without a fix is shown, not alerted: nobody can act on it. A newly listed problem while the episode is open makes no second alert, except that the first "used in attacks" raises its own key once. `Unknown` neither opens nor closes an episode.
 
 The words are the distribution's: "critical" is Ubuntu's priority. Debian gives low, medium, high or nothing; nothing is shown as "Not rated".
 
@@ -155,7 +155,7 @@ The words are the distribution's: "critical" is Ubuntu's priority. Debian gives 
 
 Read when the page opens, at most 200 images, no timer.
 
-**States:** Supported; Ends soon (within **90 days**, features §15); Ended; Unknown. Alerts: one quiet episode for "ends soon", a loud one for "ended", for the system, Docker and databases. Apps only show on the page.
+**States:** Supported; Ends soon (within **90 days**, features §15); Ended; Unknown. Alerts: one quiet episode for "ends soon", a loud one for "ended", for the system, Docker and databases (since the systems review one for each database product and line of releases, so that many databases do not fill the 64 places all alerts share). Apps only show on the page. One limit of 10 s holds for asking Docker about all images together.
 
 - **Debian** has two dates. Debian 12's regular support ended on 2026-07-11 and LTS runs to 2028-06-30. Shown: "Long-term support until 30 June 2028", state Supported.
 - **Ubuntu** shows the standard date, with "Ubuntu Pro extends this" as text. ServerDock does not know whether Pro is attached.
@@ -291,3 +291,27 @@ Still open: after automatic updates the page says "Unknown: the installed packag
 
 1. **Off until one button is pressed, or on from the start?** Recommended: off, as ADR 0007 says. On from the start would need that ADR changed.
 2. **The install button installs all waiting updates.** Recommended: yes, and say so. Installing only some needs a new root job and can leave half-updated packages.
+
+## Third review (security, 2026-12-31)
+
+| Point | Where solved |
+|---|---|
+| required 3, Ubuntu: comment, severity, advisory, kernel test or `test_ref` changed form | `vuln/ubuntu.go`; `vuln.TestAListOfAnotherFormIsRefused` |
+| required 3, Debian: problem lines changed | a wanted problem without a `CVE-` or `TEMP-` name is an error; `vuln.TestDebianProblemsOfAnotherFormAreRefused` |
+| required 3, CISA: the identifier renamed | only `CVE-` identifiers, and a list without one or without any name is refused; `security.TestAListOfAttackedProblemsOfAnotherFormKeepsTheLastOne` |
+| one rule | a much shorter list is no longer accepted on the third day (D2); `security.TestOlderAndShorterListsAreRefused` |
+
+The five releases' real lists, CISA's and the end-of-life list of 2026-12-30 were accepted by the changed readers.
+
+## Systems review of the code (2026-12-31)
+
+| Required change | Where solved |
+|---|---|
+| 1: Debian's fixed versions and kernel advice | a fix only for a row with the `F` flag: the lowest other version above the installed one, else unstable's; `vuln.TestDebianKernelFixesAreThoseOfTheRelease`. Without the flag: "No fix yet" |
+| 2: a new problem used in attacks stayed silent; unknown closed it | D7; `security.TestANewProblemUsedInAttacksAlertsAgain`, `TestAnUnknownNeverClosesTheAlert` |
+| 3: one alert for each database | D8; `security.TestOneEndOfSupportAlertForAProductAndVersion` |
+| 4: a check that stopped working told nobody | D7, `stale`; `security.TestACheckThatStoppedWorkingSaysSo`, `TestACheckThatWorksAgainClosesItsAlert` |
+| 5: a refused list | the reason says what to do; the Vulnerabilities page shows each source that could not be renewed, with the date of the one in use (also the security review's fourth look); `security.TestASourceThatCannotBeRenewedIsSaid` |
+| 7: a hung Docker blocked the Overview | one limit for all images, "Docker did not answer", and the page loads the card last; `security.TestAHungDockerDoesNotHoldTheStatus`, a browser test |
+| optional | a time more than a day ahead counts as old; a list that cannot be stored is said and does not stop the others; the guide says what Debian's alert comes from. Not done: the job's time limit against downloads and reads that add up to more (review point 3 of the optional list) |
+| not done | the eight `result_*` columns stay: writing list and findings at once would read the repository again after every time OSV was down and changes the states of the page, for a few dozen lines |

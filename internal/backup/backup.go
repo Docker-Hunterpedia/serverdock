@@ -26,6 +26,7 @@ import (
 	"github.com/Docker-Hunterpedia/serverdock/internal/databases"
 	"github.com/Docker-Hunterpedia/serverdock/internal/deploy"
 	"github.com/Docker-Hunterpedia/serverdock/internal/jobs"
+	"github.com/Docker-Hunterpedia/serverdock/internal/loads"
 	"github.com/Docker-Hunterpedia/serverdock/internal/redact"
 	"github.com/Docker-Hunterpedia/serverdock/internal/secretbox"
 	"github.com/Docker-Hunterpedia/serverdock/internal/store"
@@ -71,12 +72,25 @@ type Deps struct {
 	// OpenWrapped opens a backup's wrapped data key; nil: Box.Open. The server sets it so that a backup
 	// made before a master key re-key opens with the retired key (plan 0033 D7).
 	OpenWrapped func(aad string, wrapped []byte) ([]byte, error)
+	// Loads are the files of "Load data" (plan 0057); nil: there is none.
+	Loads *loads.Store
+	// Stopping is done when ServerDock stops; only that ends the wait for the end of a load.
+	Stopping context.Context
+	// CheckSignIn asks a running database of this server whether it refuses a wrong password
+	// and takes the saved one (databases.ErrNotRefused when it does not).
+	CheckSignIn func(ctx context.Context, service int64) error
+	// LoadRetry and LoadSettleFor replace the first wait and the whole time of trying to
+	// clean up after a load, in tests.
+	LoadRetry, LoadSettleFor time.Duration
 	// FreeDisk is the free space where a preview's copy of a database is written; nil or an
 	// error: not known, and not checked.
 	FreeDisk func() (uint64, error)
-	Ops      Ops
-	Jobs     Queue
-	Locks    *deploy.ServiceLocks // the deploy runner's per-service lock
+	// DockerFree is the free space of Docker's data folder, where a load writes the unpacked
+	// data. The uploaded file is on the disk already, so nothing is added for it.
+	DockerFree func(ctx context.Context) (uint64, error)
+	Ops        Ops
+	Jobs       Queue
+	Locks      *deploy.ServiceLocks // the deploy runner's per-service lock
 	// S3Dial is the netpolicy-checked dialer (the same one the agent's ops use),
 	// for backups.target_test and deleting pruned objects. Nil: S3 is unavailable.
 	S3Dial func(allowPrivate bool) stream.DialFunc // also SFTP's
@@ -153,8 +167,14 @@ func Register(r *actions.Registry, d *Deps) *Runner {
 	actions.Register(r, actions.Def[restoreJobIn, runOut]{
 		Name: "jobs.run_restore", Summary: "Run a queued restore (only the job runner can invoke this, as the actor that queued it; its rights are checked again).",
 		Risk: actions.RiskDestructive, Scope: actions.ScopeAdmin, JobOnly: true, Target: func(in restoreJobIn) string { return in.Service },
-		Execute: func(ctx context.Context, _ actions.Call, in restoreJobIn) (runOut, error) {
-			return run.runRestore(ctx, in.Job)
+		Execute: func(ctx context.Context, c actions.Call, in restoreJobIn) (runOut, error) {
+			out, err := run.runRestore(ctx, in.Job)
+			if err == nil {
+				if p, perr := run.payload(ctx, in.Job); perr == nil {
+					run.startStopped(ctx, p.Service, in.Job, c.Actor)
+				}
+			}
+			return out, err
 		},
 	})
 	actions.Register(r, actions.Def[jobIn, runOut]{
@@ -164,6 +184,20 @@ func Register(r *actions.Registry, d *Deps) *Runner {
 		Target: func(in jobIn) string { return fmt.Sprintf("job:%d", in.Job) },
 		Execute: func(ctx context.Context, _ actions.Call, in jobIn) (runOut, error) {
 			return run.runBackup(ctx, in.Job, "scheduled")
+		},
+	})
+	actions.Register(r, actions.Def[LoadIn, QueuedOut]{
+		Name: "databases.load", Summary: "Load an uploaded dump into a managed database, replacing what is in it. A backup is taken first unless the database is empty, and access from outside is turned off and stays off. A dump can run commands inside the database's container. Destructive: needs a signed-in administrator, the exact <project>/<service> as Confirm and, unless the database is empty, a fresh two-factor code; API tokens and MCP are always denied.",
+		Risk: actions.RiskDestructive, Scope: actions.ScopeAdmin, SessionOnly: true, Target: func(in LoadIn) string { return in.Service },
+		Execute: func(ctx context.Context, c actions.Call, in LoadIn) (QueuedOut, error) {
+			return run.queueLoad(ctx, c, in)
+		},
+	})
+	actions.Register(r, actions.Def[restoreJobIn, runOut]{
+		Name: "jobs.run_database_load", Summary: "Run a queued load of a dump (only the job runner can invoke this, as the actor that queued it; its rights are checked again).",
+		Risk: actions.RiskDestructive, Scope: actions.ScopeAdmin, JobOnly: true, Target: func(in restoreJobIn) string { return in.Service },
+		Execute: func(ctx context.Context, c actions.Call, in restoreJobIn) (runOut, error) {
+			return run.runLoad(ctx, in.Job, c.Actor)
 		},
 	})
 	registerRestoreTests(r, d, run)
@@ -489,6 +523,9 @@ func (r *Runner) Run(ctx context.Context, j jobs.Job) error {
 	raw, _ := json.Marshal(jobIn{Job: j.ID})
 	if j.Kind == jobs.KindRestore {
 		name = "jobs.run_restore"
+		raw, _ = json.Marshal(restoreJobIn{Job: j.ID, Service: j.Confirm})
+	} else if j.Kind == jobs.KindDatabaseLoad {
+		name = "jobs.run_database_load"
 		raw, _ = json.Marshal(restoreJobIn{Job: j.ID, Service: j.Confirm})
 	} else if j.Kind == jobs.KindRestoreTest {
 		name = "jobs.run_restore_test"

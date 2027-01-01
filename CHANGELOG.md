@@ -2,12 +2,27 @@
 
 All notable changes are listed here. Each release has an honest **Breaking changes** section.
 
-## Unreleased
+## v0.4.0 (not released)
 
-### Breaking changes
-- None.
+This release helps you look after what already runs: why a database is slow, data brought in from somewhere else, known security problems and end of support, and SSH sign-in.
+
+**What you get.**
+- See why a database is slow or full, and turn on slow queries for PostgreSQL.
+- Load a database dump or an archive of files from the dashboard.
+- Check the server and your apps for known security problems, and see when software stops getting fixes.
+- Make SSH sign-in stricter, with a change that goes back by itself.
+- Visitors see a readable page that comes back by itself while an app is away.
 
 ### New
+- A database has a **Health** page: connections, size, cache hits, long and slow queries, and a plain sentence for what stands out. It is read when you open it, never in the background. [Guide](https://serverdock.oday-bakkour.com/docs/guides/database-health/).
+- For PostgreSQL, **Turn on slow queries** adds `pg_stat_statements` to what the database already loads and deploys it again; a database that does not start with it is started as before. [Guide](https://serverdock.oday-bakkour.com/docs/guides/database-health/).
+- Query texts are hidden until an administrator asks, with comments and quoted values removed as far as ServerDock can tell. [Guide](https://serverdock.oday-bakkour.com/docs/guides/database-health/).
+- **Load a dump or files.** Bring a Postgres, MySQL, MongoDB or Redis dump into a managed database, or a `.tar` of files into a new volume, from the dashboard. A backup is taken first, access from outside is turned off, and a file that leaves nothing behind is reported as failed. [Guide](https://serverdock.oday-bakkour.com/docs/guides/loading-data/).
+- **ShieldDock › Vulnerabilities** compares the server's packages with Ubuntu's or Debian's security list and CISA's list of problems used in attacks. Off until you switch it on; only public files are downloaded. [Guide](https://serverdock.oday-bakkour.com/docs/guides/vulnerabilities/).
+- **ShieldDock › End of support** shows until when the system, Docker, databases and apps get security fixes. [Guide](https://serverdock.oday-bakkour.com/docs/guides/end-of-support/).
+- **ShieldDock › App dependencies** checks an app's lock file against OSV.dev. Off for every app until an administrator switches it on, because names and versions of the packages are sent. Names that must stay private can be kept from being sent. [Guide](https://serverdock.oday-bakkour.com/docs/guides/app-dependencies/).
+- **ShieldDock › SSH protection** turns SSH sign-in by password off (keyboard-interactive too), allows root with a key only or not at all, and shows the failed sign-ins of the last 24 hours. A stricter change goes back by itself after 3 minutes unless you keep it. `sudo serverdock ssh reset` takes the settings away from your provider's console. [Guide](https://serverdock.oday-bakkour.com/docs/guides/ssh-protection/).
+- You get an alert for a password that was possibly guessed, and for many failed sign-ins while passwords work. [Guide](https://serverdock.oday-bakkour.com/docs/guides/ssh-protection/#failed-sign-ins).
 - **The page visitors see while an app is not available reloads by itself,** spread out so that they do not all come back in the same second, with a link to stop it. A deploy, a missing container and a container that does not answer now show a readable page instead of plain text or an empty error. Programs get the same answers as before. An app on a public port without HTTPS never reloads by itself. A connected server needs its agent updated. [Guide](https://serverdock.oday-bakkour.com/docs/guides/when-an-app-is-not-available/).
 
 ### Fixed
@@ -20,6 +35,14 @@ All notable changes are listed here. Each release has an honest **Breaking chang
 - After an update from 0.2.1, the card **Server buttons** and the guides say that **Repair ServerDock** comes after the buttons are on.
 - Four texts named a page, tab or card that is not there: database backups, the log of refused requests, where a move starts, and the Servers page in the command line.
 - The web terminal loads under the development server too.
+- The server's page no longer says password sign-in is off while a password still works. With `PasswordAuthentication no`, SSH can still ask for the password through PAM (`KbdInteractiveAuthentication yes`); it now says on. Arguments given to sshd by a whole unit file or by systemd's environment make the answer unknown. [Guide](https://serverdock.oday-bakkour.com/docs/guides/ssh-protection/#when-the-page-says-unknown).
+
+### Breaking changes
+None that we know of.
+
+### Before you upgrade
+- Make a backup with **Back up now**. This version changes the database of ServerDock, and the copy that the update makes for itself is deleted once the new version works: to go back to v0.3.0 later you need a backup of your own. [Guide](https://serverdock.oday-bakkour.com/docs/guides/update-serverdock/).
+- If **ShieldDock › Vulnerabilities** says that the service file is old, press **Repair ServerDock** once. [Guide](https://serverdock.oday-bakkour.com/docs/guides/vulnerabilities/).
 
 ## v0.3.0 — 2027-01-01
 

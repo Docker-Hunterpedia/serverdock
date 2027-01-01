@@ -17,6 +17,8 @@ func PanelOps(h *handlers, table map[string]agent.Handler) {
 		agent.OpBackupRun:        h.backupRun,
 		agent.OpBackupVerify:     h.backupVerify,
 		agent.OpBackupRestore:    h.backupRestore,
+		agent.OpDatabaseLoad:     h.databaseLoad,
+		agent.OpDatabaseLoadIn:   h.databaseLoadIn,
 		agent.OpRestoreTestStart: h.restoreTestStart,
 		agent.OpRestoreTestLoad:  h.restoreTestLoad,
 		agent.OpRestoreTestCheck: h.restoreTestCheck,

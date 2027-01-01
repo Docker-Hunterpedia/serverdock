@@ -367,15 +367,23 @@ func cleanLogLine(s string) string {
 	return s
 }
 
-// HostChangeArmed answers whether a firewall change waits for Keep (plan 0050 D5): the
-// file of the waiting change is there with this boot's id, or cannot be read. A leftover of an
-// earlier boot blocks nothing. The actions, the jobs, the root runner and helper, upgrade,
-// uninstall and self-update ask it before they start anything.
+// HostChangeArmed answers whether a change of the way into the server, SSH's or the
+// firewall's, waits for Keep (plan 0060 D3, plan 0050 D5). The actions, the jobs, the root
+// runner and helper, upgrade, uninstall and self-update ask it before they start anything.
 func HostChangeArmed(fsys FS) bool {
 	if fsys == nil {
 		return false
 	}
-	b, err := fsys.ReadFileNoFollow(HostFirewallChange, 4<<10)
+	return ChangeWaits(fsys, HostSSHChange) || ChangeWaits(fsys, HostFirewallChange)
+}
+
+// ChangeWaits answers for one of the two: the file of the waiting change is there with this
+// boot's id, or cannot be read. A leftover of an earlier boot blocks nothing.
+func ChangeWaits(fsys FS, path string) bool {
+	if fsys == nil {
+		return false
+	}
+	b, err := fsys.ReadFileNoFollow(path, 32<<10)
 	if err != nil {
 		return !isNotExist(err)
 	}

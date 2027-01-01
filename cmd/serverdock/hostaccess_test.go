@@ -34,7 +34,7 @@ func accessKey(seed byte) (line, fp string) {
 }
 
 var sshdLines = []string{"pubkeyauthentication yes", "passwordauthentication no", "permitrootlogin prohibit-password",
-	"authorizedkeysfile .ssh/authorized_keys .ssh/authorized_keys2", "authorizedkeyscommand none", "strictmodes yes", "authenticationmethods any"}
+	"authorizedkeysfile .ssh/authorized_keys .ssh/authorized_keys2", "authorizedkeyscommand none", "kbdinteractiveauthentication no", "strictmodes yes", "authenticationmethods any"}
 
 const myKeys = "/home/me/.ssh/authorized_keys"
 
@@ -855,6 +855,31 @@ func TestSSHLockedPasswordWithoutPAM(t *testing.T) {
 	}
 }
 
+// "Off" only when neither way of typing a password works: PasswordAuthentication and
+// keyboard-interactive (PAM asks for the password there). Not reported is unknown.
+func TestSSHPasswordLogin(t *testing.T) {
+	for name, c := range map[string]struct {
+		lines []string
+		want  string
+	}{
+		"both off":                     {[]string{"passwordauthentication no", "kbdinteractiveauthentication no", "usepam yes"}, hostjob.PasswordOff},
+		"PAM still asks":               {[]string{"passwordauthentication no", "kbdinteractiveauthentication yes", "usepam yes"}, hostjob.PasswordOn},
+		"the password method":          {[]string{"passwordauthentication yes", "kbdinteractiveauthentication no", "usepam yes"}, hostjob.PasswordOn},
+		"not reported":                 {[]string{"passwordauthentication no", "usepam yes"}, hostjob.PasswordUnknown},
+		"interactive without PAM":      {[]string{"passwordauthentication no", "kbdinteractiveauthentication yes", "usepam no"}, hostjob.PasswordUnknown},
+		"a key is needed too":          {[]string{"passwordauthentication yes", "kbdinteractiveauthentication yes", "usepam yes", "authenticationmethods publickey,password"}, hostjob.PasswordOff},
+		"interactive alone is allowed": {[]string{"passwordauthentication no", "kbdinteractiveauthentication yes", "usepam yes", "authenticationmethods publickey keyboard-interactive:pam"}, hostjob.PasswordOn},
+		"a key and a one-time code":    {[]string{"passwordauthentication no", "kbdinteractiveauthentication yes", "usepam yes", "authenticationmethods publickey,keyboard-interactive"}, hostjob.PasswordOff},
+		"root with keys only":          {[]string{"passwordauthentication yes", "permitrootlogin without-password"}, hostjob.PasswordOff},
+	} {
+		lines := append([]string{"pubkeyauthentication yes", "permitrootlogin yes", "authorizedkeysfile .ssh/authorized_keys"}, c.lines...)
+		a := sshAccount{password: true, root: true}
+		if got := passwordLogin(sshState{conf: hostjob.ParseSSHD(lines)}, []sshAccount{a}); got != c.want {
+			t.Errorf("%s: %q, want %q", name, got, c.want)
+		}
+	}
+}
+
 // The daemon's arguments from its unit are not in `sshd -T`.
 func TestSSHUnitOptions(t *testing.T) {
 	for text, want := range map[string]bool{
@@ -863,10 +888,51 @@ func TestSSHUnitOptions(t *testing.T) {
 		"[Service]\nExecStart=/usr/sbin/sshd -D $SSHD_OPTS\n":                                     false,
 		"[Service]\nRestart=always\n":                                                             false,
 	} {
+		// A drop-in, or a whole unit file that replaces the packaged one.
+		for _, file := range []string{"/etc/systemd/system/ssh.service.d/x.conf", "/etc/systemd/system/ssh.service"} {
+			r := newAccessRig(t)
+			r.shell.file(file, text, 0o644)
+			if got := slices.Contains(r.env.sshdState(context.Background()).unsure, hostjob.UnsureOptions); got != want {
+				t.Errorf("%s %q: %v", file, text, got)
+			}
+		}
+	}
+	// Debian and Ubuntu link sshd.service to the packaged ssh.service: an alias says nothing.
+	// A link to a file elsewhere is read like the file itself.
+	for target, want := range map[string]bool{"/usr/lib/systemd/system/ssh.service": false, "/lib/systemd/system/ssh.service": false,
+		"/dev/null": false, "/opt/ssh.service": true} {
 		r := newAccessRig(t)
-		r.shell.file("/etc/systemd/system/ssh.service.d/x.conf", text, 0o644)
+		r.shell.file("/opt/ssh.service", "[Service]\nExecStart=/usr/sbin/sshd -D -oPort=2\n", 0o644)
+		r.shell.file("/etc/systemd/system/x", "", 0o644)
+		if err := os.Symlink(target, r.p("/etc/systemd/system/sshd.service")); err != nil {
+			t.Fatal(err)
+		}
 		if got := slices.Contains(r.env.sshdState(context.Background()).unsure, hostjob.UnsureOptions); got != want {
-			t.Errorf("%q: %v", text, got)
+			t.Errorf("a link to %s: %v", target, got)
+		}
+	}
+	// What systemd says it runs, with the environment it gives.
+	for name, c := range map[string]struct {
+		show []string
+		file string
+		want bool
+	}{
+		"as packaged": {[]string{"ExecStart={ path=/usr/sbin/sshd ; argv[]=/usr/sbin/sshd -D $SSHD_OPTS ; ignore_errors=no }",
+			"Environment=", "EnvironmentFiles=/etc/default/ssh (ignore_errors=yes)"}, "", false},
+		"an option":               {[]string{"ExecStart={ path=/usr/sbin/sshd ; argv[]=/usr/sbin/sshd -D -o PasswordAuthentication=yes ; ignore_errors=no }"}, "", true},
+		"another file":            {[]string{"ExecStart={ path=/usr/sbin/sshd ; argv[]=/usr/sbin/sshd -D -f /etc/ssh/other ; ignore_errors=no }"}, "", true},
+		"in the environment":      {[]string{`Environment=LANG=C "SSHD_OPTS=-o PasswordAuthentication=yes"`}, "", true},
+		"in an environment file":  {[]string{"EnvironmentFiles=/etc/sysconfig/x (ignore_errors=no)"}, "SSHD_OPTS=-oPort=2\n", true},
+		"a variable of its own":   {[]string{"ExecStart={ path=/usr/sbin/sshd ; argv[]=/usr/sbin/sshd -D $OTHER ; ignore_errors=no }"}, "", true},
+		"an environment file off": {[]string{"EnvironmentFiles=/etc/sysconfig/x (ignore_errors=no)"}, "SSHD_OPTS=\n", false},
+	} {
+		r := newAccessRig(t)
+		if c.file != "" {
+			r.shell.file("/etc/sysconfig/x", c.file, 0o644)
+		}
+		r.prog.out["systemctl show -p ExecStart -p Environment -p EnvironmentFiles -- ssh.service"] = c.show
+		if got := slices.Contains(r.env.sshdState(context.Background()).unsure, hostjob.UnsureOptions); got != c.want {
+			t.Errorf("%s: %v", name, got)
 		}
 	}
 }

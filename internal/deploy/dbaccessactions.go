@@ -169,6 +169,14 @@ func (d *svcDeps) databaseReady(ctx context.Context, in DatabaseOpenIn) (databas
 	if err != nil {
 		return p, err
 	}
+	// A load closed it, and the accounts in use when it ends are the dump's (plan 0057).
+	var loading bool
+	if err := d.DB.R.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM loads WHERE service_id = ? AND state = 'running')`, cur.id).Scan(&loading); err != nil {
+		return p, err
+	}
+	if loading {
+		return p, actions.Conflict("data is being loaded into this database: open it when the load has ended")
+	}
 	var remote, pooler, flagged bool
 	var engine sql.NullString
 	if err := d.DB.R.QueryRowContext(ctx, `SELECT p.server_name IS NOT NULL, EXISTS (SELECT 1 FROM db_poolers WHERE service_id = s.id),

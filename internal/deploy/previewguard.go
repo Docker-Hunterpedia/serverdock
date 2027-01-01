@@ -33,6 +33,8 @@ const (
 // previewRules decides every registered action that is not a read and names a service or a
 // project. A test goes over the registry, so a new one fails until someone decides here.
 var previewRules = map[string]previewRule{
+	// Plan 0057: a preview's data is thrown away with it; giving one up is always allowed.
+	"loads.begin": previewRefused, "databases.load": previewRefused, "volumes.load": previewRefused, "loads.cancel": previewAllowed,
 	"compose.deploy": previewRefused, "services.create": previewRefused, "databases.create": previewRefused,
 	"databases.register": previewRefused, "databases.pooler_set": previewRefused,
 	"databases.upgrade": previewRefused, "databases.upgrade_try": previewRefused, "databases.upgrade_undo": previewRefused,
@@ -53,6 +55,8 @@ var previewRules = map[string]previewRule{
 	"volumes.restore": previewRefused, "volumes.switch": previewRefused,
 	// Previews of previews are not made, and CI deploys no preview. previews.settings_get,
 	// list and compose_diff are reads.
+	// A preview runs a pull request: its packages are never sent out (plan 0061).
+	"dependencies.set": previewRefused, "dependencies.check": previewRefused,
 	"previews.settings_set": previewRefused, "previews.hook_reset": previewRefused, "previews.approve": previewRefused,
 	"previews.rebuild": previewRefused, "previews.remove": previewRefused, "previews.event": previewRefused,
 	"image_hooks.create": previewRefused, "services.deploy_image": previewRefused, "ci.workflow": previewRefused,
@@ -95,10 +99,12 @@ var previewRules = map[string]previewRule{
 	"guard.set": previewAllowed, "guard.rules_set": previewAllowed, "guard.attack_set": previewAllowed, "guard.unban": previewAllowed,
 	// Plan 0047: a preview's copy of production data is looked at with the same rights.
 	"explorer.enable": previewAllowed, "explorer.disable": previewAllowed,
+	// Plan 0064: turning slow queries on deploys the database again; a preview is not changed so.
+	"databases.slow_queries_set": previewRefused, "databases.health_reset": previewAllowed,
 	"notify.set": previewAllowed, "system.lifecycle_recorded": previewAllowed, "system.record_update_rollback": previewAllowed,
 	// Jobs that were judged when they were queued, and the system's own work.
 	"jobs.run_build": previewAllowed, "jobs.run_deploy": previewAllowed, "jobs.run_data_deploy": previewAllowed,
-	"jobs.run_auto_update": previewAllowed, "jobs.run_restore": previewAllowed, "jobs.run_service_delete": previewAllowed,
+	"jobs.run_auto_update": previewAllowed, "jobs.run_restore": previewAllowed, "jobs.run_database_load": previewAllowed, "jobs.run_service_delete": previewAllowed,
 	"previews.remove_closed":      previewAllowed,
 	"jobs.run_move_cleanup":       previewAllowed,
 	"reconciler.finish_deploy":    previewAllowed,
@@ -119,7 +125,7 @@ func PreviewDecided(action string) bool { return previewRules[action] != 0 }
 var placesOnServer = map[string]bool{
 	"services.create": true, "databases.create": true, "compose.deploy": true, "templates.install": true,
 	"projects.clone": true, "environments.create": true, "services.promote": true, "services.set_volumes": true,
-	"volumes.restore": true, "volumes.switch": true, "databases.pooler_set": true,
+	"volumes.restore": true, "volumes.switch": true, "volumes.load": true, "databases.pooler_set": true,
 	"databases.upgrade": true, "databases.upgrade_try": true, "databases.upgrade_undo": true,
 }
 

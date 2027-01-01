@@ -14,6 +14,10 @@
 	import EnvironmentSwitcher from '../../../../../lib/EnvironmentSwitcher.svelte';
 	import Field from '../../../../../lib/Field.svelte';
 	import FormDialog from '../../../../../lib/FormDialog.svelte';
+	import LoadDialog, { type App } from '../../../../../lib/LoadDialog.svelte';
+	import LoadStatus from '../../../../../lib/LoadStatus.svelte';
+	import { lastLoad, loadLine, type Load, type Stopped } from '../../../../../lib/loads';
+	import ConfirmDialog from '../../../../../lib/ConfirmDialog.svelte';
 	import GuideLink from '../../../../../lib/GuideLink.svelte';
 	import { focusStatus } from '../../../../../lib/focus';
 	import TargetSelect from '../../../../../lib/TargetSelect.svelte';
@@ -47,6 +51,66 @@
 	let targets: Target[] = $state([]);
 	let targetChoice = $state('0');
 	let pooler: PoolerCard | undefined = $state();
+	/** The newest "Load a dump" of this database (plan 0057). */
+	let loaded: Load | undefined = $state();
+	let loader: LoadDialog | undefined = $state();
+	let confirm: ConfirmDialog | undefined = $state();
+	let starting = $state(false);
+	// What was read of one database is not shown on another.
+	$effect.pre(() => {
+		void ref;
+		loaded = undefined;
+	});
+	const loadable = $derived(!!db && !db.on_another_server && !preview && ['postgres', 'mysql', 'redis', 'mongodb'].includes(db.engine));
+	const incomplete = $derived(loaded?.state === 'incomplete' && !loaded.put_back);
+	const stillStopped = $derived(incomplete ? ((loaded?.stopped ?? []) as Stopped[]) : []);
+	const before = $derived(list?.backups.find((b) => b.id === loaded?.pre_backup && b.state === 'verified'));
+
+	/** The apps of the project a load stops: those whose variables point at this database are ticked. */
+	async function appsOfProject(): Promise<App[]> {
+		const [project, name] = [page.params.project ?? '', page.params.name ?? ''];
+		const [services, dbs, links] = await Promise.all([
+			listServices(),
+			listDatabases(),
+			runAction<{ links: { from: string; to: string }[]; unread: string[] }>('projects.links', { project })
+		]);
+		return services
+			.filter((s) => s.service.startsWith(`${project}/`) && !dbs.some((d) => d.service === s.service))
+			.map((s) => {
+				const app = s.service.slice(project.length + 1);
+				return { service: s.service, uses: links.links.some((l) => l.from === app && l.to === name), unknown: links.unread.includes(app) };
+			});
+	}
+
+	async function startAgain() {
+		if (starting) return;
+		const apps = stillStopped.map((s) => s.ref);
+		const ok = await confirm?.ask({
+			title: `Start ${apps.join(', ')} on the incomplete database ${ref}?`,
+			lines: ['They can write into half a database.'],
+			confirm: 'Start them',
+			danger: true
+		});
+		if (!ok || starting) return;
+		starting = true;
+		status = 'Starting the apps...';
+		alert = null;
+		links = [];
+		const started: string[] = [];
+		const failed: string[] = [];
+		for (const app of apps) {
+			try {
+				await runAction('services.start', { service: app });
+				started.push(app);
+			} catch (err) {
+				failed.push(`${app} (${err instanceof ApiError ? err.message : 'no answer'})`);
+			}
+		}
+		await load();
+		starting = false;
+		if (failed.length) await showAlert(`Not started: ${failed.join(', ')}.${started.length ? ` Start queued for ${started.join(', ')}.` : ''}`);
+		else status = `Start queued for ${started.join(', ')}. An app is running once its health check passes.`;
+	}
 	let access: DatabaseAccess | undefined = $state();
 	/** A target was saved and could not be read back: the one shown before is not the truth. */
 	let targetStale = $state(false);
@@ -95,10 +159,16 @@
 					scheduleFilled = scheduleForm();
 				}
 			}
+			// an unread load keeps what was shown
+			if (may) {
+				const now = await lastLoad(ref, undefined, c.signal).catch(() => loaded);
+				if (c !== ctrl) return;
+				loaded = now;
+			}
 			// only an administrator may read them; without them the choice is simply not offered
 			if (may) targets = await runAction<Targets>('backups.targets', {}, c.signal).then((t) => t.targets, () => []);
 			if (c !== ctrl) return;
-			if (announce) status = `Updated. ${upgradeNews(before, db)}${l.backups.length} ${l.backups.length === 1 ? 'backup' : 'backups'}. ${testWords(l.restore_test, loadedAt)}`;
+			if (announce) status = `Updated. ${upgradeNews(before, db)}${loaded ? `${loadLine(loaded)} ` : ''}${l.backups.length} ${l.backups.length === 1 ? 'backup' : 'backups'}. ${testWords(l.restore_test, loadedAt)}`;
 			return true;
 		} catch (e) {
 			if (c !== ctrl) return;
@@ -259,7 +329,7 @@
 	<div>
 		<PageHeading>{ref}</PageHeading>
 		<div class="subline">
-			{#if db}<p class="sub">{engineLabel(db.engine)} · <a href="/services/{ref}">service page</a>{#if may && !db.on_another_server && ['postgres', 'mysql', 'redis'].includes(db.engine)}{' '}· <a href="/databases/{ref}/data">Data</a>{/if} · times are UTC</p>{/if}
+			{#if db}<p class="sub">{engineLabel(db.engine)} · <a href="/services/{ref}">service page</a>{#if may && !db.on_another_server && ['postgres', 'mysql', 'redis'].includes(db.engine)}{' '}· <a href="/databases/{ref}/data">Data</a>{/if}{#if may && !db.on_another_server}{' '}· <a href="/databases/{ref}/health">Health</a>{/if} · times are UTC</p>{/if}
 			{#if !screen.wide && db && environment && !preview}<EnvironmentSwitcher project={page.params.project ?? ''} app={page.params.name ?? ''} current={environment} database />{/if}
 		</div>
 	</div>
@@ -384,7 +454,18 @@
 			{#if may && !preview}
 				<div class="actions test">
 					<button type="button" onclick={() => queue('backups.test_restore')} aria-disabled={busy || !list.target ? 'true' : undefined}>Test a restore now</button>
+					{#if loadable}<button type="button" onclick={() => loaded?.state !== 'running' && loader?.open()} aria-disabled={loaded?.state === 'running' ? 'true' : undefined} aria-describedby={loaded?.state === 'running' ? 'load-now' : undefined}>Load a dump</button>{/if}
 				</div>
+			{/if}
+			{#if loaded}
+				<LoadStatus load={loaded} database id="load-now" backup={!!before} />
+				{#if incomplete && before}
+					<div class="actions"><button type="button" onclick={() => restore(before!)}>Put back the backup from {absolute(before.started_at)}</button></div>
+				{/if}
+				{#if stillStopped.length}
+					<p class="wrap"><StatusIcon name="warn" /> Left stopped by the load: {stillStopped.map((s) => s.ref).join(', ')}.</p>
+					<div class="actions loadend"><button type="button" onclick={startAgain} aria-disabled={starting ? 'true' : undefined}>Start them anyway</button></div>
+				{/if}
 			{/if}
 			<ResponsiveTable
 				caption="Backups"
@@ -451,6 +532,10 @@
 </div>
 
 <FormDialog bind:this={formDialog} />
+{#if loadable && db}
+	<LoadDialog bind:this={loader} service={ref} engine={db.engine} apps={appsOfProject} onqueued={(m) => ((alert = null), (status = m), void load())} oncancelled={(m) => ((alert = null), (status = m))} />
+{/if}
+<ConfirmDialog bind:this={confirm} />
 
 <style>
 	.when {
@@ -504,6 +589,9 @@
 		stroke-linecap: round;
 	}
 	/* A restore is one sentence led by its state badge, not the symbol-column grid of .rows. */
+	.loadend {
+		margin-bottom: 1rem;
+	}
 	.restores > li {
 		display: block;
 	}

@@ -832,6 +832,8 @@ func syncTree(dir string) error {
 // restoreCancelReason is what a job cancelled by a restore says about itself.
 const restoreCancelReason = "cancelled by a state restore"
 
+const loadCancelReason = "This load was under way when the state backup was made. ServerDock was restored from it and does not take the load up again: nothing of the database or volume was changed for it now."
+
 // prepareRestored changes the database file at path, a private copy, before it goes
 // into service (plan 0039 F). The archive's schema may be older than this binary's,
 // so what it does not have is skipped. The copy is closed with no -wal left, because
@@ -1156,6 +1158,10 @@ func endOldAccess(ctx context.Context, tx *sql.Tx, now time.Time) (ended Ended, 
 		// waits for a person.
 		{"adoptions", `UPDATE adoptions SET state = 'attention', step_job_id = NULL, reason_code = 'restored', reason = ?, finished_at = ?
 			WHERE state IN ` + jobs.WorkingAdoptionSQL, []any{restoreCancelReason, ts}, nil},
+		// Plan 0057: a load that was under way when the archive was made ended long ago. Settling
+		// it now would empty a database, or a Redis, on the archive's word.
+		{"loads", `UPDATE loads SET state = 'failed', error = ?, finished_at = ? WHERE state IN ('waiting', 'arriving', 'ready', 'running')`,
+			[]any{loadCancelReason, ts}, nil},
 		// What happened after the archive is not in it: no volume is removed on its word.
 		{"adoptions", `UPDATE adoptions SET reason_code = 'restored' WHERE state = 'attention'`, nil, nil},
 	} {
