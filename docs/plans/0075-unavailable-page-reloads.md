@@ -106,3 +106,16 @@ New `docs/guides/when-an-app-is-not-available.md`, with its entry in `site/src/d
 3. The new log line holds the status and the app, no query and no request headers.
 
 Tests must also prove: a hostile `to` ends at `/`, and so does a link from another site; the 502 page names no host, container address or error; an error after the headers were sent adds nothing to the answer; an app behind a sign-in or maintenance never receives the waiting path.
+
+## U4: numbers of the first load run (2027-01-02)
+
+Only a rough figure: a local proxy and a fake backend in one test process on an Apple M5 Pro (15 cores), not the 1 vCPU, 1 GB server asked for above. **That run is still to be made.** 85 new TLS connections a second for 60 seconds, each one request for a page over HTTP/2 (5,100 requests, none failed), with the internal CA's certificate and full handshakes (no session resumption). The load program never closes a connection by itself.
+
+| | Page that reloads (`Connection: close`) | Same page, no reload |
+|---|---|---|
+| Open connections after 60 s | 0 at every sample | 5,100 |
+| Resident memory of the process | 44 MB at the start, 45 to 48 MB under load | 34 MB at the start, up to 240 MB |
+| CPU time of the process in the 60 s | 3.3 s (about 5.5 % of one core) | 3.4 s |
+
+`Connection: close` therefore ends HTTP/2 connections too. On this processor the quarter of a core is not reached, so the delays stay at 30 to 90 seconds; a slower virtual core could use several times this share.
+

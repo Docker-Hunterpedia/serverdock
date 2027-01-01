@@ -7,6 +7,9 @@ All notable changes are listed here. Each release has an honest **Breaking chang
 ### Breaking changes
 - None.
 
+### New
+- **The page visitors see while an app is not available reloads by itself,** spread out so that they do not all come back in the same second, with a link to stop it. A deploy, a missing container and a container that does not answer now show a readable page instead of plain text or an empty error. Programs get the same answers as before. An app on a public port without HTTPS never reloads by itself. A connected server needs its agent updated. [Guide](https://serverdock.oday-bakkour.com/docs/guides/when-an-app-is-not-available/).
+
 ### Fixed
 - A service that is stopping no longer offers **Start** before it has stopped.
 - On a small window the project canvas wraps cards you have not moved into rows, so that they stay readable. Cards you moved stay where they are.

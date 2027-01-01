@@ -84,6 +84,7 @@ A **Deploy**, **Redeploy** or rollback by a person also starts a stopped service
 ## While it is stopped
 
 - Every domain of the service answers **503 "This service is stopped"**. Certificates are still renewed.
+- In most browsers that page reloads by itself, so visitors are back once you start the service: see [When an app is not available](when-an-app-is-not-available.md).
 - A public port stays reserved. A web port answers the same 503; database and other raw ports refuse connections.
 - Nothing starts it by itself: not a restart of Docker or of the server, not a webhook or push, a CI job, an automatic update, a scheduled job or a scheduled backup. A refused push is shown on the service's page. Scheduled database backups are recorded as skipped. ServerDock does not send an alert about backups that have become old: while a database is stopped, it gets no new backup and nothing reminds you.
 - A Compose file, a template or another feature that deploys several services saves the settings and leaves this one stopped, and says so.

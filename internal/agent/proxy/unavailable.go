@@ -74,10 +74,10 @@ type ownPage struct {
 var pageTemplate = sync.OnceValue(func() *template.Template {
 	return template.Must(template.New("away").Parse(`<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex">
 {{- if .Reload}}<meta http-equiv="refresh" content="{{.Reload}}">{{end -}}
-<title>{{.Title}}</title><style>:root{color-scheme:light dark}body{margin:0;min-height:100vh;display:grid;grid-template-columns:minmax(0,1fr);place-items:center;font:1.125rem/1.6 system-ui,sans-serif;overflow-wrap:anywhere}main{box-sizing:border-box;width:100%;max-width:34rem;padding:2rem}h1{font-size:1.5rem;line-height:1.3;margin:0 0 .5rem}p{margin:0}.text{white-space:pre-line}.note{margin-top:1rem}a{display:inline-block;padding:.25rem 0}</style></head><body><main><h1>{{.Title}}</h1>
+<title>{{.Title}}</title><style>:root{color-scheme:light dark;background:Canvas;color:CanvasText}body{margin:0;min-height:100vh;display:grid;grid-template-columns:minmax(0,1fr);place-items:center;font:1.125rem/1.6 system-ui,sans-serif;overflow-wrap:anywhere}main{box-sizing:border-box;width:100%;max-width:34rem;padding:2rem}h1{font-size:1.5rem;line-height:1.3;margin:0 0 .5rem}p{margin:0}.text{white-space:pre-line}.note{margin-top:1rem}.stop{margin-top:.5rem}a{display:inline-block;padding:.25rem 0}</style></head><body><main><h1>{{.Title}}</h1>
 {{- with .Text}}<p class="text" dir="auto">{{.}}</p>{{end}}
 {{- with .Note}}<p class="note">{{.}}</p>{{end}}
-{{- if .Stop}}<p><a href="` + waitPath + `?to={{.Stop}}">Stop reloading</a></p>{{end}}
+{{- if .Stop}}<p class="stop"><a href="` + waitPath + `?to={{.Stop}}">Stop reloading</a></p>{{end}}
 {{- with .Again}}<p class="note"><a href="{{.}}">Try again</a></p>{{end -}}
 </main></body></html>`))
 })
