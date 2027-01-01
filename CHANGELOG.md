@@ -2,6 +2,22 @@
 
 All notable changes are listed here. Each release has an honest **Breaking changes** section.
 
+## Unreleased
+
+### Breaking changes
+- None.
+
+### Fixed
+- A service that is stopping no longer offers **Start** before it has stopped.
+- On a small window the project canvas wraps cards you have not moved into rows, so that they stay readable. Cards you moved stay where they are.
+- The **Projects** page, the list of services and the **Backups** card of a database no longer crowd or overlap their own text and buttons on a narrower window.
+- A volume kept after a switch says that it was in use before, not that it was restored from a copy or came from an upgrade.
+- A failed preview links to the previews of its project.
+- **Check everything** no longer reports ServerDock's two public certificate files as a problem.
+- After an update from 0.2.1, the card **Server buttons** and the guides say that **Repair ServerDock** comes after the buttons are on.
+- Four texts named a page, tab or card that is not there: database backups, the log of refused requests, where a move starts, and the Servers page in the command line.
+- The web terminal loads under the development server too.
+
 ## v0.3.0 — 2027-01-01
 
 This release brings everyday server work into the dashboard: a firewall, server buttons, updates with one button, and restoring ServerDock itself. Projects get one page, shared variables and their own networks. It also corrects several faults of v0.2.1, so read "Fixed" and "Before you upgrade".
