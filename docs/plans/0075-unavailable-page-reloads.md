@@ -1,6 +1,6 @@
 # Plan 0075 — The "not available" page reloads by itself (Phase 3B: B14)
 
-**Status:** systems review worked in on 2027-01-02 ([last section](#changes-of-the-systems-review-2027-01-02), which wins over older text); security review before any code. Built in v0.4.0. **Author:** AI · **Date:** 2026-12-30
+**Status:** systems review worked in on 2027-01-02 ([last section](#changes-of-the-systems-review-2027-01-02), which wins over older text); security review worked in the same day. **APPROVED.** Built in v0.4.0. **Author:** AI · **Date:** 2026-12-30
 **Parent:** [plan 0048](0048-phase-3.md), B14. **Builds on:** plans 0004, 0037, 0040, [0052](0052-stop-and-start.md).
 
 The maintainer: *"The page visitors see while an app is not available or in maintenance reloads by itself, spread out so that many visitors do not come back in the same second. No reload for API clients or when the request was not a page view."*
@@ -98,3 +98,11 @@ New `docs/guides/when-an-app-is-not-available.md`, with its entry in `site/src/d
 4. **D5.** The waiting page is answered in `answerHost` and `answerPort`, before `e.rules.answer`, so maintenance does not swallow it and it works for apps without the guard. It honours `to` only when `ownNavigation(r)` holds, as the browser check's page does.
 5. **U4** is one run.
 6. The guide says plainly: an app on a public port without HTTPS never reloads by itself.
+
+### Security review (2027-01-02, approved with these)
+
+1. The waiting page answers only `GET` and `HEAD` (else 405), on the exact path. `to` is escaped for the query, then for HTML, and the page is rendered with `html/template`.
+2. The page for 502 and 504 has the same frame as the one for 503 (`no-store`, `nosniff`, `noindex`, CSP) and takes no text from the error.
+3. The new log line holds the status and the app, no query and no request headers.
+
+Tests must also prove: a hostile `to` ends at `/`, and so does a link from another site; the 502 page names no host, container address or error; an error after the headers were sent adds nothing to the answer; an app behind a sign-in or maintenance never receives the waiting path.

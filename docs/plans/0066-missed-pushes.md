@@ -1,6 +1,6 @@
 # Plan 0066 — Missed pushes: show them, later catch up (Phase 3A: A16, and v0.4.0)
 
-**Status:** Part 1 approved by security and systems (v0.3.0; the changes of their second look are worked in). Part 2 (v0.4.0): systems looked again on 2027-01-02 and its changes are in the [last section](#part-2-changes-of-the-systems-review-2027-01-02), which wins over older text; **security again before any code**. **Author:** AI · **Date:** 2026-12-30
+**Status:** Part 1 approved by security and systems (v0.3.0; the changes of their second look are worked in). Part 2 (v0.4.0): systems looked again on 2027-01-02 and its changes are in the [last section](#part-2-changes-of-the-systems-review-2027-01-02), which wins over older text; security looked again the same day ([its changes](#part-2-security-review-2027-01-02)). **APPROVED.** **Author:** AI · **Date:** 2026-12-30
 **Parent:** [plan 0048](0048-phase-3.md), A16. **Builds on:** plans 0007, 0038 D, 0045, 0046, [0052](0052-stop-and-start.md), [0054](0054-restore-serverdock-and-update-button.md).
 
 The maintainer decided: *in v0.3.0, after a start, show "a newer commit is there" with a Deploy button and deploy nothing by itself. Check the repository's fixed id wherever it can be read, and say so when it cannot. Automatic catching up moves to v0.4.0.*
@@ -267,3 +267,18 @@ At most 50 open previews a run, one GET of the pull request each: the GitHub App
 9. **C3.** The limit stays at 20 apps of one repository and branch; what was left out is already said.
 10. **`fetch` with `tree:0`** is proven on the four hosts before the parser is written. A host that refuses it means "shown".
 11. **E6.** `preview_settings.repo_id` does not exist yet; C4 adds it. C4 is built last and merged apart.
+
+## Part 2: security review (2027-01-02)
+
+**This section wins over the text of Part 2 above.**
+
+1. **E1, the proof ends.** It counts only while `push_proven_at` is less than **30 days** old. The judge asks this, and the queuing transaction again. An older proof means Shown. Otherwise somebody who takes over the expired domain of a self-hosted Git server could, without the webhook's secret, have a commit built with the app's secrets at the next start.
+2. **E3, queuing.** Also in that transaction: `repo_id` is unchanged and `repo_warning` is empty.
+3. **E1, 24 hours.** The last sign of life is read and the proofs are cleared in **one transaction, before this start writes anything else**. No readable time, or a failed read, counts as away.
+4. **E6, previews.** A poll starts or updates a build only if all hold: ServerDock was not away for more than 24 hours (judged once, at the start); `preview_settings.repo_id` is known and equals the id of the answer; the last verified delivery of these preview settings is less than 30 days old (C4 stores that time, for GitHub too). Otherwise nothing changes. A close needs only the id. The shared fork function treats bot authors as forks.
+5. **E2.** `NoteRefusedPush` writes `seen_sha` only for 40 lowercase hex characters: a call without a commit must not empty it.
+6. **E4.** Builds of a push and caught-up builds store `commit_named` = 0. NULL is not 0.
+7. **E3.** The fetch of the commit follows the request rules of D2, and the 64 KiB limit holds while unpacking.
+8. **Found on the way:** `sources/github` remembers a delivery only by `X-GitHub-Delivery`, which the signature does not cover. It remembers the hash of the body too, as `sources/webhook` does. Built with C1.
+
+Tests must also prove: a proof of 31 days deploys nothing; an unknown or other id, or a warning, deploys nothing, also when it changes between judging and queuing; a start killed right after a long absence still ends without proofs; a restore and a snapshot older than a day start no build and no preview; a lying host's answer about a preview changes nothing; the token reaches no other host and no redirect.
