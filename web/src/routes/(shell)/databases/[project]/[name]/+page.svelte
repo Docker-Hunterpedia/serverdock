@@ -382,7 +382,7 @@
 			{const t = $derived(list.restore_test)}
 			<p class="tested"><StatusIcon name={t?.state === 'failed' ? 'error' : t?.state === 'passed' ? 'ok' : 'info'} /> <span>{testWords(t, loadedAt)}</span></p>
 			{#if may && !preview}
-				<div class="actions">
+				<div class="actions test">
 					<button type="button" onclick={() => queue('backups.test_restore')} aria-disabled={busy || !list.target ? 'true' : undefined}>Test a restore now</button>
 				</div>
 			{/if}
@@ -482,6 +482,10 @@
 	}
 	.tested {
 		overflow-wrap: anywhere;
+	}
+	/* Air between "Test a restore now" and the table's head. */
+	.test {
+		margin-bottom: 1rem;
 	}
 	/* "Gone from the bucket": a circle with a slash (decoration) and the words (plan 0026 C mockup). */
 	.gone {

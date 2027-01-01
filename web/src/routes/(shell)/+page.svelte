@@ -467,7 +467,7 @@
 										{#if isPausedName(d) && retryAvailable(d)}<button type="button" onclick={() => retryNow(d)} aria-disabled={retryBusy ? 'true' : undefined}>Try again now<span class="sr"> for {d.name}</span></button>{/if}
 									</div>
 								{:else}
-									{#if e.warning}<span class="sr">Warning: </span>{/if}<span>{#each withCommands(e.text) as p, i (i)}{#if p.code}<code>{p.text}</code>{:else}{p.text}{/if}{/each}</span>
+									{#if e.warning}<span class="sr">Warning: </span>{/if}<span class="say">{#each withCommands(e.text) as p, i (i)}{#if p.code}<code>{p.text}</code>{:else}{p.text}{/if}{/each}</span>
 									{#if e.fix?.note}<span class="fixnote" data-testid="fix-note">{#each withCommands(e.fix.note) as p, i (i)}{#if p.code}<code>{p.text}</code>{:else}{p.text}{/if}{/each}</span>{/if}
 									{#if e.href || e.dismissKey || e.fix?.button || e.guide}
 										<div class="acts">
@@ -595,6 +595,11 @@
 			display: flex;
 			flex-wrap: wrap;
 			align-items: center;
+		}
+		/* A long sentence wraps beside its buttons, not over a row of them. */
+		.alist .say {
+			flex: 1 1 16rem;
+			min-width: 0;
 		}
 		.alist .acts {
 			margin-left: auto;

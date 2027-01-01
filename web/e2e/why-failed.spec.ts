@@ -171,7 +171,7 @@ test('Another image saved while the dialog is open: nothing is started', async (
 
 const NO_BUTTON: [string, Partial<App>, RegExp, string][] = [
 	['a data deploy', { changesData: true, deploy: failed('timeout', { kind: 'redeploy' }) }, /changed the app's data/, '/services/shop/api'],
-	['a preview', { service: { environment: 'pr-3' }, deploy: failed('oom') }, /This is a preview/, '/services/previews'],
+	['a preview', { service: { environment: 'pr-3' }, deploy: failed('oom') }, /This is a preview/, '/projects/shop/previews'],
 	['another saved image', { service: { image_ref: 'registry.example.com/shop/api:3.0' }, deploy: failed('timeout') }, /saved image is not the one/, '/services/shop/api'],
 	['a changed branch', { service: { git: GIT }, builds: [build({ ref: 'experiment' })], deploy: failed('timeout') }, /branch experiment.*builds main/, '/services/shop/api/builds'],
 	['an unknown commit', { service: { git: GIT }, builds: [], deploy: failed('oom') }, /which commit/, '/services/shop/api/builds']

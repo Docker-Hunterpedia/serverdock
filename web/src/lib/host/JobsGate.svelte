@@ -45,6 +45,8 @@
 			{#if j.setup?.state === 'failed' && j.setup.message}<p><StatusIcon name="warn" /> The last try did not work: {j.setup.message}</p>{/if}
 			{#if j.can_enable}<button type="button" class="primary" onclick={enable}>Turn on server buttons</button>
 			{:else if j.command}<p>Run this on the server: <code>{j.command}</code></p>{/if}
+			<!-- Only where the buttons were never on, as after an update: Repair is one of them, so it comes second. -->
+			{#if j.state === 'not_set_up'}<p>If this server was installed with ServerDock 0.2.1 or older, then press Repair ServerDock in the Server menu once, after the buttons are on.</p>{/if}
 		{:else if srv.jobsError}
 			<p role="alert"><StatusIcon name="error" /> {srv.jobsError}</p>
 			<button type="button" onclick={retry}>Try again</button>

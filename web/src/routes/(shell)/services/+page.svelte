@@ -563,6 +563,11 @@
 	.sl code {
 		font-size: 0.78rem;
 	}
+	/* The column is narrow: "Commits not checked" takes two lines rather than run into the next one. */
+	.svc .sl :global(.badge) {
+		white-space: normal;
+		border-radius: 0.625rem;
+	}
 	/* A long address or image wraps to two lines and is then cut; the whole text is in the page for screen readers. */
 	.ell {
 		display: -webkit-box;
