@@ -253,12 +253,22 @@ func loadNetModel(ctx context.Context, q rowsQuerier, server string) (*netModel,
 	}
 	err := each(`SELECT s.id, s.project_id, p.name, s.name, p.environment, p.environment_of IS NOT NULL AND EXISTS (SELECT 1 FROM previews v WHERE v.project_id = p.id),
 		s.static_json IS NOT NULL, s.no_internet, s.network_rev, s.network_applied_rev, ifnull(o.database_id, 0),
-		EXISTS (SELECT 1 FROM databases d WHERE d.service_id = s.id), ifnull(s.container_port, 0), ifnull(s.public_port, 0), s.database_open, ifnull(s.active_deploy_id, 0)
+		ifnull((SELECT d.engine FROM databases d WHERE d.service_id = s.id), ''), ifnull(s.container_port, 0), ifnull(s.public_port, 0), s.database_open, ifnull(s.active_deploy_id, 0)
 		FROM services s JOIN projects p ON p.id = s.project_id LEFT JOIN db_poolers o ON o.service_id = s.id WHERE`+onServer, func(r *sql.Rows) error {
 		var s netService
+		var engine string
 		if err := r.Scan(&s.ID, &s.Project, &s.ProjectName, &s.Name, &s.Environment, &s.Preview, &s.Static, &s.NoInternet, &s.Rev, &s.Applied,
-			&s.Database, &s.IsDatabase, &s.Port, &s.PublicPort, &s.DatabaseOpen, &s.ActiveDeploy); err != nil {
+			&s.Database, &engine, &s.Port, &s.PublicPort, &s.DatabaseOpen, &s.ActiveDeploy); err != nil {
 			return err
+		}
+		s.IsDatabase = engine != ""
+		// A managed database and its pooler have no port in services: the engine fixes it.
+		switch {
+		case s.Port != 0:
+		case s.IsDatabase:
+			s.Port = DatabasePort(engine)
+		case s.Database != 0:
+			s.Port = DatabasePort("postgres") // only Postgres has a pooler
 		}
 		m.services[s.ID] = &s
 		return nil

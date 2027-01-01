@@ -43,4 +43,4 @@ A **deploy**, redeploy or rollback by a person also starts a stopped service, an
 
 ## Going back to an earlier ServerDock
 
-ServerDock 0.2.1 and older do not open a database that knows about stopped services. If you restore the backup made before an upgrade, services you stopped are started again.
+ServerDock 0.2.1 and older do not open a database that knows about stopped services. To go back you need a backup you made before the upgrade (**Settings › Backups**, **Back up now**). When you restore it, services you stopped are started again.

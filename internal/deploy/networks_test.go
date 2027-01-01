@@ -319,6 +319,33 @@ func TestTheViewSaysWhatItCannotPromise(t *testing.T) {
 	}
 }
 
+// A managed database has no port of its own in services; the connection test and the page
+// need the one of its engine.
+func TestADatabaseHasThePortOfItsEngine(t *testing.T) {
+	st, web, db := isoStore(t)
+	pooler := addServiceTo(t, st, 1, "db-pooler")
+	mustExec(t, st, `UPDATE services SET container_port = 3000 WHERE id = ?`, web)
+	mustExec(t, st, `UPDATE services SET container_port = NULL WHERE id IN (?, ?)`, db, pooler)
+	mustExec(t, st, `INSERT INTO databases(service_id, engine, db_name, db_user, created_at) VALUES (?, 'postgres', 'a', 'a', 'x')`, db)
+	mustExec(t, st, `INSERT INTO db_poolers(service_id, database_id, mode, max_clients, pool_size, created_at) VALUES (?, ?, 'transaction', 100, 10, 'x')`, pooler, db)
+	for engine, port := range map[string]int{"postgres": 5432, "mysql": 3306, "redis": 6379, "mongodb": 27017, "clickhouse": 9000} {
+		mustExec(t, st, `UPDATE databases SET engine = ? WHERE service_id = ?`, engine, db)
+		m, err := loadNetModel(context.Background(), st.R, "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if s := m.services[db]; !s.IsDatabase || s.Port != port {
+			t.Errorf("%s: database %v, port %d, want %d", engine, s.IsDatabase, s.Port, port)
+		}
+		if s := m.services[web]; s.IsDatabase || s.Port != 3000 {
+			t.Errorf("the app: %+v", s)
+		}
+		if s := m.services[pooler]; s.IsDatabase || s.Port != 5432 {
+			t.Errorf("the pooler: %+v", s)
+		}
+	}
+}
+
 // Where Docker does not filter, a new separation is refused; where that cannot be checked
 // it is made, and the page says so.
 func TestASeparationIsRefusedWhereDockerDoesNotFilter(t *testing.T) {

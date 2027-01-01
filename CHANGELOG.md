@@ -2,7 +2,7 @@
 
 All notable changes are listed here. Each release has an honest **Breaking changes** section.
 
-## Unreleased
+## v0.3.0 — 2027-01-01
 
 This release brings everyday server work into the dashboard: a firewall, server buttons, updates with one button, and restoring ServerDock itself. Projects get one page, shared variables and their own networks. It also corrects several faults of v0.2.1, so read "Fixed" and "Before you upgrade".
 
@@ -14,7 +14,7 @@ This release brings everyday server work into the dashboard: a firewall, server 
 - Read an app's output between two times, and see which pushes were missed after a restart.
 - Fixes for database backups and restores, and for secrets in very long log lines.
 
-**Known limits.** Not tested with a real S3 storage, restoring on another machine, IPv6 on a real system, the firewall through Cloudflare, real Git hosts after a restart, networks on a real server or after a reboot, or real message delivery for the new deploy messages.
+**Known limits.** Not tested with a real S3 storage, restoring on another machine, IPv6 on a real system, the firewall through Cloudflare, real Git hosts after a restart, a restart of a physical server with networks and the firewall on (a restarted test system worked), or real message delivery for the new deploy messages.
 
 **Release keys.** `current` `0c1792caeeda08e1` (signs this release) and `next` `abaefd7f0b492a7c` (offline). How to verify: [SECURITY.md](SECURITY.md#release-signing-keys).
 
@@ -67,7 +67,7 @@ These are faults of v0.2.1.
 
 ### Before you upgrade
 **Breaking changes.**
-- ServerDock 0.2.1 and older do not open the database after this upgrade. To go back you restore the backup made before the upgrade, which also starts services you stopped since. [Guide](https://serverdock.oday-bakkour.com/docs/guides/stop-and-start/#going-back-to-an-earlier-serverdock).
+- ServerDock 0.2.1 and older do not open the database after this upgrade. **Make a backup first:** Settings › Backups, **Back up now**. To go back you restore that backup, which also starts services you stopped since. The copy the update makes for itself is deleted once the new version works. [Guide](https://serverdock.oday-bakkour.com/docs/guides/stop-and-start/#going-back-to-an-earlier-serverdock).
 
 **After the upgrade.**
 - Reload open pages once: an update from 0.2.1 still runs on 0.2.1's pages. If the update is rolled back, wait 10 minutes before the next try. [Guide](https://serverdock.oday-bakkour.com/docs/guides/update-serverdock/).

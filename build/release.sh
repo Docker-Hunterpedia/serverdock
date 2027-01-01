@@ -239,12 +239,12 @@ full_ci_jobs() {
 	' "$1" >/dev/null
 }
 
-# gate_state ci.yml|templates.yml: sets GATE to ok, running, red or missing, and GATE_URL.
+# gate_state ci.yml|install-e2e.yml|templates.yml: sets GATE to ok, running, red or missing, and GATE_URL.
 gate_state() {
 	local list wf=$1 ids id
 	GATE_URL=""
 	list=$(runs "$wf") || return 1
-	if [ "$wf" = ci.yml ]; then
+	if [ "$wf" != templates.yml ]; then
 		# Only these events can start a full run of the commit itself.
 		list=$(printf '%s' "$list" | jq -c '[.[] | select(.event == "workflow_dispatch" or .event == "schedule" or (.event == "push" and (.headBranch | startswith("release/"))))]')
 	fi
@@ -262,11 +262,13 @@ $ids
 EOF
 		return 0
 	fi
-	# For ci any full green run of the commit is enough.
+	# For ci and install-e2e any full green run of the commit is enough.
 	ids=$(printf '%s' "$list" | jq -r '.[] | select(.status == "completed" and .conclusion == "success") | .databaseId')
 	for id in $ids; do
-		run_jobs "$id" "$TMP/jobs.json"
-		full_ci_jobs "$TMP/jobs.json" || continue
+		if [ "$wf" = ci.yml ]; then
+			run_jobs "$id" "$TMP/jobs.json"
+			full_ci_jobs "$TMP/jobs.json" || continue
+		fi
 		GATE=ok
 		return 0
 	done
@@ -330,7 +332,7 @@ gates() {
 	step "Checking the gates on $COMMIT"
 	check_changelog_and_version
 	local wf missing="" running="" head
-	for wf in ci.yml templates.yml; do
+	for wf in ci.yml install-e2e.yml templates.yml; do
 		gate_state "$wf" || die "cannot read the runs of $wf. Run this again."
 		case $GATE in
 		ok) say "$wf: green" ;;

@@ -314,6 +314,7 @@ new_commit() {
 	git_ push -q origin main
 	COMMIT=$(git_ rev-parse HEAD)
 	run_json 10 workflow_dispatch main success >"$W/gh/runs/ci.yml"
+	run_json 15 workflow_dispatch main success >"$W/gh/runs/install-e2e.yml"
 	run_json 20 schedule main success >"$W/gh/runs/templates.yml"
 }
 
@@ -374,6 +375,7 @@ world() {
 	echo none >"$W/gh/state"
 	full_jobs >"$W/gh/jobs/10"
 	run_json 10 workflow_dispatch main success >"$W/gh/runs/ci.yml"
+	run_json 15 workflow_dispatch main success >"$W/gh/runs/install-e2e.yml"
 	run_json 20 schedule main success >"$W/gh/runs/templates.yml"
 	run_json 25 push "v$V" success >"$W/gh/runs/release.yml"
 	run_json 30 workflow_dispatch "v$V" success "" 2026-12-29T11:00:00Z >"$W/gh/dispatch/release-preflight.yml"
@@ -454,6 +456,7 @@ git_ commit -qam upgrader
 git_ push -q origin main
 COMMIT=$(git_ rev-parse HEAD)
 run_json 10 workflow_dispatch main success >"$W/gh/runs/ci.yml"
+run_json 15 workflow_dispatch main success >"$W/gh/runs/install-e2e.yml"
 run_json 20 schedule main success >"$W/gh/runs/templates.yml"
 release "0.2.0\n"
 stops "release candidate first"
@@ -902,6 +905,17 @@ echo 'echo changed >>"$S/assets/serverdock-linux-amd64"' >"$W/gh/after-edit"
 release "$ALL"
 stops "PUBLISHED AND IS NOT AS IT SHOULD BE"
 says "Marking a broken release"
+
+world "the install tests must be green on the commit"
+run_json 15 push main success >"$W/gh/runs/install-e2e.yml"
+release "" --check "$V"
+stops "no green run yet (missing: install-e2e.yml"
+run_json 15 workflow_dispatch main failure >"$W/gh/runs/install-e2e.yml"
+release "" --check "$V"
+stops "install-e2e.yml run of this commit is red"
+run_json 15 workflow_dispatch main success >"$W/gh/runs/install-e2e.yml"
+release "" --check "$V"
+ok
 
 world "the newest templates run decides"
 two_runs failure success 20 >"$W/gh/runs/templates.yml"

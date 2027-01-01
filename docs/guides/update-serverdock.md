@@ -14,6 +14,7 @@ The window says which version you run and, for some releases, what is new. **Rel
 
 ![The update window: what is new, what happens during the update, and Update now.](images/update-serverdock-dialog.webp)
 
+- Choose **Back up now** in **Settings › Backups** first. The copy the update makes for itself only helps when the new version does not start: it is deleted once the new version works. To go back later you need a backup of your own.
 - Your apps keep running, but visitors may not reach them until ServerDock is back: the proxy and the dashboard are away while ServerDock restarts, usually under a minute. A change to the database can make it longer.
 - After the new program is downloaded and checked, ServerDock waits for running jobs, such as a deploy or a backup, for up to 10 minutes.
 - Open terminals end.
@@ -26,7 +27,7 @@ Choose **Update now**. The window shows each step as ServerDock reports it:
 1. **Checking the signature**: the release was signed with ServerDock's release key.
 2. **Downloading**: the new program arrives and is checked.
 3. **Waiting for running jobs**: only when there are some.
-4. **Backing up**: a copy of ServerDock's database, to go back to.
+4. **Backing up**: a copy of ServerDock's database, to go back to if the new version does not start.
 5. **Restarting**.
 6. **Checking**: the new version must start properly.
 
