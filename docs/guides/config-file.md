@@ -1,6 +1,16 @@
 # serverdock.toml
 
-A file in your repository that says how the app runs. It is read at each build of that version; redeploy, rollback and promotion use the file of the version they run.
+A file in your repository that says how the app runs. It is read at each build of that version; redeploy, rollback and promotion use the file of the version they run. You switch it on or off on the app's page, under **Source and updates**.
+
+**You need:** an app that is built from a git repository, on a branch.
+
+**It takes** about 5 minutes.
+
+## Use it, step by step
+
+### 1. Add the file to your repository
+
+Save this as `serverdock.toml` in the folder that ServerDock builds (the context folder). Keep only the lines you need:
 
 ```toml
 version = 1
@@ -28,6 +38,26 @@ secrets = ["NPM_TOKEN"]     # names of the app's secret variables, never values
 env = ["DATABASE_URL"]
 ```
 
+### 2. Commit and push
+
+A new Git source reads the file. The form that creates an app from a repository says so, and so does the form that switches an app to git.
+
+![The form for an app from a git repository. Highlighted: the note that ServerDock reads serverdock.toml.](images/config-file-1-source.webp)
+
+### 3. Check the switch
+
+Open the app's page and go to the card **Config file (serverdock.toml)**. **Read the file at each build** (1) is on for a new Git source. If the file is not at the default place, type its **File path in the repository** (2) and press **Save config file** (3). It is used by the next build.
+
+![The card Config file of an app. Highlighted: 1, the switch; 2, File path in the repository; 3, Save config file.](images/config-file-2-switch.webp)
+
+Whoever can push to the branch can change the settings the file names. An administrator switches it off, or gives another path, on this card. A file switched off stays off for a Git source.
+
+### 4. See what it set
+
+After the next build, the card lists what the live version took from the file. **Show the file** shows the text.
+
+![The settings the live version took from the file. Highlighted: the list of settings.](images/config-file-3-live.webp)
+
 ## Who wins
 
 - A setting the file names wins over the one saved in the panel.
@@ -42,11 +72,14 @@ A file needs a branch: with a tag as the branch, the build refuses a file it fin
 
 A wrong file fails the build and names the line. What is running is left alone.
 
-## The switch
+## If something goes wrong
 
-A new Git source reads the file, so whoever can push to the branch can change the settings above. An administrator switches it off, or gives another path, on the service's page, under **Source and updates**. A file switched off stays off for a Git source.
-
-![The Config file card of a service: the switch that reads serverdock.toml, the file path, and the settings the live version took from the file.](images/config-file-switch.webp)
+| What you see | What to do |
+|---|---|
+| The build fails and names a line | Fix that line and push again. What is running is left alone. |
+| **The last build found no file** | Check the path on the card, and that the file is pushed to the branch. |
+| A setting in the panel seems ignored | The file names it, and the file wins: see [Who wins](#who-wins). |
+| A value is refused because it looks like a secret | Save it as a variable of the app and list its name under `[build] secrets` or `[require] env`. |
 
 ## Secrets
 
