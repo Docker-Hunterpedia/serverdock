@@ -4,17 +4,48 @@ ServerDock can refuse some of the traffic that reaches your apps: too many reque
 
 You find it in two places:
 
-- **Domains > Protection** of a service: one app;
-
-  ![The Protection page of a service: the protection state with counts of refused requests, and the Under attack switch.](images/app-protection-service.webp)
-
+- the **Protection** page of a service (under its **General** tab): one app;
 - **ShieldDock › App protection**: all protected apps, the rules for all apps, and next to it **Bans**, **Network data** and **Cloudflare lookups**.
 
-  ![The list of apps under App protection: one enforcing, one watching and three off, each with a Settings or Turn on button.](images/app-protection-apps.webp)
-
-  ![The Bans page with two banned addresses, the reason, the times and an Unban button for each.](images/app-protection-bans.webp)
-
 A member can see an app's protection, without the addresses in its rules, and cannot change it.
+
+**You need:** to be a signed-in administrator, and an app with a domain or a public port.
+
+**It takes** 2 minutes to switch on. Then wait a day and look at the numbers.
+
+## Turn it on, step by step
+
+### 1. Open App protection
+
+In the menu, press **ShieldDock** (1), then **App protection** (2).
+
+![ShieldDock. Highlighted: 1, ShieldDock in the menu; 2, the page App protection.](images/app-protection-1-open.webp)
+
+### 2. Press Turn on for your app
+
+Under **Your apps**, press **Turn on** beside the app. An app that already has protection shows **Settings**.
+
+![The list Your apps. The button Turn on of one app is highlighted.](images/app-protection-2-turn-on.webp)
+
+### 3. Choose what to switch on
+
+The window shows good settings to start with: block scanners, ban addresses that keep scanning, limit each visitor to 600 requests a minute, and log errors and refused requests. Untick what you do not want and press **Turn on protection**.
+
+Scanners and bans are only counted for the first 24 hours. The limit starts at once. Leave the limit off if a proxy of your own stands in front of the server, because all visitors would count as one.
+
+![The window Turn on protection with four ticked boxes. The button Turn on protection is highlighted.](images/app-protection-3-start.webp)
+
+### 4. Open the app's Protection page
+
+Press the app's name, or **Settings** beside it. From the app itself: its **General** tab, then **Protection**.
+
+![The page of the app web. Highlighted: Protection under the General tab.](images/app-protection-4-tab.webp)
+
+### 5. Check the state
+
+The card **Protection** says what the app's server has confirmed. Below it are the numbers of refused requests since the server's proxy started.
+
+![The card Protection. Highlighted: Enforcing.](images/app-protection-5-state.webp)
 
 ## What it does and does not do
 
@@ -54,7 +85,7 @@ Every change needs a signed-in administrator. A change that makes the protection
 Do one step, look at the numbers for a day, then do the next.
 
 1. **Check that addresses are right.** If the app is behind Cloudflare or another proxy, read [Behind Cloudflare](#behind-cloudflare-or-another-proxy) first. Without that, all visitors look alike.
-2. **Switch on the request log** (**Logs > Requests**), "Errors only" is enough. You then see who was refused and why. See [Request logs](request-logs.md).
+2. **Switch on the request log** (the **Monitoring** tab of the app), "Errors only" is enough. You then see who was refused and why. See [Request logs](request-logs.md).
 3. **Probe pack: On.** It watches for 24 hours, then refuses.
 4. **A limit per visitor:** 600 requests a minute is a good start.
 5. **A limit for your sign-in page:** add a rule with the preset "Sign-in".
@@ -65,7 +96,17 @@ Keep the browser check, country rules and "Under attack" for when you need them.
 
 New rules can be saved with the state **Watch (only counts)**, so that you see what they would do.
 
+## Change the settings
+
+Change what you need on the app's **Protection** page, then press **Save protection** at the bottom. Nothing changes before that.
+
+![The bottom of the Protection page. The button Save protection is highlighted.](images/app-protection-8-save.webp)
+
 ## Limits
+
+In the card **Limits**:
+
+![The card Limits. The field Requests a minute per visitor is highlighted.](images/app-protection-7-limits.webp)
 
 - **Requests a minute per visitor.** Empty means no limit.
 - **Burst per visitor:** how many may come at once. 100 if you leave it empty.
@@ -77,7 +118,14 @@ For single pages, add a rule with the action **Limit a rate**. The presets are S
 
 ## Rules: addresses, countries, paths
 
-Press **Add a rule**. Rules of one app are on its Protection page; rules for all apps are under ShieldDock.
+1. In the card **Rules**, press **Add a rule**. Rules of one app are on its Protection page; rules for all apps are under **ShieldDock › App protection**.
+
+   ![The card Rules with one rule. The button Add a rule is highlighted.](images/app-protection-rules.webp)
+
+2. Give a **Name**, choose the **Action** (1), fill in what it matches, such as **Addresses or ranges** (2), and press **Save rule** (3).
+
+   ![The window Add a rule. Highlighted: 1, Action; 2, Addresses or ranges; 3, Save rule.](images/app-protection-rule-form.webp)
+
 
 | Action | What it does |
 |---|---|
@@ -97,6 +145,10 @@ A rule can name addresses or ranges, path prefixes, countries, Tor exits or host
 
 ## Probe pack and bans
 
+In the card **Probe pack and bans**, choose **Off**, **Watch (only counts)** or **On** for the probe pack (1) and for the bans (2), then save.
+
+![The card Probe pack and bans. Highlighted: 1, Probe pack; 2, Bans.](images/app-protection-6-bans.webp)
+
 **The probe pack** answers 404 to paths that only scanners ask for: `/.env`, `/.git/config`, `/wp-login.php`, `/xmlrpc.php`, `/phpmyadmin`, `/backup.sql` and others. If your app really serves one of them, as WordPress does, open **Switch single probe paths off** and tick it.
 
 **Bans** shut out an address that keeps looking:
@@ -111,7 +163,11 @@ Probe paths only count while the probe pack is on. Paths under **Excluded prefix
 
 When you switch the probe pack or the bans on, they watch for 24 hours. Tick "Refuse at once, without 24 hours of watch first" to skip that.
 
-**Lift a ban.** Open **ShieldDock › Bans**, choose the server and press **Unban**. The address can be banned again for new strikes. **View requests** shows what it did, if the app keeps a request log. If at least four addresses of one network were banned within an hour, the page offers to block the range.
+**Lift a ban.** Open **ShieldDock › Bans**, choose the server and press **Unban** (1). The address can be banned again for new strikes. **View requests** (2) shows what it did, if the app keeps a request log.
+
+![The Bans page with two banned addresses. Highlighted: 1, Unban; 2, View requests.](images/app-protection-bans.webp)
+
+ If at least four addresses of one network were banned within an hour, the page offers to block the range.
 
 Bans are kept in each server's memory. A restart or an update forgets them. For a lasting ban, make a Block rule.
 
@@ -119,38 +175,48 @@ Bans are kept in each server's memory. A restart or an update forgets them. For 
 
 ## Sensitive paths
 
-List pages such as `/login` and `/admin`, or press **Add the usual sign-in pages**. On these paths you can refuse Tor, hosting networks (a person rarely signs in from a data centre, but some company VPNs do) and known tools such as curl. The first two need [downloaded lists](#what-is-downloaded).
+In the card **Sensitive paths**, list pages such as `/login` and `/admin`, or press **Add the usual sign-in pages**, then save. On these paths you can refuse Tor, hosting networks (a person rarely signs in from a data centre, but some company VPNs do) and known tools such as curl. The first two need [downloaded lists](#what-is-downloaded).
+
+![The card Sensitive paths. The button Add the usual sign-in pages is highlighted.](images/app-protection-sensitive.webp)
 
 ## The browser check
 
-**Check browsers before they reach the app** shows a short page before the first page view. The browser does a small calculation and goes on by itself. Without JavaScript, the visitor waits 8 seconds and presses Continue. A pass lasts until the end of the next day (UTC), and has to be made again when the visitor's network changes or the server's proxy restarts.
+In the card **Browser check**, the box **Check browsers before they reach the app** shows a short page before the first page view. The browser does a small calculation and goes on by itself. Without JavaScript, the visitor waits 8 seconds and presses Continue. A pass lasts until the end of the next day (UTC), and has to be made again when the visitor's network changes or the server's proxy restarts.
 
 - It asks page views only. Calls from other programs, webhooks and the excluded prefixes are let through to the limits.
 - It needs a domain with HTTPS. An app with only a public port cannot have it. While the check is on, the public port of an app that has a domain answers 403.
 - A rule with the action **Browser check** and a path is stricter: every request to that path needs a pass. Do not use it for an API.
 
+![The card Browser check. The box Check browsers before they reach the app is highlighted.](images/app-protection-check.webp)
+
 ## Under attack
 
-One button, with an end after 1, 3, 6, 12 or 24 hours. While it is on:
+One button, in the card **Under attack**: choose the **Hours** (1: an end after 1, 3, 6, 12 or 24) and press **Switch on Under attack** (2). It is also on **ShieldDock › App protection**, under **An app is under attack now**.
+
+![The card Under attack. Highlighted: 1, Hours; 2, Switch on Under attack.](images/app-protection-attack.webp)
+
+While it is on:
 
 - every page view needs the browser check;
 - everyone has a limit of 600 requests a minute, or your own if you set one;
 - a visitor without a pass gets 60 requests a minute;
 - the public port of an app with a domain answers 403. An app with only a public port gets the limits and no check.
 
-Switching it on asks for nothing. Ending it early needs a signed-in session. Passes from before do not count while it is on, but a pass from before an attack works again afterwards.
+Switching it on asks for nothing. To end it early, press **End Under attack**. Ending it early needs a signed-in session. Passes from before do not count while it is on, but a pass from before an attack works again afterwards.
 
 ## Security headers
 
-You can add `nosniff`, `Referrer-Policy`, who may frame the app, `Permissions-Policy` and HSTS. A header the app sets itself is never changed. Start HSTS with a few days: a browser remembers it, and for that long it refuses the name without HTTPS. You cannot take that back.
+In the card **Security headers** you can add `nosniff`, `Referrer-Policy`, who may frame the app, `Permissions-Policy` and HSTS. A header the app sets itself is never changed. Start HSTS with a few days: a browser remembers it, and for that long it refuses the name without HTTPS. You cannot take that back.
 
 ## Behind Cloudflare or another proxy
 
 ServerDock has to know who the visitor is. Behind a proxy it first sees only the proxy's address.
 
-- **Cloudflare with the orange cloud.** The domain has to be marked as behind Cloudflare. Until it is, the state says "Partly enforced", and rules by address, country and ban do not match. Open the service's **Domains** tab, choose the domain and press **Mark as proxied**, or **Turn on Cloudflare's proxy** if ServerDock manages the zone. It needs a signed-in administrator; API tokens are refused.
+- **Cloudflare with the orange cloud.** The domain has to be marked as behind Cloudflare. Until it is, the state says "Partly enforced", and rules by address, country and ban do not match. Open the service, **Domains** (under its **General** tab), choose the domain and press **Mark as proxied**, or **Turn on Cloudflare's proxy** if ServerDock manages the zone. It needs a signed-in administrator; API tokens are refused.
 - **A Cloudflare tunnel** made by ServerDock needs no mark. See [Cloudflare Tunnel](cloudflare-tunnel.md).
 - **A proxy of your own:** under **The way in**, choose the header it sends (`X-Forwarded-For` or `X-Real-IP`) and enter its addresses, at most 16. Keep the ranges small: everyone who has an address in them can pretend to be any visitor.
+
+  ![The card The way in. The field A proxy of your own in front of the server is highlighted.](images/app-protection-way-in.webp)
 
 **An address that Cloudflare names is a claim, not a proof.** Anyone with a Cloudflare account can send requests to your server and name any address. So for a name behind Cloudflare or a tunnel:
 
@@ -191,7 +257,9 @@ Protection works the same on every server that runs its own proxy. The rules are
 
 ## What is downloaded
 
-Nothing, until you switch it on under **ShieldDock › Network data**. The main server downloads each list and sends it to the servers that need it. No visitor address is sent anywhere.
+Nothing, until you switch it on under **ShieldDock › Network data**. For each list, press **Download monthly**, **daily** or **weekly** (1) to keep it up to date, or **Download now** (2) for one download. The main server downloads each list and sends it to the servers that need it. No visitor address is sent anywhere.
+
+![The card Country data. Highlighted: 1, Download monthly; 2, Download now.](images/app-protection-network.webp)
 
 | List | Source | How often | Needed for |
 |---|---|---|---|

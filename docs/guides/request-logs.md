@@ -1,8 +1,39 @@
 # Request logs and request IDs
 
-ServerDock can write one line for each request to an app: when it came, what was asked, what the answer was and how long it took. You can search these lines and follow one request into your app's own output.
+ServerDock can write one line for each request to an app: when it came, what was asked, what the answer was and how long it took. You can search these lines and follow one request into your app's own output. Both are on the **Monitoring** tab of a service.
 
-Both are under **Logs > Requests** of a service. The settings are at the bottom, under **Request log and ID settings**. An administrator changes them; a member can search.
+**You need:** a deployed app. An administrator changes the settings; a member can search.
+
+**It takes** 2 minutes to switch on.
+
+## Switch the log on, step by step
+
+### 1. Open the Monitoring tab
+
+Open your app and press **Monitoring**. The card **Requests** is for searching. The settings are at the bottom, under **Request log and ID settings**.
+
+![The page of the app web. The tab Monitoring is highlighted.](images/request-logs-1-open.webp)
+
+### 2. Choose the request ID and what to log
+
+Choose a **Request ID** (1) and **Errors only** under **Request log** (2). Then press **Save log settings** (3).
+
+![The request log settings. Highlighted: 1, Request ID; 2, Request log with Errors only; 3, Save log settings.](images/request-logs-2-settings.webp)
+
+**Request log** is Off by default. Choose:
+
+- **Errors only:** answers from 400 up, broken connections, and what the protection refused. A good start for a small server.
+- **All requests:** see below.
+
+### 3. Or log all requests
+
+With **All requests**, **Keep 1 in N successful requests** (1) lets a busy app write only a part of the good ones. Errors are not thinned out. **Days kept** (2) and **Visitor addresses** (3) say how long and how much of each address is kept.
+
+![The settings with All requests. Highlighted: 1, Keep 1 in N successful requests; 2, Days kept; 3, Visitor addresses.](images/request-logs-3-all.webp)
+
+Each line holds the time, the ID, the method, the domain or port, the path, the status, the time taken, the size, the visitor's address, how the visitor came in, the user agent, and what the [protection](app-protection.md) did. From Cloudflare it also holds the Ray ID and the country Cloudflare names. **Write the country** adds ServerDock's own answer; it needs the country data from **ShieldDock › Network data**.
+
+The panel's own requests are not in these logs.
 
 ## Request IDs
 
@@ -18,18 +49,58 @@ Some webhook senders sign `X-Request-Id` (Mercado Pago, for one). Replacing it b
 
 To find a request in your app's output, **your app has to write the ID into its log lines**. Many web frameworks have a setting for that. If your app calls another container, it has to pass the header on.
 
-## Switch the log on
+## Search the log, step by step
 
-**Request log** is Off by default. Choose:
+### 1. Say what you look for
 
-- **Errors only:** answers from 400 up, broken connections, and what the protection refused. A good start for a small server.
-- **All requests.** With **Keep 1 in N successful requests** a busy app writes only a part of the good ones. Errors are not thinned out.
+Fill in what you know, such as `errors` under **Status** (1), and press **Search requests** (2).
 
-  ![The request log and ID settings: the ID header, what to log, days kept and how visitor addresses are stored.](images/request-logs-settings.webp)
+![The card Requests. Highlighted: 1, the field Status; 2, Search requests.](images/request-logs-4-search.webp)
 
-Each line holds the time, the ID, the method, the domain or port, the path, the status, the time taken, the size, the visitor's address, how the visitor came in, the user agent, and what the [protection](app-protection.md) did. From Cloudflare it also holds the Ray ID and the country Cloudflare names. **Write the country** adds ServerDock's own answer; it needs the country data from ShieldDock › Network data.
+- **Status:** a number such as `404`, a group such as `5xx`, or `errors`.
+- **Text in the path**, **Request ID**, and **Visitor address or range**.
 
-The panel's own requests are not in these logs.
+For more, open **More filters**: the method, what the protection did, the Cloudflare Ray ID, a time from and to (**From (UTC)** and **To (UTC)**, the same clock as the list), and **Anywhere in the line**, as plain text or as a pattern.
+
+![The card Requests with More filters opened and highlighted.](images/request-logs-more.webp)
+
+### 2. Read the list
+
+The newest lines come first. Press **Details** on a line.
+
+![The list of requests. The button Details of the first line is highlighted.](images/request-logs-5-results.webp)
+
+### 3. Read one request
+
+The window shows everything about the line. Press **Trace**.
+
+![The window Request with its details. The button Trace is highlighted.](images/request-logs-6-details.webp)
+
+### 4. Read the trace
+
+ServerDock shows the line of the request log and every line of the project's containers that holds the ID. It reads the last 5,000 lines of each container, for at most 20 services.
+
+![The trace of one request. Highlighted: the lines of the containers that hold the ID.](images/request-logs-7-trace.webp)
+
+Three things can leave the trace empty:
+
+- the app does not write the ID into its output;
+- the app was deployed again since. The output of the old container is gone, and the trace says so;
+- the output is too long ago.
+
+## Other things to do
+
+**Trace an ID you were sent.** Enter it under **Request ID** (1) and press **Trace this request ID** (2).
+
+![Highlighted: 1, the field Request ID; 2, Trace this request ID.](images/request-logs-by-id.webp)
+
+**Go further back.** One search reads up to 5,000 lines, then says how far back it came. Press **Read older lines**. The page also says how far back the log goes and how many lines were not written.
+
+![Under the list, the button Read older lines is highlighted.](images/request-logs-older.webp)
+
+**Block from a line.** In the details, an administrator can press **Block this address…** (1) or **Block this country…** (2). A new rule opens, filled in and set to end after 24 hours. Nothing is blocked until you save it. Behind Cloudflare, a block by address can be got around; see [App protection](app-protection.md#behind-cloudflare-or-another-proxy).
+
+![The window Request. Highlighted: 1, Block this address; 2, Block this country.](images/request-logs-block.webp)
 
 ## What is hidden
 
@@ -51,42 +122,41 @@ You may have to tell your visitors that you keep them. Under **Visitor addresses
 
 Administrators see the addresses. Members and API tokens do not, unless an administrator ticks **Members and API tokens see visitor addresses** under ShieldDock › App protection. AI clients cannot read request logs at all. Every search is in the audit log.
 
-## Search
+## Visitor addresses are personal data
 
-Fill in what you know and press **Search requests**. The newest lines come first.
+You may have to tell your visitors that you keep them. Under **Visitor addresses** choose Full (the default), Shortened (`/24`, and `/48` for IPv6) or None.
 
-![The request search with its filters and six requests listed with time, path, status, visitor and protection.](images/request-logs-search.webp)
-
-- **Status:** a number such as `404`, a group such as `5xx`, or `errors`.
-- **Text in the path**, **Request ID**, and **Visitor address or range**.
-- **More filters:** the method, what the protection did, the Cloudflare Ray ID, a time from and to (**From (UTC)** and **To (UTC)**, the same clock as the list), and **Anywhere in the line**, as plain text or as a pattern.
-
-One search reads up to 5,000 lines, then says how far back it came. **Read older lines** goes on from there. The page also says how far back the log goes and how many lines were not written.
-
-## Follow one request
-
-Press **Details** on a line, then **Trace**. If you only have the ID, enter it and press **Trace this request ID**.
-
-ServerDock shows the line of the request log and every line of the project's containers that holds the ID. It reads the last 5,000 lines of each container, for at most 20 services. Three things can leave it empty:
-
-- the app does not write the ID into its output;
-- the app was deployed again since. The output of the old container is gone, and the trace says so;
-- the output is too long ago.
-
-## Block from a line
-
-In the details, an administrator can press **Block this address…** or **Block this country…**. A new rule opens, filled in and set to end after 24 hours. Nothing is blocked until you save it. Behind Cloudflare, a block by address can be got around; see [App protection](app-protection.md#behind-cloudflare-or-another-proxy).
+Administrators see the addresses. Members and API tokens do not, unless an administrator ticks **Members and API tokens see visitor addresses** under ShieldDock › App protection. AI clients cannot read request logs at all. Every search is in the audit log.
 
 ## Look up at Cloudflare
 
 If Cloudflare stopped a request, it never reached your server and is not in your log. An administrator can ask Cloudflare from the panel.
 
-1. At Cloudflare, make an API token of its own with only **Zone, Analytics, Read** for the one zone. Do not use a token that can change anything: ServerDock cannot see what else a token may do.
-2. In **ShieldDock › Cloudflare lookups**, add the zone: a label, the zone ID (32 characters, on the zone's overview page at Cloudflare) and the token. It checks the token with one question and stores it encrypted. Up to 8 zones.
+### 1. Make a token at Cloudflare
 
-   ![The Cloudflare lookups page, with the form to add a zone and the form to look up a request by Ray ID.](images/request-logs-cloudflare.webp)
+Make an API token of its own with only **Zone, Analytics, Read** for the one zone. Do not use a token that can change anything: ServerDock cannot see what else a token may do.
 
-3. Ask there by Ray ID, by visitor address, or for what was blocked for a domain. Or press **Ask Cloudflare** in the details of a line of the request log: it asks by the Ray ID, or by the address if there is none, from an hour before to five minutes after.
+### 2. Open Cloudflare lookups
+
+In the menu, press **ShieldDock** (1), then **Cloudflare lookups** (2).
+
+![ShieldDock. Highlighted: 1, ShieldDock in the menu; 2, the page Cloudflare lookups.](images/request-logs-cf-open.webp)
+
+### 3. Add the zone
+
+Give a **Label** (1), the **Zone ID** (2, 32 characters, on the zone's overview page at Cloudflare) and the **API token** (3). Press **Save zone** (4). ServerDock checks the token with one question and stores it encrypted. Up to 8 zones.
+
+![The card Zones. Highlighted: 1, Label; 2, Zone ID; 3, API token; 4, Save zone.](images/request-logs-cf-zone.webp)
+
+### 4. Ask
+
+In **Look up**, choose **What to ask about** (1): a Ray ID, a visitor address, or what was blocked for a domain. Type it (2) and press **Ask Cloudflare** (3).
+
+![The card Look up. Highlighted: 1, What to ask about; 2, the Ray ID; 3, Ask Cloudflare.](images/request-logs-cf-lookup.webp)
+
+Or press **Ask Cloudflare** in the details of a line of the request log: it asks by the Ray ID, or by the address if there is none, from an hour before to five minutes after.
+
+![The window Request with a zone set up. The button Ask Cloudflare is highlighted.](images/request-logs-cf-details.webp)
 
 What the answer means:
 
@@ -97,6 +167,15 @@ What the answer means:
 **Forget** deletes the zone and the token here. The token stays valid at Cloudflare until you delete it there.
 
 This part is built from Cloudflare's documentation. It has not been run against a real Cloudflare account yet.
+
+## If something goes wrong
+
+| What you see | What to do |
+|---|---|
+| **This app keeps no request log** | Choose **Errors only** or **All requests** at the bottom of the page and save |
+| **No requests match.** | Change the filters, or press **Read older lines** |
+| The trace is empty | See the three reasons under [Read the trace](#4-read-the-trace) |
+| The search says **this server keeps no request log** | On an enrolled server, its proxy is off, or its agent needs an update |
 
 ## How long and how much
 
