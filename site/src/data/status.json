@@ -1,7 +1,7 @@
 {
-  "as_of": "2027-01-01",
-  "phase": "Phase 2",
-  "phase_title": "Multi-server and builds",
+  "as_of": "2027-01-02",
+  "phase": "Phase 3",
+  "phase_title": "No SSH, move in, protect, many servers",
   "stage": "Early",
   "release": { "version": "0.3.0", "date": "2027-01-01", "key_ids": ["0c1792caeeda08e1", "abaefd7f0b492a7c"] },
   "early_usable": "M7a",

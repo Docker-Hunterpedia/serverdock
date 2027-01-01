@@ -65,7 +65,7 @@ Press **Close**, then **Close port**. The port is removed and its open connectio
 
 The same from a terminal or a script: the API actions `ports.set` and `ports.close`.
 
-## Let a program outside reach a database, step by step
+## Database access from outside
 
 PostgreSQL, MySQL, Redis, MongoDB and ClickHouse databases can be reached over TLS (an encrypted connection) from a list of addresses, **never from everyone**. Only a signed-in administrator can open one; API tokens cannot. The password must have at least 20 characters, and for MySQL root's too. Apps on the same server do not need any of this.
 

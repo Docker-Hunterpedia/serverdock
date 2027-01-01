@@ -14,7 +14,7 @@ export function createData({ version = '0.3.0', now = Date.now, ufw = false } = 
 	const service = (project, name, tag, over = {}) => {
 		const image_ref = over.image_ref ?? `ghcr.io/example/${project}-${name}:${tag}`;
 		return {
-			service: `${project}/${name}`, project, name, environment: 'production', environment_of: project, server: 'local', image_ref, container_port: 8080, public_port: null,
+			service: `${project}/${name}`, project, name, environment: 'production', environment_of: '', server: 'local', image_ref, container_port: 8080, public_port: null,
 			health: { kind: 'http', path: '/healthz', timeout_s: 60, passes: 3 }, strategy: 'blue_green', drain_s: 10, stop_grace_s: 10,
 			state: 'running', active_deploy: 6, routes_stale: false, routes_ready: true, warnings: [], keep_versions: 10, volumes: [],
 			created_at: ago(60 * DAY), updated_at: ago(178), domains: [], ...over,
@@ -200,7 +200,7 @@ export function createData({ version = '0.3.0', now = Date.now, ufw = false } = 
 		'deploys.log': (b) => ({ kept: true, number: b.number, service: b.service, text: 'Listening on :8080\nConnected to the database\nReady in 412 ms\n' }),
 		'domains.list': (b) => ({ domains: DOMAINS.filter((d) => !b.service || d.service === b.service) }),
 		'panel.status': () => ({ applied: true, trusted: true, trusted_for_redirects: true, keep_ip: false, keep_ip_source: 'none', dropped_events: 0, domain: 'panel.example.com', state: 'secure', not_after: ahead(64) }),
-		'projects.list': () => ({ projects: ['shop', 'blog', 'monitoring', 'internal'].map((name) => ({ name, title: '', environment: 'production', environment_of: name, created_at: ago(60 * DAY), services: SERVICES.filter((s) => s.project === name).length })) }),
+		'projects.list': () => ({ projects: ['shop', 'blog', 'monitoring', 'internal'].map((name) => ({ name, title: '', environment: 'production', environment_of: '', created_at: ago(60 * DAY), services: SERVICES.filter((s) => s.project === name).length })) }),
 		'environments.get': (b) => ({ project: b.project, production_missing: false, environments: [{ project: b.project, environment: 'production', server: 'local', services: SERVICES.filter((s) => s.project === b.project).map((s) => ({ name: s.name, image: s.image_ref, state: s.state })) }] }),
 		'projects.variables': (b) => ({ project: b.project, stale: [], scopes: [{ scope: 'project', version: 2, variables: [{ name: 'DATABASE_URL', used_by: [`${b.project}/api`] }] }, { scope: 'environment', version: 1, variables: [{ name: 'LOG_LEVEL', used_by: [`${b.project}/api`, `${b.project}/worker`] }, { name: 'MAIL_API_KEY', used_by: [`${b.project}/worker`] }] }] }),
 		'databases.list': () => ({ databases: [{ service: 'shop/db', engine: 'postgres', image: 'postgres:17', host: 'db', port: 5432, db_name: 'shop', user: 'shop', url: 'postgres://shop:***@db:5432/shop', password_variable: 'POSTGRES_PASSWORD', keep: 7, schedule: '0 3 * * *', timezone: 'UTC', last_backup_at: ago(400), created_at: ago(40 * DAY) }, { service: 'blog/cache', engine: 'redis', image: 'redis:7', host: 'cache', port: 6379, url: 'redis://cache:6379', password_variable: 'REDIS_PASSWORD', keep: 7, timezone: 'UTC', created_at: ago(20 * DAY) }], engines: [['mongodb', 'mongo:8.0.40', 'SSPL v1', 768], ['clickhouse', 'clickhouse/clickhouse-server:26.8.73-alpine', 'Apache-2.0', 1024]].map(([engine, image, licence, memory_mb]) => ({ engine, image, licence, memory_mb })) }),

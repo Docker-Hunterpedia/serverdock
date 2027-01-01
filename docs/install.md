@@ -110,8 +110,7 @@ An update that is not over yet must end first: both commands refuse until Server
 
 To go back to a state that a restore replaced, stop ServerDock and run `sudo -u serverdock serverdock state back`. It lists the kept states, takes the newest one unless you name another, and keeps what it replaces too.
 
-> [!WARNING]
-> Restoring an older state removes no app container. Apps added or deployed after the archive was made keep running outside ServerDock: deploy them again (an app the archive does not know must be added again). Until then their domains do not reach them.
+> **Warning.** Restoring an older state removes no app container. Apps added or deployed after the archive was made keep running outside ServerDock: deploy them again (an app the archive does not know must be added again). Until then their domains do not reach them.
 
 ## Update
 

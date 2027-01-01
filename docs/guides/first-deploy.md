@@ -2,8 +2,9 @@
 
 This guide takes a fresh server to a running app on HTTPS: a web address with a lock in the browser. You install ServerDock, sign in, deploy a container image and set up backups. A container image is a packaged app that Docker can run. In the dashboard you work under **Projects** and **Settings**.
 
-> [!note] Early release
-> ServerDock v0.3.0 is an early release. Use it for apps whose data is disposable or backed up elsewhere.
+> **Early release.** ServerDock v0.3.0 is an early release. Use it for apps whose data is disposable or backed up elsewhere.
+
+> **Try it first.** The [live demo](https://serverdock-demo.oday-bakkour.com/) is the dashboard with sample data. It runs in your browser, needs no sign-in and installs nothing.
 
 Git builds and Compose have their own pages: [deploy on a push](git-providers.md) and [how Compose files are applied](#how-compose-files-are-applied).
 
@@ -124,8 +125,7 @@ A passkey signs you in with your device's screen lock or a password manager such
 
 A **project** is a group of services that belong together. A **service** is one app or database.
 
-> [!tip] A private image
-> If your image is in a private registry, first add its sign-in under **All settings**, **Registries**, **Add registry**.
+> **A private image.** If your image is in a private registry, first add its sign-in under **All settings**, **Registries**, **Add registry**.
 
 ### 13. Create a project
 
