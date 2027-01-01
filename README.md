@@ -1,10 +1,10 @@
 <div align="center">
   <a href="https://serverdock.oday-bakkour.com">
-    <img src="docs/assets/og.png" alt="ServerDock: Your servers. Under control. Deploy apps and databases on the server you already pay for. 77 MB of memory and 0.01% CPU when idle, one program to install." width="100%">
+    <img src="docs/assets/og.png" alt="ServerDock: Your servers. Under control. Deploy apps and databases on the server you already pay for. 85 MB of memory and 0.01% CPU when idle, one program to install." width="100%">
   </a>
   <br><br>
 
-  <a href="https://github.com/Docker-Hunterpedia/serverdock/releases/latest"><img src="https://img.shields.io/badge/release-v0.2.1-fafafa?labelColor=18181b" alt="Latest release: v0.2.1"></a> <a href="LICENSE"><img src="https://img.shields.io/badge/license-AGPL--3.0-fafafa?labelColor=18181b" alt="License: AGPL-3.0"></a> <img src="https://img.shields.io/badge/Debian%20%C2%B7%20Ubuntu-amd64%20%C2%B7%20arm64-fafafa?labelColor=18181b" alt="Debian and Ubuntu, amd64 and arm64">
+  <a href="https://github.com/Docker-Hunterpedia/serverdock/releases/latest"><img src="https://img.shields.io/badge/release-v0.3.0-fafafa?labelColor=18181b" alt="Latest release: v0.3.0"></a> <a href="LICENSE"><img src="https://img.shields.io/badge/license-AGPL--3.0-fafafa?labelColor=18181b" alt="License: AGPL-3.0"></a> <img src="https://img.shields.io/badge/Debian%20%C2%B7%20Ubuntu-amd64%20%C2%B7%20arm64-fafafa?labelColor=18181b" alt="Debian and Ubuntu, amd64 and arm64">
 
   <p>
     <a href="https://serverdock.oday-bakkour.com"><b>Website</b></a> ·
@@ -17,7 +17,7 @@
 
 # ServerDock
 
-ServerDock is a free, self-hosted platform for your apps, databases and servers. Deploy from an image, a Git push or a Compose file, with automatic HTTPS, backups and one-click rollback. It is one Go program that idles at about 77 MB, so it fits on a **1 GB VPS beside your apps**.
+ServerDock is a free, self-hosted platform for your apps, databases and servers. Deploy from an image, a Git push or a Compose file, with automatic HTTPS, backups and one-click rollback. It is one Go program that idles at about 85 MB, so it fits on a **1 GB VPS beside your apps**.
 
 ## 🚀 Getting started
 
@@ -30,7 +30,7 @@ curl -fsSL --proto '=https' https://serverdock.oday-bakkour.com/install.sh | sud
 Open the address it prints, enter the setup token, and deploy your first app. The [first deploy guide](docs/guides/first-deploy.md) goes through it step by step. If you prefer to check the installer before you run it, follow [Verify first](docs/install.md#verify-first-recommended).
 
 > [!NOTE]
-> ServerDock is young: the latest release is v0.2.1. Use it for apps whose data is also backed up elsewhere.
+> ServerDock is young: the latest release is v0.3.0. Use it for apps whose data is also backed up elsewhere.
 
 ## ✨ Features
 
@@ -41,10 +41,13 @@ Open the address it prints, enter the setup token, and deploy your first app. Th
 - **Databases**: PostgreSQL, MySQL, Redis, MongoDB and ClickHouse, with major version upgrades and a read-only data browser.
 - **Backups**: databases, volumes and ServerDock itself, encrypted, to S3, SFTP or a folder. Restore tests check on a schedule that a backup can be read back.
 - **Templates**: 441 ready apps with search and logos. ServerDock tests 8 of them; 433 come from the community collection of Dokploy.
-- **Projects and environments**: staging beside production, and a board that shows which services use each other.
+- **Projects and environments**: staging beside production, variables that services share, and one page that shows which services use each other.
+- **Networks**: choose which services reach each other, share a network between projects, or cut a service off the internet.
+- **Your server without SSH**: services, logs, updates, disk space, SSH keys and a firewall, with buttons. A firewall change you do not keep goes back after 60 seconds.
 - **Domains and HTTPS**: Let's Encrypt, your own certificates, wildcards, Cloudflare DNS and Cloudflare Tunnel.
 - **More than one server**: a new server connects out to your panel, with no open port and no stored SSH key. Move an app between servers from the panel.
 - **ShieldDock**: checks of the server, and for each app rate limits, blocking by address or country, bans and a request log.
+- **Plain answers**: why a deploy or a build failed, and what to do next.
 - **Jobs and workers**: scheduled commands, commands before and after a deploy, workers and several copies of an app.
 - **Monitoring and alerts**: usage, logs and disk clean-up, with alerts by e-mail, Telegram, Discord, Slack, ntfy, Gotify, Pushover, webhook or on your phone.
 - **Web terminal**: a shell in an app's container, and one on the server that stays off until root turns it on.
@@ -87,7 +90,7 @@ The [roadmap](docs/roadmap.md) has the full list.
 
 | | ServerDock |
 |---|---|
-| Memory when idle | **77 MB** with the proxy, 13 MB on a connected worker server ([measurements](docs/research/05-phase0-measurements.md#v020-measurements)) |
+| Memory when idle | **85 MB** with the proxy, 13 MB on a connected worker server ([measurements](docs/research/05-phase0-measurements.md#v030-measurements)) |
 | CPU when idle | **0.01 %** |
 | Failed requests during a deploy under load | **0**, in 3 of 3 runs |
 | Killed in the middle of a deploy | Tested at 20 stages: it finishes, rolls back or cleans up |

@@ -3,13 +3,13 @@
 This guide takes a fresh server to a running app on HTTPS. It covers what ServerDock can do today: deploying a container image. Git builds (M5) and Compose (M6) get their own sections when they ship.
 
 > [!note] Early release
-> ServerDock v0.2.1 is an early release. Use it for apps whose data is disposable or backed up elsewhere.
+> ServerDock v0.3.0 is an early release. Use it for apps whose data is disposable or backed up elsewhere.
 
 ## What you need
 
 | Item | Why |
 |---|---|
-| A Linux VPS with 1 GB RAM or more (Ubuntu 24.04 or Debian 12 tested) | ServerDock idles at about 77 MB beside your apps |
+| A Linux VPS with 1 GB RAM or more (Ubuntu 24.04 or Debian 12 tested) | ServerDock idles at about 85 MB beside your apps |
 | Docker Engine 25 or newer | The installer offers to install it from Docker's repository |
 | Ports 80 and 443 open | HTTPS certificates and your apps |
 | A domain name (optional, recommended) | Automatic HTTPS, passkeys and a panel without certificate warnings |
