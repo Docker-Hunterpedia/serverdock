@@ -280,7 +280,7 @@ func TestTheContainerDoesNotAnswer(t *testing.T) {
 	awayTable(t)
 	var lines []string
 	old := logNoAnswer
-	logNoAnswer = func(status int, app string) { lines = append(lines, strconv.Itoa(status)+" "+app) }
+	logNoAnswer = func(status int, app string, _ error) { lines = append(lines, strconv.Itoa(status)+" "+app) }
 	t.Cleanup(func() { logNoAnswer = old })
 	failWith := func(status int) func(http.ResponseWriter, *http.Request) error {
 		return func(http.ResponseWriter, *http.Request) error { return caddyhttp.Error(status, io.ErrUnexpectedEOF) }
@@ -540,7 +540,7 @@ func TestAPublicPortAnswersTheSame(t *testing.T) {
 	fail := func(http.ResponseWriter, *http.Request) error { return caddyhttp.Error(502, io.EOF) }
 	var lines []string
 	oldLog := logNoAnswer
-	logNoAnswer = func(status int, app string) { lines = append(lines, strconv.Itoa(status)+" "+app) }
+	logNoAnswer = func(status int, app string, _ error) { lines = append(lines, strconv.Itoa(status)+" "+app) }
 	t.Cleanup(func() { logNoAnswer = oldLog })
 	for port, want := range map[int]string{8801: "This app is being updated.", 8802: "This app is not answering right now.", 8899: "This app is not running at the moment."} {
 		if w := send(port, "http://192.0.2.1/", fail); !strings.Contains(w.Body.String(), want) || delayOf(w.Body.String()) == 0 {

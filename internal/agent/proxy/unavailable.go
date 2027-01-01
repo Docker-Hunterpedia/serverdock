@@ -208,12 +208,13 @@ func serveUpstream(w http.ResponseWriter, r *http.Request, next caddyhttp.Handle
 	if name == "" {
 		name = ":" + strconv.Itoa(port)
 	}
-	logNoAnswer(he.StatusCode, name)
+	logNoAnswer(he.StatusCode, name, he.Err)
 	return nil
 }
 
 // logNoAnswer is the one line of such a request: Caddy's own would not be written, since the
-// error is answered here.
-var logNoAnswer = func(status int, app string) {
-	caddy.Log().Named("serverdock_app").Error("the app did not answer", zap.Int("status", status), zap.String("app", app))
+// error is answered here. reason is what the connection to the container came to, such as
+// "connection refused": whoever looks for the cause needs it, and the visitor never sees it.
+var logNoAnswer = func(status int, app string, reason error) {
+	caddy.Log().Named("serverdock_app").Error("the app did not answer", zap.Int("status", status), zap.String("app", app), zap.Error(reason))
 }
