@@ -58,6 +58,9 @@ const list: [title: string, guides: [slug: string, label: string, text: string][
 		['lost-login', 'Get back in after losing your login', 'Reset one login on the server, without removing anyone or stopping an app.'],
 		['app-protection', 'Protect your apps from unwanted traffic', 'Limit requests, block addresses or countries, and stop scanners.'],
 		['server-shell', 'Use the shell on the server', 'Turn on an admin shell for the server and open it from the panel.'],
+		['vulnerabilities', 'Check your server for known problems', 'Compare the installed packages with published security lists.'],
+		['end-of-support', 'See when software stops getting fixes', 'Know the date your system, databases and apps get no more security fixes.'],
+		['app-dependencies', 'Check the packages your apps use', 'Switch on a check of an app’s lock file for known problems.'],
 	]],
 	['Servers', [
 		['your-server', 'Manage your server from the dashboard', 'Restart services, read logs, free space, change settings and repair ServerDock with buttons.'],

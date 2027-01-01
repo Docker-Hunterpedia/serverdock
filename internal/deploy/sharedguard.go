@@ -28,9 +28,12 @@ var sharedRules = map[string]sharedRule{
 	// Plan 0053: who reaches whom. No app is moved and no version brought back.
 	"networks.save": sharedNone, "networks.delete": sharedNone, "networks.preset": sharedNone,
 	"services.networks_set": sharedNone, "networks.test": sharedNone,
-	"compose.deploy":              sharedGated,
-	"services.create":             sharedGated,
-	"databases.create":            sharedNone,
+	"compose.deploy":   sharedGated,
+	"services.create":  sharedGated,
+	"databases.create": sharedNone,
+	// Plan 0061: the check reads a repository; it starts no container.
+	"dependencies.check":          sharedNone,
+	"dependencies.set":            sharedNone,
 	"databases.register":          sharedNone,
 	"databases.pooler_set":        sharedNone,
 	"databases.upgrade":           sharedNone,

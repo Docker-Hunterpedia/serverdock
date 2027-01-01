@@ -91,7 +91,9 @@ var heldRules = map[string]heldRef{
 	"adopt.start":  heldNone, "adopt.go_back": heldNone, "adopt.close": heldNone, "jobs.run_adopt": heldNone,
 
 	// The server, the panel, accounts and settings: no app.
-	"access.confirm": heldNone, "access.disable": heldNone, "access.set": heldNone, "access.set_hooks": heldNone,
+	"security.check": heldNone, "security.set_daily": heldNone, "security.run_check": heldNone, // the server, no app
+	"dependencies.run_check": heldNone, // the job names its app itself
+	"access.confirm":         heldNone, "access.disable": heldNone, "access.set": heldNone, "access.set_hooks": heldNone,
 	"acme.set": heldNone, "attention.dismiss": heldNone,
 	"auth.passkey_register": heldNone, "auth.passkey_register_begin": heldNone, "auth.passkey_remove": heldNone,
 	"auth.password_change": heldNone, "auth.recovery_regenerate": heldNone, "auth.sessions_revoke": heldNone,

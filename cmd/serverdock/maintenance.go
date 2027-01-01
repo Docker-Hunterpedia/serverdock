@@ -20,12 +20,14 @@ import (
 	"github.com/Docker-Hunterpedia/serverdock/internal/agent"
 	"github.com/Docker-Hunterpedia/serverdock/internal/backup/targets"
 	"github.com/Docker-Hunterpedia/serverdock/internal/deploy"
+	appdeps "github.com/Docker-Hunterpedia/serverdock/internal/deps"
 	"github.com/Docker-Hunterpedia/serverdock/internal/housekeeping"
 	"github.com/Docker-Hunterpedia/serverdock/internal/jobs"
 	"github.com/Docker-Hunterpedia/serverdock/internal/policy"
 	"github.com/Docker-Hunterpedia/serverdock/internal/release"
 	"github.com/Docker-Hunterpedia/serverdock/internal/restore"
 	"github.com/Docker-Hunterpedia/serverdock/internal/secretbox"
+	"github.com/Docker-Hunterpedia/serverdock/internal/security"
 	"github.com/Docker-Hunterpedia/serverdock/internal/sources/webhook"
 	"github.com/Docker-Hunterpedia/serverdock/internal/statebackup"
 	"github.com/Docker-Hunterpedia/serverdock/internal/store"
@@ -80,6 +82,10 @@ type maintenance struct {
 	// shieldDigest is ShieldDock's daily task (plan 0018 N-2): sweep an expired trial and
 	// quiet episodes, then send the digest of handled alerts. Nil: no task.
 	shieldDigest func(ctx context.Context) (string, error)
+	// vulnerabilities is plan 0059's daily task: it queues the job. Nil: no task.
+	vulnerabilities func(ctx context.Context) (string, error)
+	// dependencies is plan 0061's daily task: it queues jobs. Nil: no task.
+	dependencies func(ctx context.Context) (string, error)
 	// announce sends the loud alert that goes before a change to how alerts are
 	// delivered (the digest switch). Nil in tests.
 	announce housekeeping.Announcer
@@ -181,6 +187,12 @@ func (m *maintenance) tasks() []housekeeping.Task {
 			housekeeping.Task{Name: housekeeping.TaskTunnels, Run: m.daily.TunnelsTask},
 			// Plan 0040: skipped while no app is logged.
 			housekeeping.Task{Name: housekeeping.TaskRequestLogs, Run: m.daily.RequestLogsTask})
+	}
+	if m.vulnerabilities != nil {
+		t = append(t, housekeeping.Task{Name: security.TaskName, Run: m.vulnerabilities})
+	}
+	if m.dependencies != nil {
+		t = append(t, housekeeping.Task{Name: appdeps.TaskName, Run: m.dependencies})
 	}
 	if m.shieldDigest != nil {
 		t = append(t, housekeeping.Task{Name: housekeeping.TaskShieldDigest, Run: m.shieldDigest})

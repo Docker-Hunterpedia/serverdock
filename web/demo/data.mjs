@@ -132,6 +132,8 @@ export function createData({ version = '0.3.0', now = Date.now, ufw = false } = 
 			slow: slowQueries.map(([calls, mean_ms, max_ms, text], i) => ({ id: String(i + 1), calls, mean_ms, max_ms, ...(texts ? { text } : {}) }))
 		}
 	});
+	// Security checks (plans 0059 and 0061).
+	const VULNS = { state: 'ok', system: 'Ubuntu 24.04', checking: false, packages: 643, used_known: true, updates_known: true, pending: 4, counts: { total: 3, used: 1, critical: 0, high: 1, medium: 1, low: 1, unrated: 0, fixable: 1 }, not_checked: ['docker-ce', 'containerd.io'], not_checked_count: 2 };
 	const READS = {
 		...createServerData({ now, ufw }),
 		'system.info': () => ({ version: version, uptime_seconds: 9 * 86400, cpu_seconds: 412 + now() / 1e6, goroutines: 48, rss_bytes: 85 * MIB, audit_head: 'demo', audit_rows: 214 }),
@@ -242,6 +244,27 @@ export function createData({ version = '0.3.0', now = Date.now, ufw = false } = 
 		'shield.status': () => ({ access: { enabled: false, entries: 0, pending: false, unreadable: false }, alerts: [], alerts_delivered: true, app_protection: 'not_available', checks }),
 		'access.get': () => ({ active: [], allowed_now: true, allowed_pending: false, behind_cdn: false, hooks_strict: false, loopback: false, max_entries: 100, pending: [], reset_command: 'sudo -u serverdock serverdock access reset --data /var/lib/serverdock', unreadable: false, window_seconds: 600, your_address: '203.0.113.7' }),
 		'alerts.recent': () => ({ alerts: [] }),
+		'security.status': () => ({ on: true, dates_from: '2026-12-21', sources: [], vulnerabilities: VULNS, end_of_support: [
+			{ kind: 'system', name: 'Ubuntu 24.04', state: 'supported', date: '2029-05-31', extended: '2034-04-30' },
+			{ kind: 'docker', name: 'Docker Engine', version: '29.7.2', state: 'supported' },
+			{ kind: 'database', project: 'shop', name: 'db', product: 'PostgreSQL', version: '17', state: 'supported', date: '2029-11-08' },
+			{ kind: 'app', project: 'shop', name: 'web', product: 'Node.js', version: '20', state: 'ended', date: '2026-04-30' },
+			{ kind: 'app', project: 'blog', name: 'web', state: 'unknown', reason: 'The version cannot be told from the image.' }
+		] }),
+		'security.vulnerabilities': () => ({ vulnerabilities: VULNS, more: 0, items: [
+			{ id: 'CVE-2026-31431', source: 'linux', installed: '6.8.0-90.91', fixed: '6.8.0-100.100', priority: 'high', used: true, action: 'update_waiting', summary: 'A flaw in the kernel.', binaries: [] },
+			{ id: 'CVE-2026-28372', source: 'openssl', installed: '3.0.13-0ubuntu3.5', fixed: '3.0.13-0ubuntu3.6', priority: 'medium', action: 'restart', summary: 'A flaw in OpenSSL.', binaries: ['libssl3t64'] },
+			{ id: 'CVE-2025-40909', source: 'perl', installed: '5.38.2-3.2', priority: 'low', action: 'no_fix', summary: 'A flaw in Perl.', binaries: [] }
+		] }),
+		'dependencies.status': () => ({ apps: [
+			{ service: 'shop/web', on: true, state: 'ok', left_out: 0, deploy: 18, result_deploy: 18, file: 'package-lock.json', packages: 412, asked_at: ago(400), counts: { total: 2, harmful: 0, critical_high: 1 } },
+			{ service: 'blog/web', on: false, state: 'off', left_out: 0, deploy: 4 },
+			{ service: 'monitoring/grafana', on: false, state: 'unavailable', left_out: 0, reason: 'This app is not built from a Git repository, so its lock file cannot be read.' }
+		] }),
+		'dependencies.findings': () => ({ app: { service: 'shop/web', on: true, state: 'ok', left_out: 0 }, more: 0, items: [
+			{ id: 'GHSA-35jh-r3h4-6jhm', cve: 'CVE-2021-23337', ecosystem: 'npm', package: 'lodash', version: '4.17.20', severity: 'high', summary: 'Command injection in lodash', fixed: ['4.17.21'], link: 'https://osv.dev/vulnerability/GHSA-35jh-r3h4-6jhm' },
+			{ id: 'GHSA-93q8-gq69-wqmw', cve: 'CVE-2021-3807', ecosystem: 'npm', package: 'ansi-regex', version: '5.0.0', severity: 'medium', dev: true, summary: 'Slow matching of crafted text in ansi-regex', fixed: ['5.0.1'], link: 'https://osv.dev/vulnerability/GHSA-93q8-gq69-wqmw' }
+		] }),
 		'docker.inventory': () => ({
 			sampled_at: ago(0),
 			containers: [

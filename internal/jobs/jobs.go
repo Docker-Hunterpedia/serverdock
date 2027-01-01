@@ -71,7 +71,7 @@ const (
 var LongKinds = []string{KindBuild, KindBackup, KindBackupScheduled, KindRestore, KindRestoreTest, KindRestoreTestScheduled, KindHousekeeping, KindAutoUpdate, KindNetdataRefresh,
 	KindVolumeBackup, KindVolumeBackupScheduled, KindVolumeRestore, KindDataDeploy, KindAdopt,
 	KindPreviewRead, KindPreviewSeed, KindMissedPushes,
-	KindDatabaseLoad, KindVolumeLoad}
+	KindDatabaseLoad, KindVolumeLoad, KindSecurityCheck, KindDepsCheck}
 
 // Job states. There is deliberately no "unknown": a job interrupted by a restart
 // is always resolved by the boot pass (failed or succeeded).

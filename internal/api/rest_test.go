@@ -35,6 +35,7 @@ import (
 	"github.com/Docker-Hunterpedia/serverdock/internal/databases"
 	"github.com/Docker-Hunterpedia/serverdock/internal/dbhealth"
 	"github.com/Docker-Hunterpedia/serverdock/internal/deploy"
+	"github.com/Docker-Hunterpedia/serverdock/internal/deps"
 	"github.com/Docker-Hunterpedia/serverdock/internal/dockerview"
 	"github.com/Docker-Hunterpedia/serverdock/internal/explorer"
 	"github.com/Docker-Hunterpedia/serverdock/internal/hostpanel"
@@ -48,6 +49,7 @@ import (
 	"github.com/Docker-Hunterpedia/serverdock/internal/push"
 	"github.com/Docker-Hunterpedia/serverdock/internal/restore"
 	"github.com/Docker-Hunterpedia/serverdock/internal/secretbox"
+	"github.com/Docker-Hunterpedia/serverdock/internal/security"
 	"github.com/Docker-Hunterpedia/serverdock/internal/servers"
 	"github.com/Docker-Hunterpedia/serverdock/internal/shield"
 	"github.com/Docker-Hunterpedia/serverdock/internal/sources/github"
@@ -201,6 +203,8 @@ func registerServiceActions(reg *actions.Registry, st *store.Store, now func() t
 		Access: shield.NewAccess(context.Background(), shield.AccessDeps{Store: st, Now: now}), Surge: &shield.Surge{}, Now: now})
 	hostupdate.Register(reg, &hostupdate.Deps{FS: checks.OSFS{Root: os.TempDir()}, GID: 1, Hostname: "testhost"})
 	hostpanel.Register(reg, &hostpanel.Deps{FS: checks.OSFS{Root: os.TempDir()}, GID: 1})
+	security.Register(reg, &security.Deps{DB: st, Data: os.TempDir(), Now: now})
+	deps.Register(reg, &deps.Deps{DB: st, Data: os.TempDir(), Now: now})
 	box, err := secretbox.New(bytes.Repeat([]byte{7}, 32))
 	if err != nil {
 		panic(err)
@@ -498,6 +502,10 @@ func validInput(name string) string {
 	// The service actions: bodies that validate, against the fixture's service p/x.
 	case "services.get", "services.runtime", "services.retry_port", "services.deploy", "services.redeploy", "services.restart", "services.stop", "services.start", "services.delete", "services.env_get", "services.files_get", "services.auto_update_off":
 		return `{"service":"p/x"}`
+	case "dependencies.findings", "dependencies.check":
+		return `{"service":"p/x"}`
+	case "dependencies.set":
+		return `{"service":"p/x","on":true}`
 	case "projects.links", "projects.variables":
 		return `{"project":"p"}`
 	case "projects.about_set", "projects.delete":

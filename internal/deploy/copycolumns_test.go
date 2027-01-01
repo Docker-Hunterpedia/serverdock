@@ -80,6 +80,7 @@ var copyTables = map[string]string{
 	// Plan 0042. The copies, spare volumes and switches belong to the original's data. Still to
 	// come in clone.go: the note "backups are off in a copy" for volume_schedules (step 0b).
 	// db_poolers is copied by the pooler's clone hook (databases.Pooler.Cloned).
+	"dependency_checks": reset, "dependency_findings": reset, // sending names out is decided per app
 	"volume_schedules": reset, "volume_backups": reset, "spare_volumes": reset, "volume_switches": reset, "db_poolers": copied,
 	// Plan 0044: what builds read, and the records of an adoption, belong to the original.
 	"service_config_files": reset, "adoption_containers": reset,

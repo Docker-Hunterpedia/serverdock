@@ -37,6 +37,7 @@ func TestEveryKindUserComparisonIsKnown(t *testing.T) {
 		"internal/api/uploads.go":              1, // the state backup upload: asks the admin role too
 		"internal/auth/authactions.go":         1, // own-account actions act on the person's own rows
 		"internal/deploy/accessgate.go":        1, // while a database is open: asks Admin too
+		"internal/deps/actions.go":             1, // shown: asks Admin and a session too
 		"internal/deploy/deployactions.go":     1, // cancel of a data deploy: asks Admin too
 		"internal/deploy/delete.go":            1, // a person says which volumes they saw; not about admin
 		"internal/deploy/promote.go":           1, // a person says which live deploy they saw; not about admin
