@@ -1,6 +1,6 @@
 # Plan 0072 — Live demo of the dashboard (website, W1)
 
-**Status:** APPROVED by the maintainer 2027-01-01; built ([ADR 0066](../decisions/0066-live-demo.md)). The button is off until the demo is online. **Author:** AI · **Date:** 2026-12-30
+**Status:** APPROVED by the maintainer 2027-01-01; built ([ADR 0066](../decisions/0066-live-demo.md)). The demo is online since 2027-01-02, and the home page has its button. **Author:** AI · **Date:** 2026-12-30
 **Parent:** [plan 0048](0048-phase-3.md), "Website, right after v0.3.0 is published", W1. **Builds on:** [ADR 0013](../decisions/0013-public-website.md), [ADR 0005](../decisions/0005-sveltekit-spa.md), [plan 0014](0014-public-website.md).
 **When:** not before v0.3.0. Part 1 of one website pull request, with plan 0073 (compare page).
 

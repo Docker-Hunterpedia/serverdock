@@ -140,13 +140,13 @@ Set by the maintainer on 2026-12-28, in four parts: [plan 0048](plans/0048-phase
 - [x] **A backup does not wait for hours on a locked table**, and names it; **a warning when a memory limit is lower than what the app uses**; **a "Deploy started" notification**, off by default ([plan 0067](plans/0067-locks-limits-and-deploy-started.md))
 - [x] **Logs by time** ("since" and "until") in the panel and for MCP, and **the seconds passed while a service stops** ([plan 0069](plans/0069-logs-by-time-and-time-while-stopping.md))
 - [x] **Restore tests:** a damaged archive or a cut-off download never touches live data and is never called a success; binary MySQL data comes back complete
-- [ ] **Guides on the website** for every topic, and a link from each panel page to its guide *(31 guides are live since 2026-12-28)*
+- [ ] **Guides on the website** for every topic, and a link from each panel page to its guide *(44 guides, rewritten on 2027-01-02 in numbered steps with highlighted pictures; some panel pages still link to a technical document)*
 
 **Exit:** a new server cared for during a week without SSH after the install; a firewall change that locks the browser out goes back by itself.
 
 ### Website, right after v0.3.0
 
-- [ ] **Live demo** of the dashboard with sample data, inside the browser and on its own address ([plan 0072](plans/0072-live-demo.md))
+- [x] **Live demo** of the dashboard with sample data, inside the browser and on its own address: [open it](https://serverdock-demo.oday-bakkour.com/) ([plan 0072](plans/0072-live-demo.md))
 - [x] **Compare page** with CapRover and Dokku, every cell with a source and a date ([plan 0073](plans/0073-compare-page-caprover-dokku.md))
 - [x] **Changelog page** on the website instead of the link to GitHub ([plan 0076](plans/0076-changelog-page.md))
 

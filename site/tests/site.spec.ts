@@ -62,7 +62,8 @@ test('the guide search and the guide sidebar work', async ({ page }, info) => {
 test('guide pictures keep their shape and open at full size', async ({ page, request }) => {
 	await page.goto('/docs/guides/first-deploy/');
 	const links = page.locator('.shot-link');
-	await expect(links).toHaveCount(3);
+	const source = readFileSync(new URL('../../docs/guides/first-deploy.md', import.meta.url), 'utf8');
+	await expect(links).toHaveCount(source.match(/^\s*!\[/gm)!.length);
 	for (const link of await links.all()) {
 		const img = link.locator('img');
 		await link.scrollIntoViewIfNeeded();
