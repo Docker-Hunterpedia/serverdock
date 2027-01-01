@@ -2,6 +2,7 @@
 key id: 0c1792caeeda08e1
 public key: internal/release/keys/current.pem (ECDSA P-256)
 made by: build/sesign, built at commit bd8ccb2 (sesign.swift last changed in 47f85f6)
+signing tool rebuilt: 2027-01-01 at commit 38fd36d (sesign.swift last changed there); it opens the same key
 kept in: the maintainer's Mac Secure Enclave; the key cannot be exported
 signing: Touch ID for every signature
 attestation: none; trust rests on this published key id
