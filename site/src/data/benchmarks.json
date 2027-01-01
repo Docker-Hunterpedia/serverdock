@@ -1,18 +1,18 @@
 {
-	"asOf": "2026-12-26",
+	"asOf": "2027-01-01",
 	"tableA": [
 		{
 			"id": "idle-ram",
 			"label": "Idle RAM, S2 live watcher",
-			"value": "76.8 MB",
-			"match_label": "Whole stack with the proxy, v0.2.0 (CI)",
-			"match_value": "76.8",
+			"value": "84.8 MB",
+			"match_label": "Whole stack with the proxy, v0.3.0 (by hand)",
+			"match_value": "84.8",
 			"source_path": "docs/research/05-phase0-measurements.md",
-			"source_anchor": "v020-measurements",
-			"primary_url": "https://github.com/Docker-Hunterpedia/serverdock/actions/runs/51939354268",
-			"environment": "CI runner, container with 1 GB and 1 CPU, median of 3 runs (VmRSS). Was 54.0 MB at the first release gate (2026-11-28)",
-			"commit": "46bb6140",
-			"date": "2026-12-26"
+			"source_anchor": "v030-measurements",
+			"primary_url": "https://github.com/Docker-Hunterpedia/serverdock/blob/main/docs/research/05-phase0-measurements.md#v030-measurements",
+			"environment": "v0.3.0, run by hand on a busy, shared machine, median of 3 runs (VmRSS). v0.2.1 measured 80.0 MB in the same runs; v0.2.0 measured 76.8 MB in CI",
+			"commit": null,
+			"date": "2026-12-31"
 		},
 		{
 			"id": "idle-ram-s4",

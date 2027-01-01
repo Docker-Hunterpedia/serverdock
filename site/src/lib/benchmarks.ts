@@ -28,8 +28,8 @@ export function leadingInteger(value: string): number {
  * comes from the data. A row id with no phrase here fails the build.
  */
 export const BAND_SOURCE_PHRASES: Record<string, string> = {
-	'idle-ram': 'Idle figures: our CI benchmark',
-	'idle-cpu': 'Idle figures: our CI benchmark',
+	'idle-ram': 'Idle memory: our benchmark, run by hand',
+	'idle-cpu': 'Idle CPU: our CI benchmark',
 	'zero-downtime': 'Blue-green deploys under load: our integration test rig',
 	'crash-points': 'Crash points: our kill -9 test suite, 3 runs',
 };

@@ -11,6 +11,6 @@ cd docs/assets
   --screenshot="$PWD/og.png" "file://$PWD/og.html"
 ```
 
-The numbers in the image (77 MB, 0.01 %) are the CI bench of 2026-12-26 ([measurements](../research/05-phase0-measurements.md#v020-measurements)). The picture in it is `site/public/screens/projects-1600.webp`. Update them when a release changes them.
+The numbers in the image (85 MB, 0.01 %) were measured by hand for v0.3.0 on 2026-12-31 ([measurements](../research/05-phase0-measurements.md#v030-measurements)). The picture in it is `site/public/screens/projects-1600.webp`. Update them when a release changes them.
 
 GitHub's social preview is set by hand: repository Settings → General → Social preview → upload `og.png`.

@@ -125,7 +125,7 @@ Big features added by the maintainer on 2026-12-11 ("record all the features for
 
 ## Phase 3 — No SSH, move in, protect, many servers
 
-Set by the maintainer on 2026-12-28, in four parts: [plan 0048](plans/0048-phase-3.md). 3A is v0.3.0. Since 2026-12-31 the other parts are split by what is ready: **v0.4.0** brings database health, load data, known problems with end of support and app dependencies, SSH protection, missed pushes caught up by themselves and the deploy lock; **v0.5.0 or later** brings moving in, uptime and the status page, rollouts and the rest. AI works through MCP only: no API key and no chat in the panel ([ADR 0053](decisions/0053-ai-through-mcp-only.md)). Everything new ships with its guide on the website. Details of the server care items are in [features.md §15](features.md#15-server-care-and-shielddock-maintainer-2026-12-28).
+Set by the maintainer on 2026-12-28, in four parts: [plan 0048](plans/0048-phase-3.md). 3A was released as v0.3.0 on 2027-01-01. Since 2026-12-31 the other parts are split by what is ready: **v0.4.0** brings database health, load data, known problems with end of support and app dependencies, SSH protection, missed pushes caught up by themselves and the deploy lock; **v0.5.0 or later** brings moving in, uptime and the status page, rollouts and the rest. AI works through MCP only: no API key and no chat in the panel ([ADR 0053](decisions/0053-ai-through-mcp-only.md)). Everything new ships with its guide on the website. Details of the server care items are in [features.md §15](features.md#15-server-care-and-shielddock-maintainer-2026-12-28).
 
 ### 3A — No SSH, project page, guides
 

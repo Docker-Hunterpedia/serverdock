@@ -22,7 +22,7 @@ export const GROUPS: { title: string; rows: Row[] }[] = [
 		title: 'Footprint',
 		rows: [
 			{ label: 'Minimum server', sd: c('1 GB RAM'), coolify: c('2 GB RAM, 2 CPU'), dokploy: c('2 GB RAM'), sources: INSTALL },
-			{ label: 'Panel memory when idle', sd: c(`${IDLE_RAM_MB} MB`, 'our CI'), coolify: c('310–670 MiB', 'user reports'), dokploy: c('700 MB–1 GB', 'user reports'), sources: [{ name: 'Coolify #9489', href: `${R}/issues/9489` }, { name: 'Coolify #12145', href: `${R}/issues/12145` }, { name: 'Dokploy #3909', href: `${D}/issues/3909` }] },
+			{ label: 'Panel memory when idle', sd: c(`${IDLE_RAM_MB} MB`, 'our benchmark'), coolify: c('310–670 MiB', 'user reports'), dokploy: c('700 MB–1 GB', 'user reports'), sources: [{ name: 'Coolify #9489', href: `${R}/issues/9489` }, { name: 'Coolify #12145', href: `${R}/issues/12145` }, { name: 'Dokploy #3909', href: `${D}/issues/3909` }] },
 			{ label: 'What it runs', sd: c('One Go binary, SQLite'), coolify: c('Laravel, Postgres, Redis'), dokploy: c('Next.js, Postgres, Docker Swarm'), sources: [HOW, INSTALL[1]] },
 		],
 	},

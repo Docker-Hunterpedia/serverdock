@@ -17,6 +17,7 @@ export const GROUPS: Group[] = [
 			{ title: 'Git push to deploy', text: 'Build a Dockerfile from a GitHub repository, with build limits, live build logs and commit statuses. A signed generic webhook works too.' },
 			{ title: 'Docker Compose', text: 'A stack is checked against a policy and each service becomes a ServerDock service.' },
 			{ title: 'Blue-green and rollback', text: 'A failed health check keeps the old version serving. Keep 1 to 10 versions per service and go back to one. Apps with a writable volume stop first.' },
+			{ title: 'Why it failed', text: 'A failed deploy or build says why in plain words, with the next step and a question to copy for your AI client.' },
 			{ title: 'Auto-update', text: 'Off until you switch it on: patch or minor versions of a registry image, with a backup first and a rollback if the health check fails.' },
 			{ title: 'More Git hosts', text: 'Push to deploy from GitLab, Gitea, Forgejo and Bitbucket Cloud.', note: 'Tested against their documented deliveries, not against the real services.' },
 			{ title: 'Build elsewhere', text: 'Build on a builder server or in GitHub Actions, or without a Dockerfile with Railpack.', note: 'The GitHub workflow has not run in a real repository; Railpack has run with a minimal app only.' },
@@ -31,6 +32,8 @@ export const GROUPS: Group[] = [
 		shot: 'environment',
 		items: [
 			{ title: 'Variables and secrets', text: 'Secrets are stored encrypted. Showing one needs a signed-in person, and is recorded. A rollback restores the variables of that version.' },
+			{ title: 'Shared variables', text: 'Set a value once for a project or an environment and use it in many services.' },
+			{ title: 'Stop and start', text: 'Stop a service and start it later. It keeps its settings, data and domains, and nothing starts it by itself.' },
 			{ title: 'Volumes and limits', text: 'Named volumes, a private network per project, memory and CPU limits, and reported out-of-memory kills.' },
 			{ title: 'Jobs and deploy commands', text: 'Run a command on a schedule, or before and after each deploy.' },
 			{ title: 'Workers and copies', text: 'Several processes from one image, and several copies of an app.' },
@@ -62,7 +65,7 @@ export const GROUPS: Group[] = [
 		items: [
 			{ title: 'PostgreSQL, MySQL, Redis', text: 'Created with a generated password, reachable by the other services of the project.' },
 			{ title: 'S3 backups', text: 'Scheduled, encrypted and read back. A restore asks you to type a confirmation.', note: 'Not yet run against a real S3 service.' },
-			{ title: 'ServerDock’s own state', text: 'Backed up daily and copied to your S3 target, with a restore you can rehearse.' },
+			{ title: 'ServerDock’s own state', text: 'Backed up daily and copied to your S3 target. Restore it from the dashboard, try it first, and go back for 7 days.', note: 'Not yet tried on another machine.' },
 			{ title: 'More engines and targets', text: 'MongoDB, ClickHouse, volume backups, and backups over SFTP or to a folder.' },
 			{ title: 'Restore tests', text: 'A backup is restored into a throwaway container and read back, on a schedule.' },
 			{ title: 'Upgrades and access', text: 'Major version upgrades with a way back, a Postgres pooler, access from outside over TLS and a read-only data browser.' },
@@ -76,7 +79,8 @@ export const GROUPS: Group[] = [
 		shot: 'canvas',
 		doc: { href: '/templates/', label: 'Browse templates' },
 		items: [
-			{ title: 'Projects', text: 'Services of a project reach each other by name on a private network.' },
+			{ title: 'Project page', text: 'A project on one page, as a canvas or a list, with its previews. Services reach each other by name on a private network.' },
+			{ title: 'Networks', text: 'Choose which services reach each other, share a network between projects, or cut a service off the internet. Test a connection from the panel.', note: 'Not yet tried through a restart of a physical server.' },
 			{ title: 'Templates', text: 'Ready apps with their database and passwords set up.' },
 			{ title: 'Adopt running containers', text: 'Take over containers that already run on the server, with a dry run first and a way back.' },
 			{ title: 'Environments', text: 'Staging next to production, with its own variables, domains and data. Promote a build between them.' },
@@ -91,7 +95,8 @@ export const GROUPS: Group[] = [
 		items: [
 			{ title: 'Outbound agent', text: 'Each server has its own certificate, which renews by itself. No inbound port and no stored SSH key.' },
 			{ title: 'Its own proxy', text: 'A connected server can serve its own domains, and apps deploy there with the same health check.' },
-			{ title: 'System updates', text: 'Check, install and restart the panel’s server from Settings, with a live log.' },
+			{ title: 'Care without SSH', text: 'Services, logs, updates, disk space, SSH keys, a check and a repair, with buttons on the panel’s own server. Off until you turn them on.' },
+			{ title: 'Firewall', text: 'Choose the open ports and who may use SSH. A change you do not keep goes back after 60 seconds.', note: 'Not yet tried over IPv6 or through Cloudflare.' },
 			{ title: 'Move apps', text: 'Move or copy an app to another server from the panel.', note: 'Tested with one Docker daemon only, not between two machines.' },
 			{ title: 'Web terminal', text: 'A shell in an app’s container, and a server shell that stays off until root turns it on.' },
 		],
@@ -129,7 +134,7 @@ export const GROUPS: Group[] = [
 		lead: 'Live output while you watch, search when you need it, and everything Docker runs.',
 		shot: 'docker',
 		items: [
-			{ title: 'Live logs and search', text: 'Read only while someone watches. Deploy logs have terminal control characters removed.' },
+			{ title: 'Live logs and search', text: 'Read only while someone watches, or between two times. Deploy logs have terminal control characters removed.' },
 			{ title: 'The Docker page', text: 'Containers, images, volumes and networks, including ones ServerDock did not create, with a preview before anything is removed.' },
 			{ title: 'True state', text: 'A service says Running when ServerDock knows, and Unknown when it does not.' },
 		],
@@ -153,10 +158,8 @@ export const GROUPS: Group[] = [
 
 /** From docs/roadmap.md and docs/features.md: none of this is built. */
 export const PLANNED: { phase: string; items: string }[] = [
-	{ phase: 'Phase 3A: no SSH, new project page', items: 'Every server command as a button, a canvas for each project, shared variables and networks, and a guide for every topic.' },
-	{ phase: 'Phase 3B: moving in', items: 'Import from Dokploy and Coolify, to a new server or beside the old panel, with a check first and a way back.' },
-	{ phase: 'Phase 3C: ShieldDock security', items: 'Known vulnerabilities, end of support, unsafe app dependencies and SSH protection.' },
-	{ phase: 'Phase 3D: many servers', items: 'System updates a few servers at a time, uptime checks and status pages, and staging with real data.' },
+	{ phase: 'v0.4.0', items: 'Database health, loading your data, known vulnerabilities and end of support, SSH protection, missed pushes that catch up by themselves and a deploy lock.' },
+	{ phase: 'v0.5.0 or later', items: 'Import from Dokploy and Coolify with a check first and a way back, uptime checks and status pages, updates a few servers at a time, and staging with real data.' },
 	{ phase: 'Phase 4: daily comfort and teams', items: 'Idle apps that sleep, Postgres recovery to a point in time, a file browser for volumes, roles per project, single sign-on and audit export.' },
 	{ phase: 'Phase 5: company and scale', items: 'An optional Postgres backend for high availability and a private network between servers.' },
 ];

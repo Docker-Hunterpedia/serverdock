@@ -264,6 +264,17 @@ Backup ops: the plan moved them behind a server-registered hook so the slim agen
 
 `TestIntegrationTwoInstancesOnOneHost` starts a worker agent (no `--proxy`) with `GODEBUG=gctrace=1`, runs a deploy, a redeploy, a sync, a log read and a delete through it, then takes the largest third number of the `A->B->C MB` lines in its log (the live heap after a collection). It prints `M10B AGENTHEAP live_max_mb=<n>` and fails at 16 MiB (80% of the agent's 20 MiB soft limit) or with no GC line at all. The measured value is written here after the first green run: _not measured yet_.
 
+## v0.3.0 measurements
+
+By hand, 2026-12-31: `bench/` on a busy, shared machine with cgroup v1, programs built outside the release image, three runs each in turn with v0.2.1, median (`VmRSS`). CI does not measure this any more.
+
+| Scenario | Idle RAM | Idle CPU | v0.2.1 in the same runs |
+|---|---|---|---|
+| Whole stack with the proxy, v0.3.0 (by hand) | 84.8 MB | 0.01% | 80.0 MB |
+| Worker server: slim agent, v0.3.0 (by hand) | 13.2 MB | | 13.1 MB |
+
+v0.2.1 measured 80.0 MB here and v0.2.0 measured 76.8 MB in CI, so compare only figures of the same runs. The rise of 4.8 MB is mostly pages of the larger program file ([why](../architecture.md#footprint-budget)).
+
 ## v0.2.0 measurements
 
 CI, 2026-12-26, commit `46bb6140` ([run 51939354268](https://github.com/Docker-Hunterpedia/serverdock/actions/runs/51939354268)): amd64 runner, a container with 1 GB and 1 CPU, 300 s idle window, median of 3 runs (`VmRSS`). All gates pass.
