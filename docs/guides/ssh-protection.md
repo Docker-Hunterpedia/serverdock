@@ -1,44 +1,53 @@
 # Protect SSH sign-in
 
-**ShieldDock > SSH protection** says who can sign in to your server over SSH, and lets you make it stricter. It works for the server ServerDock runs on. You need to be an administrator, and the [server buttons](your-server.md) must be on.
+**ShieldDock > SSH protection** says who can sign in to your server over SSH, and lets you make it stricter. It works for the server ServerDock runs on. A stricter change goes back by itself unless you keep it.
 
-![The SSH protection page: password sign-in, root sign-in, the keys and the failed sign-ins.](images/ssh-protection-page.webp)
+**You need:** to be an administrator, the [server buttons](your-server.md) turned on, a way in that does not use SSH (your provider's console, sometimes called VNC, serial console or recovery console; sign in to it once, so you know it works), and your SSH key added under **Infrastructure › Servers › This server › Settings** and used once to sign in.
 
-## Before you begin
+**It takes** about 5 minutes. Have a terminal ready.
 
-- Have a way in that does not use SSH: your provider's console (sometimes called VNC, serial console or recovery console). Sign in to it once, so you know it works.
-- Add your SSH key under **Infrastructure > Servers > This server > Settings**, and sign in with it once.
+## Turn password sign-in off, step by step
 
-## Turn password sign-in off
+### 1. Open SSH protection
 
-Press **Turn password sign-in off**. ServerDock refuses, and says why, when it cannot be sure you can still get in: for example when no account that can act as root has a working key, when `sshd_config` has `Match` or `AllowUsers` rules, or when SSH's files were changed and not loaded.
+In the menu, press **ShieldDock** (1), then **SSH protection** (2).
 
-![The question before a change, with the command to keep for your provider's console.](images/ssh-protection-confirm.webp)
+![ShieldDock. Highlighted: 1, ShieldDock in the menu; 2, the tab SSH protection.](images/ssh-protection-1-open.webp)
 
-Before you confirm, the question names the accounts and keys that passed the check. Make sure one of those keys is on **your** computer: a key of a deploy tool passes the check and does not let you in. It also names who signed in with a password lately, because they lose that way in.
+### 2. Press Turn password sign-in off
+
+ServerDock refuses, and says why, when it cannot be sure you can still get in: for example when no account that can act as root has a working key, when `sshd_config` has `Match` or `AllowUsers` rules, or when SSH's files were changed and not loaded.
+
+![The SSH protection page: password sign-in is on, with the button Turn password sign-in off highlighted.](images/ssh-protection-page.webp)
+
+### 3. Read the question and confirm
+
+The window names the accounts and keys that passed the check. Make sure one of those keys is on **your** computer: a key of a deploy tool passes the check and does not let you in. It also names who signed in with a password lately, because they lose that way in. Keep the command it shows for your provider's console. Then press **Turn password sign-in off**.
+
+![The question before the change, with the button Turn password sign-in off highlighted.](images/ssh-protection-confirm.webp)
 
 It turns off both `PasswordAuthentication` and `KbdInteractiveAuthentication`, so SSH does not ask for the password another way.
 
-## Keep the change
+### 4. Test, then press Keep
 
-A stricter change goes back by itself after **3 minutes** unless you keep it. Your browser cannot prove that SSH still works, so:
+The change goes back by itself after **3 minutes** unless you keep it. Your browser cannot prove that SSH still works, so:
 
 1. Open a **new** terminal window and sign in with your key. A window that shares an earlier connection (`ControlMaster` in your SSH settings) makes no new sign-in.
-2. When the page says it saw the sign-in, press **Keep**.
+2. When the page says it saw the sign-in, press **Keep** (1). If you cannot get in, press **Go back** (2).
 
-A sign-in from the server itself or from one of its containers does not count: some panels sign in to their own server with a key all the time, and that says nothing about your computer.
+![The bar that asks Keep this change. Highlighted: 1, Keep; 2, Go back.](images/ssh-protection-keep.webp)
 
-If you do not use SSH, tick **I did not test SSH** and press **Keep**. The activity log keeps which of the two it was. Only the session that made the change can keep it; any administrator can press **Go back**.
-
-When no answer comes from ServerDock, the page says so: it is not known then whether the change was kept, and if it was not, it goes back by itself.
-
-Sessions that are already open stay open.
+A sign-in from the server itself or from one of its containers does not count: some panels sign in to their own server with a key all the time, and that says nothing about your computer. If you do not use SSH, tick **I did not test SSH** and press **Keep**. The activity log keeps which of the two it was. Only the session that made the change can keep it; any administrator can press **Go back**. When no answer comes from ServerDock, the page says so: it is not known then whether the change was kept, and if it was not, it goes back by itself. Sessions that are already open stay open.
 
 ## Root sign-in
 
-- **Root with a key only:** root cannot sign in with a password.
-- **Turn root sign-in off:** sign in with another account and use `sudo`. It is offered only when such an account has a working key.
-- **Use the server's own setting:** ServerDock takes its line away, and the server's own files count again. From "off" to "with a key only", choose this first: ServerDock never loosens a `no` of your own.
+![The card Root sign-in with the button Turn root sign-in off highlighted.](images/ssh-protection-root.webp)
+
+1. **Root with a key only:** root cannot sign in with a password.
+2. **Turn root sign-in off:** sign in with another account and use `sudo`. It is offered only when such an account has a working key.
+3. **Use the server's own setting:** ServerDock takes its line away, and the server's own files count again. From "off" to "with a key only", choose this first: ServerDock never loosens a `no` of your own.
+
+Confirm, then test and press **Keep** as in step 4 above.
 
 ## When the page says Unknown
 
@@ -50,7 +59,15 @@ The page counts connections that did not get in during the last 24 hours and sho
 
 Two alerts exist. **Somebody may have guessed an SSH password**: an address failed many times and then signed in with a password. **Many failed SSH sign-ins**: over 500 in a day while passwords are not off. ServerDock looks once a day and when the page is opened, so an alert can come up to a day late.
 
-## If you are locked out
+## If something goes wrong
+
+| What you see | What to do |
+|---|---|
+| A button is grey and a line says why | Do what the line says, such as adding a key and signing in with it once |
+| You cannot sign in any more | Wait 3 minutes without pressing Keep, or use the command below |
+| The page says **Unknown** | See [When the page says Unknown](#when-the-page-says-unknown) |
+
+## On the server
 
 From your provider's console:
 
@@ -66,7 +83,7 @@ Without ServerDock, and only when no change is waiting for Keep:
 sudo rm /etc/ssh/sshd_config.d/00-serverdock.conf && sudo systemctl try-reload-or-restart ssh
 ```
 
-## What it changes on the server
+## Good to know
 
 One file, `/etc/ssh/sshd_config.d/00-serverdock.conf`. Uninstalling ServerDock removes it. `sudo serverdock host-jobs disable` stops the buttons and leaves SSH as it is. While a change waits, every other server button (the firewall too), updates of the server and of ServerDock, a restore, upgrade and uninstall are refused.
 

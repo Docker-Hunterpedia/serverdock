@@ -1,4 +1,4 @@
-import { dialog, press } from './_helpers.mjs';
+import { answered, dialog, link, press, win, inDialog } from './_helpers.mjs';
 
 // "Load a dump" up to the checked file. The demo takes no upload, so the answers are given here, for these pictures only.
 const checked = async (p) => {
@@ -18,7 +18,17 @@ const checked = async (p) => {
 	await p.getByRole('heading', { name: 'The file was checked' }).waitFor();
 };
 
+// A load that ended well: the demo has none.
+const LOADED = (d) => {
+	const at = new Date().toISOString();
+	d.load = { upload: 'demo', state: 'done', name: 'shop.pgc', bytes: 12_000_000, format: 'pg_custom', mine: true, created_at: at, finished_at: at, pre_backup: 13 };
+};
+const card = (p) => [p.getByRole('button', { name: 'Load a dump' }).locator('xpath=ancestor::*[@data-card][1]')];
+
 export default [
-	['loading-data-dialog', '/databases/shop/db', press('Load a dump'), dialog],
-	['loading-data-ready', '/databases/shop/db', checked, dialog]
+	['loading-data-open', '/databases', null, win, 620, [link('Databases'), (p) => p.locator('main').getByRole('link', { name: 'shop/db' }).first()]],
+	['loading-data-button', '/databases/shop/db', null, card, undefined, [(p) => p.getByRole('button', { name: 'Load a dump' })]],
+	['loading-data-dialog', '/databases/shop/db', press('Load a dump'), dialog, undefined, [(p) => p.getByLabel('Dump file'), inDialog('Upload and check')]],
+	['loading-data-ready', '/databases/shop/db', checked, dialog, undefined, [(p) => p.getByLabel('Type shop/db to confirm'), inDialog('Load the dump')]],
+	['loading-data-done', '/databases/shop/db', answered('loads.get', LOADED), card]
 ];

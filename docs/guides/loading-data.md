@@ -1,6 +1,10 @@
 # Load a dump or files
 
-Bring data from somewhere else into an app on ServerDock: a database dump into a managed database, or an archive of files into a volume.
+Bring data from somewhere else into an app on ServerDock: a database dump into a managed database, or an archive of files into a volume. A dump is loaded from the page of the database, under **Databases**.
+
+**You need:** to be an administrator, a managed database, and a dump of one database.
+
+**It takes** as long as the upload and the load of your file: a few minutes for a small one.
 
 **Load only files you trust.** A dump is a program that runs with all rights of the database: it can make accounts and run commands inside the database's container. ServerDock reads a file before loading it to catch mistakes, not attacks.
 
@@ -22,30 +26,39 @@ A dump of **one** database. It may be gzipped. Run these on the old server, or a
 
 A file can be up to 20 GB.
 
-## Free space
+## Load it, step by step
 
-Before anything is written, ServerDock looks at the free space, and refuses with the number it needs and the number that is free.
+### 1. Open your database
 
-- **For the upload:** the size of the file, on the disk ServerDock keeps its data on.
-- **For loading:** on the disk Docker keeps its data on, three times the size of the unpacked dump. When that size is not known (a compressed Postgres custom file or MongoDB archive), five times the file. For files into a volume, the size of the unpacked files.
-- **1 GB stays free** on top. When both are one disk, the numbers are added up.
+In the menu, press **Databases** (1), then the name of your database (2).
 
-The disk is also watched while it loads, and the load stops before it is full. For an app on another server, the upload is checked here and the load is watched there.
+![The Databases page. Highlighted: 1, Databases in the menu; 2, the database shop/db.](images/loading-data-open.webp)
 
-## Load it
+### 2. Press Load a dump
 
-Open the database's page and choose **Load a dump**.
+It is on the card **Backups**.
 
-![The dialog that asks for the dump file, with the command that makes one.](images/loading-data-dialog.webp)
+![The card Backups with the button Load a dump highlighted.](images/loading-data-button.webp)
 
-1. Choose the file and press **Upload and check**. Nothing is changed yet.
-2. Read what ServerDock found: the version the file was made with, its tables, and warnings.
-3. For MySQL, Redis and MongoDB, tick the apps that use the database. They are stopped before the backup and started after the load, so they are down during both. Apps of other projects are not listed: stop those yourself first. Postgres keeps your apps running; what they write while it loads is not in the new data.
-4. Type the name and press **Load the dump**. Unless the database is empty, ServerDock asks for a new two-factor code and takes a backup first. If the backup fails, nothing is changed.
+### 3. Choose the file
 
-The page then says what happens. Press **Refresh** to follow it.
+Choose your file (1) and press **Upload and check** (2). Nothing is changed yet.
 
-![The checked file: what it holds, what will be replaced and the name to type.](images/loading-data-ready.webp)
+![The window that asks for the dump file, with the command that makes one. Highlighted: 1, Dump file; 2, Upload and check.](images/loading-data-dialog.webp)
+
+### 4. Read and confirm
+
+Read what ServerDock found: the version the file was made with, its tables, and warnings. For MySQL, Redis and MongoDB, tick the apps that use the database. They are stopped before the backup and started after the load, so they are down during both. Apps of other projects are not listed: stop those yourself first. Postgres keeps your apps running; what they write while it loads is not in the new data.
+
+Type the name of the database (1) and press **Load the dump** (2). Unless the database is empty, ServerDock asks for a new two-factor code and takes a backup first. If the backup fails, nothing is changed.
+
+![The checked file: what it holds and what will be replaced. Highlighted: 1, the field for the name; 2, Load the dump.](images/loading-data-ready.webp)
+
+### 5. Check that it worked
+
+Press **Refresh** at the top of the page to follow the load. When it is done, the card **Backups** says that your file was loaded, and which backup holds the data of before.
+
+![The card Backups after a load: the file was loaded, and how to go back.](images/loading-data-done.webp)
 
 ## What is replaced
 
@@ -91,7 +104,27 @@ The files go into a **new** volume. Your app keeps running on its own volume. Lo
 
 The data folder of a managed database is not loaded this way: load a dump instead.
 
-## If it is interrupted
+## If something goes wrong
+
+| What you see | What to do |
+|---|---|
+| The load is refused for free space | Free the number of bytes it names: see [Free space](#free-space) |
+| Loading failed on Postgres | Nothing was changed. Read the message and try again |
+| The database is incomplete (MySQL, MongoDB, Redis) | Press **Put back the backup from** its time |
+| A Postgres load is stopped by `<name>_sdload` or `<name>_sdold` | Rename or remove that database first |
+| The upload ends early | A tunnel or proxy in front of the dashboard may limit its size or time |
+
+## Free space
+
+Before anything is written, ServerDock looks at the free space, and refuses with the number it needs and the number that is free.
+
+- **For the upload:** the size of the file, on the disk ServerDock keeps its data on.
+- **For loading:** on the disk Docker keeps its data on, three times the size of the unpacked dump. When that size is not known (a compressed Postgres custom file or MongoDB archive), five times the file. For files into a volume, the size of the unpacked files.
+- **1 GB stays free** on top. When both are one disk, the numbers are added up.
+
+The disk is also watched while it loads, and the load stops before it is full. For an app on another server, the upload is checked here and the load is watched there.
+
+## Good to know
 
 If ServerDock restarts during a load, it sorts it out when it starts and says on the page what became of it. Once a load was written down as complete, nothing is emptied again.
 
