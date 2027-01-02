@@ -655,17 +655,46 @@ func TestE2EHostSSH(t *testing.T) {
 	}
 
 	// Changes right after one another, each a restart in socket mode: systemd's start limit
-	// would fail ssh.socket with the service, and nothing would listen any more.
-	h.sub("changes-in-a-row", func() {
-		r.startAs("socket")
-		r.open("before") // the first connection starts the service
-		for i := range 4 {
-			id, reason := r.set("off", "own")
-			r.want(fmt.Sprintf("change %d", i), reason, "")
-			r.want(fmt.Sprintf("back %d", i), r.back(id), "")
-		}
-		r.open("after changes in a row")
-	})
+	// (five starts within ten seconds) would fail ssh.socket with the service and leave port
+	// 22 closed. Six accepted changes and ways back have to fit in those ten seconds, so what
+	// is asked after each is short.
+	for _, mode := range []string{"service", "socket"} {
+		h.sub(mode+"-changes-in-a-row", func() {
+			r.startAs(mode)
+			r.open("before") // in socket mode the first connection starts the service
+			check := func(what string, closed bool) {
+				h.t.Helper()
+				for i := 0; i < 50 && !r.answers(); i++ {
+					time.Sleep(100 * time.Millisecond)
+				}
+				switch {
+				case !r.answers():
+					h.t.Fatalf("%s: SSH does not answer\n%s", what, h.rootSh("journalctl --no-pager -n 30 -u ssh.service -u ssh.socket").All())
+				case closed && (!r.keyWorks() || r.types("password")):
+					h.t.Errorf("%s: the key does not sign in, or a password does", what)
+				case !closed && !r.types("password"):
+					h.t.Errorf("%s: the password does not sign in", what)
+				}
+			}
+			start := time.Now()
+			var six time.Duration
+			for i := range 4 {
+				id, reason := r.set("off", "own")
+				r.want(fmt.Sprintf("change %d", i), reason, "")
+				check(fmt.Sprintf("after change %d", i), true)
+				r.want(fmt.Sprintf("back %d", i), r.back(id), "")
+				check(fmt.Sprintf("after back %d", i), false)
+				if i == 2 {
+					six = time.Since(start)
+				}
+			}
+			h.logf("six changes and ways back took %s, eight %s", six, time.Since(start))
+			if six > 10*time.Second {
+				h.t.Errorf("six changes and ways back took %s: too far apart to reach the start limit, so this run says nothing about it", six)
+			}
+			r.open("after changes in a row")
+		})
+	}
 
 	h.sub("uninstall", func() {
 		r.startAs("socket")
