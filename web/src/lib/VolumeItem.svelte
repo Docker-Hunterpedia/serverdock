@@ -16,7 +16,7 @@
 	import { noteLines } from './upgrades';
 	import TargetSelect from './TargetSelect.svelte';
 	import { absolute } from './time';
-	import { LIVE_SAYS, MODE_WORDS, SPARE_STATE, STOP_SAYS, changedWords, copyWords, howLong, restoreWords, sizeWords, spareKind, spareWhy, type Copy, type Spare, type Volume } from './volumes';
+	import { LIVE_SAYS, MODE_WORDS, STOP_SAYS, changedWords, copyWords, howLong, restoreWords, sizeWords, spareKind, spareState, spareWhy, type Copy, type Spare, type Volume } from './volumes';
 
 	type Props = {
 		service: string;
@@ -328,7 +328,7 @@
 		<ul role="list">
 			{#each v.spares as s (s.id)}
 				<li data-testid="spare">
-					<p><strong>{SPARE_STATE[s.state] ?? s.state}</strong>, since {absolute(s.since)}. {spareWhy(s)}{#if ['ready', 'kept', 'found'].includes(s.state)}{' '}{sizeWords(s)}{/if}</p>
+					<p><strong>{spareState(s)}</strong>, since {absolute(s.since)}. {spareWhy(s)}{#if ['ready', 'kept', 'found'].includes(s.state)}{' '}{sizeWords(s)}{/if}</p>
 					{#if s.early_writes}<p><StatusIcon name="warn" /> <bdi>{s.early_writes}</bdi></p>{/if}
 					{#if otherVersion(s)}<p class="hint">It holds the other version of the database: to use it, go to that version on <a href="/databases/{service}">the database’s page</a>.</p>{/if}
 					<div class="actions">

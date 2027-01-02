@@ -156,9 +156,9 @@
 				empty={notKnown(show) ? 'This is not known, so none can be listed.' : v.state === 'ok' && show === 'all' ? `No known problems in ${v.packages} packages; ${v.not_checked_count ?? 0} not checked.` : v.state === 'ok' ? 'Nothing in the list matches.' : 'Nothing to show. That does not mean there are no problems.'}
 			>
 				{#snippet cell(f, key)}
-					{#if key === 'pkg'}<code>{f.source}</code>
+					{#if key === 'pkg'}<code class="pkg">{f.source}</code>
 					{:else if key === 'what'}
-						<span>{#if f.used}<Badge icon="error" word="Used in attacks" tone="strong" />{' '}{/if}{f.id} <span class="small">Priority: {priorityWord(f.priority).toLowerCase()}</span></span>
+						<span>{#if f.used}<Badge icon="error" word="Used in attacks" tone="strong" />{' '}{/if}<span class="id">{f.id}</span> <span class="small">Priority: {priorityWord(f.priority).toLowerCase()}</span></span>
 					{:else if key === 'installed'}<code>{f.installed}</code>
 					{:else if key === 'fix'}
 						<span>
@@ -178,6 +178,14 @@
 </GuardShell>
 
 <style>
+	/* Room for a usual name: "openssl" must not break before its last letter. */
+	.pkg {
+		display: inline-block;
+		min-width: 12ch;
+	}
+	.id {
+		white-space: nowrap;
+	}
 	.foot {
 		margin-top: 1rem;
 	}

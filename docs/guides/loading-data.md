@@ -144,7 +144,7 @@ The window shows how many entries the archive has and the first names. If everyt
 
 ### 5. Switch to the new volume
 
-Your app keeps running on its own volume. Press **Refresh** at the top of the page until the new volume is listed under **Volumes beside** and your volume's name, here **Volumes beside uploads**. It says **Restored and ready** and **Loaded from a file**. Press **Switch to it**.
+Your app keeps running on its own volume. Press **Refresh** at the top of the page until the new volume is listed under **Volumes beside** and your volume's name, here **Volumes beside uploads**. It says **Loaded and ready**. Press **Switch to it**.
 
 ![The new volume beside uploads, with the button Switch to it highlighted.](images/loading-data-files-switch.webp)
 

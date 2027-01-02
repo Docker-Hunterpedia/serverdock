@@ -64,7 +64,7 @@ export function sizeWords(s: Spare): string {
 	return s.size_bytes ? `Takes about ${size(s.size_bytes)}${s.size_at ? `, measured ${absolute(s.size_at)}` : ''}.` : 'Its size is unknown.';
 }
 
-export const SPARE_STATE: Record<string, string> = { filling: 'Being filled', ready: 'Restored and ready', kept: 'Kept', failed: 'Failed', found: 'Found' };
+const SPARE_STATE: Record<string, string> = { filling: 'Being filled', ready: 'Restored and ready', kept: 'Kept', failed: 'Failed', found: 'Found' };
 
 // `reason` is why the row was made. On a kept volume it is the switch that set it aside: a kept one with 'restore' was
 // in use before a restored copy took its place, and 'undo' is any switch back, not only of an upgrade.
@@ -76,16 +76,17 @@ function origin(s: Spare): string {
 	return s.reason === 'upgrade' ? 'From an upgrade' : 'Found earlier';
 }
 
+export const spareState = (s: Spare): string => (s.state === 'ready' && s.reason === 'load' ? 'Loaded and ready' : (SPARE_STATE[s.state] ?? s.state));
+
 /** State and origin, to tell one volume from another before it is deleted: "Kept. Restored from copy 3." */
 export function spareKind(s: Spare): string {
-	const state = s.state === 'ready' && s.reason === 'load' ? 'Loaded and ready' : (SPARE_STATE[s.state] ?? s.state);
-	return `${state}. ${origin(s)}.`;
+	return `${spareState(s)}. ${origin(s)}.`;
 }
 
 /** Why a volume exists beside the one in use. */
 export function spareWhy(s: Spare): string {
-	if (s.state === 'failed') return 'A restore or upgrade that did not finish made it. It is removed by itself.';
-	if (s.state === 'filling') return 'A restore is filling it. It cannot be used yet.';
+	if (s.state === 'failed') return `${s.reason === 'load' ? 'A load' : 'A restore or upgrade'} that did not finish made it. It is removed by itself.`;
+	if (s.state === 'filling') return `${s.reason === 'load' ? 'A load' : 'A restore'} is filling it. It cannot be used yet.`;
 	if (s.state === 'found') return 'ServerDock’s records do not know it, and it may hold newer data than the volume in use.';
 	const from = origin(s);
 	return s.state === 'ready' ? `${from}. It is not in use until you switch to it.` : `${from}. It is kept so that you can go back: ServerDock never deletes it by itself.`;
