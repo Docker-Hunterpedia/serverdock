@@ -248,7 +248,7 @@ When as many previews are open as the settings allow, the next one waits and say
 | **The settings were not saved. Check the marked fields.** | Each wrong field says what is wrong. Fix it and save again. |
 | **Status unknown: the previews could not be read.** | Press **Refresh**. |
 | No preview appears after a pull request | Press **Refresh**. Check the webhook (GitLab, Gitea: the page shows the last delivery) or the GitHub App permission and event. |
-| A push while ServerDock was down did not arrive, for example during its own update | The preview goes on showing the commit before. Push again, or send the delivery again from the webhook's page at the Git host. (For an app's own branch ServerDock [shows a newer commit after a start](missed-pushes.md); previews are not looked at.) |
+| A push while ServerDock was down did not arrive, for example during its own update | The preview goes on showing the commit before. Push again, or send the delivery again from the webhook's page at the Git host. (For an app's own branch ServerDock [catches up or shows a newer commit after a start](missed-pushes.md); previews are not looked at.) |
 | An event that ServerDock failed to record | It is answered with an error, so the host's delivery list shows it. A lost close is made good by the maximum age. |
 | A preview could not be removed | ServerDock sends an alert (kind "task failed") that names the preview and the services still there with their volumes. It tries again daily and after a restart; **Remove** tries at once. |
 

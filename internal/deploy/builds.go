@@ -11,6 +11,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/Docker-Hunterpedia/serverdock/internal/actions"
@@ -81,7 +82,11 @@ type BuildEngine struct {
 	// GitHTTP replaces its client and CheckPause the pause between two questions (tests).
 	Policy func(ctx context.Context) (netpolicy.Policy, bool, error)
 	// NoCatchUp is set for a start that could not judge how long it was away (plan 0066 E1).
-	NoCatchUp  bool
+	NoCatchUp bool
+	// Again queues the second look for missed pushes (nil: none); askedAgain says that
+	// this start has used it.
+	Again      func(ctx context.Context, at time.Time) error
+	askedAgain atomic.Bool
 	GitHTTP    *http.Client
 	CheckPause time.Duration
 	// CheckFor replaces the longest one look for missed pushes takes (tests).

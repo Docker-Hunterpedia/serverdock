@@ -260,3 +260,34 @@ func mustRepo(t *testing.T, raw string) build.Repo {
 	}
 	return repo
 }
+
+// One second round a start, five minutes later, for what could not be judged; it finds a
+// push that was missed in between.
+func TestOneSecondRoundForWhatCouldNotBeJudged(t *testing.T) {
+	r, _ := caughtRig(t)
+	var at []time.Time
+	r.e.Again = func(_ context.Context, when time.Time) error { at = append(at, when); return nil }
+	r.host.down = "git.example.com"
+	start := time.Now()
+	r.check()
+	if len(at) != 1 || at[0].Sub(start) < secondRound-time.Second || at[0].Sub(start) > secondRound+time.Minute {
+		t.Fatalf("%v", at)
+	}
+	// Still down: no third round.
+	r.check()
+	if len(at) != 1 {
+		t.Fatalf("%v", at)
+	}
+	r.host.down = ""
+	sha := r.host.push("pushed between the rounds")
+	if out := r.check(); out.CaughtUp != 1 || r.state() != sha+" 0" {
+		t.Fatalf("%+v %s", out, r.state())
+	}
+}
+
+// A round in which everything could be judged has no second one.
+func TestNoSecondRoundWithoutAReason(t *testing.T) {
+	r, _ := caughtRig(t)
+	r.e.Again = func(context.Context, time.Time) error { t.Fatal("queued again"); return nil }
+	r.check()
+}

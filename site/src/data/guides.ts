@@ -27,7 +27,7 @@ const list: [title: string, guides: [slug: string, label: string, text: string][
 		['deploy-lock', 'Lock deploys', 'Keep the running version: refuse new ones until you lift the lock.'],
 		['when-an-app-is-not-available', 'When an app is not available', 'What visitors see during maintenance or a deploy, and when the page reloads by itself.'],
 		['environments', 'Add staging and other environments', 'Try a version in one environment, then promote the same image to the next.'],
-		['missed-pushes', 'Pushes missed while ServerDock was down', 'After a start, see which branches have a newer commit and deploy it with one button.'],
+		['missed-pushes', 'Pushes missed while ServerDock was down', 'After a start, missed pushes are caught up where that is safe, and shown with a Deploy button where not.'],
 		['previews', 'Preview pull requests', 'Run a copy of your project for each pull request, at its own address.'],
 		['workers-and-copies', 'Run workers and several copies', 'Share visitors between containers and run background programs beside the app.'],
 		['migrations', 'Run database migrations on deploy', 'Run your migration command before the new version goes live.'],

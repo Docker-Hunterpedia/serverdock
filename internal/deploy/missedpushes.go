@@ -33,6 +33,8 @@ const MissedPushesReason = "missed pushes: after a start, ask the Git hosts for 
 const (
 	missedPause  = time.Second
 	missedRunFor = 4 * time.Minute
+	// secondRound is when a start's one further look runs, for what could not be judged.
+	secondRound = 5 * time.Minute
 	// maxGitHeaders bounds an answer's headers as they are read (Go's default is 10 MiB).
 	maxGitHeaders = 256 << 10
 )
@@ -190,6 +192,7 @@ func (e *BuildEngine) checkMissedPushes(ctx context.Context, requestID string) (
 	run, cancel := context.WithTimeout(ctx, cmp.Or(e.CheckFor, missedRunFor))
 	defer cancel()
 	down := map[string]error{} // hosts that gave no answer in this round
+	again := false
 	for i, q := range order {
 		group := groups[q]
 		repo, rerr := build.ParseRepoURL(group[0].repoURL)
@@ -230,8 +233,10 @@ func (e *BuildEngine) checkMissedPushes(ctx context.Context, requestID string) (
 				return out, err
 			}
 			out.Asked++
+			again = again || result == checkNoAnswer || result == checkBusy || result == checkNotAsked
 			if result == checkSame {
-				queued, _, err := e.catchUp(run, hc, repo, a, ans, ans.refs[a.branch], requestID)
+				queued, later, err := e.catchUp(run, hc, repo, a, ans, ans.refs[a.branch], requestID)
+				again = again || later
 				if err != nil {
 					return out, errors.New("a missed push could not be judged")
 				}
@@ -246,6 +251,13 @@ func (e *BuildEngine) checkMissedPushes(ctx context.Context, requestID string) (
 			default:
 				out.Failed++
 			}
+		}
+	}
+	// One further round a start, for the "try again" answers: a build under way, a server
+	// or a host that did not answer. It asks every app again.
+	if (again || unusable != nil) && e.Again != nil && !e.askedAgain.Swap(true) {
+		if err := e.Again(context.WithoutCancel(ctx), e.now().Add(secondRound)); err != nil {
+			e.Log.Warn("the second look for missed pushes could not be queued", "err", err.Error())
 		}
 	}
 	return out, unusable

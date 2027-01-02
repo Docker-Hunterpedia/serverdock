@@ -450,7 +450,7 @@
 						{const href = $derived(commitURL(git?.repo_url, b.commit))}
 						{#if href}<a {href} target="_blank" rel="noopener noreferrer"><code>{shortCommit(b.commit)}</code><span class="sr"> (opens GitHub)</span></a>{:else if shortCommit(b.commit)}<code>{shortCommit(b.commit)}</code>{:else}<span class="muted"><span aria-hidden="true">◌</span> Not fetched</span>{/if}
 					{:else if key === 'trigger'}
-						{triggerWord(b.trigger)}
+						{b.caught_up ? 'Caught up after a restart: no delivery was received' : triggerWord(b.trigger)}
 					{:else if key === 'when'}
 						{absolute(b.created_at)}
 					{:else if key === 'deploy'}

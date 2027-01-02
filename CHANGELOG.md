@@ -77,7 +77,7 @@ This release brings everyday server work into the dashboard: a firewall, server 
 - **See why a deploy or a build failed** in plain words, raise the memory limit or deploy again from there, or copy a question for your AI without log text or secrets. [Guide](https://serverdock.oday-bakkour.com/docs/guides/why-a-deploy-failed/).
 - **Get a warning when a memory limit is below what the app used** in the last 7 days, when you save it and before a deploy. [Guide](https://serverdock.oday-bakkour.com/docs/guides/why-a-deploy-failed/#a-limit-below-what-the-app-used).
 - **Read or search an app's output between two times,** and be told what was left out. A crashed app links to its output. [Guide](https://serverdock.oday-bakkour.com/docs/guides/app-logs/).
-- **See which pushes were missed while ServerDock was down,** and deploy them with a button. Nothing is deployed by itself. [Guide](https://serverdock.oday-bakkour.com/docs/guides/missed-pushes/).
+- **Pushes missed while ServerDock was down are caught up.** Where a push has reached the app in the last 30 days and nothing speaks against it, ServerDock builds and deploys the newest commit after a start. Otherwise it shows the commit with a **Deploy** button. [Guide](https://serverdock.oday-bakkour.com/docs/guides/missed-pushes/).
 - **Hear when a deploy starts and how it ends,** on the notification channels you choose. [Guide](https://serverdock.oday-bakkour.com/docs/guides/notifications/).
 - **Get back one lost login** with `serverdock admin reset-login <name>`, without touching other people or apps. It ends that person's sessions, passkeys and API tokens. [Guide](https://serverdock.oday-bakkour.com/docs/guides/lost-login/).
 
