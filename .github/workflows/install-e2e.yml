@@ -13,8 +13,8 @@
 #
 # When: on pushes to release branches, by hand, and on pull requests labelled `ci:full` (not every pull request).
 # Adding the label `ci:full` starts it; adding any other label starts nothing. While the label stays on, EVERY push
-# to the pull request (event `synchronize`) starts it again and cancels the run before. A run is 9 jobs (the build
-# job and 8 scenario jobs). Take the label off to stop that. The step 16 release gate is this workflow green on the
+# to the pull request (event `synchronize`) starts it again and cancels the run before. A run is 10 jobs (the build
+# job and 9 scenario jobs). Take the label off to stop that. The step 16 release gate is this workflow green on the
 # released commit.
 #
 # No secret, no pull_request_target, no write permission. Logs and journals are kept 7 days, the release directory 1 day.
