@@ -284,7 +284,8 @@
 	{#if !screen.wide}
 		<div id="main-nav" class={['drawer', { open: menuOpen }]} bind:this={navEl}>
 			<div class="drawer-top">
-				<span class="brand"><Logo /> ServerDock</span>
+				<!-- The header already says it; here it is only the look. -->
+				<span class="brand" aria-hidden="true"><Logo /> ServerDock</span>
 				<button type="button" class="icon-only quiet" onclick={openSearch} title="Search"><Icon name="search" /><span class="sr">Search</span></button>
 				<button bind:this={closeButton} type="button" class="icon-only quiet" onclick={() => closeMenu(true)} title="Close navigation"><Icon name="close" /><span class="sr">Close navigation</span></button>
 			</div>
@@ -306,11 +307,11 @@
 				{/each}
 			</nav>
 			<div class="drawer-foot">
-				<div class="help">
+				<nav class="help" aria-label="Help">
 					<a class="button" href={GUIDES_URL} target="_blank" rel="noopener noreferrer"><Icon name="book" />Guides<span class="sr"> (opens a new tab)</span></a>
 					<a class="button" href={ISSUES_URL} target="_blank" rel="noopener noreferrer"><Icon name="question" />Support<span class="sr"> (opens a new tab)</span></a>
-				</div>
-				<AccountMenu {signOut} {path} row />
+				</nav>
+				<section aria-label="Account"><AccountMenu {signOut} {path} row /></section>
 				<aside aria-label="ServerDock status"><SelfStatus status={own} /></aside>
 			</div>
 		</div>
@@ -676,7 +677,7 @@
 			padding-top: 0.75rem;
 			border-top: 1px solid var(--line);
 		}
-		.drawer nav {
+		.drawer > nav {
 			margin-bottom: 1rem;
 		}
 		.group {
@@ -708,7 +709,7 @@
 			color: var(--text);
 		}
 		/* Roomy rows: the headings of the closed settings groups too. */
-		.drawer nav :global(:is(summary, button)) {
+		.drawer > nav :global(:is(summary, button)) {
 			min-height: 3rem;
 		}
 		main,

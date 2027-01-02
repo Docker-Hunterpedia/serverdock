@@ -644,8 +644,10 @@
 			margin-left: auto;
 		}
 	}
+	/* The whole --target to press; the negative margin keeps the line no taller than it looks. */
 	.quiet {
-		min-height: 2rem;
+		min-height: var(--target);
+		margin-block: -0.125rem;
 		border-color: transparent;
 		background: none;
 		color: var(--muted);
@@ -658,21 +660,12 @@
 	}
 	.fold,
 	.hide {
-		width: 2rem;
+		width: var(--target);
 		padding: 0;
 		justify-content: center;
 	}
 	.fold[aria-expanded='true'] :global(svg) {
 		transform: rotate(180deg);
-	}
-	@media (pointer: coarse) {
-		.quiet {
-			min-height: 2.75rem;
-		}
-		.fold,
-		.hide {
-			width: 2.75rem;
-		}
 	}
 	.alist > li:first-child {
 		padding-top: 0;

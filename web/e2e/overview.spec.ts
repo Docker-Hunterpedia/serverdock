@@ -676,7 +676,8 @@ test.describe('Dismiss for notices, plan 0020 D7', () => {
 		await expect(list.locator('li')).toHaveCount(3);
 		await expect(list.getByText('Notice', { exact: true })).toHaveCount(2);
 		await expect(list.getByRole('button', { name: 'Dismiss' })).toHaveCount(2);
-		await expect(list.locator('li', { hasText: 'could not be copied' }).getByRole('button')).toHaveCount(0);
+		// A warning has no Dismiss: it can only be hidden until it changes.
+		await expect(list.locator('li', { hasText: 'could not be copied' }).getByRole('button')).toHaveAccessibleName(/^Hide until it changes/);
 		await expect(list.getByRole('button', { name: `Dismiss: ${NOTICE_TEXT}` })).toBeVisible();
 		await expectNoAxeViolations(page, 'needs attention, notices');
 	});

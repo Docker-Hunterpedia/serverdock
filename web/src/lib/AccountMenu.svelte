@@ -57,6 +57,10 @@
 	.acc.wide {
 		position: static;
 	}
+	/* In the phone menu there is no such box: the panel opens from the account itself, or it would be above the screen. */
+	:global(.drawer-foot) .acc.wide {
+		position: relative;
+	}
 	.face {
 		display: grid;
 		place-items: center;

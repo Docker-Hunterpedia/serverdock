@@ -54,7 +54,9 @@ test.describe('Docker page', () => {
 		await page.getByLabel('Show', { exact: true }).selectOption('sd');
 		await expect(row).toHaveCount(1);
 		await page.getByLabel('Show', { exact: true }).selectOption('all');
-		await expect(page.getByText('2 stopped containers are not ServerDock')).toBeVisible();
+		await page.getByRole('button', { name: 'Clean up' }).click();
+		await expect(page.getByRole('button', { name: /^Stopped containers \(2\)/ })).toBeVisible();
+		await page.keyboard.press('Escape');
 		await expectNoAxeViolations(page, 'Docker, containers');
 		for (const [tab, text] of [['Images 1', 'node:20'], ['Volumes 1', 'blog_uploads'], ['Networks 1', 'test-net']] as const) {
 			await page.getByRole('link', { name: tab }).click();

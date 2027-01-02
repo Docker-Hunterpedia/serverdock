@@ -60,7 +60,7 @@ test('Raise the limit: the dialog says what happens, the other limits go back un
 	await expect(card(page).getByRole('link')).toHaveCount(1);
 	await card(page).getByRole('link', { name: 'Go to its last output' }).press('Enter');
 	await expect(page.locator('#log-title')).toBeFocused();
-	await expect(page.getByRole('link', { name: /Guide/ })).toHaveAttribute('href', /\/docs\/guides\/why-a-deploy-failed\/$/);
+	await expect(page.locator('#main').getByRole('link', { name: /Guide/ })).toHaveAttribute('href', /\/docs\/guides\/why-a-deploy-failed\/$/);
 	await expectNoAxeViolations(page, 'why it failed, oom');
 	await noScroll(page);
 	await fix(page).focus();

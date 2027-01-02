@@ -57,7 +57,7 @@ test.describe('Networks', () => {
 			await expect(row('web')).toHaveText(['Itself', 'Yes', 'No']);
 			await expect(row('db')).toHaveText(['No', 'Yes', 'Itself']);
 		} else await expect(page.getByTestId('reach-list').getByRole('listitem').first()).toContainText('Does not reach: db.');
-		await expect(page.getByRole('link', { name: /Guide/ })).toHaveAttribute('href', /\/docs\/guides\/networks\/$/);
+		await expect(page.locator('#main').getByRole('link', { name: /Guide/ })).toHaveAttribute('href', /\/docs\/guides\/networks\/$/);
 		// A service with a domain cannot lose the internet, and the page says why.
 		await expect(page.getByText('Cannot be cut off: reachable from outside at shop.example.com.')).toBeVisible();
 		await noScroll(page);
@@ -91,7 +91,7 @@ test.describe('Networks', () => {
 		await signIn(page, server, admin);
 		await page.goto(`${server.baseURL}/projects/shop/networks`);
 		await page.getByLabel('From').selectOption('shop/web');
-		await page.getByLabel('To').selectOption('shop/db');
+		await page.getByLabel('To', { exact: true }).selectOption('shop/db');
 		await page.getByRole('button', { name: 'Test', exact: true }).click();
 		await expect(page.getByText('web cannot find db by the name db.')).toBeVisible();
 		expect(sent.find((s) => s.name === 'networks.test')?.body).toEqual({ from: m('web'), to: m('db') });
@@ -159,7 +159,7 @@ test.describe('Networks', () => {
 		await page.goto(`${server.baseURL}/projects/shop/networks`);
 		await expect(page.getByText('From another project: blog/site can reach db.')).toBeVisible();
 		await page.getByLabel('From').selectOption('shop/web');
-		await page.getByLabel('To').selectOption('shop/db');
+		await page.getByLabel('To', { exact: true }).selectOption('shop/db');
 		await page.getByRole('button', { name: 'Test', exact: true }).click();
 		await expect(page.getByText('web reaches db at db:5432. Answered in 2 ms. The settings keep them apart: see the warnings.')).toBeVisible();
 	});

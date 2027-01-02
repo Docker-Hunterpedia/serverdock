@@ -1,5 +1,5 @@
 import type { Page } from '@playwright/test';
-import { expect, expectNoAxeViolations, openAccount, test, target } from './fixtures';
+import { expect, expectNoAxeViolations, isPhone, openAccount, test, target } from './fixtures';
 
 // Plan 0020 D3 and D4: the theme switch, its no-flash script under the CSP, and the /settings redirect.
 
@@ -97,7 +97,7 @@ test.describe('theme switch', () => {
 		expect(errors).toEqual([]);
 	});
 
-	test('keyboard: arrow keys move through the three choices; each is 44 px; the group is named', async ({ page }) => {
+	test('keyboard: arrow keys move through the three choices; each is 44 px by touch and 28 px with a mouse; the group is named', async ({ page }) => {
 		await page.goto('/');
 		await openAccount(page);
 		const radios = group(page).getByRole('radio');
@@ -108,10 +108,12 @@ test.describe('theme switch', () => {
 		await expect(page.locator('html')).toHaveAttribute('data-theme', 'light');
 		await page.keyboard.press('ArrowRight');
 		await expect(group(page).getByRole('radio', { name: 'Dark' })).toBeChecked();
+		// With a mouse the switch in the account menu is smaller (28 px, WCAG 2.5.8 asks for 24); by touch it is 44 px.
+		const least = isPhone(page) ? target(page) : 28;
 		for (const label of await group(page).locator('label').all()) {
 			const box = await label.boundingBox();
-			expect(box!.height).toBeGreaterThanOrEqual(target(page) - 0.5);
-			expect(box!.width).toBeGreaterThanOrEqual(target(page) - 0.5);
+			expect(box!.height).toBeGreaterThanOrEqual(least - 0.5);
+			expect(box!.width).toBeGreaterThanOrEqual(least - 0.5);
 		}
 	});
 
