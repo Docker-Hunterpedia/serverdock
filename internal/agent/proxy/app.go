@@ -163,7 +163,7 @@ func serveGuardedPort(w http.ResponseWriter, r *http.Request, next caddyhttp.Han
 
 // answerPort is what the public port answers with: its site rules, its page or its app.
 func answerPort(w http.ResponseWriter, r *http.Request, next caddyhttp.Handler, e appEntry, visit Visit) error {
-	if serveWait(w, r) || e.rules.answer(w, r, visit) {
+	if serveWait(w, r, waitText(e.rules, e.upstream, e.site != nil, e.body)) || e.rules.answer(w, r, visit) {
 		return nil
 	}
 	if e.site != nil {

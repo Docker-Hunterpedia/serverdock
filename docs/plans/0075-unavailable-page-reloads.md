@@ -33,14 +33,14 @@ A visitor who meets a deploy, a stopped app or maintenance sees a readable page 
 
 | Case | Seconds |
 |---|---|
-| Deploying (the kind with `Retry-After: 10`) | 10 to 25 |
+| Deploying (the kind with `Retry-After: 10`) | 20 to 35 (was 10 to 25: the first reload came before a reader reached "Stop reloading"; accessibility review of v0.4.0) |
 | All others | 30 to 90 |
 
 Each reload draws again, so visitors who came together drift apart. When the app is back, 1,000 open pages arrive over up to 90 seconds, about 17 a second at the start, instead of at once. **It does not grow and does not stop:** growth would need a cookie or a mark in the address, and the longest wait is already the cheap one.
 
 **D4. `Retry-After`** stays as it is today for every client: 10, 300, or none when ServerDock knows nothing. It is not randomised: clients that obey it are few, and search engines read it. `Cache-Control: no-store` on all, so no CDN keeps one delay for everybody.
 
-**D5. Accessibility.** A page that reloads by timer **fails WCAG 2.2.1 unless the visitor can turn it off** ([F41](https://www.w3.org/WAI/WCAG22/Techniques/failures/F41)); saying so is not enough. 3.2.5 (level AAA) asks for the same control. So the page has the sentence "This page reloads by itself in about a minute." (or "in a few seconds") and the link **"Stop reloading"**. It leads to `/.well-known/serverdock/wait?to=<path>`, a page of the proxy itself: "This page does not reload by itself", with the link "Try again" to the address asked for. It is always the same page, needs no cookie, and nothing of it reaches the app. `to` passes today's `safePath` (a path of this site only) and is escaped; it is a link that a person presses, never a redirect. The path is answered after the guard and before sign-in, with 200, `no-store` and `noindex`.
+**D5. Accessibility.** A page that reloads by timer **fails WCAG 2.2.1 unless the visitor can turn it off** ([F41](https://www.w3.org/WAI/WCAG22/Techniques/failures/F41)); saying so is not enough. 3.2.5 (level AAA) asks for the same control. So the page has the sentence "This page reloads by itself in about a minute." (or "in a few seconds") and the link **"Stop reloading"**. It leads to `/.well-known/serverdock/wait?to=<path>`, a page of the proxy itself: "This page does not reload by itself", with the link "Try again" to the address asked for. It repeats the words of the page the entry answers with at that moment (the maintenance message, a deploy, not running), and says "Use Back to read the message again." where the entry alone cannot tell (accessibility review of v0.4.0). It needs no cookie, nothing of it reaches the app, and no word of it comes from the address. `to` passes today's `safePath` (a path of this site only) and is escaped; it is a link that a person presses, never a redirect. The path is answered after the guard and before sign-in, with 200, `no-store` and `noindex`.
 
 Heading, language, contrast and 320 px as in today's maintenance page. The title does not change between reloads.
 

@@ -32,7 +32,7 @@ type away struct {
 
 var (
 	awayMaintenance = away{title: "Down for maintenance", from: 30, seconds: 61}
-	awayDeploying   = away{"Back in a moment", "This app is being updated.", 10, 16}
+	awayDeploying   = away{"Back in a moment", "This app is being updated.", 20, 16}
 	awayNotRunning  = away{"Not available", "This app is not running at the moment.", 30, 61}
 	awayNoAnswer    = away{"Not available", "This app is not answering right now.", 30, 61}
 )
@@ -74,11 +74,11 @@ type ownPage struct {
 var pageTemplate = sync.OnceValue(func() *template.Template {
 	return template.Must(template.New("away").Parse(`<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex">
 {{- if .Reload}}<meta http-equiv="refresh" content="{{.Reload}}">{{end -}}
-<title>{{.Title}}</title><style>:root{color-scheme:light dark;background:Canvas;color:CanvasText}body{margin:0;min-height:100vh;display:grid;grid-template-columns:minmax(0,1fr);place-items:center;font:1.125rem/1.6 system-ui,sans-serif;overflow-wrap:anywhere}main{box-sizing:border-box;width:100%;max-width:34rem;padding:2rem}h1{font-size:1.5rem;line-height:1.3;margin:0 0 .5rem}p{margin:0}.text{white-space:pre-line}.note{margin-top:1rem}.stop{margin-top:.5rem}a{display:inline-block;padding:.25rem 0}</style></head><body><main><h1>{{.Title}}</h1>
+<title>{{.Title}}</title><style>:root{color-scheme:light dark;background:Canvas;color:CanvasText}body{margin:0;min-height:100vh;display:grid;grid-template-columns:minmax(0,1fr);place-items:center;font:1.125rem/1.6 system-ui,sans-serif;overflow-wrap:anywhere}main{box-sizing:border-box;width:100%;max-width:34rem;padding:2rem}h1{font-size:1.5rem;line-height:1.3;margin:0 0 .5rem}p{margin:0}.text{white-space:pre-line}.note{margin-top:1rem}.stop{margin-top:.25rem}.again{margin-top:.75rem}a{display:inline-block;padding:.5rem 0}</style></head><body><main><h1>{{.Title}}</h1>
 {{- with .Text}}<p class="text" dir="auto">{{.}}</p>{{end}}
 {{- with .Note}}<p class="note">{{.}}</p>{{end}}
 {{- if .Stop}}<p class="stop"><a href="` + waitPath + `?to={{.Stop}}">Stop reloading</a></p>{{end}}
-{{- with .Again}}<p class="note"><a href="{{.}}">Try again</a></p>{{end -}}
+{{- with .Again}}<p class="again"><a href="{{.}}">Try again</a></p>{{end -}}
 </main></body></html>`))
 })
 
@@ -150,10 +150,28 @@ func writeNoApp(w http.ResponseWriter, r *http.Request, status int, body []byte,
 	writeUnavailable(w, r, a, status, "", retryAfter)
 }
 
-// serveWait answers waitPath and reports whether it did: the page with no reload on it. "to"
-// counts only when this site or the visitor asked (as for the browser check): another site's
-// link would otherwise choose where "Try again" leads.
-func serveWait(w http.ResponseWriter, r *http.Request) bool {
+// readAgain stands on the waiting page when the entry alone cannot tell why the app is away.
+const readAgain = "Use Back to read the message again."
+
+// waitText is what the waiting page says under its heading: the words of the page the entry
+// answers with, from the same source as there. A running app that does not answer, or a site
+// whose files are gone, cannot be told from the entry, and asking is not the waiting page's job.
+func waitText(rules *siteRules, upstream string, site bool, body []byte) string {
+	switch {
+	case rules != nil && rules.maintenance:
+		return rules.maintenanceText()
+	case upstream == "" && !site && string(body) == proxyspec.BodyMaintenance:
+		return awayDeploying.text
+	case upstream == "" && !site && string(body) == proxyspec.BodyNotRunning:
+		return awayNotRunning.text
+	}
+	return readAgain
+}
+
+// serveWait answers waitPath and reports whether it did: the page with no reload on it, which
+// says text. "to" counts only when this site or the visitor asked (as for the browser check):
+// another site's link would otherwise choose where "Try again" leads.
+func serveWait(w http.ResponseWriter, r *http.Request, text string) bool {
 	if r.URL.EscapedPath() != waitPath {
 		return false
 	}
@@ -166,7 +184,7 @@ func serveWait(w http.ResponseWriter, r *http.Request) bool {
 	if !safePath(to) || !ownNavigation(r) {
 		to = "/"
 	}
-	writeOwnPage(w, http.StatusOK, ownPage{Title: "This page does not reload by itself", Again: to})
+	writeOwnPage(w, http.StatusOK, ownPage{Title: "This page does not reload by itself", Text: text, Again: to})
 	return true
 }
 

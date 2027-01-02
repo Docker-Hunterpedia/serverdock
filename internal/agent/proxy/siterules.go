@@ -69,10 +69,7 @@ func (e *siteRules) answer(w http.ResponseWriter, r *http.Request, visit Visit) 
 		return false
 	}
 	if e.maintenance {
-		msg := e.message
-		if msg == "" {
-			msg = defaultMaintenance
-		}
+		msg := e.maintenanceText()
 		w.Header().Set("X-Content-Type-Options", "nosniff")
 		writeUnavailable(w, r, awayMaintenance, http.StatusServiceUnavailable, msg+"\n", "300")
 		return true
@@ -92,6 +89,14 @@ func (e *siteRules) answer(w http.ResponseWriter, r *http.Request, visit Visit) 
 		return true
 	}
 	return false
+}
+
+// maintenanceText is the owner's message, or ServerDock's own words.
+func (e *siteRules) maintenanceText() string {
+	if e.message == "" {
+		return defaultMaintenance
+	}
+	return e.message
 }
 
 func trimPath(p string) string {

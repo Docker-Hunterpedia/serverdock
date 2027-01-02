@@ -90,7 +90,7 @@ func TestTheDelayIsDrawnInItsRange(t *testing.T) {
 	for _, c := range []struct {
 		a        away
 		min, max int
-	}{{awayDeploying, 10, 25}, {awayMaintenance, 30, 90}, {awayNotRunning, 30, 90}, {awayNoAnswer, 30, 90}} {
+	}{{awayDeploying, 20, 35}, {awayMaintenance, 30, 90}, {awayNotRunning, 30, 90}, {awayNoAnswer, 30, 90}} {
 		seen := map[int]int{}
 		for range 10_000 {
 			n := c.a.delay()
@@ -125,7 +125,7 @@ func TestWhatEachCaseAnswers(t *testing.T) {
 		min, max                         int
 		sniff                            bool // plain text had nosniff before
 	}{
-		{"deploy", "Back in a moment", "This app is being updated.", "Deploying, back in a moment\n", "10", 10, 25, false},
+		{"deploy", "Back in a moment", "This app is being updated.", "Deploying, back in a moment\n", "10", 20, 35, false},
 		{"gone", "Not available", "This app is not running at the moment.", "This app is not running (ServerDock)\n", "", 30, 90, false},
 		{"site", "Not available", "This app is not running at the moment.", "This app is not running (ServerDock)\n", "", 30, 90, false},
 		{"maint", "Down for maintenance", "Back on Monday.\nSorry &lt;b&gt;all&lt;/b&gt;.", "Back on Monday.\nSorry <b>all</b>.\n", "300", 30, 90, true},
@@ -156,7 +156,7 @@ func TestWhatEachCaseAnswers(t *testing.T) {
 			t.Errorf("%s: %d, delay %d", c.host, w.Code, delayOf(body))
 		}
 		words := "in about a minute."
-		if c.min == 10 {
+		if c.min == 20 {
 			words = "in a few seconds."
 		}
 		for _, s := range []string{`<html lang="en">`, "<title>" + c.title + "</title>", "<h1>" + c.title + "</h1>", c.words, "This page reloads by itself " + words,
@@ -210,6 +210,38 @@ func waitAt(host string, to string) string {
 }
 
 var againOf = regexp.MustCompile(`<a href="([^"]*)">Try again</a>`)
+
+// The waiting page repeats why the app is away, from what the entry holds and escaped as on
+// the first page; nothing of it comes from the address.
+func TestTheWaitingPageSaysWhy(t *testing.T) {
+	awayTable(t)
+	for host, want := range map[string]string{
+		"maint":  "Back on Monday.\nSorry &lt;b&gt;all&lt;/b&gt;.",
+		"quiet":  "We&#39;re doing some maintenance and will be back soon.",
+		"deploy": "This app is being updated.",
+		"gone":   "This app is not running at the moment.",
+		"up":     readAgain,
+		"login":  readAgain,
+		"site":   readAgain,
+	} {
+		w, _ := ask(t, waitAt(host, "/x")+"&text=planted&message=planted", pageview)
+		body := w.Body.String()
+		if !strings.Contains(body, `<p class="text" dir="auto">`+want+`</p>`) || strings.Contains(body, "planted") || strings.Contains(body, "<b>") {
+			t.Errorf("%s: the waiting page lacks %q:\n%s", host, want, body)
+		}
+	}
+}
+
+// A link is a target at least 44 px high: one line of 1.125rem at 1.6 and half a rem above and below.
+func TestTheLinksAreLargeEnough(t *testing.T) {
+	awayTable(t)
+	for _, url := range []string{"https://gone.example.com/", waitAt("gone", "/")} {
+		w, _ := ask(t, url, pageview)
+		if !strings.Contains(w.Body.String(), "a{display:inline-block;padding:.5rem 0}") {
+			t.Errorf("%s: %s", url, w.Body.String())
+		}
+	}
+}
 
 func TestTheWaitingPage(t *testing.T) {
 	awayTable(t)

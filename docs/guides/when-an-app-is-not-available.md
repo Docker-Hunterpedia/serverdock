@@ -46,9 +46,11 @@ Open your app's address in a browser. The page is headed **Down for maintenance*
 
 ### 7. Know what Stop reloading does
 
-A visitor who does not want the page to reload presses **Stop reloading**. A page opens that stays as it is. **Try again** on it goes back to the address they asked for.
+A visitor who does not want the page to reload presses **Stop reloading**. A page opens that stays as it is and repeats why the app is away, here your message. **Try again** on it goes back to the address they asked for.
 
-![The page that does not reload by itself, with the link Try again highlighted.](images/when-an-app-is-not-available-7-stopped.webp)
+When an app runs but does not answer, that page says "Use Back to read the message again."
+
+![The page that does not reload by itself. It repeats the maintenance message. Highlighted: the link Try again.](images/when-an-app-is-not-available-7-stopped.webp)
 
 ### 8. Turn it off
 
@@ -69,7 +71,7 @@ Back in the card **Maintenance page**, press **Turn off**. Visitors who left the
 |---|---|---|---|
 | You turned the maintenance page on | **Down for maintenance** and your message | 503 | 30 to 90 seconds |
 | The service is [stopped](stop-and-start.md) | **Down for maintenance**, "This service is stopped" | 503 | 30 to 90 seconds |
-| A deploy that stops the old version first | **Back in a moment**, "This app is being updated." | 503 | 10 to 25 seconds |
+| A deploy that stops the old version first | **Back in a moment**, "This app is being updated." | 503 | 20 to 35 seconds |
 | No version of the app is running | **Not available**, "This app is not running at the moment." | 503 | 30 to 90 seconds |
 | The app runs but does not answer | **Not available**, "This app is not answering right now." | 502 or 504 | 30 to 90 seconds |
 
