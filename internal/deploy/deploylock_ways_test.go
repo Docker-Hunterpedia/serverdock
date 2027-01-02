@@ -212,6 +212,47 @@ func TestARunningDeployKeepsTheNoteOfAPushTheLockRefused(t *testing.T) {
 	}
 }
 
+// A push whose build ran when the service was locked is noted too: not an older one, and not
+// over the note of a push that came after it.
+func TestABuildThatALockStoppedIsNoted(t *testing.T) {
+	old, mine, newer := strings.Repeat("a", 40), strings.Repeat("c", 40), strings.Repeat("d", 40)
+	for name, c := range map[string]struct {
+		hook, later bool
+		want        string
+	}{
+		"a push":                    {hook: true, want: mine},
+		"with a newer push refused": {hook: true, later: true, want: newer},
+		"a person":                  {want: old},
+	} {
+		t.Run(name, func(t *testing.T) {
+			g := newBuildRig(t)
+			g.createGit("web", m{"git": m{"repo_url": statusRepo, "branch": "main"}})
+			var actor actions.Actor = seedSession(t, g.svcRig, "sess-note")
+			if c.hook {
+				actor = webhookActorOf("web")
+			}
+			q, err := callAs[BuildStartOut](g.svcRig, actor, "builds.start", m{"service": "p/web", "commit": mine})
+			if err != nil {
+				t.Fatal(err)
+			}
+			mustExec(t, g.st, `UPDATE services SET refused_push_at = '2020-01-01T00:00:00Z', refused_push_commit = ?, refused_push_locked = 1 WHERE name = 'web'`, old)
+			mustExec(t, g.st, `UPDATE jobs SET state = 'running' WHERE id = ?`, q.Job)
+			g.fb.during = func() {
+				lockByHand(t, g.st, "web")
+				if c.later {
+					if err := NoteRefusedPush(context.Background(), g.st, "p/web", newer, time.Now().Add(time.Second)); err != nil {
+						t.Error(err)
+					}
+				}
+			}
+			_ = g.runJob(q.Job)
+			if got := text(t, g.st, `SELECT refused_push_commit || '/' || refused_push_locked FROM services WHERE name = 'web'`); got != c.want+"/1" {
+				t.Errorf("the note is %q, want %q", got, c.want)
+			}
+		})
+	}
+}
+
 // A webhook's build and a CI job's deploy are refused with the fixed words.
 func TestAHookGetsTheFixedWordsOnly(t *testing.T) {
 	g := newBuildRig(t)

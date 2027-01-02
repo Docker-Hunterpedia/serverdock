@@ -444,6 +444,9 @@ func (e *BuildEngine) runBuild(ctx context.Context, c actions.Call, in RunBuildI
 		case errors.As(err, &de):
 			msg += ": " + de.Reason
 		}
+		if le := (*jobs.LockedError)(nil); errors.As(err, &le) && c.Actor.Kind() == actions.KindWebhook {
+			e.noteLockedBuild(ctx, b, in.Service)
+		}
 		return fail(build.CodeDeployNotQueued, msg)
 	}
 	e.finishOK(b, depID, log)
@@ -452,6 +455,19 @@ func (e *BuildEngine) runBuild(ctx context.Context, c actions.Call, in RunBuildI
 		e.report(b, commitstatus.Running, fmt.Sprintf("Built; deploying (#%d)", dep.Deploy))
 	}
 	return RunBuildOut{Build: b.number, Status: "succeeded", Deploy: dep.Deploy}, nil
+}
+
+// noteLockedBuild notes the commit of a push whose build ran when the service was locked, so
+// that the page names it and not an older one. A push that came after it keeps its note.
+func (e *BuildEngine) noteLockedBuild(ctx context.Context, b buildRow, service string) {
+	var newer bool
+	err := e.DB.R.QueryRowContext(ctx, `SELECT COALESCE(s.refused_push_at >= b.created_at, 0) FROM builds b JOIN services s ON s.id = b.service_id WHERE b.id = ?`, b.id).Scan(&newer)
+	if err == nil && !newer {
+		err = NoteRefusedPush(ctx, e.DB, service, b.commit, e.now())
+	}
+	if err != nil {
+		e.Log.Warn("the push that a lock refused could not be noted", "build", b.id, "err", agent.CleanText(err.Error(), 200))
+	}
 }
 
 // sweepUploads removes the files of uploads that no queued or running build names.
