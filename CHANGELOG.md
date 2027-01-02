@@ -2,19 +2,21 @@
 
 All notable changes are listed here. Each release has an honest **Breaking changes** section.
 
-## v0.4.0 (not released)
+## v0.4.0 — 2027-01-02
 
-This release helps you look after what already runs: why a database is slow, data brought in from somewhere else, known security problems and end of support, and SSH sign-in.
+This release helps you look after what already runs: why a database is slow, data brought in from somewhere else, known security problems and end of support, and SSH sign-in. The dashboard has a new, compact look on a wide screen and on a phone.
 
 **What you get.**
-- See why a database is slow or full, and turn on slow queries for PostgreSQL.
-- Load a database dump or an archive of files from the dashboard.
+- A new, compact dashboard for wide screens and phones, with a first page that shows what needs attention.
+- See why a database is slow or full, and load a dump or files from the dashboard.
 - Check the server and your apps for known security problems, and see when software stops getting fixes.
 - Make SSH sign-in stricter, with a change that goes back by itself.
-- Lock the deploys of an app, so that the version that runs stays.
-- A push that arrived while ServerDock was down is deployed by itself after the start.
+- Lock the deploys of an app. A push that arrived while ServerDock was down is deployed after the start.
 - Visitors see a readable page that comes back by itself while an app is away.
-- A calmer, compact dashboard with a new first page, Home.
+
+**Known limits.** Not tested with the real GitHub App, real webhooks of GitLab, Forgejo and Bitbucket, a server with 1 GB of memory, Safari and Firefox, or a real screen reader. Installing and upgrading were tried on Ubuntu 24.04 only. The full list: [what is not tested](docs/plans/v0.4.0-checklist.md).
+
+**Release keys.** `current` `0c1792caeeda08e1` (signs this release) and `next` `abaefd7f0b492a7c` (offline). How to verify: [SECURITY.md](SECURITY.md#release-signing-keys).
 
 ### New
 - **A new look for the dashboard,** compact on a wide screen and on a phone, in dark and light. Light is softer: white cards on grey panels. On a phone the lists are a few lines for each entry. [Guide](https://serverdock.oday-bakkour.com/docs/guides/project-page/).
