@@ -76,7 +76,7 @@ For Redis: if you switched the append-only file on by hand, it is off after the 
 
 The backup taken just before the load is in the list under **Backups**. To have the old data again after a load that worked, or after one that failed, choose **Restore** on it. After a failed load the page also offers it as **Put back the backup from** its time. Loading into an empty database takes no backup.
 
-The backup taken before a load is kept for 7 days, and for as long as the database is left incomplete. While it is incomplete, no older backup is deleted either.
+The backup taken before a load is kept for 7 days, and for as long as the database is left incomplete. While it is incomplete, no backup taken before the load is deleted; later ones are removed by the usual rules.
 
 For files there is nothing to go back from: the old volume is kept until you delete it, and you can switch back to it.
 

@@ -3,6 +3,7 @@ package backup
 import (
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"slices"
 	"strings"
@@ -337,5 +338,61 @@ func TestTheStoppedAppsAreWrittenDurably(t *testing.T) {
 	}
 	if writes == 0 || lost != 0 {
 		t.Errorf("%d of %d writes of the stopped apps are not durable", lost, writes)
+	}
+}
+
+// Beside an incomplete database the copies from before the load all stay, and the later
+// ones are pruned as usual, so scheduled dumps do not pile up.
+func TestRetentionBesideAnIncompleteDatabase(t *testing.T) {
+	const ended = "2026-12-05T12:00:00.000Z"
+	type row struct{ kind, at string }
+	before := []row{{"manual", "2026-11-01"}, {"scheduled", "2026-11-02"}, {"scheduled", "2026-12-04"}, {"pre_restore", "2026-12-05"}, {"pre_update", "2026-11-03"}}
+	after := []row{{"scheduled", "2026-12-06"}, {"scheduled", "2026-12-07"}, {"scheduled", "2026-12-08"}, {"pre_update", "2026-11-30"}}
+	for _, c := range []struct {
+		name          string
+		rows          []row
+		marked        bool
+		wantDeletedAt []string
+	}{
+		{"incomplete", append(slices.Clone(before), after[:3]...), true, []string{"2026-12-06"}},
+		{"no mark", append(slices.Clone(before), after[:3]...), false, []string{"2026-11-01", "2026-11-02", "2026-12-04", "2026-12-06"}},
+		{"only copies from before", before, true, nil},
+		{"a newer pre-update copy does not push out the old one", []row{before[4], after[3], {"pre_update", "2026-12-06"}}, true, nil},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			g := newLoadRig(t, databases.MySQL)
+			bucket := g.bucketTarget()
+			if _, err := g.call(admin(), "backups.schedule_set", map[string]any{"service": "shop/db", "schedule": "30 3 * * *", "timezone": "UTC", "keep": 2}); err != nil {
+				t.Fatal(err)
+			}
+			id := g.upload(mysqlDump)
+			g.st.W.Exec(`UPDATE loads SET state = 'incomplete', finished_at = ? WHERE id = ?`, ended, id)
+			if c.marked {
+				g.run.attention(context.Background(), 1)
+			}
+			for i, r := range c.rows {
+				if _, err := g.st.W.Exec(`INSERT INTO backups(service_id, service_ref, engine, kind, state, object_key, started_at, target_id)
+					VALUES (1, 'shop/db', 'mysql', ?, 'verified', ?, ?, (SELECT id FROM backup_targets WHERE is_default = 1))`,
+					r.kind, fmt.Sprintf("k%d", i), r.at+"T00:00:00.000Z"); err != nil {
+					t.Fatal(err)
+				}
+			}
+			g.seedBucket(bucket)
+			g.run.prune(context.Background(), 1)
+			var got []string
+			rows, err := g.st.R.Query(`SELECT substr(started_at, 1, 10) FROM backups WHERE state = 'deleted' ORDER BY started_at`)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer rows.Close()
+			for rows.Next() {
+				var at string
+				rows.Scan(&at)
+				got = append(got, at)
+			}
+			if !slices.Equal(got, c.wantDeletedAt) {
+				t.Errorf("deleted %v, want %v", got, c.wantDeletedAt)
+			}
+		})
 	}
 }
