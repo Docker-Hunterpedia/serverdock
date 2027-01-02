@@ -76,8 +76,9 @@ func commitShape(s string) bool {
 	return true
 }
 
-// clearRefusedPush forgets a refused push: a new version went live since.
+// clearRefusedPush forgets a refused push: a new version went live since. A lock's note stays
+// while the lock is on: the deploy that went live was started before that push was refused.
 func clearRefusedPush(ctx context.Context, tx *sql.Tx, service int64) error {
-	_, err := tx.ExecContext(ctx, `UPDATE services SET refused_push_at = NULL, refused_push_commit = NULL, refused_push_reason = NULL, refused_push_stopped = 0, refused_push_locked = 0 WHERE id = ? AND refused_push_at IS NOT NULL`, service)
+	_, err := tx.ExecContext(ctx, `UPDATE services SET refused_push_at = NULL, refused_push_commit = NULL, refused_push_reason = NULL, refused_push_stopped = 0, refused_push_locked = 0 WHERE id = ? AND refused_push_at IS NOT NULL AND NOT (refused_push_locked = 1 AND locked_at IS NOT NULL)`, service)
 	return err
 }

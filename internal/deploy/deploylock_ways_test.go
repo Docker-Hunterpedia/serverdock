@@ -177,6 +177,41 @@ func TestAPushToALockedServiceIsNoted(t *testing.T) {
 	}
 }
 
+// A deploy that already ran when the service was locked goes live and leaves the note of a
+// push that the lock refused meanwhile. With the lock lifted before it goes live, the note goes.
+func TestARunningDeployKeepsTheNoteOfAPushTheLockRefused(t *testing.T) {
+	for name, c := range map[string]struct {
+		lift bool
+		want string
+	}{
+		"still locked": {false, "abcdef0/1"},
+		"lock lifted":  {true, "-/0"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			g := newRRig(t)
+			g.start(false)
+			g.liveVia()
+			g.runner.trace = func(ev string) {
+				if ev != "commit:begin" {
+					return
+				}
+				lockByHand(t, g.st, "web")
+				if err := NoteRefusedPush(context.Background(), g.st, "p/web", "abcdef0", time.Now()); err != nil {
+					t.Error(err)
+				}
+				if c.lift {
+					mustExec(t, g.st, `UPDATE services SET locked_at = NULL, lock_reason = NULL, locked_by = NULL, locked_by_admin = 0 WHERE id = ?`, g.svc)
+				}
+			}
+			d := g.liveVia()
+			got := text(t, g.st, `SELECT ifnull(refused_push_commit, '-') || '/' || refused_push_locked FROM services WHERE id = ? AND active_deploy_id = ?`, g.svc, d)
+			if got != c.want {
+				t.Errorf("the note is %q, want %q", got, c.want)
+			}
+		})
+	}
+}
+
 // A webhook's build and a CI job's deploy are refused with the fixed words.
 func TestAHookGetsTheFixedWordsOnly(t *testing.T) {
 	g := newBuildRig(t)
