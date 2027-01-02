@@ -114,6 +114,8 @@ Under **Volume backups**, each volume has its own buttons: **Back up now, stoppi
 
 ![The volume uploads under Volume backups. Highlighted: 1, Back up now, stopping the app; 2, Back up now, keeping it running; 3, Schedule; 4, Copies.](images/volume-backups-7-card.webp)
 
+The button **Load files** below them brings in files from somewhere else: see [Load a dump or files](loading-data.md#files-into-a-volume).
+
 | | Choose it for | What it costs |
 |---|---|---|
 | **Stop the app** | Anything where files belong together, such as a SQLite file | The app is down while the volume is read and sent. The page shows how long the last copy took |

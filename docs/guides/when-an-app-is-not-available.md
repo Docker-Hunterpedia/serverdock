@@ -56,7 +56,12 @@ Back in the card **Maintenance page**, press **Turn off**. Visitors who left the
 
 ![The card Maintenance page while it is on, with the button Turn off highlighted.](images/when-an-app-is-not-available-5-on.webp)
 
-To change the message while the page is up, write the new one and press **Save message**.
+## Change the message while the page is up
+
+1. In the card **Maintenance page**, write the new text in **Message (optional)** (1).
+2. Press **Save message** (2). The button appears as soon as the text differs. There is no question to confirm.
+
+   ![The card Maintenance page while it is on, with a new message. Highlighted: 1, the field Message; 2, Save message.](images/when-an-app-is-not-available-save.webp)
 
 ## What visitors see in each case
 

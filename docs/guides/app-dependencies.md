@@ -26,40 +26,80 @@ In the menu, press **ShieldDock** (1), then **App dependencies** (2).
 
 ![ShieldDock. Highlighted: 1, ShieldDock in the menu; 2, the tab App dependencies.](images/app-dependencies-1-open.webp)
 
-### 2. Find your app and press Turn on
+### 2. Read How this works
 
-Only an administrator can do this. Members can look and press **Check now**.
+The first card says what is sent. The same is [above](#what-is-sent-and-to-whom).
+
+![The card How this works.](images/app-dependencies-how.webp)
+
+### 3. Find your app and press Turn on
+
+Each app has one row. In the row of your app, press **Turn on**. Only an administrator sees this button. An app that says **Cannot be checked** has none, and the line beside it says why.
 
 ![The list of apps with the state of each check, and Turn on highlighted.](images/app-dependencies-list.webp)
 
-### 3. Keep private names at home, then confirm
+### 4. Keep private names at home, then confirm
 
-Under **Never send names that begin with** (1), give the beginnings of names that must stay private, for example `@acme/` or `git.acme.test/`. Those packages are not stored and not sent, only counted as "not checked". The list is shown again only to a signed-in administrator. To change it, turn the check off and on again. Then press **Turn on and send names** (2).
+Under **Never send names that begin with** (1), give the beginnings of names that must stay private, for example `@acme/` or `git.acme.test/`, separated by spaces. Leave it empty if you have none. Those packages are not stored and not sent, only counted as "not checked". The list is shown again only to a signed-in administrator. To change it, turn the check off and on again. Then press **Turn on and send names** (2).
 
 ![The window before the check is turned on. Highlighted: 1, Never send names that begin with; 2, Turn on and send names.](images/app-dependencies-confirm.webp)
 
-### 4. Read the result
+### 5. Press Refresh
 
-Press **Details** beside the app. Each problem shows the package, your version and the versions that fix it. **Copy for your AI** copies the package names, versions and ids, so you can ask an AI tool how to update safely.
+The row says **Being checked**. Wait a few minutes, then press **Refresh**.
 
-![The problems of an app, with Copy for your AI highlighted.](images/app-dependencies-result.webp)
+![The list while a check runs, with the button Refresh highlighted.](images/app-dependencies-refresh.webp)
+
+### 6. Read the row
+
+| State | What it means |
+|---|---|
+| **Checked** | The check ran. **Problems** shows how many it found |
+| **Being checked** | Wait, then press **Refresh** |
+| **Not checked yet** | No check has run |
+| **Incomplete** | A question was not answered: the number is "at least" |
+| **Old results** or **Unknown** | The answer may not be current |
 
 **No known problems** appears only when something was checked, every question was answered and the answer is current. It always says how many packages were not checked. It does not mean your app is safe. **Incomplete** stays until a whole check has run. One check keeps at most 5,000 problems; past that the app reads **Incomplete**.
 
+### 7. Open Details
+
+When problems were found, press **Details** beside the app.
+
+![The list of apps with the button Details highlighted.](images/app-dependencies-details.webp)
+
+### 8. Read the problems and copy them
+
+Each problem shows the package, your version and the versions that fix it. Its number opens its page on osv.dev. **Copy for your AI** copies the package names, versions, ids and fixed versions, so you can ask an AI tool how to update safely. Press **Close** when you are done.
+
+![The problems of an app, with Copy for your AI highlighted.](images/app-dependencies-result.webp)
+
+A package marked **Known to be harmful** must be removed at once. Then change the passwords and keys the app can read.
+
 ## Fix a problem
 
-Update the package in your project (for example `npm install name@version`), commit the new lock file and deploy. The check runs again after the deploy.
+1. Update the package in your project, for example `npm install name@version`.
+2. Commit the new lock file and deploy. The check runs again after the deploy.
+3. To check again without a deploy, press **Check now**, wait, and press **Refresh**.
+
+   ![The list of apps with the button Check now highlighted.](images/app-dependencies-check-now.webp)
 
 ## Turn it off
 
-Press **Turn off** beside the app and confirm. The stored list and results are deleted. What was already sent cannot be taken back.
+1. Press **Turn off** beside the app.
+
+   ![The list of apps with the button Turn off highlighted.](images/app-dependencies-off.webp)
+
+2. Press **Turn off** in the window. The stored list and results are deleted. What was already sent cannot be taken back.
+
+   ![The window Stop checking shop/web, with Turn off highlighted.](images/app-dependencies-off-confirm.webp)
 
 ## If something goes wrong
 
 | What you see | What to do |
 |---|---|
 | **Cannot be checked** | The app is not built from a Git repository, or its lock file is not one that is read |
-| The check waits for an administrator | The app's repository changed, or ServerDock was restored from a backup: turn it on again |
+| **Waiting for an administrator** | The app's repository changed, or ServerDock was restored from a backup. An administrator presses **Turn on** again |
 | **Incomplete** | A question was not answered. It stays until a whole check has run |
 
 ## Which files are read

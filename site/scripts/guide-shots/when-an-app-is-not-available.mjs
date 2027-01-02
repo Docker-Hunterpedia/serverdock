@@ -32,4 +32,8 @@ export default [
 		await press('Turn on…')(p);
 	}, dialog, undefined, [inDialog('Show the page')]],
 	['when-an-app-is-not-available-5-on', '/services/shop/web/domains', on, card, undefined, [button('Turn off')]],
+	['when-an-app-is-not-available-save', '/services/shop/web/domains', async (p) => {
+		await on(p);
+		await message(p).fill('The move takes longer than planned. Back at about four o’clock.');
+	}, card, undefined, [message, button('Save message')]],
 ];
