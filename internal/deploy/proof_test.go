@@ -122,6 +122,24 @@ func (r *missedRig) running() {
 	}
 }
 
+// Where no app runs on this server, the daily job is the only sign of life. It was queued a
+// day ago: that it has started counts too.
+func TestAStartedJobIsASignOfLife(t *testing.T) {
+	r := newMissedRig(t)
+	r.app("web", acme)
+	r.proven()
+	r.running()
+	r.sql(`UPDATE jobs SET enqueued_at = ?, started_at = NULL`, jobs.FormatTime(time.Now().Add(-25*time.Hour)))
+	r.sql(`UPDATE jobs SET state = 'running', started_at = ? WHERE kind = 'missed_pushes'`, jobs.FormatTime(time.Now().Add(-time.Hour)))
+	before := r.left("web")
+	if err := EndStaleProofs(context.Background(), r.st, t.TempDir(), time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	if got := r.left("web"); got != before || got == "0 1" {
+		t.Errorf("before %s, after %s", before, got)
+	}
+}
+
 // A console command on a stopped server writes the audit log and ends jobs: neither says
 // that the server was there.
 func TestAConsoleCommandIsNoSignOfLife(t *testing.T) {

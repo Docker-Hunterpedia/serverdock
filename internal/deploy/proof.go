@@ -32,6 +32,7 @@ const (
 var signsOfLife = []string{
 	`SELECT strftime('%Y-%m-%dT%H:%M:%SZ', MAX(ts), 'unixepoch') FROM metrics_10m`,
 	`SELECT MAX(enqueued_at) FROM jobs`,
+	`SELECT MAX(started_at) FROM jobs`,
 }
 
 func lastSign(ctx context.Context, tx *sql.Tx) (time.Time, error) {
