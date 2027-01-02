@@ -10,9 +10,9 @@ The page of a failed deploy says why in plain words, under **Why it failed**. Wh
 
 ### 1. Open the failed deploy
 
-The first page, **Projects**, lists what needs attention. Press the name of the app (highlighted).
+The first page, **Home**, lists what needs attention. Press the name of the app (highlighted).
 
-![The page Your projects with the box Needs attention. Highlighted: the app monitoring/grafana, whose last deploy failed.](images/why-a-deploy-failed-1-home.webp)
+![Home with the box Needs attention. Highlighted: the app monitoring/grafana, whose last deploy failed.](images/why-a-deploy-failed-1-home.webp)
 
 You can also open the app, then the **Deploys** tab, and press **Details** on the failed deploy. The failed deploy did not have to stop your app: the line **Your app** under **What happened** says whether the old version kept serving.
 
@@ -37,7 +37,7 @@ The first line (1) is the reason in plain words. The line under it is what Serve
 | The app's variables are missing | **Open Environment** and set them again |
 | The command before or after the deploy failed | **Go to the command's output** |
 | The server was not connected, or too old | **Open Servers** |
-| A build ran out of memory or time | **Open the build settings** (**All settings**, then **Builds**) |
+| A build ran out of memory or time | **Open the build settings** (**Settings**, then **Builds**) |
 
 For any other reason the page shows ServerDock's own words for it.
 

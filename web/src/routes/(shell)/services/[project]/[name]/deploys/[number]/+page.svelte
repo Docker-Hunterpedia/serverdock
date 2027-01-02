@@ -1,4 +1,5 @@
 <script lang="ts">
+	import Empty from '../../../../../../../lib/Empty.svelte';
 	import { howLong } from '../../../../../../../lib/volumes';
 	import StatusIcon from '../../../../../../../lib/StatusIcon.svelte';
 	import Mark from '../../../../../../../lib/Mark.svelte';
@@ -290,13 +291,15 @@
 <RunOutput bind:this={output} />
 
 {#if watch.notFound}
-	<PageHeading>Deploy not found</PageHeading>
-	<p>There is no deploy #{page.params.number} of <a href={servicePath({ project, name })}>{ref}</a>. The service may have been deleted.</p>
-	<p><a class="button" href="/services">Back to Services</a></p>
+	<Empty>
+		<PageHeading>Deploy not found</PageHeading>
+		<p>There is no deploy #{page.params.number} of <a href={servicePath({ project, name })}>{ref}</a>. The service may have been deleted.</p>
+		<p><a class="button" href="/services">Back to Services</a></p>
+	</Empty>
 {:else}
 	<nav aria-label="Breadcrumb">
-		<ol class="crumbs" role="list">
-			<li><a href="/">Projects</a></li>
+		<ol class="crumbs onbar" role="list">
+			<li><a href="/projects">Projects</a></li>
 			<li><a href={servicePath({ project, name })}>{ref}</a></li>
 			<li><span aria-current="page">Deploy #{page.params.number}</span></li>
 		</ol>
@@ -313,7 +316,17 @@
 			</PageHeading>
 			{#if d}<p class="sub">{KIND_WORDS[d.kind] ?? d.kind} · {strategyWord(strategy)} · created {absolute(d.created_at)}</p>{/if}
 		</div>
-		{#if d?.status === 'failed'}<div class="actions"><GuideLink href={docUrl('guides/why-a-deploy-failed/')} about="why a deploy failed" /></div>{/if}
+		<div class="actions" data-vanishes>
+			{#if d && !unfinished && !noStart}
+				{#if d.active}
+					<button type="button" data-testid="redeploy" onclick={() => redeploy()} aria-disabled={busy || stale || locked ? 'true' : undefined} aria-describedby={stale ? 'act-stale' : locked ? 'act-locked' : undefined}>Redeploy</button>
+				{/if}
+				{#if canRollBackTo(d) && !folder}
+					<button type="button" data-testid="rollback" onclick={rollBack} aria-disabled={busy || stale || (locked && !isAdmin()) ? 'true' : undefined} aria-describedby={stale ? 'act-stale' : locked && !isAdmin() ? 'act-locked' : undefined}>Roll back to #{d.number}</button>
+				{/if}
+			{/if}
+			{#if d?.status === 'failed'}<GuideLink href={docUrl('guides/why-a-deploy-failed/')} about="why a deploy failed" />{/if}
+		</div>
 	</div>
 
 	{#if just}
@@ -470,14 +483,6 @@
 			</div>
 			{#if reason || stale}<p id="cancel-reason" class="hint" data-testid="cancel-reason">{stale && !reason ? staleWhy : reason}</p>{/if}
 		{:else if !noStart && (d.active || (canRollBackTo(d) && !folder))}
-			<div class="toolbar" data-vanishes>
-				{#if d.active}
-					<button type="button" data-testid="redeploy" onclick={() => redeploy()} aria-disabled={busy || stale || locked ? 'true' : undefined} aria-describedby={stale ? 'act-stale' : locked ? 'act-locked' : undefined}>Redeploy</button>
-				{/if}
-				{#if canRollBackTo(d) && !folder}
-					<button type="button" data-testid="rollback" onclick={rollBack} aria-disabled={busy || stale || (locked && !isAdmin()) ? 'true' : undefined} aria-describedby={stale ? 'act-stale' : locked && !isAdmin() ? 'act-locked' : undefined}>Roll back to #{d.number}</button>
-				{/if}
-			</div>
 			{#if folder && !noStart && canRollBackTo(d)}<p class="hint">{FOLDER_REASON}</p>{/if}
 			{#if stale}<p id="act-stale" class="hint">{staleWhy}</p>{/if}
 			{#if locked && (d.active || !isAdmin())}<p id="act-locked" class="hint" data-testid="act-locked">{LOCKED_REFUSAL}</p>{/if}

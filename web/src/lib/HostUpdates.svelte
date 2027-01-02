@@ -1,4 +1,8 @@
 <script lang="ts">
+	import Line from './Line.svelte';
+	import Icon from './Icon.svelte';
+	import { screen } from './screen.svelte';
+	import RefreshButton from './RefreshButton.svelte';
 	// The Updates tab of the server (plans 0030 D10 and 0049 S6). Root does the work in its own unit; this card asks, then
 	// follows the job the server queued (its fixed texts are the outcome) and reads the status file for the details. It never
 	// says "done" before a run has ended, and after a restart it never says "done" until the server answers with a new boot.
@@ -309,7 +313,7 @@
 </script>
 
 <HostRun bind:this={dialog} />
-{#snippet refresh()}<button type="button" aria-label="Refresh server updates" onclick={() => poll()}>Refresh</button>{/snippet}
+{#snippet refresh()}<RefreshButton onclick={() => poll()} label="Refresh server updates" />{/snippet}
 <div bind:this={root} data-updates>
 	{#if s && on}
 		{#if reconnect}
@@ -331,7 +335,8 @@
 	<Card id="server-updates" title="Waiting updates" landmark={false}>
 		{#snippet actions()}
 			{#if s && on}
-				<button type="button" onclick={check} aria-disabled={busy ? 'true' : undefined} aria-describedby={busy && why1 ? 'host-why' : undefined}>Check for updates</button>
+				{const small = $derived(!screen.wide && installable(s))}
+				<button type="button" class={{ 'icon-only': small }} title={small ? 'Check for updates' : undefined} onclick={check} aria-disabled={busy ? 'true' : undefined} aria-describedby={busy && why1 ? 'host-why' : undefined}>{#if small}<Icon name="refresh" />{/if}<span class={{ sr: small }}>Check for updates</span></button>
 				{#if installable(s)}<button type="button" class="primary" onclick={install} aria-disabled={busy ? 'true' : undefined} aria-describedby={busy && why1 ? 'host-why' : undefined}>Install {countText}</button>{/if}
 			{:else}{@render refresh()}{/if}
 		{/snippet}
@@ -362,15 +367,21 @@
 							hideCaption
 							columns={[
 								{ key: 'name', label: 'Package' },
-								{ key: 'kind', label: 'Kind' },
-								{ key: 'from', label: 'Installed' },
-								{ key: 'to', label: 'New' }
+								{ key: 'kind', label: 'Kind', phone: 'state' },
+								{ key: 'from', label: 'Installed', phone: 'row' },
+								{ key: 'to', label: 'New', phone: 'row' }
 							]}
 							rows={pk}
 							rowKey={(p) => p.name}
 							rowLabel={(p) => p.name}
 							empty="Everything is up to date."
 						>
+							{#snippet phone(p)}
+								<Line facts={[p.from ? `${p.from} to ${p.to}` : `new package, ${p.to}`]}>
+									{#snippet name()}<code>{p.name}</code>{/snippet}
+									{#snippet badge()}{#if p.security}<Badge icon="high" word="Security" />{/if}{/snippet}
+								</Line>
+							{/snippet}
 							{#snippet cell(p, key)}
 								{#if key === 'name'}<code>{p.name}</code>
 								{:else if key === 'kind'}{#if p.security}<Badge icon="high" word="Security" />{:else}Other{/if}

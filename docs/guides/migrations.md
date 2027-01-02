@@ -26,7 +26,7 @@ In the menu, press **Projects**, then your project, then the card of the app. Th
 
 ### 2. Open Jobs
 
-On the app's page, on the **General** tab, press **Jobs**.
+On the app's page, press the **Jobs** tab.
 
 ![The page of the app web. Highlighted: the button Jobs.](images/migrations-2-jobs.webp)
 

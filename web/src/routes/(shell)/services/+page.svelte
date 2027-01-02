@@ -1,4 +1,8 @@
 <script lang="ts">
+	import Line from '../../../lib/Line.svelte';
+	import { screen } from '../../../lib/screen.svelte';
+	import { reveal } from '../../../lib/reveal';
+	import RefreshButton from '../../../lib/RefreshButton.svelte';
 	import { isAdmin } from '../../../lib/me.svelte';
 	import { serverPath, statusMark } from '../../../lib/servers';
 	import Mark from '../../../lib/Mark.svelte';
@@ -15,7 +19,6 @@
 	import Icon from '../../../lib/Icon.svelte';
 	import StateBadge from '../../../lib/StateBadge.svelte';
 	import Badge from '../../../lib/Badge.svelte';
-	import MenuButton from '../../../lib/MenuButton.svelte';
 	import PowerDialog from '../../../lib/PowerDialog.svelte';
 	import { powerEntries, type PowerService } from '../../../lib/power';
 	import ViewToggle from '../../../lib/ViewToggle.svelte';
@@ -229,6 +232,8 @@
 		collapsed = next;
 		writeCollapsed(next, browserStorage());
 	}
+	/** One button: it opens all while one is closed. */
+	const anyClosed = $derived(groups.some(([p]) => collapsed.has(p)));
 	function setAll(open: boolean) {
 		const next = open ? new Set<string>() : new Set(groups.map(([p]) => p));
 		collapsed = next;
@@ -242,11 +247,12 @@
 
 	const columns = [
 		{ key: 'name', label: 'Service' },
-		{ key: 'state', label: 'State' },
-		{ key: 'address', label: 'Address' },
-		{ key: 'last', label: 'Last deploy' }
+		{ key: 'state', label: 'State', phone: 'state' },
+		{ key: 'address', label: 'Address', phone: 'detail' },
+		{ key: 'last', label: 'Last deploy', phone: 'detail' },
+		{ key: 'act', label: 'Action' }
 	];
-	const colClasses = ['c-svc', 'c-state', 'c-addr', 'c-last'];
+	const colClasses = ['c-svc', 'c-state', 'c-addr', 'c-last', 'c-act'];
 	const utcClock = (ms: number) => new Date(ms).toISOString().slice(11, 16) + ' UTC';
 	/** The time of day of an event today's list shows ("02:23 UTC"). */
 	const timeOfDay = (iso: string) => (Number.isNaN(Date.parse(iso)) ? 'at an unknown time' : new Date(iso).toISOString().slice(11, 16) + ' UTC');
@@ -261,13 +267,13 @@
 
 <div class="head">
 	<div>
-		<p class="eyebrow"><a href="/">Projects</a> / List</p>
+		<p class="eyebrow"><a href="/projects">Projects</a> / List</p>
 		<PageHeading>Services</PageHeading>
 		{#if services && !error}<p class="sub">{services.length} {services.length === 1 ? 'service' : 'services'} in {groups.length} {groups.length === 1 ? 'project' : 'projects'} · loaded {utcClock(loadedAt)}</p>{/if}
 	</div>
 	<div class="actions">
-		<button type="button" onclick={() => !loading && load(true)} aria-disabled={loading ? 'true' : undefined}>Refresh</button>
-		{#if isAdmin()}<a class="primary" href="/services/new">New service</a>{/if}
+		<RefreshButton onclick={() => !loading && load(true)} busy={loading} />
+		{#if isAdmin()}<a class="primary" href="/services/new"><Icon name="plus" />New service</a>{/if}
 	</div>
 </div>
 
@@ -308,17 +314,22 @@
 	<div class="toolbar" role="group" aria-label="Filter services">
 		<label class="sr" for="svc-q">Filter by name or image</label>
 		<input class="search" id="svc-q" type="search" placeholder="Filter by name or image" bind:value={query} autocomplete="off" spellcheck="false" />
-		<ul class="chips" role="list">
+		{#if !screen.wide}
+			{const all = $derived(shown.every(([p]) => isOpen(p)))}
+			<button type="button" class="icon-only" title={all ? 'Collapse all projects' : 'Expand all projects'} onclick={() => !filtering && setAll(!all)} aria-disabled={filtering ? 'true' : undefined} aria-describedby={filtering ? 'tb-why' : undefined}><Icon name={all ? 'collapse' : 'expand'} /><span class="sr">{all ? 'Collapse all projects' : 'Expand all projects'}</span></button>
+		{/if}
+		<ul class="chips" role="list" {@attach reveal}>
 			{#each chips as c (c.key)}
 				<li><button type="button" class="chip" aria-pressed={chip === c.key} onclick={() => (chip = c.key)}>{c.label}{' '}<span class="n">{counts[c.key]}</span></button></li>
 			{/each}
 		</ul>
-		<div class="tb-r">
-			<ViewToggle list />
-			<button type="button" class="lnk" onclick={() => !filtering && setAll(true)} aria-disabled={filtering ? 'true' : undefined} aria-describedby={filtering ? 'tb-why' : undefined}>Expand all projects</button>
-			<button type="button" class="lnk" onclick={() => !filtering && setAll(false)} aria-disabled={filtering ? 'true' : undefined} aria-describedby={filtering ? 'tb-why' : undefined}>Collapse all projects</button>
-			{#if filtering}<span id="tb-why" class="sr">Not available while a filter is on: clear the filter first.</span>{/if}
-		</div>
+		{#if screen.wide}
+			<div class="tb-r">
+				<ViewToggle list />
+				<button type="button" class="lnk" onclick={() => !filtering && setAll(anyClosed)} aria-disabled={filtering ? 'true' : undefined} aria-describedby={filtering ? 'tb-why' : undefined}>{anyClosed ? 'Expand' : 'Collapse'} all projects</button>
+			</div>
+		{/if}
+		{#if filtering}<span id="tb-why" class="sr">Not available while a filter is on: clear the filter first.</span>{/if}
 	</div>
 	<p class="showing" role="status" data-testid="showing">{showing}{#if filtering && visible.length === 0}{' '}<button type="button" class="lnk" onclick={clearFilter}>Clear the filter</button>{/if}</p>
 
@@ -345,13 +356,41 @@
 					rowLabel={(r: Service) => r.service}
 					empty="No services."
 				>
+					{#snippet phone(r: Service)}
+						{const d = $derived(r.domains?.find((x) => x.primary) ?? r.domains?.[0])}
+						{const l = $derived(r.last_deploy)}
+						<Line
+							facts={[d ? `${d.unicode || d.name}${(r.domains?.length ?? 0) > 1 ? ` and ${(r.domains?.length ?? 0) - 1} more` : ''}` : r.public_port ? `${appAddress(r.public_port)} (plain HTTP, public port)` : 'not exposed', builtHere(r.image_ref) ? (r.git ? 'built from Git' : 'uploaded folder') : r.image_ref, r.lock && 'locked', r.server && r.server !== 'local' && `on ${r.server}${r.server_status && r.server_status !== 'connected' ? ` (${statusMark(r.server_status).word}: its state may be out of date)` : ''}`]}
+						>
+							{#snippet name()}<a href={servicePath(r)}>{r.name}</a>{/snippet}
+							{#snippet badge()}<StateBadge state={r.state} instances={r.instances} />{/snippet}
+							{#snippet note()}
+								{#if d && d.state !== 'secure'}<p><DomainState domain={d} />{#if d.state === 'needs_action' && d.message}{' · '}{splitHeading(d.message.heading).word}{/if}</p>{/if}
+								{#if r.restore_held}<p><b>Held after a restore</b></p>{/if}
+								{#if r.oom}<p><b>Out of memory {timeOfDay(r.oom.at)}</b></p>{/if}
+								{#if r.push_check}<p><Badge icon={r.push_check.commit ? 'info' : 'warn'} word={r.push_check.warning ? 'Check the source' : r.push_check.commit ? 'Newer commit' : 'Commits not checked'} /></p>{/if}
+								<div class="last">
+									<p>
+										{#if l}
+											<a href={deployPath(r.project, r.name, l.number)}>Deploy #{l.number}</a> · <Mark symbol={deployStatusInfo(l.status).symbol} icon={deployStatusInfo(l.status).icon} /> {l.status === 'running' ? 'Deploying' : deployStatusInfo(l.status).word} · <time datetime={l.finished_at ?? l.created_at}>{relative(l.finished_at ?? l.created_at, loadedAt)}</time>{#if l.status === 'failed' && l.app_safe === 'yes' && r.active_deploy && r.active_deploy !== l.number}{' · '}#{r.active_deploy} still serving{/if}
+										{:else}Never deployed{/if}
+									</p>
+									{#each rowMenu(r) as a (typeof a === 'string' ? a : a.label)}
+										{#if typeof a !== 'string'}
+											<button type="button" class="line-button" onclick={() => !a.disabled && a.onpick?.()} aria-disabled={a.disabled ? 'true' : undefined}><Icon name={a.label === 'Start' ? 'play' : 'stop'} />{a.label}<span class="sr">{' '}{r.service}</span></button>
+											{#if a.why}<p class="why">{a.why}</p>{/if}
+										{/if}
+									{/each}
+								</div>
+							{/snippet}
+						</Line>
+					{/snippet}
 					{#snippet cell(r: Service, key: string, mode: 'table' | 'cards')}
 						{#if key === 'name'}
 							<a href={servicePath(r)} class={{ 'long-name': r.name.length > 16 }}>{r.name}</a>
 							<span class="sl ell">{#if builtHere(r.image_ref)}{r.git ? 'Built from Git' : 'Uploaded folder'}{:else}<code>{r.image_ref}</code>{/if}</span>
 						{:else if key === 'state'}
-							{const menu = $derived(rowMenu(r))}
-							<span class="stm"><StateBadge state={r.state} instances={r.instances} />{#if menu.length}<MenuButton compact label="Actions for {r.service}" items={menu} />{/if}</span>
+							<StateBadge state={r.state} instances={r.instances} />
 							{#if r.lock}<span class="sl lockmark" data-testid="svc-locked"><Icon name="lock" /> Locked</span>{/if}
 							{#if r.restore_held}<span class="sl oom"><b>Held after a restore</b></span>{/if}
 							{#if r.push_check}<span class="sl" data-testid="svc-push-check"><Badge icon={r.push_check.commit ? 'info' : 'warn'} word={r.push_check.warning ? 'Check the source' : r.push_check.commit ? 'Newer commit' : 'Commits not checked'} /></span>{/if}
@@ -377,14 +416,24 @@
 								{#if l.status === 'running' || l.status === 'queued'}
 									<span class="res"><a href={deployPath(r.project, r.name, l.number)} class="badge-link"><Mark symbol={st.symbol} icon={st.icon} /> {l.status === 'queued' ? 'Queued' : 'Deploying'} #{l.number}</a></span>
 								{:else}
-									<span class="res"><a href={deployPath(r.project, r.name, l.number)}>#{l.number}</a> <span class={['nw', { 'bad-word': l.status === 'failed' }]}><Mark symbol={st.symbol} icon={st.icon} /> {st.word}</span></span>
+									<span class="res"><a href={deployPath(r.project, r.name, l.number)}>{#if mode === 'cards'}Deploy{' '}{/if}#{l.number}</a> <span class={['nw', { 'bad-word': l.status === 'failed' }]}><Mark symbol={st.symbol} icon={st.icon} /> {st.word}</span></span>
 								{/if}
 								<span class="sl">
-									<time datetime={at}>{relative(at, loadedAt)}</time>{#if mode === 'cards'}{' · '}{absolute(at)}{:else}<span class="sr">, {l.finished_at ? 'finished' : l.status === 'queued' ? 'queued' : 'started'} {absolute(at)}</span>{/if}{#if l.status === 'failed' && l.app_safe === 'yes' && r.active_deploy && r.active_deploy !== l.number}{' · '}#{r.active_deploy} still serving{/if}
+									<time datetime={at}>{relative(at, loadedAt)}</time>{#if mode === 'cards' && screen.wide}{' · '}{absolute(at)}{:else}<span class="sr">, {l.finished_at ? 'finished' : l.status === 'queued' ? 'queued' : 'started'} {absolute(at)}</span>{/if}{#if l.status === 'failed' && l.app_safe === 'yes' && r.active_deploy && r.active_deploy !== l.number}{' · '}#{r.active_deploy} still serving{/if}
 								</span>
 							{:else}
 								Never deployed
 							{/if}
+						{:else if key === 'act'}
+							<span class="act">
+								{#each rowMenu(r) as a (typeof a === 'string' ? a : a.label)}
+									{#if typeof a !== 'string'}
+										{const why = $derived(`why-${mode}-${r.service.replace('/', '-')}`)}
+										<button type="button" onclick={() => !a.disabled && a.onpick?.()} aria-disabled={a.disabled ? 'true' : undefined} aria-describedby={a.why ? why : undefined}><Icon name={a.label === 'Start' ? 'play' : 'stop'} />{a.label}<span class="sr">{' '}{r.service}</span></button>
+										{#if a.why}<span class="sl" id={why}>{a.why}</span>{/if}
+									{/if}
+								{/each}
+							</span>
 						{/if}
 					{/snippet}
 				</ResponsiveTable>
@@ -524,21 +573,33 @@
 	.tw {
 		padding: 0.25rem 1.125rem 0.625rem;
 	}
-	/* Four fixed shared widths, so the columns line up across projects. A long value is cut with an ellipsis (its full
+	/* Five fixed shared widths, so the columns line up across projects. A long value is cut with an ellipsis (its full
 	   text is in the title and in hidden text), never wrapped, so nothing scrolls sideways from 900 px up. */
 	.svc :global(col.c-svc) {
-		width: 30%;
+		width: 29%;
 	}
 	.svc :global(col.c-state) {
-		width: 17%;
+		width: 15%;
 	}
 	.svc :global(col.c-addr) {
-		width: 26%;
+		width: 24%;
 	}
 	.svc :global(col.c-last) {
-		width: 27%;
+		width: 19%;
 	}
-	/* The same four columns under every project: the header row is said to screen readers, not repeated on screen. */
+	.svc :global(col.c-act) {
+		width: 13%;
+	}
+	/* Narrow beside the menu: the badge and the button keep their width, the texts wrap. */
+	@media (min-width: 56.25rem) and (max-width: 75rem) {
+		.svc :global(col.c-state) {
+			width: 8.5rem;
+		}
+		.svc :global(col.c-act) {
+			width: 6.25rem;
+		}
+	}
+	/* The same five columns under every project: the header row is said to screen readers, not repeated on screen. */
 	.svc :global(thead) {
 		position: absolute;
 		width: 1px;
@@ -553,12 +614,11 @@
 	.svc :global(tbody th a) {
 		font-weight: 600;
 	}
-	/* The state, and beside it the row's menu (plan 0052). */
-	.stm {
+	/* Stop or Start, at the end of the row (plan 0052). */
+	.act {
 		display: flex;
 		flex-wrap: wrap;
-		align-items: center;
-		justify-content: space-between;
+		justify-content: flex-end;
 		gap: 0.25rem 0.5rem;
 	}
 	.sl {
@@ -613,6 +673,11 @@
 			line-clamp: unset;
 		}
 	}
+	/* The foot follows the last row without a strip between them. */
+	.proj :global(table),
+	.proj :global(.cards) {
+		margin-bottom: 0;
+	}
 	.pfoot {
 		margin: 0;
 		color: var(--muted);
@@ -624,5 +689,64 @@
 		display: inline-flex;
 		align-items: center;
 		min-height: var(--target);
+	}
+	/* A phone: the project is a heading and its services are lines in one card, not cards in a card. */
+	@media (max-width: 56.24rem) {
+		summary {
+			gap: 0.25rem 0.5rem;
+			padding: 0.5rem 0.75rem;
+		}
+		.tw {
+			padding: 0 0.75rem;
+		}
+		.tw :global(.lines li) {
+			padding: 0.875rem 0;
+		}
+		.tw :global(.cards) {
+			gap: 0;
+		}
+		.tw :global(.cards li) {
+			margin: 0;
+			padding: 0.875rem 0;
+			border: 0;
+			border-top: 1px solid var(--line);
+			border-radius: 0;
+			background: none;
+		}
+		/* The last deploy is one line: which and how it ended, and when at the other end. */
+		.tw :global(.cards dd:has(> .res)) {
+			display: flex;
+			flex-wrap: wrap;
+			justify-content: space-between;
+			align-items: baseline;
+			gap: 0 0.75rem;
+		}
+		.tw :global(.cards li:first-child) {
+			border-top: 0;
+		}
+	}
+	@media (max-width: 56.24rem) {
+		.toolbar .search {
+			flex: 1 1 0;
+			min-width: 8rem;
+		}
+		.toolbar .chips {
+			flex-basis: 100%;
+		}
+	}
+	.last {
+		display: flex;
+		flex-wrap: wrap;
+		align-items: center;
+		justify-content: space-between;
+		gap: 0.25rem 0.75rem;
+	}
+	.last > p:first-child {
+		flex: 1;
+		min-width: 10rem;
+	}
+	.why {
+		flex-basis: 100%;
+		color: var(--muted);
 	}
 </style>

@@ -1,4 +1,5 @@
 <script lang="ts">
+	import Line from '../../../../../../../lib/Line.svelte';
 	import StatusIcon from '../../../../../../../lib/StatusIcon.svelte';
 	// Service > Environment (plan 0005 step 13). The rows are loaded once when the page opens (services.env_get);
 	// nothing polls. The variables are one text, NAME=value on each line. A saved secret's value is never in it: Show
@@ -268,11 +269,11 @@
 	const contextRows = $derived(contextVars(svc.environment));
 	const columns = [
 		{ key: 'name', label: 'Name' },
-		{ key: 'value', label: 'Value' }
+		{ key: 'value', label: 'Value', phone: 'row' }
 	];
 	const contextColumns = [
 		{ key: 'name', label: 'Name' },
-		{ key: 'value', label: 'Value' }
+		{ key: 'value', label: 'Value', phone: 'row' }
 	];
 	const nothingToSave = $derived(!dirty && !(lost && rows.length > 0));
 
@@ -339,6 +340,11 @@
 
 			{#if !may}
 				{#if !lost}<ResponsiveTable caption="Environment variables of {ctx.ref}" hideCaption {columns} rows={env.vars} rowKey={(v: { name: string }) => v.name} rowLabel={(v: { name: string }) => v.name} empty="No variables.">
+					{#snippet phone(v: EnvGet['vars'][number])}
+						<Line facts={[v.secret ? 'Secret, hidden' : v.value]}>
+							{#snippet name()}<code>{v.name}</code>{/snippet}
+						</Line>
+					{/snippet}
 					{#snippet cell(v: EnvGet['vars'][number], key: string)}
 						{#if key === 'name'}<code class="wrap">{v.name}</code>{:else if v.secret}<span class="muted">Secret, hidden</span>{:else}<code class="wrap">{v.value}</code>{/if}
 					{/snippet}
@@ -391,6 +397,11 @@
 	<summary>Set by ServerDock ({contextRows.length})</summary>
 	<p class="hint">Read-only. These are added to every container after your variables, and cannot be changed or removed. Names starting with <code>SD_</code> are reserved.</p>
 	<ResponsiveTable caption="Variables set by ServerDock" hideCaption columns={contextColumns} rows={contextRows} rowKey={(r: { name: string }) => r.name} rowLabel={(r: { name: string }) => r.name} empty="None.">
+		{#snippet phone(r: { name: string; value: string; note?: string })}
+			<Line facts={[r.value, r.name === 'SD_ENV' && r.note]}>
+				{#snippet name()}<code>{r.name}</code>{/snippet}
+			</Line>
+		{/snippet}
 		{#snippet cell(r: { name: string; value: string; note?: string }, key: string)}
 			{#if key === 'name'}<code>{r.name}</code>{:else if r.name === 'SD_ENV'}<code>{r.value}</code><span class="small">{r.note}</span>{:else}{r.value}{/if}
 		{/snippet}

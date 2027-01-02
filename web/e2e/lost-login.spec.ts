@@ -72,7 +72,7 @@ test('A reset code gives a new password and authenticator', async ({ page, serve
 	await sound(page, 'the reset recovery codes');
 	await page.getByRole('checkbox').check();
 	await page.getByRole('button', { name: /Continue|Finish|Go to/ }).last().click();
-	await expect(h1(page, 'Your projects')).toBeVisible();
+	await expect(h1(page, 'Home')).toBeVisible();
 	expect(server.query<{ n: number }>("SELECT count(*) AS n FROM audit_log WHERE action = 'auth.login_reset_complete'")[0].n).toBeGreaterThan(0);
 
 	// The code works once.

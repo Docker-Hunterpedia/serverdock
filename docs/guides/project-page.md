@@ -53,7 +53,7 @@ Press **Create** (1), then choose what to add (2). **Application**, **Database**
 
 ### 7. Look at the page of a service
 
-Press the name on the card of **web**. Its page has five tabs: **General**, **Deploys**, **Logs**, **Monitoring** and **Environment**. Some have pages of their own below them, such as **Domains**, **Protection** and **Jobs** under **General**.
+Press the name on the card of **web**. Its page has a row of tabs: **General**, **Domains**, **Deploys**, **Builds**, **Logs**, **Monitoring**, **Environment**, **Protection** and **Jobs**. Which of them show depends on the kind of service and on what you may do.
 
 **General** shows what runs, then everything that is set up.
 
@@ -90,6 +90,6 @@ Go back to the project and press **Grid** (1). It shows the same services as a l
 | What you see | What to do |
 |---|---|
 | **Project not found** | It may have been deleted. Press **Back to your projects**. |
-| **Status unknown: could not load the project** | Press **Refresh**. |
+| **Status unknown: could not load the project** | Press **Refresh** (the button with two arrows). |
 | **The connections between the services could not be read** | The cards are right, only the lines are missing. Press **Refresh**. |
 | No **Create** button | Only an administrator creates services. |

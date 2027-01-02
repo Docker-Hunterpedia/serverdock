@@ -43,7 +43,7 @@ With a domain, an app whose first visitor makes the account gets a site login in
 
 ### 5. Install
 
-When the domain is in a stored [Cloudflare zone](dns-cloudflare.md) and the server's public address is entered in **All settings > DNS**, **Create the DNS record for me** (1) makes the record (API: `create_dns`). If Cloudflare does not make it, the app is installed all the same, the page says so, and **Create record** on the domain's page tries again. Leave **Deploy now** (2) ticked and press **Install Uptime Kuma** (3).
+When the domain is in a stored [Cloudflare zone](dns-cloudflare.md) and the server's public address is entered in **Settings > DNS**, **Create the DNS record for me** (1) makes the record (API: `create_dns`). If Cloudflare does not make it, the app is installed all the same, the page says so, and **Create record** on the domain's page tries again. Leave **Deploy now** (2) ticked and press **Install Uptime Kuma** (3).
 
 ![The end of the install form. Highlighted: 1, Create the DNS record for me; 2, Deploy now; 3, Install Uptime Kuma.](images/templates-5-install.webp)
 

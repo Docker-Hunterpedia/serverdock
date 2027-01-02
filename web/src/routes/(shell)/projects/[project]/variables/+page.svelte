@@ -1,4 +1,8 @@
 <script lang="ts">
+	import Line from '../../../../../lib/Line.svelte';
+	import Icon from '../../../../../lib/Icon.svelte';
+	import MoreMenu from '../../../../../lib/MoreMenu.svelte';
+	import { screen } from '../../../../../lib/screen.svelte';
 	import { warningSentence } from '../../../../../lib/pushcheck';
 	// The shared variables of a project (plan 0051 D4, D11). Names and users are read with the page; a value only after
 	// a one-time code, one set at a time, and it is forgotten when the page is left or unloaded.
@@ -273,9 +277,9 @@
 
 	const columns = [
 		{ key: 'name', label: 'Name' },
-		{ key: 'value', label: 'Value' },
-		{ key: 'used', label: 'Used by' },
-		{ key: 'more', label: 'Actions' }
+		{ key: 'value', label: 'Value', phone: 'detail' },
+		{ key: 'used', label: 'Used by', phone: 'row' },
+		{ key: 'more', label: 'Actions', phone: 'action' }
 	];
 	function menu(s: Scope, v: Variable): MenuEntry[] {
 		const copyEntry: MenuEntry = { label: 'Copy reference', onpick: () => void copy(s, v.name) };
@@ -283,13 +287,6 @@
 		return [{ label: 'Change value', onpick: () => edit(s, v.name) }, copyEntry, 'separator', { label: 'Delete', danger: true, onpick: () => void remove(s, v) }];
 	}
 </script>
-
-<div class="top">
-	<p class="note">Values that several services share. Write a reference in a service's variable to use one.</p>
-	<div class="actions">
-		{#if isAdmin() && sets}<button type="button" class="primary" onclick={() => edit('environment')}>Add variable</button>{/if}
-	</div>
-</div>
 
 {#if error}<p class="note" role="alert">{error}</p>{/if}
 <p class="note" id="vars-said" role="status" tabindex="-1">{status}</p>
@@ -310,21 +307,29 @@
 		</div>
 	{/if}
 
-	{#if !stale.length && sets.scopes.some((s) => s.variables.length)}
-		<p class="note"><StatusIcon name="ok" /> All services run with the current values.</p>
-	{/if}
-
-	{#each [['project', 'Project variables', 'The same in every environment.'], ['environment', `Environment variables: ${environment}`, `Only for ${environment}.`]] as const as [s, title, explain] (s)}
+	{#each [['project', 'Project variables', 'Shared by the services of every environment.'], ['environment', `Environment variables: ${environment}`, `Only for ${environment}.`]] as const as [s, title, explain] (s)}
 		<div class="vars">
 			<Card id="vars-{s}" {title}>
 				{#snippet actions()}
 					{#if isAdmin()}
-						{#if of(s)?.variables.length}<button type="button" onclick={() => (shown[s] ? (shown = { ...shown, [s]: undefined }) : withCode(s))}>{shown[s] ? 'Hide values' : 'Reveal values'}<span class="sr"> of {s} variables</span></button>{/if}
-						<button type="button" onclick={() => asText(s)}>Edit as .env<span class="sr">, {s} variables</span></button>
+						{#if of(s)?.variables.length}<button type="button" class={{ 'icon-only': !screen.wide }} title={screen.wide ? undefined : shown[s] ? 'Hide values' : 'Reveal values'} onclick={() => (shown[s] ? (shown = { ...shown, [s]: undefined }) : withCode(s))}>{#if !screen.wide}<Icon name={shown[s] ? 'eyeoff' : 'eye'} />{/if}<span class={{ sr: !screen.wide }}>{shown[s] ? 'Hide values' : 'Reveal values'}</span><span class="sr"> of {s} variables</span></button>{/if}
+						{#if screen.wide || s === 'project'}<button type="button" onclick={() => asText(s)}>Edit as .env<span class="sr">, {s} variables</span></button>{/if}
+						{#if s === 'environment'}<button type="button" class="primary" onclick={() => edit('environment')}>Add variable</button>{/if}
+						{#if !screen.wide && s === 'environment'}<MoreMenu label="More for the environment variables" items={[{ label: 'Edit as .env', icon: 'services', onpick: () => asText(s) }]} />{/if}
 					{/if}
 				{/snippet}
-				<p class="note">{explain} Write <code>{ref(s, 'NAME')}</code> to use one.</p>
+				<p class="note">{explain} Write <code>{ref(s, 'NAME')}</code> in a service’s variable to use one.</p>
+				{#if s === 'project' && !stale.length && sets.scopes.some((x) => x.variables.length)}
+					<p class="note"><StatusIcon name="ok" /> All services run with the current values.</p>
+				{/if}
 				<ResponsiveTable caption={title} hideCaption {columns} rows={of(s)?.variables ?? []} rowKey={(v) => v.name} rowLabel={(v) => v.name} empty="No variables yet.">
+					{#snippet phone(v: Variable)}
+						{const shownValue = $derived(valueOf(s, v.name))}
+						<Line about="for {v.name}" menu={menu(s, v)} facts={[v.used_by.length ? `used by ${listed(v.used_by)}` : 'no service uses it']}>
+							{#snippet name()}<code>{v.name}</code>{/snippet}
+							{#snippet note()}{#if shownValue !== undefined}<code>{shownValue}</code>{:else}<span aria-hidden="true">••••••••</span><span class="sr">Hidden</span>{/if}{/snippet}
+						</Line>
+					{/snippet}
 					{#snippet cell(v: Variable, key: string)}
 						{#if key === 'name'}<code class="brk">{v.name}</code>
 						{:else if key === 'value'}{const shownValue = $derived(valueOf(s, v.name))}{#if shownValue !== undefined}<code class="brk">{shownValue}</code>{:else}<span aria-hidden="true" class="hidden">••••••••</span><span class="sr">Hidden</span>{/if}
@@ -384,13 +389,6 @@
 </Dialog>
 
 <style>
-	.top {
-		display: flex;
-		flex-wrap: wrap;
-		align-items: center;
-		justify-content: space-between;
-		gap: 0.75rem;
-	}
 	.apply {
 		display: flex;
 		flex-wrap: wrap;
@@ -426,5 +424,13 @@
 	}
 	.actions {
 		justify-content: flex-end;
+	}
+	@media (max-width: 56.24rem) {
+		:global(.panel-head:has(> h2[id^='vars-'])) {
+			flex-wrap: wrap;
+		}
+		:global(.panel-head > h2[id^='vars-']) {
+			flex: 1 0 9rem;
+		}
 	}
 </style>

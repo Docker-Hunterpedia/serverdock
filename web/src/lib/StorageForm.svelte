@@ -1,4 +1,6 @@
 <script lang="ts">
+	import { screen } from './screen.svelte';
+	import Line from './Line.svelte';
 	import StatusIcon from './StatusIcon.svelte';
 	import Mark from './Mark.svelte';
 	// Service > Settings > Storage (plan 0005 step 14): the mounts of the service, what is saved and what is not.
@@ -281,6 +283,19 @@
 			<h3>No mounts</h3>
 			<p>Every deploy starts with an empty file system: data written inside the container is lost when it is replaced. Add a volume for data you keep, such as a database folder.</p>
 		</div>
+	{:else if !screen.wide}
+		<ul class="mounts-phone" role="list" aria-label="Mounts of {ctx.ref}" data-testid="mounts">
+			{#each shown as r (r.key)}
+				{const st = $derived(STATE_WORDS[r.state])}
+				<li data-mount={sourceOf(r)}>
+					<Line facts={[r.kind === 'bind' ? 'Bind' : 'Volume', `at ${r.target}`, r.read_only ? 'read-only' : 'read-write', r.state === 'detached' && 'removed from the service: the data is kept; add the same name to reattach it']}>
+						{#snippet name()}<code>{sourceOf(r)}</code>{/snippet}
+						{#snippet badge()}<span><Mark symbol={st.symbol} icon={st.icon} /> {st.word}</span>{/snippet}
+						{#snippet action()}<button type="button" class="line-button" id="m-act-{r.key}" onclick={() => change(r)} aria-disabled={busy ? 'true' : undefined}>{act(r)}<span class="sr"> {sourceOf(r)}</span></button>{/snippet}
+					</Line>
+				</li>
+			{/each}
+		</ul>
 	{:else}
 		<table class="rt s64" data-testid="mounts">
 			<caption>Mounts of {ctx.ref}</caption>
@@ -464,5 +479,17 @@
 		td.nolabel::before {
 			display: none;
 		}
+	}
+	.mounts-phone {
+		margin: 0 0 1rem;
+		padding: 0;
+		list-style: none;
+	}
+	.mounts-phone li {
+		padding: 0.875rem 0;
+		border-top: 1px solid var(--line);
+	}
+	.mounts-phone li:first-child {
+		border-top: 0;
 	}
 </style>

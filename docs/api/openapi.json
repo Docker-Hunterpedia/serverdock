@@ -10420,6 +10420,73 @@
         ],
         "type": "object"
       },
+      "DeploysRecentInput": {
+        "additionalProperties": false,
+        "properties": {
+          "limit": {
+            "description": "how many deploys, newest first (1 to 20; default 8)",
+            "type": "integer"
+          }
+        },
+        "type": "object"
+      },
+      "DeploysRecentOutput": {
+        "additionalProperties": false,
+        "properties": {
+          "deploys": {
+            "items": {
+              "additionalProperties": false,
+              "properties": {
+                "active": {
+                  "description": "this is the service's live deploy",
+                  "type": "boolean"
+                },
+                "created_at": {
+                  "type": "string"
+                },
+                "finished_at": {
+                  "type": "string"
+                },
+                "image_ref": {
+                  "type": "string"
+                },
+                "kind": {
+                  "description": "deploy, redeploy, rollback or auto_update",
+                  "type": "string"
+                },
+                "number": {
+                  "type": "integer"
+                },
+                "service": {
+                  "description": "\u003cproject\u003e/\u003cservice\u003e",
+                  "type": "string"
+                },
+                "started_at": {
+                  "type": "string"
+                },
+                "status": {
+                  "description": "queued, running, succeeded, failed, cancelled or superseded",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "service",
+                "number",
+                "kind",
+                "status",
+                "active",
+                "created_at"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "deploys"
+        ],
+        "type": "object"
+      },
       "DnsAddressSetInput": {
         "additionalProperties": false,
         "properties": {
@@ -24430,7 +24497,12 @@
       },
       "MetricsTopInput": {
         "additionalProperties": false,
-        "properties": {},
+        "properties": {
+          "all": {
+            "description": "true: every service that is measured, and each of their containers, instead of the five busiest",
+            "type": "boolean"
+          }
+        },
         "type": "object"
       },
       "MetricsTopOutput": {
@@ -24440,8 +24512,46 @@
             "description": "false when the collector is off",
             "type": "boolean"
           },
+          "containers": {
+            "description": "with all: the running containers of these services",
+            "items": {
+              "additionalProperties": false,
+              "properties": {
+                "cpu_pct": {
+                  "description": "CPU as a percentage of one core, one decimal; left out when not read",
+                  "type": [
+                    "number",
+                    "null"
+                  ]
+                },
+                "id": {
+                  "description": "the container's full id",
+                  "type": "string"
+                },
+                "mem_bytes": {
+                  "description": "memory without the page cache, in bytes; left out when not read",
+                  "type": [
+                    "integer",
+                    "null"
+                  ]
+                },
+                "mem_limit_bytes": {
+                  "description": "the service's memory limit, in bytes, when it has one; left out for an extra process",
+                  "type": [
+                    "integer",
+                    "null"
+                  ]
+                }
+              },
+              "required": [
+                "id"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
           "items": {
-            "description": "at most 5 services, by CPU (highest first, unknown last), then memory",
+            "description": "by CPU (highest first, unknown last), then memory: at most 5 services, or all measured ones with all",
             "items": {
               "additionalProperties": false,
               "properties": {
@@ -24477,6 +24587,13 @@
               "type": "object"
             },
             "type": "array"
+          },
+          "mem_total_bytes": {
+            "description": "with all: the server's memory, in bytes; left out when not read",
+            "type": [
+              "integer",
+              "null"
+            ]
           },
           "note": {
             "type": "string"
@@ -81903,6 +82020,188 @@
         "x-sd-session-only": false
       }
     },
+    "/api/v1/actions/deploys.recent": {
+      "post": {
+        "operationId": "deploys.recent",
+        "parameters": [
+          {
+            "description": "1: report what the action would do, run nothing (only for actions with a dry run)",
+            "in": "header",
+            "name": "SD-Dry-Run",
+            "required": false,
+            "schema": {
+              "enum": [
+                "1"
+              ],
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DeploysRecentInput"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "audit": {
+                      "enum": [
+                        "recorded",
+                        "unrecorded",
+                        "not_audited"
+                      ],
+                      "type": "string"
+                    },
+                    "data": {
+                      "$ref": "#/components/schemas/DeploysRecentOutput"
+                    },
+                    "plan": {
+                      "properties": {
+                        "steps": {
+                          "items": {
+                            "type": "string"
+                          },
+                          "type": "array"
+                        },
+                        "summary": {
+                          "type": "string"
+                        }
+                      },
+                      "type": "object"
+                    },
+                    "request_id": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "request_id",
+                    "audit"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "The action ran (or, with SD-Dry-Run, its plan)."
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (invalid_input)."
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (unauthenticated, token_expired, idle_expired, absolute_expired or revoked)."
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (denied, mfa_required, confirm, csrf or origin)."
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (unknown_action or not_found)."
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (conflict or needs_ack)."
+          },
+          "421": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (misdirected)."
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (rate_limited)."
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (action_failed)."
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (audit_unavailable, busy or unavailable)."
+          }
+        },
+        "security": [
+          {
+            "cookieAuth": []
+          },
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "The newest deploys of all services, for the Home page.",
+        "tags": [
+          "deploys"
+        ],
+        "x-sd-removes-access": false,
+        "x-sd-risk": "read",
+        "x-sd-scope": "read",
+        "x-sd-sensitive": false,
+        "x-sd-session-only": false
+      }
+    },
     "/api/v1/actions/dns.address_set": {
       "post": {
         "operationId": "dns.address_set",
@@ -103358,7 +103657,7 @@
             "bearerAuth": []
           }
         ],
-        "summary": "The five busiest services right now: CPU (% of one core) and memory from the newest sample of the last minute. Unknown figures are left out.",
+        "summary": "The five busiest services right now: CPU (% of one core) and memory from the newest sample of the last minute. Unknown figures are left out. With all, every measured service and its containers.",
         "tags": [
           "metrics"
         ],

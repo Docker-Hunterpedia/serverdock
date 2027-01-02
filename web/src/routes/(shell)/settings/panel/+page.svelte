@@ -1,4 +1,7 @@
 <script lang="ts">
+	import { screen } from '../../../../lib/screen.svelte';
+	import ActionRow from '../../../../lib/ActionRow.svelte';
+	import RefreshButton from '../../../../lib/RefreshButton.svelte';
 	// Settings > Panel address (plan 0006 step 13, UI item 6): the panel domain, its state and the
 	// break-glass switch that keeps the IP address working. Saving and clearing need a fresh
 	// code (step-up). The page asks again only while the domain is "Setting up" and the page is
@@ -380,17 +383,29 @@
 			{/if}
 			{#if st.records?.length}<RecordList records={st.records} />{/if}
 			{#if zone && !showForm}
-				<div class="actions"><button type="button" onclick={setRecord} aria-disabled={busy ? 'true' : undefined}>{st.records?.length ? 'Fix the DNS record' : 'Create the DNS record'}</button></div>
+				<ActionRow name="DNS record">
+					Sets the panel’s record at Cloudflare, so the name points at this server.
+					{#snippet action()}<button type="button" onclick={setRecord} aria-disabled={busy ? 'true' : undefined}>{st?.records?.length ? 'Fix the DNS record' : 'Create the DNS record'}</button>{/snippet}
+				</ActionRow>
 			{/if}
 			{#if stale || poller.stopped}
-				<div class="actions"><button type="button" onclick={restart}>Refresh</button></div>
+				<div class="actions"><RefreshButton onclick={restart} /></div>
 			{/if}
 			{#if !showForm}
-				<div class="actions">
-					{#if !trusted}<button type="button" onclick={checkDns} aria-disabled={checking ? 'true' : undefined}>Check DNS</button>{/if}
-					<button type="button" id="change-btn" onclick={openForm}>Change panel domain</button>
-					<button type="button" onclick={clearDomain} aria-disabled={busy ? 'true' : undefined}>Clear panel domain</button>
-				</div>
+				{#if !trusted}
+					<ActionRow name="Check DNS">
+						Looks the domain up and says where it points.
+						{#snippet action()}<button type="button" onclick={checkDns} aria-disabled={checking ? 'true' : undefined}>Check DNS</button>{/snippet}
+					</ActionRow>
+				{/if}
+				<ActionRow name="Another domain">
+					Moves the panel to a different name.
+					{#snippet action()}<button type="button" id="change-btn" onclick={openForm}>Change panel domain</button>{/snippet}
+				</ActionRow>
+				<ActionRow name="No domain">
+					The panel is then reached by the server’s IP address.
+					{#snippet action()}<button type="button" onclick={clearDomain} aria-disabled={busy ? 'true' : undefined}>Clear panel domain</button>{/snippet}
+				</ActionRow>
 				{#if result}<div class="result"><DnsResult {result} /></div>{/if}
 			{/if}
 		{/if}
@@ -423,7 +438,7 @@
 		<h2 id="keep-h">IP address</h2>
 		<label class="chk">
 			<input type="checkbox" role="switch" id="keep-switch" checked={keepOn} aria-disabled={flag || busy ? 'true' : undefined} aria-describedby="keep-h2" onchange={toggleKeep} onclick={(e) => { if (flag || busy) e.preventDefault(); }} />
-			Keep the panel working on the IP address{' '}<span aria-hidden="true" class="onoff">· {keepOn ? 'On' : 'Off'}</span>
+			Keep the panel working on the IP address{' '}<span aria-hidden="true" class="onoff">{#if screen.wide}·{' '}{/if}{keepOn ? 'On' : 'Off'}</span>
 		</label>
 		<p class="hint" id="keep-h2">
 			{#if flag}On, set by the server flag <code>--panel-keep-ip</code>. The switch can't be changed here. Remove the flag and restart ServerDock to change it.
@@ -463,5 +478,15 @@
 		width: 1.25rem;
 		height: 1.25rem;
 		margin: 0;
+	}
+	@media (max-width: 56.24rem) {
+		.chk:has(.onoff) {
+			display: grid;
+			grid-template-columns: auto minmax(0, 1fr);
+			column-gap: 0.5rem;
+		}
+		.chk .onoff {
+			grid-column: 2;
+		}
 	}
 </style>

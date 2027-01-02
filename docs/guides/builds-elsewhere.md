@@ -2,7 +2,7 @@
 
 By default an app from Git is built on the panel's server. You can have it built on a connected server, or by GitHub Actions, so that a small server spends nothing on builds, or because the app's server has another processor (arm64). ServerDock does not emulate processors: a build always runs on a machine with the processor of the app's server, and is refused otherwise.
 
-A **builder** is a server that builds images for other servers. You choose it under **All settings > Builds**. GitHub Actions is set up on an app's **Deploys > Builds** page.
+A **builder** is a server that builds images for other servers. You choose it under **Settings > Builds**. GitHub Actions is set up on an app's **Builds** tab.
 
 **You need:** to be a signed-in administrator. For a builder: a [connected server](add-a-server.md) with the right processor and its root console. For GitHub Actions: a repository on GitHub and a panel that GitHub can reach.
 
@@ -18,11 +18,11 @@ On the connected server's **own console**, as root, run:
 serverdock-agent builder on --memory 4096 --cpus 2000 --cache 10240
 ```
 
-Memory and cache are in MB, `--cpus` in thousandths of a processor. Without flags it takes half of the machine's memory and processors and 5 GB of cache. These limits are its own; the limits under **All settings > Builds** count for the panel's server.
+Memory and cache are in MB, `--cpus` in thousandths of a processor. Without flags it takes half of the machine's memory and processors and 5 GB of cache. These limits are its own; the limits under **Settings > Builds** count for the panel's server.
 
 ### 2. Choose it in the panel
 
-Press **All settings**, then **Builds**. On the card **Builder servers**, choose the server for its processor (1) and press **Save builders** (2).
+In the menu, press the heading **Settings**, then the card **Builds**. On the card **Builder servers**, choose the server for its processor (1) and press **Save builders** (2).
 
 ![The card Builder servers with the server web1 chosen for amd64. Highlighted: 1, Builder for amd64; 2, Save builders.](images/builds-elsewhere-1-builds-card.webp)
 
@@ -43,7 +43,7 @@ GitHub builds the image, puts it in GitHub's registry `ghcr.io` and calls your p
 
 ### 1. Start
 
-Open the app, press **Deploys**, then **Builds**, then **Build in GitHub Actions**.
+Open the app, press its **Builds** tab, then **Build in GitHub Actions**.
 
 ![The Builds page of an app. Highlighted: Build in GitHub Actions.](images/builds-elsewhere-2-open.webp)
 
@@ -81,7 +81,7 @@ In the GitHub repository, open **Settings**, then **Environments**, and make the
 
 ### 7. Save the workflow file
 
-Press **Download the file** (1) or **Copy the text** (2), and save it in your repository at the path the card shows. Commit and push. GitHub then builds, and the deploy appears on the app's **Deploys** page.
+Press **Download the file** (1) or **Copy the text** (2), and save it in your repository at the path the card shows. Commit and push. GitHub then builds, and the deploy appears on the app's **Deploys** tab.
 
 ![Step 6 of the card. Highlighted: 1, Download the file; 2, Copy the text.](images/builds-elsewhere-8-file.webp)
 
@@ -93,7 +93,7 @@ The hook takes only a digest of the app's own image repository, then deploys it 
 
 | What you see | What to do |
 |---|---|
-| The build fails because the builder is offline or too old | Bring the server back or update its agent, or choose **None chosen** under **All settings > Builds**. |
+| The build fails because the builder is offline or too old | Bring the server back or update its agent, or choose **None chosen** under **Settings > Builds**. |
 | A build is refused because of the processor | Choose a builder with the processor of the app's server. |
 | The workflow cannot reach the panel | The panel needs a domain with a certificate GitHub trusts: [give the panel a domain](first-deploy.md#give-the-panel-a-domain-recommended). |
 | The hook refuses the deploy | The card on the **Builds** page shows when a call was last refused and why. Check that the image is the app's own repository and new. |

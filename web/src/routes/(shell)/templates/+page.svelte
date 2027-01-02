@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { reveal } from '../../../lib/reveal';
 	// The catalog that comes with ServerDock, and the projects installed from it. Nothing is fetched from anywhere else.
 	import { onMount } from 'svelte';
 	import { page } from '$app/state';
@@ -50,7 +51,6 @@
 
 <div class="head">
 	<div>
-		<p class="eyebrow">Projects</p>
 		<PageHeading>Templates</PageHeading>
 		<p class="sub">Ready apps. Choose one, give it a name, and ServerDock sets up its services, database and passwords.</p>
 	</div>
@@ -69,7 +69,7 @@
 	{:else}
 		<label class="sr" for="tpl-q">Search templates</label>
 		<input id="tpl-q" class="search big" type="search" placeholder="Search {templates.length} templates" bind:value={query} oninput={() => (limit = PAGE)} autocomplete="off" spellcheck="false" />
-		<ul class="chips" role="list" aria-label="Categories">
+		<ul class="chips" role="list" aria-label="Categories" {@attach reveal}>
 			<li><button type="button" class="chip" aria-pressed={!category} onclick={() => show('')}>All</button></li>
 			{#if catalog.installed.length}<li><button type="button" class="chip" aria-pressed={category === INSTALLED} onclick={() => show(INSTALLED)}>Installed {catalog.installed.length}</button></li>{/if}
 			{#each categories as c (c)}<li><button type="button" class="chip" aria-pressed={category === c} onclick={() => show(category === c ? '' : c)}>{c}</button></li>{/each}

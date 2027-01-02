@@ -1,4 +1,8 @@
 <script lang="ts">
+	import { reveal } from '../../../../lib/reveal';
+	import Empty from '../../../../lib/Empty.svelte';
+	import Icon, { type NavIcon } from '../../../../lib/Icon.svelte';
+	import RefreshButton from '../../../../lib/RefreshButton.svelte';
 	import { getService } from '../../../../lib/services';
 	import { deployLines } from '../../../../lib/pushcheck';
 	// The frame of one project's pages (plan 0051): its name, what can be created, the tabs, and the menu of a service.
@@ -58,13 +62,13 @@
 	const fresh = $derived(!ctx.known && isAdmin() && page.url.searchParams.has('new') && /^[a-z][a-z0-9-]{0,29}$/.test(project));
 	const held = $derived(ctx.list.filter((s) => s.restore_held).map((s) => s.service));
 	const root = $derived(`/projects/${encodeURIComponent(project)}`);
-	const TABS = [
-		['', 'Canvas'],
-		['grid', 'Grid'],
-		['variables', 'Variables'],
-		['networks', 'Networks'],
-		['previews', 'Previews'],
-		['settings', 'Settings']
+	const TABS: [string, string, NavIcon][] = [
+		['', 'Canvas', 'arrange'],
+		['grid', 'Grid', 'overview'],
+		['variables', 'Variables', 'code'],
+		['networks', 'Networks', 'link'],
+		['previews', 'Previews', 'eye'],
+		['settings', 'Settings', 'settings']
 	];
 	const create: MenuEntry[] = [
 		...createEntries(project, show),
@@ -193,7 +197,7 @@
 <div class="head">
 	<div>
 		<!-- With room for it, the bar above says the same. -->
-		{#if !screen.wide}<p class="eyebrow"><a href="/">Projects</a>{#if ctx.ref?.environment_of}{' '}/ {base}{/if}</p>{/if}
+		{#if !screen.wide}<p class="eyebrow"><a href="/projects">Projects</a>{#if ctx.ref?.environment_of}{' '}/ {base}{/if}</p>{/if}
 		<PageHeading>{ctx.known || fresh ? ctx.title || project : 'Project not found'}</PageHeading>
 		{#if ctx.services && fresh}<p class="sub">New project. It is saved with its first service.</p>{/if}
 		{#if ctx.services && ctx.known}<p class="sub">{#if ctx.title}Address name: {base}{' · '}{/if}{ctx.list.length} {ctx.list.length === 1 ? 'service' : 'services'}{#if ctx.ref?.environment}{' · '}{ctx.ref.environment}{#if ctx.ref.environment_of}{' '}of {base}{/if}{/if}{#if server}{' · '}on {server}{/if}</p>{/if}
@@ -202,18 +206,20 @@
 	{#if ctx.known}
 		<div class="actions">
 			<GuideLink href={guide[0]} about={guide[1]} />
-			{#if !ownPage || !ctx.services}<button type="button" onclick={() => !ctx.loading && ctx.load(true)} aria-disabled={ctx.loading ? 'true' : undefined}>Refresh</button>{/if}
+			{#if !ownPage || !ctx.services}<RefreshButton onclick={() => !ctx.loading && ctx.load(true)} busy={ctx.loading} />{/if}
 			{#if isAdmin()}<div class="create"><MenuButton label="Create" icon="plus" items={create} /></div>{/if}
 		</div>
 	{/if}
 </div>
 
 {#if ctx.known}
-	<nav aria-label="Project pages" class="tabs" bind:this={tabs}>
-		{#each TABS as [seg, label] (seg)}
-			{const href = $derived(seg ? `${root}/${seg}` : root)}
-			<a {href} aria-current={page.url.pathname.replace(/\/$/, '') === href ? 'page' : undefined}>{label}</a>
-		{/each}
+	<nav aria-label="Project pages" class="tabstrip" {@attach reveal} bind:this={tabs}>
+		<ul role="list">
+			{#each TABS as [seg, label, icon] (seg)}
+				{const href = $derived(seg ? `${root}/${seg}` : root)}
+				<li><a {href} aria-current={page.url.pathname.replace(/\/$/, '') === href ? 'page' : undefined}><Icon name={icon} />{label}</a></li>
+			{/each}
+		</ul>
 	</nav>
 {/if}
 
@@ -234,52 +240,31 @@
 {:else if !ctx.services}
 	<p class="note">Loading the project…</p>
 {:else if !ctx.known && !fresh}
-	<p>There is no project called <code>{project}</code>. It may have been deleted.</p>
-	<p><a class="button" href="/">Back to your projects</a></p>
+	<Empty><p>There is no project called <code>{project}</code>. It may have been deleted.</p><p><a class="button" href="/projects">Back to your projects</a></p></Empty>
 {:else}
 	{#if held.length}<RestoreHold refs={held} done={heldDone} failed={heldFailed} />{/if}
 	{@render children()}
 {/if}
 
 <style>
-	.tabs {
-		position: relative;
-		display: flex;
-		gap: 1.5rem;
-		margin-bottom: 1.25rem;
-		overflow-x: auto;
-		border-bottom: 1px solid var(--line);
-		scrollbar-width: none;
+	.tabstrip {
+		position: relative; /* the open tab is measured from here when it is scrolled into view */
 	}
-	.tabs a {
-		display: inline-flex;
-		align-items: center;
-		justify-content: center;
-		flex: none;
-		min-width: var(--target);
-		min-height: var(--target);
-		padding: 0 0.125rem;
-		border-bottom: 2px solid transparent;
-		color: var(--muted);
-		font-weight: 500;
-		text-decoration: none;
-	}
-	.tabs a:hover,
-	.tabs a[aria-current] {
-		color: var(--text);
-	}
-	.tabs a[aria-current] {
-		border-bottom-color: var(--text);
-	}
-	.tabs a:focus-visible {
-		outline-offset: -3px;
-	}
-	@media (forced-colors: active) {
-		.tabs a {
-			border-bottom-color: Canvas;
+	/* A phone: the environment and "Create" share a row. */
+	@media (max-width: 56.24rem) {
+		.head > div > :global(.envswitch) {
+			flex: 1 1 10rem;
+			order: 4;
 		}
-		.tabs a[aria-current] {
-			border-bottom-color: CanvasText;
+		.head .actions .create {
+			flex: 0 1 auto;
+		}
+		.head > div > :global(.envswitch > button) {
+			width: 100%;
+		}
+		.head > div > :global(.envswitch .face) {
+			width: 100%;
+			justify-content: space-between;
 		}
 	}
 </style>

@@ -413,7 +413,7 @@ test.describe('Overview screen states', () => {
 		await signIn(page, server, admin);
 		await page.goto(`${server.baseURL}/`);
 		// Monitoring counts the fleet, and the Services page lists every state.
-		await expect(page.locator('[data-fact="services"]')).toContainText('1 running in');
+		await expect(page.locator('[data-fact="services"]')).toContainText('across 2 projects');
 		await page.goto(`${server.baseURL}/infrastructure`);
 		await expect(page.locator('[data-fact="services"]')).toContainText('1 of 4 running');
 		await page.goto(`${server.baseURL}/services`);
@@ -654,7 +654,7 @@ test.describe('keyboard and targets', () => {
 		await big(page.locator('[data-row="shop/api"]:visible').getByRole('link', { name: 'api' }), 'service name link');
 		await page.goto(`${server.baseURL}/`);
 		await expect(page.locator('[data-fact="services"]')).toBeVisible();
-		await big(page.getByRole('button', { name: 'Create project' }), 'Projects Create project');
+		await big(page.getByRole('button', { name: 'Create project' }), 'Home Create project');
 		await big(page.getByRole('button', { name: 'Refresh' }), 'Projects Refresh');
 		await page.goto(`${server.baseURL}/infrastructure`);
 		await expect(page.getByTestId('busiest-card')).toBeVisible();
@@ -932,8 +932,7 @@ test.describe('Services list, plan 0020 D1', () => {
 		const targets = [
 			page.getByRole('searchbox', { name: 'Filter by name or image' }),
 			...(await page.locator('.chip').all()),
-			page.getByRole('button', { name: 'Expand all projects' }),
-			page.getByRole('button', { name: 'Collapse all projects' }),
+			page.getByRole('button', { name: /^(Expand|Collapse) all projects$/ }),
 			page.locator('details[data-project="shop"] summary')
 		];
 		for (const t of targets) expect((await t.boundingBox())!.height).toBeGreaterThanOrEqual(target(page) - 0.5);

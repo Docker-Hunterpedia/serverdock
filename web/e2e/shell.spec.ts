@@ -1,6 +1,6 @@
 import type { Page } from '@playwright/test';
 import { request } from '@playwright/test';
-import { callAction, expect, expectNoAxeViolations, isPhone, OWN_FIGURES, OWN_FIGURES_UNKNOWN, signIn, tab, test, target } from './fixtures';
+import { callAction, expect, expectNoAxeViolations, isPhone, OWN_FIGURES, OWN_FIGURES_UNKNOWN, signIn, tab, test, target, narrow } from './fixtures';
 import { seedService } from './seed';
 import { signInWithRecoveryCode, type TestServer } from './server';
 
@@ -8,26 +8,30 @@ const INFO = '**/api/v1/actions/system.info';
 
 async function openOverview(page: Page) {
 	await page.goto('/');
-	await expect(page.getByRole('heading', { level: 1, name: 'Your projects' })).toBeVisible();
+	await expect(page.getByRole('heading', { level: 1, name: 'Home' })).toBeVisible();
 	await expect(page).toHaveTitle('Projects · ServerDock');
 }
 // ServerDock's own figures: the root of SelfStatus (plan 0016 D7, R14), at the end of the page.
 const footer = (page: Page) => page.getByTestId('self-status');
-/** The sidebar's areas. Settings lists its pages only while you are in Settings; the phone menu lists them always. */
-const PROJECTS = ['Projects', 'Databases', 'Templates', 'Change requests'];
-const INFRA = ['Monitoring', 'Docker', 'ShieldDock', 'Servers', 'Moves'];
-const SETTINGS = ['All settings', 'Security', 'Sessions', 'Devices', 'API tokens', 'People', 'Panel address', 'DNS', 'HTTPS', 'Certificates', 'Notifications', 'Registries', 'Builds', 'Backups', 'Updates', 'Housekeeping'];
+/** The sidebar's areas. Settings is its home and one button for each group of it. */
+const PROJECTS = ['Home', 'Projects', 'Databases', 'Templates'];
+const INFRA = ['Servers', 'Docker', 'ShieldDock', 'Monitoring'];
+// Settings' home: the menu's heading on a wide screen, a row of the phone menu.
+const settingsHome = (page: Page) => (isPhone(page) ? 'All settings' : 'Settings');
 /** What the navigation lists on the home page. */
-const onHome = (page: Page) => [...PROJECTS, ...INFRA, ...(isPhone(page) ? SETTINGS : ['All settings'])];
+const onHome = (page: Page) => [...PROJECTS, ...INFRA, settingsHome(page)];
 /** The account menu from the keyboard: Security, Devices, the theme (one stop, a radio group), Sign out; Escape goes back. */
 async function walkAccountMenu(page: Page) {
-	const account = page.getByRole('banner').getByRole('button', { name: 'Account menu' });
+	// On a phone the account is at the end of the menu, which is opened first.
+	if (narrow(page)) await page.getByRole('banner').getByRole('button', { name: 'Menu', exact: true }).click();
+	const at = narrow(page) ? page.locator('.drawer-foot') : page.getByRole('banner');
+	const account = at.getByRole('button', { name: 'Account menu' });
 	await account.focus();
 	await page.keyboard.press('Enter');
 	await expect(account).toHaveAttribute('aria-expanded', 'true');
 	for (const name of ['Security', 'Devices']) {
 		await tab(page);
-		await expect(page.getByRole('banner').getByRole('link', { name })).toBeFocused();
+		await expect(at.getByRole('link', { name })).toBeFocused();
 	}
 	await tab(page);
 	await expect(page.getByRole('radio', { name: 'System' })).toBeFocused();
@@ -69,14 +73,14 @@ test.describe('shell states', () => {
 		if (isPhone(page)) await page.getByRole('button', { name: 'Menu', exact: true }).click();
 		const nav = page.getByRole('navigation', { name: 'Main' });
 		await expect(nav.getByRole('link')).toHaveText(onHome(page));
-		await expect(nav.getByRole('link', { name: 'Projects' })).toHaveAttribute('aria-current', 'page');
-		await expect(nav.getByRole('link', { name: 'All settings' })).not.toHaveAttribute('aria-current', /.+/);
-		await nav.getByRole('link', { name: 'All settings' }).click();
+		await expect(nav.getByRole('link', { name: 'Home' })).toHaveAttribute('aria-current', 'page');
+		await expect(nav.getByRole('link', { name: settingsHome(page) })).not.toHaveAttribute('aria-current', /.+/);
+		await nav.getByRole('link', { name: settingsHome(page) }).click();
 		await expect(page).toHaveURL(/\/settings$/);
 		await expect(page).toHaveTitle('Settings · ServerDock');
 		if (isPhone(page)) await page.getByRole('button', { name: 'Menu', exact: true }).click();
-		await expect(nav.getByRole('link', { name: 'All settings' })).toHaveAttribute('aria-current', 'page');
-		await expect(nav.getByRole('link')).toHaveText([...PROJECTS, ...INFRA, ...SETTINGS]);
+		await expect(nav.getByRole('link', { name: settingsHome(page) })).toHaveAttribute('aria-current', 'page');
+		await expect(nav.getByRole('link')).toHaveText(onHome(page));
 		await expectNoAxeViolations(page, 'Settings placeholder');
 	});
 
@@ -107,7 +111,8 @@ test.describe('shell states', () => {
 		const nav = page.getByRole('navigation', { name: 'Main' });
 		await expect(nav.getByRole('list', { name: 'Projects' }).getByRole('link')).toHaveText(PROJECTS);
 		await expect(nav.getByRole('list', { name: 'Infrastructure' }).getByRole('link')).toHaveText(INFRA);
-		await expect(nav.getByRole('list', { name: 'Settings' }).getByRole('link').first()).toHaveText('All settings');
+		if (isPhone(page)) await expect(nav.getByRole('list', { name: 'Settings' }).getByRole('link').first()).toHaveText('All settings');
+		else await expect(nav.getByRole('link', { name: 'Settings', exact: true })).toHaveAttribute('href', '/settings');
 	});
 
 	test('desktop: the sidebar closes, the areas move to the top bar, the choice is remembered', async ({ page }) => {
@@ -122,7 +127,7 @@ test.describe('shell states', () => {
 		expect(await page.evaluate(() => localStorage.getItem('sd-sidebar'))).toBe('closed');
 		const areas = page.getByRole('navigation', { name: 'Main' });
 		await expect(areas.getByRole('link')).toHaveText(['Projects', 'Infrastructure', 'Settings']);
-		await expect(areas.getByRole('link', { name: 'Projects' })).toHaveAttribute('aria-current', 'page');
+		await expect(areas.getByRole('link', { name: 'Projects' })).toHaveAttribute('aria-current', 'true');
 		// The pages of the open area are the row under the bar.
 		await expect(page.getByRole('navigation', { name: 'Projects pages' }).getByRole('link')).toHaveText(PROJECTS);
 		await expect(footer(page)).toContainText(OWN_FIGURES); // ServerDock's figures stay
@@ -140,7 +145,7 @@ test.describe('shell states', () => {
 		await openOverview(page);
 		await page.getByRole('banner').getByRole('button', { name: 'Menu', exact: true }).click();
 		await expect(page.getByRole('navigation', { name: 'Main' }).getByText('Databases', { exact: true })).toBeVisible();
-		await page.getByRole('banner').getByRole('button', { name: 'Account menu' }).click();
+		await page.locator('.drawer-foot').getByRole('button', { name: 'Account menu' }).click();
 		await expect(page.getByRole('group', { name: 'Theme' }).getByRole('radio', { name: 'Light' })).toBeAttached();
 	});
 
@@ -161,7 +166,7 @@ test.describe('shell states', () => {
 		await expect(page.getByRole('navigation', { name: 'Main' })).toBeVisible();
 		const bar = page.getByRole('banner');
 		await expect(bar.getByRole('link', { name: 'ServerDock' })).toHaveAttribute('href', '/');
-		await expect(bar.getByRole('button', { name: /Search or jump to/ })).toBeVisible();
+		await expect(page.getByRole('region', { name: 'Top bar' }).getByRole('button', { name: /Search or jump to/ })).toBeVisible();
 		await expect(bar.getByRole('button', { name: 'Account menu' })).toBeVisible();
 		await expect(page.getByRole('button', { name: 'Menu', exact: true })).toHaveCount(0);
 	});
@@ -311,24 +316,16 @@ test.describe('keyboard, focus and targets', () => {
 			const menu = page.getByRole('button', { name: 'Menu', exact: true });
 			await expect(menu).toBeFocused();
 			await page.keyboard.press('Enter');
-			await expect(menu).toHaveAttribute('aria-expanded', 'true');
-			for (const name of ['Account menu', 'Search', 'Close navigation']) {
-				await tab(page);
-				await expect(page.getByRole('button', { name, exact: true })).toBeFocused();
-			}
+			await expect(page.getByRole('button', { name: 'Close navigation' })).toBeFocused();
 		} else {
 			await expect(page.getByRole('banner').getByRole('link', { name: 'ServerDock' })).toBeFocused();
-			for (const name of [/Search or jump to/, 'Account menu', 'Close sidebar']) {
-				await tab(page);
-				await expect(page.getByRole('button', { name })).toBeFocused();
-			}
 		}
 		for (const name of [...PROJECTS, ...INFRA]) {
 			await tab(page);
 			await expect(page.getByRole('navigation', { name: 'Main' }).getByRole('link', { name, exact: true })).toBeFocused();
 		}
 		await tab(page);
-		await expect(page.getByRole('link', { name: 'All settings' })).toBeFocused();
+		await expect(page.getByRole('navigation', { name: 'Main' }).getByRole('link', { name: settingsHome(page), exact: true })).toBeFocused();
 		await page.keyboard.press('Enter');
 		await expect(page).toHaveURL(/\/settings$/);
 		await expect(page.getByRole('heading', { level: 1, name: 'Settings' })).toBeFocused();
@@ -355,8 +352,8 @@ test.describe('keyboard, focus and targets', () => {
 			expect(b.height).toBeGreaterThanOrEqual(target(page));
 			await page.getByRole('button', { name: 'Menu', exact: true }).click();
 		}
-		const row = isPhone(page) ? 44 : 32; // the sidebar's rows are 32 px with a mouse
-		for (const name of ['Projects', 'ShieldDock', 'All settings']) {
+		const row = isPhone(page) ? 44 : 36; // the sidebar's rows are 36 px with a mouse
+		for (const name of ['Projects', 'ShieldDock', ...(isPhone(page) ? ['All settings'] : [])]) {
 			const box = (await page.getByRole('navigation', { name: 'Main' }).getByRole('link', { name }).boundingBox())!;
 			expect(box.height, `${name} height`).toBeGreaterThanOrEqual(row);
 			expect(box.width, `${name} width`).toBeGreaterThanOrEqual(target(page));
@@ -505,7 +502,7 @@ test.describe('error page', () => {
 		expect(link.height).toBeGreaterThanOrEqual(target(page));
 		await page.unroute('**/api/v1/auth/session');
 		await retry.click();
-		await expect(page.getByRole('heading', { level: 1, name: 'Your projects' })).toBeVisible();
+		await expect(page.getByRole('heading', { level: 1, name: 'Home' })).toBeVisible();
 		problems.splice(0, problems.length, ...problems.filter((p) => !p.includes('status of 500')));
 	});
 
@@ -532,7 +529,7 @@ test.describe('route announcer and headings', () => {
 	});
 
 	test('every route has exactly one focusable h1 and a title ending in ServerDock', async ({ page }) => {
-		for (const [path, heading, title] of [['/', 'Your projects', 'Projects'], ['/settings', 'Settings', 'Settings'], ['/signed-out', 'Signed out', 'Signed out'], ['/no/such/page', 'Page not found', 'Page not found']]) {
+		for (const [path, heading, title] of [['/', 'Home', 'Home'], ['/projects', 'Your projects', 'Projects'], ['/settings', 'Settings', 'Settings'], ['/signed-out', 'Signed out', 'Signed out'], ['/no/such/page', 'Page not found', 'Page not found']]) {
 			await page.goto(path);
 			const h1 = page.getByRole('heading', { level: 1 });
 			await expect(h1).toHaveCount(1);
@@ -629,7 +626,8 @@ test.describe('sidebar, top bar and self figures (plan 0016 D3, D6, D7, D23)', (
 		expect(await svgs.count()).toBeGreaterThan(4);
 		expect(await svgs.evaluateAll((els) => els.every((e) => e.getAttribute('aria-hidden') === 'true' && e.getAttribute('focusable') === 'false'))).toBe(true);
 		await expect(mainNav(page).getByRole('link')).toHaveText(onHome(page));
-		await page.getByRole('banner').getByRole('button', { name: 'Account menu' }).click();
+		if (isPhone(page)) await page.locator('.drawer-foot').getByRole('button', { name: 'Account menu' }).click();
+		else await page.getByRole('banner').getByRole('button', { name: 'Account menu' }).click();
 		await expect(page.getByRole('button', { name: 'Sign out' })).toBeVisible();
 		expect(await svgs.evaluateAll((els) => els.every((e) => e.getAttribute('aria-hidden') === 'true' && e.getAttribute('focusable') === 'false'))).toBe(true);
 	});
@@ -690,7 +688,7 @@ test.describe('sidebar, top bar and self figures (plan 0016 D3, D6, D7, D23)', (
 		await openOverview(page);
 		// The longest list is the one of Settings.
 		await page.goto('/settings');
-		for (const name of [...PROJECTS, ...INFRA, ...SETTINGS]) {
+		for (const name of onHome(page)) {
 			await mainNav(page).getByRole('link', { name, exact: true }).focus();
 			await expect(mainNav(page).getByRole('link', { name, exact: true })).toBeInViewport();
 		}
@@ -704,20 +702,21 @@ test.describe('sidebar, top bar and self figures (plan 0016 D3, D6, D7, D23)', (
 		await expect(page.getByRole('link', { name: 'Skip to main content' })).toBeFocused();
 		await tab(page);
 		await expect(page.getByRole('banner').getByRole('link', { name: 'ServerDock' })).toBeFocused();
-		for (const name of [/Search or jump to/, 'Account menu', 'Close sidebar']) {
-			await tab(page);
-			await expect(page.getByRole('button', { name })).toBeFocused();
-		}
 		for (const name of onHome(page)) {
 			await tab(page);
 			await expect(mainNav(page).getByRole('link', { name, exact: true })).toBeFocused();
+		}
+		// The groups of Settings are buttons after its home; then the account and the close button, at the bottom.
+		for (const name of ['Account', 'Server', 'Apps and builds', 'Maintenance', 'Account menu', 'Close sidebar']) {
+			await tab(page);
+			await expect(page.getByRole('button', { name, exact: name !== 'Account menu' })).toBeFocused(); // that one's name has the username after it
 		}
 		await tab(page);
 		expect(await page.evaluate(() => !!document.activeElement?.closest('main'))).toBe(true); // out of the sidebar, into the page
 		await walkAccountMenu(page);
 	});
 
-	test('the phone menu: opening keeps focus on Menu; closed links are not focusable; the keyboard walk and Escape', async ({ page }) => {
+	test('the phone menu: opening moves focus to Close; closed links are not focusable; the keyboard walk and Escape', async ({ page }) => {
 		test.skip(!isPhone(page), 'phone layouts only');
 		await openOverview(page);
 		const button = menuButton(page);
@@ -729,11 +728,7 @@ test.describe('sidebar, top bar and self figures (plan 0016 D3, D6, D7, D23)', (
 		await expect(button).toBeFocused();
 		await page.keyboard.press('Enter');
 		await expect(button).toHaveAttribute('aria-expanded', 'true');
-		await expect(button).toBeFocused(); // opening keeps focus on Menu
-		for (const name of ['Account menu', 'Search', 'Close navigation']) {
-			await tab(page);
-			await expect(page.getByRole('button', { name, exact: true })).toBeFocused();
-		}
+		await expect(page.getByRole('button', { name: 'Close navigation' })).toBeFocused(); // the sheet takes the focus
 		for (const name of onHome(page)) {
 			await tab(page);
 			await expect(mainNav(page).getByRole('link', { name, exact: true })).toBeFocused();
@@ -745,7 +740,7 @@ test.describe('sidebar, top bar and self figures (plan 0016 D3, D6, D7, D23)', (
 		await walkAccountMenu(page);
 	});
 
-	test('the phone menu closes on a route change and on a click outside, and the top bar has no heading', async ({ page }) => {
+	test('the phone menu closes on a route change, and the top bar has no heading', async ({ page }) => {
 		test.skip(!isPhone(page), 'phone layouts only');
 		await openOverview(page);
 		expect(await page.getByRole('banner').getByRole('heading').count()).toBe(0);
@@ -754,12 +749,6 @@ test.describe('sidebar, top bar and self figures (plan 0016 D3, D6, D7, D23)', (
 		await expect(page).toHaveURL(/\/settings$/);
 		await expect(menuButton(page)).toHaveAttribute('aria-expanded', 'false');
 		await expect(page.getByRole('heading', { level: 1 })).toHaveCount(1);
-
-		await menuButton(page).click();
-		await expect(menuButton(page)).toHaveAttribute('aria-expanded', 'true');
-		await page.getByRole('heading', { level: 1 }).click({ position: { x: 5, y: 5 }, force: true });
-		await expect(menuButton(page)).toHaveAttribute('aria-expanded', 'false');
-		await expect(mainNav(page)).toBeHidden();
 	});
 
 	test('the phone menu is usable at a short viewport: every item reachable, and the figures at the end', async ({ page }) => {
@@ -778,7 +767,7 @@ test.describe('sidebar, top bar and self figures (plan 0016 D3, D6, D7, D23)', (
 });
 
 test.describe('phone menu placement and dialogs (plan 0016 review fixes)', () => {
-	test('scrolled down, opening Menu brings the panel into view and focus stays on Menu', async ({ page }) => {
+	test('scrolled down, opening Menu shows the panel from its top', async ({ page }) => {
 		test.skip(!isPhone(page), 'phone layouts only');
 		await openOverview(page);
 		// A tall page, with the height set through the CSSOM (an inline style attribute or a style tag would break the CSP).
@@ -791,7 +780,7 @@ test.describe('phone menu placement and dialogs (plan 0016 review fixes)', () =>
 		await expect.poll(() => page.evaluate(() => scrollY)).toBeGreaterThan(500);
 		await menuButton(page).click();
 		await expect(mainNav(page).getByRole('link', { name: 'Projects' })).toBeInViewport();
-		await expect(menuButton(page)).toBeFocused();
+		await expect(page.getByRole('button', { name: 'Close navigation' })).toBeFocused();
 	});
 
 	test('Escape with a dialog open closes the dialog and leaves the menu alone', async ({ page }) => {

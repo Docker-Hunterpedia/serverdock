@@ -58,7 +58,7 @@ const removing = async (p) => {
 const webhookPart = (p) => [p.getByTestId('preview-secret'), p.getByTestId('preview-hook'), p.getByRole('button', { name: 'Replace secret' })];
 
 export default [
-	['previews-1-open', '/', null, win, 975, [(p) => p.getByRole('link', { name: 'Projects', exact: true }).first(), (p) => p.locator('[data-project="shop"]')]],
+	['previews-1-open', '/projects', null, win, 975, [(p) => p.getByRole('link', { name: 'Projects', exact: true }).first(), (p) => p.locator('[data-project="shop"]')]],
 	['previews-2-tab', PAGE, state(NEW, undefined, { previews: [] }), win, 600, [(p) => p.getByRole('link', { name: 'Previews', exact: true }), button('Set up previews')]],
 	['previews-3-repository', PAGE, state(SETTINGS), box('Repository'), undefined, [label('Git host'), label('Repository')]],
 	['previews-4-tokens', PAGE, state(GITLAB), box('Repository'), undefined, [label('Token that fetches'), label('Token that sends commit statuses (another one)')]],

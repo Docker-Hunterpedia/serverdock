@@ -1,4 +1,6 @@
 <script lang="ts">
+	import Line from '../../../../../lib/Line.svelte';
+	import RefreshButton from '../../../../../lib/RefreshButton.svelte';
 	import StatusIcon from '../../../../../lib/StatusIcon.svelte';
 	// One database (plan 0008): how to connect, the backup schedule, the backups and restores. A restore is
 	// destructive: it needs the typed <project>/<service>, and a verified backup is
@@ -25,7 +27,7 @@
 	import DatabaseUpgrade from '../../../../../lib/DatabaseUpgrade.svelte';
 	import DatabaseAccess from '../../../../../lib/DatabaseAccess.svelte';
 	import PoolerCard from '../../../../../lib/PoolerCard.svelte';
-	import PageHeading from '../../../../../lib/PageHeading.svelte';
+	import DatabaseHead from '../../../../../lib/DatabaseHead.svelte';
 	import ResponsiveTable from '../../../../../lib/ResponsiveTable.svelte';
 	import { upgradeNews } from '../../../../../lib/upgrades';
 	import { previewNumber } from '../../../../../lib/previews';
@@ -38,6 +40,7 @@
 	const may = isAdmin();
 	let preview = $state(false);
 	let environment = $state('');
+	let serviceState: string | undefined = $state();
 	const ref = $derived(`${page.params.project ?? ''}/${page.params.name ?? ''}`);
 	let db: Database | undefined = $state();
 	let open = $state(false);
@@ -142,6 +145,7 @@
 			if (services) [open, unchecked] = [!!own?.database_open, !!own?.database_unchecked];
 			if (own) preview = previewNumber(own.environment) > 0;
 			if (own) environment = own.environment ?? '';
+			if (own) serviceState = own.state;
 			const before = db?.upgrade;
 			db = all.find((d) => d.service === ref);
 			list = l;
@@ -323,20 +327,14 @@
 	<title>{ref} · Databases · ServerDock</title>
 </svelte:head>
 
-<nav aria-label="Breadcrumb"><ol class="crumbs onbar"><li><a href="/databases">Databases</a></li><li aria-current="page">{ref}</li></ol></nav>
-
-<div class="head">
-	<div>
-		<PageHeading>{ref}</PageHeading>
-		<div class="subline">
-			{#if db}<p class="sub">{engineLabel(db.engine)} · <a href="/services/{ref}">service page</a>{#if may && !db.on_another_server && ['postgres', 'mysql', 'redis'].includes(db.engine)}{' '}· <a class="tap" href="/databases/{ref}/data">Data</a>{/if}{#if may && !db.on_another_server}{' '}· <a class="tap" href="/databases/{ref}/health">Health</a>{/if} · times are UTC</p>{/if}
-			{#if !screen.wide && db && environment && !preview}<EnvironmentSwitcher project={page.params.project ?? ''} app={page.params.name ?? ''} current={environment} database />{/if}
-		</div>
-	</div>
-	<div class="actions">
-		<button type="button" onclick={() => (void pooler?.load(), void access?.load(), void load(true))}>Refresh</button>
-	</div>
-</div>
+<DatabaseHead {db} state={serviceState} tab="">
+	{#snippet extra()}
+		{#if !screen.wide && db && environment && !preview}<EnvironmentSwitcher project={page.params.project ?? ''} app={page.params.name ?? ''} current={environment} database />{/if}
+	{/snippet}
+	{#snippet actions()}
+		<RefreshButton onclick={() => (void pooler?.load(), void access?.load(), void load(true))} />
+	{/snippet}
+</DatabaseHead>
 
 <Alerts error={alert ?? loadError} {links} {status} bind:this={alerts} />
 
@@ -472,17 +470,28 @@
 				hideCaption
 				columns={[
 					{ key: 'id', label: 'Backup' },
-					{ key: 'state', label: 'State' },
-					{ key: 'kind', label: 'Kind' },
-					{ key: 'size', label: 'Size' },
-					{ key: 'when', label: 'Started' },
-					...(may ? [{ key: 'action', label: 'Action' }] : [])
+					{ key: 'state', label: 'State', phone: 'state' },
+					{ key: 'kind', label: 'Kind', phone: 'row' },
+					{ key: 'size', label: 'Size', phone: 'row' },
+					{ key: 'when', label: 'Started', phone: 'detail' },
+					...(may ? [{ key: 'action', label: 'Action', phone: 'actions' }] : [])
 				]}
 				rows={list.backups}
 				rowKey={(b) => b.id}
 				rowLabel={(b) => `Backup ${b.id}`}
 				empty="No backups yet. Choose Back up now, or save a schedule."
 			>
+				{#snippet phone(b)}
+					{const s = $derived(backupState(b.state))}
+					<Line about="for backup {b.id}" facts={[kindWord(b.kind), size(b.stored_bytes), absolute(b.started_at)]}>
+						{#snippet name()}Backup {b.id}{/snippet}
+						{#snippet badge()}<Badge symbol={b.state === 'missing' ? '⊘' : s.symbol} icon={b.state === 'missing' ? undefined : s.icon} word={s.word} tone={s.tone} />{/snippet}
+						{#snippet note()}
+							{#if b.state === 'missing'}Removed outside ServerDock, or the target changed. No restore.{' '}{/if}{#if b.error}{b.error}{' '}{/if}{#if b.error?.startsWith(LOCK_WAIT)}<GuideLink href={LOCKED_BACKUP_URL} about="a backup that waits for a locked table" />{/if}
+						{/snippet}
+						{#snippet action()}{#if may && b.state === 'verified'}<button type="button" class="line-button" onclick={() => restore(b)}>Restore<span class="sr"> backup {b.id}</span></button>{/if}{/snippet}
+					</Line>
+				{/snippet}
 				{#snippet cell(b, key)}
 					{#if key === 'id'}
 						{b.id}

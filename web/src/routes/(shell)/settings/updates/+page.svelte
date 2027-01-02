@@ -1,4 +1,6 @@
 <script lang="ts">
+	import ActionRow from '../../../../lib/ActionRow.svelte';
+	import RefreshButton from '../../../../lib/RefreshButton.svelte';
 	// Settings > Updates (plan 0010, 0027): the running and newest versions, the daily check and Update now,
 	// with what happens said first: apps keep running, the proxy and the panel are away for seconds, a failed trial rolls
 	// back by itself.
@@ -76,7 +78,7 @@
 	<Card id="updates" title="ServerDock updates">
 		{#snippet actions()}
 			<GuideLink href={docUrl('guides/update-serverdock/')} about="updating ServerDock" />
-			<button type="button" onclick={() => view.load(true)}>Refresh</button>
+			<RefreshButton onclick={() => view.load(true)} />
 		{/snippet}
 		<dl class="kv">
 			<dt>Running</dt>
@@ -101,11 +103,17 @@
 				<p class="txt"><span aria-hidden="true">◇</span> This install cannot update itself (its program is not in the data directory). Update it with <code>sudo serverdock upgrade</code> on the server.</p>
 			{/if}
 		{/if}
-		<div class="acts">
+		<div class="acts update">
 			{#if m.update.newer && !job?.busy && m.update.self_update}<button type="button" class="primary" onclick={update}>Update to {m.update.latest}</button>{/if}
-			<button type="button" onclick={check} aria-disabled={view.busy ? 'true' : undefined}>Check now</button>
-			<button type="button" onclick={toggle} aria-disabled={view.busy ? 'true' : undefined}>Turn the daily check {m.update.check_on ? 'off' : 'on'}</button>
 		</div>
+		<ActionRow name="Newest release">
+			Asks for the newest release once.
+			{#snippet action()}<button type="button" onclick={check} aria-disabled={view.busy ? 'true' : undefined}>Check now</button>{/snippet}
+		</ActionRow>
+		<ActionRow name="Daily check">
+			{m.update.check_on ? 'Turning it off means no check is made unless you ask.' : 'Looks for a newer release once a day.'}
+			{#snippet action()}<button type="button" onclick={toggle} aria-disabled={view.busy ? 'true' : undefined}>Turn the daily check {m.update.check_on ? 'off' : 'on'}</button>{/snippet}
+		</ActionRow>
 	</Card>
 	<Card id="server-updates" title="Server (Linux) updates">
 		<div class="textrow">

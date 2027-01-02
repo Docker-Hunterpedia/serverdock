@@ -1,4 +1,6 @@
 <script lang="ts">
+	import { screen } from '../../../../../lib/screen.svelte';
+	import Filters from '../../../../../lib/Filters.svelte';
 	// The server's own logs (plan 0049 S6). Opening a source is in the activity log; the lines are read by an account that
 	// can only read them, and ServerDock's known secrets are hidden. Following asks every three seconds, only while it shows.
 	import { page } from '$app/state';
@@ -188,13 +190,20 @@
 
 <svelte:head><title>Logs · This server · ServerDock</title></svelte:head>
 
+{#snippet searchBox()}
+	<label class="grow"><span>Search</span><input type="search" bind:value={query} oninput={typing} maxlength="200" autocomplete="off" spellcheck="false" /></label>
+{/snippet}
+
 <JobsGate>
 	<div class="filters">
-		<label><span>Source</span><select bind:value={source} onchange={open}>{#each SOURCES as [id, label] (id)}<option value={id}>{label}</option>{/each}</select></label>
-		{#if source === 'service'}<label><span>Service</span><select bind:value={unit} onchange={open}>{#if !unit}<option value="">Choose a service</option>{/if}{#each units as u (u)}<option value={u}>{u}</option>{/each}</select></label>{/if}
-		<label><span>Time</span><select bind:value={range} onchange={open}>{#each RANGES as [id, label] (id)}<option value={id}>{label}</option>{/each}</select></label>
-		<label><span>Level</span><select bind:value={level} onchange={open}><option value="all">All lines</option><option value="warning">Warnings and errors</option><option value="error">Errors only</option></select></label>
-		<label class="grow"><span>Search</span><input type="search" bind:value={query} oninput={typing} maxlength="200" autocomplete="off" spellcheck="false" /></label>
+		{#if !screen.wide}{@render searchBox()}{/if}
+		<Filters active={(level === 'all' ? 0 : 1) + (source === 'service' ? 1 : 0)}>
+			<label><span>Source</span><select bind:value={source} onchange={open}>{#each SOURCES as [id, label] (id)}<option value={id}>{label}</option>{/each}</select></label>
+			{#if source === 'service'}<label><span>Service</span><select bind:value={unit} onchange={open}>{#if !unit}<option value="">Choose a service</option>{/if}{#each units as u (u)}<option value={u}>{u}</option>{/each}</select></label>{/if}
+			<label><span>Time</span><select bind:value={range} onchange={open}>{#each RANGES as [id, label] (id)}<option value={id}>{label}</option>{/each}</select></label>
+			<label><span>Level</span><select bind:value={level} onchange={open}><option value="all">All lines</option><option value="warning">Warnings and errors</option><option value="error">Errors only</option></select></label>
+		</Filters>
+		{#if screen.wide}{@render searchBox()}{/if}
 	</div>
 
 	<Card id="journal" title="Log" landmark={false}>
@@ -269,7 +278,7 @@
 			flex: 1 1 9rem;
 		}
 		.filters .grow {
-			flex-basis: 100%;
+			flex: 1 1 0;
 		}
 	}
 	.older {

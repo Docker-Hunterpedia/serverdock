@@ -37,22 +37,24 @@ const STOPPED = { state: 'stopped', stop: { at, by_admin: true } };
 const STOP_FAILED = { state: 'stop_failed', stop: { at, by_admin: true, reason: 'Docker did not answer' } };
 const START_FAILED = { state: 'start_failed', stop: { reason: 'the health check did not pass' } };
 
-const rowMenu = async (p) => {
-	await p.getByRole('button', { name: 'Actions for shop/web' }).click();
+// Redeploy is one of the things behind the "⋯" button.
+const redeploy = async (p) => {
+	await p.getByRole('button', { name: 'More for shop/web' }).click();
+	await p.getByRole('button', { name: /^Redeploy/ }).or(p.getByRole('menuitem', { name: /^Redeploy/ })).first().click();
 };
 
 export default [
-	['stop-and-start-1-open', '/', null, win, 975, [menu, shop]],
+	['stop-and-start-1-open', '/projects', null, win, 975, [menu, shop]],
 	['stop-and-start-2-service', '/projects/shop', canvas, main, 900, [(p) => p.locator('[data-service="web"]')]],
 	['stop-and-start-3-stop', '/services/shop/web', null, main, 300, [action('Stop')]],
 	['stop-and-start-4-dialog', '/services/shop/web', press(/^Stop$/), dialog, undefined, [inDialog('Stop')]],
 	['stop-and-start-5-stopping', '/services/shop/web', state(STOPPING, 'stopping'), main, 300, [banner('stopped')]],
 	['stop-and-start-6-stopped', '/services/shop/web', state(STOPPED, 'stopped'), main, 300, [banner('stopped'), action('Start')]],
-	['stop-and-start-7-redeploy', '/services/shop/web', state(STOPPED, 'stopped', press(/^Redeploy$/)), dialog, undefined, [(p) => p.getByRole('dialog').getByText('It is stopped: this also starts it.')]],
+	['stop-and-start-7-redeploy', '/services/shop/web', state(STOPPED, 'stopped', redeploy), dialog, undefined, [(p) => p.getByRole('dialog').getByText('It is stopped: this also starts it.')]],
 	['stop-and-start-8-stop-failed', '/services/shop/web', state(STOP_FAILED, 'stopped'), main, 300, [banner('stopped'), action('Retry stop')]],
 	['stop-and-start-9-start-failed', '/services/shop/web', state(START_FAILED, 'start-failed'), main, 300, [banner('start-failed')]],
 	// The card is at the bottom of a long page: the window is made tall enough to hold it.
 	['stop-and-start-10-danger', '/services/shop/web', (p) => p.setViewportSize({ width: 1100, height: 9500 }), (p) => [p.getByRole('region', { name: 'Danger zone' })], undefined, [action('Stop service')]],
-	['stop-and-start-11-list', '/', null, main, 975, [(p) => p.getByRole('link', { name: 'List' })]],
-	['stop-and-start-12-row', '/services', rowMenu, (p) => [p.getByRole('button', { name: 'Actions for shop/web' }).locator('xpath=ancestor::*[self::section or self::details or self::article][1]'), p.locator('.menu-button-root .pop')], undefined, [(p) => p.locator('.menu-button-root .pop').getByRole('button', { name: 'Stop' })]],
+	['stop-and-start-11-list', '/projects', null, main, 975, [(p) => p.getByRole('link', { name: 'List' })]],
+	['stop-and-start-12-row', '/services', null, (p) => [p.getByRole('button', { name: 'Stop shop/web' }).locator('xpath=ancestor::*[self::section or self::details or self::article][1]')], undefined, [(p) => p.getByRole('button', { name: 'Stop shop/web' })]],
 ];

@@ -1,9 +1,12 @@
 <script lang="ts">
+	import Filters from '../../../../../lib/Filters.svelte';
 	// Every service of a project as cards to search, filter and sort: all the canvas shows, without the canvas (plan 0051 D2).
 	import CardFace from '../../../../../lib/CardFace.svelte';
 	import { menuAsked, openMenu } from '../../../../../lib/menupop.svelte';
 	import { getProject } from '../../../../../lib/project.svelte';
 	import { tick } from 'svelte';
+	import { absolute } from '../../../../../lib/time';
+	import { screen } from '../../../../../lib/screen.svelte';
 	import { filterServices, hasFailed, type Sort, type Type } from '../../../../../lib/gridfilter';
 	import { isAdmin } from '../../../../../lib/me.svelte';
 	import type { Service } from '../../../../../lib/services';
@@ -36,15 +39,19 @@
 	<div class="filters">
 		<!-- .field: the look of the app's fields; the name is on each control. -->
 		<div class="field find"><input type="search" aria-label="Search services" placeholder="Search services" bind:value={q} bind:this={search} /></div>
+		<Filters active={type === 'all' ? 0 : 1}>
 		<div class="field"><select aria-label="Type" bind:value={type}><option value="all">All types</option><option value="app">Applications</option><option value="data">Databases</option></select></div>
 		<div class="field sort"><select aria-label="Sort by" bind:value={sort}><option value="recent">Recently deployed</option><option value="name">Name</option><option value="state">State</option></select></div>
+		</Filters>
 	</div>
 	<p class="sr" role="status">{list.length} of {ctx.list.length} services shown</p>
+	<!-- A phone's cards do not each say when their state was read: it is said once. -->
+	{#if !screen.wide}<p class="read">Read <time datetime={new Date(ctx.loadedAt).toISOString()}>{absolute(new Date(ctx.loadedAt)).slice(11)}</time></p>{/if}
 	{#if list.length}
 		<ul class="grid" role="list" data-testid="project-grid">
 			{#each list as s (s.service)}
 				<li data-service={s.name} class={{ failed: hasFailed(s) }} oncontextmenu={(e) => context(e, s)}>
-					<CardFace {s} uses={usesOf(s.name)} now={ctx.loadedAt} menu={ctx.menu!} />
+					<CardFace {s} compact={!screen.wide} uses={usesOf(s.name)} now={ctx.loadedAt} menu={ctx.menu!} />
 				</li>
 			{/each}
 		</ul>
@@ -111,7 +118,18 @@
 			flex: 2 1 12rem;
 		}
 		.filters > .find {
-			flex: 1 1 100%;
+			flex: 1 1 0;
+		}
+		.read {
+			margin: -0.5rem 0 var(--gap);
+			color: var(--faint);
+			font-size: 0.8125rem;
+		}
+		.grid {
+			gap: var(--gap);
+		}
+		.grid > li {
+			padding: 0.875rem;
 		}
 	}
 </style>

@@ -1,4 +1,7 @@
 <script lang="ts">
+	import Line from '../../../../lib/Line.svelte';
+	let address: AddressForm | undefined = $state();
+	import Card from '../../../../lib/Card.svelte';
 	// Settings > DNS (plan 0041, 41-F1): the Cloudflare zones and their tokens, this server's public address, the records
 	// that wait to be deleted, and the hold after a restore. A token is typed into one dialog and wiped when it closes: the
 	// server never sends one back.
@@ -227,8 +230,6 @@
 <Alerts {error} {status} bind:this={alerts} />
 <ConfirmDialog bind:this={confirm} />
 
-<p>A zone is a domain you keep at Cloudflare, such as example.com. A record is one entry in its DNS that says which address a name goes to. A proxied record sends visitors through Cloudflare first, so they do not see the server's address.</p>
-
 {#if !data}
 	{#if error}<p><button type="button" onclick={() => load(true)}>Try again</button></p>{:else}<p class="note">Loading the zones…</p>{/if}
 {:else}
@@ -252,26 +253,39 @@
 	{/if}
 	{#if result && (result.left?.length || result.kept?.length || !result.done)}<RecordResult {result} />{/if}
 
-	<section aria-labelledby="zones-h">
-		<h2 id="zones-h">Zones</h2>
-		<div class="toolbar"><button type="button" class="primary" onclick={() => openToken()}>Add zone</button></div>
+	<Card id="zones" title="Zones">
+		{#snippet actions()}
+			<button type="button" class="primary" onclick={() => openToken()}>Add zone</button>
+		{/snippet}
+		<p class="note">A zone is a domain you keep at Cloudflare, such as example.com. A record is one entry in its DNS that says which address a name goes to. A proxied record sends visitors through Cloudflare first, so they do not see the server's address.</p>
 		<ResponsiveTable
 			caption="Cloudflare zones"
 			hideCaption
 			cardsWhenTight
 			columns={[
 				{ key: 'zone', label: 'Zone' },
-				{ key: 'state', label: 'State' },
-				{ key: 'token', label: 'Token' },
-				{ key: 'ssl', label: 'SSL mode' },
-				{ key: 'records', label: 'Records' },
-				{ key: 'actions', label: 'Actions' }
+				{ key: 'state', label: 'State', phone: 'state' },
+				{ key: 'token', label: 'Token', phone: 'row' },
+				{ key: 'ssl', label: 'SSL mode', phone: 'row' },
+				{ key: 'records', label: 'Records', phone: 'row' },
+				{ key: 'actions', label: 'Actions', phone: 'actions' }
 			]}
 			rows={data.zones}
 			rowKey={(z) => z.zone}
 			rowLabel={(z) => z.zone}
 			empty="No zone yet. Add one to have ServerDock create the DNS records of your domains."
 		>
+			{#snippet phone(z)}
+				<Line
+					about="for {z.zone}"
+					menu={[{ label: 'Replace token', onpick: () => openToken(z.zone) }, { label: 'Remove', danger: true, onpick: () => removeZone(z) }]}
+					facts={[z.token_set ? `token stored${z.token_hint ? `, ends in ${z.token_hint}` : ''}` : 'token not stored', z.token_expires_at ? `valid until ${dateOnly(z.token_expires_at)}` : 'no end date, or not known', `${sslMode(z.ssl_mode)}${z.ssl_mode && z.checked_at ? ` (read ${absolute(z.checked_at)})` : ''}`, `${z.records} ${z.records === 1 ? 'record' : 'records'}`, z.dns01_domains.length ? `DNS-01 for ${z.dns01_domains.join(', ')}` : '']}
+				>
+					{#snippet name()}{z.zone}{/snippet}
+					{#snippet badge()}<span><StatusIcon name={z.state === 'ok' ? 'ok' : 'warn'} /> {zoneState(z.state)}</span>{/snippet}
+					{#snippet note()}{#if z.state_detail}{z.state_detail}{/if}{/snippet}
+				</Line>
+			{/snippet}
 			{#snippet cell(z, key)}
 				{#if key === 'zone'}{z.zone}
 				{:else if key === 'state'}<StatusIcon name={z.state === 'ok' ? 'ok' : 'warn'} /> {zoneState(z.state)}{#if z.state_detail}<span class="sl">{z.state_detail}</span>{/if}
@@ -286,12 +300,12 @@
 				{/if}
 			{/snippet}
 		</ResponsiveTable>
-	</section>
+	</Card>
 
-	<section aria-labelledby="address-h">
-		<h2 id="address-h">This server's address</h2>
-		<AddressForm ipv4={data.address.ipv4} ipv6={data.address.ipv6} onsay={(t) => void done(t)} onsaved={() => load()} />
-	</section>
+	<Card id="address" title="This server's address">
+		{#snippet actions()}<button type="button" onclick={() => address?.open()}>Change address<span class="sr"> of this server</span></button>{/snippet}
+		<AddressForm bind:this={address} ipv4={data.address.ipv4} ipv6={data.address.ipv6} onsay={(t) => void done(t)} onsaved={() => load()} />
+	</Card>
 
 	{#if data.pending_deletions.length}
 		<section aria-labelledby="pending-h" data-testid="pending-deletions">

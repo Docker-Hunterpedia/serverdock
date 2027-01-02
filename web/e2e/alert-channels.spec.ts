@@ -1,4 +1,4 @@
-import { expect, expectNoAxeViolations, signIn, test } from './fixtures';
+import { expect, expectNoAxeViolations, signIn, test, rowButton } from './fixtures';
 import { mockAction, serviceFixture } from './seed';
 
 // Plan 0038 C: the five new channel kinds and channels for chosen projects, on Settings > Notifications. What is
@@ -60,7 +60,7 @@ test('alert channels: add a Slack and an ntfy channel for a project; axe', async
 	expect(sets[1]).toEqual({ name: 'phone', kind: 'ntfy', disabled: false, projects: [], server: 'https://ntfy.sh', topic: 'my-alerts' });
 
 	// Editing keeps the saved URL and the chosen projects.
-	await page.getByTestId('channels').getByRole('button', { name: 'Edit ops' }).filter({ visible: true }).first().click();
+	await rowButton(page, page.getByTestId('channels').getByRole('button', { name: 'Edit ops' }).filter({ visible: true }).first(), 'ops', 'Edit').press();
 	const edit = page.getByRole('dialog', { name: 'Edit ops' });
 	await expect(edit.getByRole('checkbox', { name: 'shop' })).toBeChecked();
 	await expect(edit.getByText('gets only the alerts about the server')).toBeVisible();
@@ -86,7 +86,7 @@ test('alert channels: apps beside projects, and a channel whose list is all dele
 	await expect(list.getByText('Only alerts about the server: its projects and apps are all deleted.').filter({ visible: true }).first()).toBeVisible();
 	await expect(list.getByText('Only apps: shop/api').filter({ visible: true }).first()).toBeVisible();
 
-	await list.getByRole('button', { name: 'Edit old' }).filter({ visible: true }).first().click();
+	await rowButton(page, list.getByRole('button', { name: 'Edit old' }).filter({ visible: true }).first(), 'old', 'Edit').press();
 	const dlg = page.getByRole('dialog', { name: 'Edit old' });
 	await expect(dlg.getByText('Saved with nothing ticked, it gets every alert again.')).toBeVisible();
 	await dlg.getByRole('checkbox', { name: 'shop/web' }).check();
@@ -123,7 +123,7 @@ test('alert channels: an app deleted while the form is open is unticked and name
 	});
 	await signIn(page, server, admin);
 	await page.goto(`${server.baseURL}/settings/notifications`);
-	await page.getByTestId('channels').getByRole('button', { name: 'Edit api' }).filter({ visible: true }).first().click();
+	await rowButton(page, page.getByTestId('channels').getByRole('button', { name: 'Edit api' }).filter({ visible: true }).first(), 'api', 'Edit').press();
 	const dlg = page.getByRole('dialog', { name: 'Edit api' });
 	await dlg.getByRole('button', { name: 'Save changes' }).click();
 	await expect(dlg.getByText('Deleted meanwhile, and no longer ticked: shop/api.')).toBeVisible();
@@ -157,7 +157,7 @@ test('alert channels: the deploy messages are off for a new channel and kept on 
 	await expect(added.getByRole('checkbox', { name })).not.toBeChecked();
 	await added.getByRole('button', { name: 'Cancel' }).click();
 
-	await list.getByRole('button', { name: `Edit ${CH.name}` }).filter({ visible: true }).first().click();
+	await rowButton(page, list.getByRole('button', { name: `Edit ${CH.name}` }).filter({ visible: true }).first(), `${CH.name}`, 'Edit').press();
 	const dlg = page.getByRole('dialog', { name: `Edit ${CH.name}` });
 	const box = dlg.getByRole('checkbox', { name });
 	await expect(box).toBeChecked();
@@ -165,7 +165,7 @@ test('alert channels: the deploy messages are off for a new channel and kept on 
 	await expect.poll(() => sets.length).toBe(1);
 	expect(sets[0]).toMatchObject({ deploys: true });
 
-	await list.getByRole('button', { name: `Edit ${CH.name}` }).filter({ visible: true }).first().click();
+	await rowButton(page, list.getByRole('button', { name: `Edit ${CH.name}` }).filter({ visible: true }).first(), `${CH.name}`, 'Edit').press();
 	await box.focus();
 	await page.keyboard.press('Space');
 	await expect(box).not.toBeChecked();

@@ -1,5 +1,5 @@
 import type { Page } from '@playwright/test';
-import { expect, expectNoAxeViolations, signIn, test } from './fixtures';
+import { expect, expectNoAxeViolations, signIn, test, rowButton } from './fixtures';
 
 // Plans 0059 and 0061: ShieldDock's security pages. A test server downloads nothing, so the
 // reads are answered here.
@@ -83,7 +83,8 @@ test.describe('The security pages', () => {
 		await signIn(page, server, admin);
 		for (const path of ['vulnerabilities', 'dependencies']) {
 			await page.goto(`${server.baseURL}/shield/${path}`);
-			await page.getByRole('button', { name: /^Check now/ }).filter({ visible: true }).click();
+			const check = page.getByRole('button', { name: /^Check now/ }).filter({ visible: true });
+			await (path === 'dependencies' ? rowButton(page, check, 'shop/web', 'Check now').press() : check.click());
 			const alert = page.getByRole('alert').filter({ hasText: 'Nothing was changed.' });
 			await expect(alert).toBeFocused();
 			// also after the button is usable again

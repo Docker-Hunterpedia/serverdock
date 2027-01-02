@@ -1,4 +1,5 @@
 <script lang="ts">
+	import RefreshButton from '../RefreshButton.svelte';
 	// The networks of one project (plan 0053): what the project page's Networks tab shows. Read on load, after a change
 	// and by Refresh; no polling. Only an administrator changes anything; a member sees and tests.
 	import { onDestroy, onMount, tick } from 'svelte';
@@ -332,14 +333,6 @@
 	{#if error}<p><button type="button" bind:this={retry} onclick={tryAgain}>Try again</button></p>{/if}
 {:else}
 	{#if stale}<p class="warnline"><StatusIcon name="warn" /> Could not refresh. Shown as read at {readAt}. <button type="button" bind:this={retry} onclick={tryAgain}>Try again</button></p>{/if}
-	<div class="bar">
-		<p>Which services of {project} can reach each other.</p>
-		<div class="actions">
-			{#if isAdmin()}<a class="button" href="/docker/networks{data.server ? `?server=${encodeURIComponent(data.server)}` : ''}">All networks on the server</a>{/if}
-			<button type="button" onclick={refresh} aria-disabled={loading ? 'true' : undefined}>Refresh</button>
-			{#if controls}<button type="button" class="primary" onclick={() => edit()}>Add network</button>{/if}
-		</div>
-	</div>
 	{#if !isAdmin()}<p class="note">Only an administrator can change networks.</p>{/if}
 	{#if data.unsupported}<p class="warnline"><StatusIcon name="warn" /> {data.unsupported}. The controls are off.</p>{/if}
 	{#if data.doubt}<p class="warnline"><StatusIcon name="warn" /> {data.doubt.replace(/\.?$/, '.')}</p>{/if}
@@ -351,7 +344,14 @@
 		</p>
 	{/if}
 
-	<h2 class="group" tabindex="-1" bind:this={yours}>Your networks</h2>
+	<div class="bar">
+		<h2 class="group" tabindex="-1" bind:this={yours}>Your networks</h2>
+		<div class="actions">
+			{#if isAdmin()}<a class="button" href="/docker/networks{data.server ? `?server=${encodeURIComponent(data.server)}` : ''}">All networks on the server</a>{/if}
+			<RefreshButton onclick={refresh} busy={loading} />
+			{#if controls}<button type="button" class="primary" onclick={() => edit()}>Add network</button>{/if}
+		</div>
+	</div>
 	<p class="explain">Services with a network of their own talk only inside the networks they share. Changes apply at once, without a restart.</p>
 	{#if controls && !data.preview}
 		<div class="presets" role="group" aria-label="Presets">
@@ -522,12 +522,9 @@
 		gap: 0.5rem 1rem;
 		margin-bottom: 1.25rem;
 	}
-	.bar p,
+	.bar .group,
 	.bar .actions {
 		margin: 0;
-	}
-	.bar p {
-		color: var(--muted);
 	}
 	.bar .actions {
 		gap: 0.5rem;

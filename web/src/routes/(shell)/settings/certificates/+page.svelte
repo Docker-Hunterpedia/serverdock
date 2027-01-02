@@ -1,4 +1,7 @@
 <script lang="ts">
+	import Line from '../../../../lib/Line.svelte';
+	import Empty from '../../../../lib/Empty.svelte';
+	import Card from '../../../../lib/Card.svelte';
 	// Settings > Certificates (plan 0027 D13, mockup 06): the certificates you upload yourself. A domain can use any one whose
 	// names cover it. Let's Encrypt certificates are made on each domain and are not listed. The private key is write-only: no
 	// page here can show or download it.
@@ -70,12 +73,12 @@
 {:else if certs === undefined}
 	<p class="note">Loading the certificates…</p>
 {:else}
-	<div class="toolbar"><button type="button" class="primary" onclick={() => add?.open('add')}>Add certificate</button></div>
 	{#if certs.length === 0}
-		<section class="empty" aria-labelledby="empty-title" data-testid="certificates-empty">
+		<Empty icon="lock" testid="certificates-empty">
 			<h2 id="empty-title">No certificates yet</h2>
 			<p>Most domains don't need one: ServerDock gets a free Let's Encrypt certificate for each domain on its own. Add one here if you use Cloudflare's proxy with Full (strict), or your company gives you certificates.</p>
-		</section>
+			<p><button type="button" class="primary" onclick={() => add?.open('add')}>Add certificate</button></p>
+		</Empty>
 	{:else}
 		{#if worst}
 			{const w = $derived(certStatus(worst))}
@@ -84,21 +87,33 @@
 				<span><strong>{worst.name}</strong> {worst.state === 'expired' ? 'has expired' : `expires in ${worst.days_left} ${worst.days_left === 1 ? 'day' : 'days'}`} and is used by {usedByCount(worst.used_by.length).toLowerCase()}.{#if worst.cloudflare_origin}{' '}Cloudflare doesn't remind you.{/if} <a href="/settings/certificates/{encodeURIComponent(worst.name)}">Open {worst.name}</a> to replace it.</span>
 			</p>
 		{/if}
+		<Card id="stored" title="Stored certificates">
+			{#snippet actions()}
+				<button type="button" class="primary" onclick={() => add?.open('add')}>Add certificate</button>
+			{/snippet}
 		<ResponsiveTable
+			hideCaption
 			caption="Stored certificates, {certs.length} in all"
 			columns={[
 				{ key: 'name', label: 'Name' },
-				{ key: 'covers', label: 'Covers' },
-				{ key: 'issuer', label: 'Issuer' },
-				{ key: 'expires', label: 'Expires' },
-				{ key: 'used', label: 'Used by' },
-				{ key: 'status', label: 'Status' }
+				{ key: 'covers', label: 'Covers', phone: 'detail' },
+				{ key: 'issuer', label: 'Issuer', phone: 'row' },
+				{ key: 'expires', label: 'Expires', phone: 'row' },
+				{ key: 'used', label: 'Used by', phone: 'row' },
+				{ key: 'status', label: 'Status', phone: 'state' }
 			]}
 			rows={certs}
 			rowKey={(c) => c.id}
 			rowLabel={(c) => c.name}
 			empty="No certificates."
 		>
+			{#snippet phone(c)}
+				{const s = $derived(certStatus(c))}
+				<Line facts={[c.covers.length ? shown(c).join(', ') + (c.covers.length > 3 ? ` and ${c.covers.length - 3} more` : '') : c.sans.slice(0, 3).join(', '), c.issuer, `expires ${dateOrUnknown(c.not_after)}`, c.used_by.length === 0 ? 'no domain uses it' : c.used_by.length <= 3 ? `used by ${c.used_by.join(', ')}` : usedByCount(c.used_by.length)]}>
+					{#snippet name()}<a href="/settings/certificates/{encodeURIComponent(c.name)}">{c.name}</a>{/snippet}
+					{#snippet badge()}<span><StatusIcon name={s.icon} /> {s.text}</span>{/snippet}
+				</Line>
+			{/snippet}
 			{#snippet cell(c, key)}
 				{#if key === 'name'}<a href="/settings/certificates/{encodeURIComponent(c.name)}">{c.name}</a>
 				{:else if key === 'covers'}{#each shown(c) as s, i (s)}{#if i > 0}{', '}{/if}{s}{#if isWildcard(s)}{' '}<span class="tag">wildcard</span>{/if}{/each}{#if c.covers.length > 3}{' '}and {c.covers.length - 3} more{/if}{#if c.covers.length === 0}{c.sans.slice(0, 3).join(', ')}{/if}
@@ -109,20 +124,12 @@
 				{/if}
 			{/snippet}
 		</ResponsiveTable>
+		</Card>
 	{/if}
 {/if}
 <InternalCA {signedOut} bind:waiting={caWaits} />
 
 <style>
-	.toolbar {
-		margin: 0.5rem 0 1rem;
-	}
-	.empty {
-		border: 1px dashed var(--faint);
-		border-radius: 0.75rem;
-		padding: 1rem 1.125rem;
-		background: var(--surface-soft);
-	}
 	.strip {
 		display: flex;
 		gap: 0.5rem;

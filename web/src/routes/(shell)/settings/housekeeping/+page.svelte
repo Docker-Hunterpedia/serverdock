@@ -1,4 +1,7 @@
 <script lang="ts">
+	import Line from '../../../../lib/Line.svelte';
+	import ActionRow from '../../../../lib/ActionRow.svelte';
+	import RefreshButton from '../../../../lib/RefreshButton.svelte';
 	import StatusIcon from '../../../../lib/StatusIcon.svelte';
 	// Settings > Housekeeping (plan 0011 steps 3 and 4): disk cleanup with a preview, and the daily run's settings
 	// (automatic cleanup, the "update available" check). Cleanup only ever removes images ServerDock pulled that no
@@ -13,7 +16,8 @@
 	import ConfirmDialog from '../../../../lib/ConfirmDialog.svelte';
 	import DiskUse from '../../../../lib/DiskUse.svelte';
 	import FormDialog from '../../../../lib/FormDialog.svelte';
-	import ServerSelect from '../../../../lib/ServerSelect.svelte';
+	import ServerSwitcher from '../../../../lib/ServerSwitcher.svelte';
+	import { screen } from '../../../../lib/screen.svelte';
 	import SettingsSection from '../../../../lib/SettingsSection.svelte';
 	import ResponsiveTable from '../../../../lib/ResponsiveTable.svelte';
 	import { loadErrorMessage } from '../../../../lib/services';
@@ -40,7 +44,6 @@
 	// Which server's disk the first two cards show and clean; the rest holds for all of them.
 	const server = $derived(page.url.searchParams.get('server') ?? '');
 	const on = $derived(server ? { server } : {});
-	const choose = (s: string) => goto(s ? `?server=${encodeURIComponent(s)}` : page.url.pathname, { reset: false });
 	let shownServer: string | undefined;
 	/** Another server was chosen on this page: what is read is then said with its name. */
 	let switched = $state(false);
@@ -239,9 +242,9 @@
 
 	const columns = [
 		{ key: 'image', label: 'Image' },
-		{ key: 'id', label: 'Id' },
-		{ key: 'size', label: 'Size' },
-		{ key: 'created', label: 'Created' }
+		{ key: 'id', label: 'Id', phone: 'detail' },
+		{ key: 'size', label: 'Size', phone: 'row' },
+		{ key: 'created', label: 'Created', phone: 'row' }
 	];
 </script>
 
@@ -259,7 +262,7 @@
 	<p class="note">Loading…</p>
 {:else}
 	<div class="stack">
-		<ServerSelect id="hk-server" value={server} {choose} />
+		{#if !screen.wide}<ServerSwitcher />{/if}
 		{#key server}
 			<DiskUse bind:this={disk} bind:usedPct {server} named={switched} canClean={!!preview} {busy} oncleanup={cleanUp} onempty={emptyCache} />
 		{/key}
@@ -267,7 +270,7 @@
 		<div class="duo">
 		<Card id="cleanup" wide title={server ? `Disk cleanup on ${server}` : 'Disk cleanup'} testid="cleanup">
 			{#snippet actions()}
-				<button type="button" onclick={() => load(true)}>Refresh</button>
+				<RefreshButton onclick={() => load(true)} />
 			{/snippet}
 			{#if previewError}
 				<p class="note"><span aria-hidden="true">◌</span> Unknown: the preview could not be read. {previewError}</p>
@@ -290,6 +293,11 @@
 					rowLabel={(i: CleanupImage) => i.refs[0] ?? shortImage(i.id)}
 					empty="No old images to remove."
 				>
+					{#snippet phone(i: CleanupImage)}
+						<Line facts={[shortImage(i.id), sizeText(i.size), `created ${i.created ? absolute(i.created) : 'unknown'}`]}>
+							{#snippet name()}<code>{i.refs.length ? i.refs.join(', ') : 'untagged'}</code>{/snippet}
+						</Line>
+					{/snippet}
 					{#snippet cell(i: CleanupImage, key: string)}
 						{#if key === 'image'}<code>{i.refs.length ? i.refs.join(', ') : 'untagged'}</code>
 						{:else if key === 'id'}<code>{shortImage(i.id)}</code>
@@ -297,10 +305,10 @@
 						{:else if key === 'created'}{i.created ? absolute(i.created) : 'unknown'}{/if}
 					{/snippet}
 				</ResponsiveTable>
-				<p>
-					<button type="button" class="danger-confirm" onclick={cleanUp} aria-disabled={busy || preview.images.length === 0 ? 'true' : undefined} aria-describedby="cleanup-why">{busy ? 'Cleaning up…' : 'Clean up now'}</button>
-				</p>
-				<p id="cleanup-why" class="hint">You'll confirm by typing {server ? `images on ${server}` : 'the word images'}. Every cleanup is recorded in the audit log.</p>
+				<ActionRow name="Remove these images">
+					<span id="cleanup-why">You'll confirm by typing {server ? `images on ${server}` : 'the word images'}. Every cleanup is recorded in the audit log.</span>
+					{#snippet action()}<button type="button" class="danger-confirm" onclick={cleanUp} aria-disabled={busy || preview?.images.length === 0 ? 'true' : undefined} aria-describedby="cleanup-why">{busy ? 'Cleaning up…' : 'Clean up now'}</button>{/snippet}
+				</ActionRow>
 			{/if}
 		</Card>
 

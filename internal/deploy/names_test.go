@@ -83,3 +83,40 @@ func TestActivityShowsWhoJoined(t *testing.T) {
 		t.Errorf("%v %s", joined, raw)
 	}
 }
+
+// deploys.recent is the Home page's list: every service, newest first, and nobody's name.
+func TestRecentDeploysOfAllServices(t *testing.T) {
+	g := newActRig(t)
+	RegisterDeployReadActions(g.reg, DeployReadDeps{DB: g.st})
+	ask := func(a actions.Actor, in string) (out DeploysRecentOut, err error) {
+		res, err := g.reg.Invoke(context.Background(), a, "deploys.recent", json.RawMessage(in), actions.Options{})
+		if err != nil {
+			return out, err
+		}
+		return res.Out.(DeploysRecentOut), nil
+	}
+	member := actions.UserSessionActor("2", "s", actions.RoleMember, actions.ScopeWrite, time.Time{})
+	if out, err := ask(member, `{}`); err != nil || out.Deploys == nil || len(out.Deploys) != 0 {
+		t.Fatalf("with no deploy: %+v %v", out, err)
+	}
+	g.seedService("succeeded")
+	for _, q := range []string{
+		`INSERT INTO services(id, project_id, name, image_ref, container_port, health_kind, health_timeout_s, health_passes, strategy, drain_s, stop_grace_s, created_at, updated_at)
+			SELECT 2, project_id, 'api', image_ref, container_port, health_kind, health_timeout_s, health_passes, strategy, drain_s, stop_grace_s, created_at, updated_at FROM services WHERE id = 1`,
+		`INSERT INTO deploys(service_id, number, kind, snapshot_json, status, actor_kind, actor_id, created_at) VALUES (2, 1, 'deploy', '{}', 'failed', 'user', '1', 'x')`,
+	} {
+		if _, err := g.st.W.Exec(q); err != nil {
+			t.Fatal(err)
+		}
+	}
+	out, err := ask(member, `{}`)
+	if err != nil || len(out.Deploys) != 2 || out.Deploys[0].Service != "shop/api" || out.Deploys[0].Status != "failed" || out.Deploys[1].Service != "shop/web" {
+		t.Fatalf("%+v %v", out, err)
+	}
+	if out, err := ask(member, `{"limit":1}`); err != nil || len(out.Deploys) != 1 {
+		t.Fatalf("limit 1: %+v %v", out, err)
+	}
+	if _, err := ask(member, `{"limit":21}`); err == nil {
+		t.Fatal("limit 21 was accepted")
+	}
+}

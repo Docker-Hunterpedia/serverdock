@@ -10,9 +10,9 @@
 
 ### 1. Open SSH protection
 
-In the menu, press **ShieldDock** (1), then **SSH protection** (2).
+In the menu, press **ShieldDock** (1), then the tab **SSH** (2).
 
-![ShieldDock. Highlighted: 1, ShieldDock in the menu; 2, the tab SSH protection.](images/ssh-protection-1-open.webp)
+![ShieldDock. Highlighted: 1, ShieldDock in the menu; 2, the tab SSH.](images/ssh-protection-1-open.webp)
 
 ### 2. Check your key
 
@@ -63,7 +63,7 @@ The card **Password sign-in** now says **Off**. You are done.
 
 ## Turn password sign-in on again
 
-1. On the card **Password sign-in**, press **Use the server's own setting**. The button says what that setting is now.
+1. On the card **Password sign-in**, press **Use the server's own setting**. The text beside the button says what that setting is now.
 
    ![The card Password sign-in with the button Use the server's own setting highlighted.](images/ssh-protection-undo.webp)
 

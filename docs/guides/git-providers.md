@@ -1,6 +1,6 @@
 # Deploy on a push from GitLab, Gitea, Forgejo or Bitbucket
 
-A push to your branch can build and deploy an app, and the result can show beside the commit ([plan 0038](../plans/0038-operator-tools.md)). You set it up on the app's **Deploys > Builds** page. GitHub has its own app: see **All settings > Builds**. ServerDock's tests follow the providers' documents; a delivery from the real services was not tested yet.
+A push to your branch can build and deploy an app, and the result can show beside the commit ([plan 0038](../plans/0038-operator-tools.md)). You set it up on the app's **Builds** tab. GitHub has its own app: see **Settings > Builds**. ServerDock's tests follow the providers' documents; a delivery from the real services was not tested yet.
 
 A **webhook** is a message the git host sends to ServerDock after a push. A **token** is a password made for one purpose.
 
@@ -12,15 +12,15 @@ A **webhook** is a message the git host sends to ServerDock after a push. A **to
 
 ### 1. Open the Builds page of the app
 
-Open the app from its project. Press **Deploys** (1), then **Builds** (2), then **Build from a git repository** (3). An app that already builds from git shows **Edit source** instead.
+Open the app from its project. Press the **Builds** tab (1), then **Build from a git repository** (2). An app that already builds from git shows **Edit source** instead.
 
-![The Builds page of an app that runs from an image. Highlighted: 1, Deploys; 2, Builds; 3, Build from a git repository.](images/git-providers-1-builds.webp)
+![The Builds page of an app that runs from an image. Highlighted: 1, Builds; 2, Build from a git repository.](images/git-providers-1-builds.webp)
 
 A public repository needs no token: go to step 4.
 
 ### 2. For a private repository, add a token
 
-First make a token at your git host that may only **read** the repositories you build. The Dockerfile of the repository can read this token, so give it nothing more. Then press **All settings** in the menu, **Builds**, and under **Git tokens** press **Add token**.
+First make a token at your git host that may only **read** the repositories you build. The Dockerfile of the repository can read this token, so give it nothing more. Then press the heading **Settings** in the menu, the card **Builds**, and under **Git tokens** press **Add token**.
 
 ![The card Git tokens. Highlighted: Add token.](images/git-providers-2-token.webp)
 
@@ -92,7 +92,7 @@ A branch whose name has a `+` gets no preview.
 
 ## Commit statuses
 
-A commit status is the small result mark that your git host shows beside a commit. Save a second token under **All settings > Builds**, then choose it as the **Status token** of the app's source (step 5). Give it only the right to write commit statuses, and give the token that fetches the code read rights only: a Dockerfile can read the fetch token, never the status token.
+A commit status is the small result mark that your git host shows beside a commit. Save a second token under **Settings > Builds**, then choose it as the **Status token** of the app's source (step 5). Give it only the right to write commit statuses, and give the token that fetches the code read rights only: a Dockerfile can read the fetch token, never the status token.
 
 - The status is sent only to the repository's own host (for Bitbucket, its API).
 - Bitbucket needs a link, so a panel domain must be set.
@@ -105,7 +105,7 @@ A commit status is the small result mark that your git host shows beside a commi
 |---|---|
 | A push starts no build | Check the branch, that **Build automatically** is on, and the delivery list of the webhook at your provider. The card **Webhook** shows **Last used**. |
 | The build fails | Press the build number to read its log and **Why it failed**. See [why a deploy failed](why-a-deploy-failed.md). |
-| A git token shows **Lost: save it again** | The master key was lost. Save the token again under **All settings > Builds**. |
+| A git token shows **Lost: save it again** | The master key was lost. Save the token again under **Settings > Builds**. |
 
 ## Apps on a connected server
 

@@ -1,5 +1,5 @@
 import type { Page } from '@playwright/test';
-import { callAction, expect, expectNoAxeViolations, expireStepUp, signIn, tabToElement, target, test } from './fixtures';
+import { callAction, expect, expectNoAxeViolations, expireStepUp, signIn, tabToElement, target, test, rowButton } from './fixtures';
 import { mockAction, mockActionError, seedService } from './seed';
 import type { Admin, TestServer } from './server';
 
@@ -89,7 +89,7 @@ test('a rule that would refuse the person saving wants a tick, and removing it w
 	await sound(page, 'the protection tab with a rule');
 
 	expireStepUp(server);
-	await page.getByRole('button', { name: 'Remove rule office' }).filter({ visible: true }).click();
+	await rowButton(page, page.getByRole('button', { name: 'Remove rule office' }).filter({ visible: true }), 'rule office', 'Remove').press();
 	await page.getByRole('dialog').getByRole('button', { name: 'Remove rule' }).click();
 	await expect(status(page)).toContainText('Removed the rule office.');
 	await expect(status(page)).toBeFocused();
@@ -279,14 +279,14 @@ test('removing a rule that others need asks and then removes it, loading once', 
 	await mockActionError(page, 'guard.rules_set', 409, 'needs_ack', 'the others would refuse you', 1);
 	const writes = sent(page, 'guard.rules_set');
 	expireStepUp(server);
-	await page.getByRole('button', { name: 'Remove rule office' }).filter({ visible: true }).click();
+	await rowButton(page, page.getByRole('button', { name: 'Remove rule office' }).filter({ visible: true }), 'rule office', 'Remove').press();
 	await page.getByRole('dialog', { name: 'Remove the rule office?' }).getByRole('button', { name: 'Remove rule' }).click();
 	const anyway = page.getByRole('dialog', { name: 'Remove anyway?' });
 	await anyway.getByRole('button', { name: 'Cancel' }).click();
 	await expect(status(page)).toContainText('Nothing was removed.');
 	await expect(status(page)).not.toContainText('Saved the rule');
 	await mockActionError(page, 'guard.rules_set', 409, 'needs_ack', 'the others would refuse you', 1);
-	await page.getByRole('button', { name: 'Remove rule office' }).filter({ visible: true }).click();
+	await rowButton(page, page.getByRole('button', { name: 'Remove rule office' }).filter({ visible: true }), 'rule office', 'Remove').press();
 	await page.getByRole('dialog', { name: 'Remove the rule office?' }).getByRole('button', { name: 'Remove rule' }).click();
 	await anyway.getByRole('button', { name: 'Remove anyway' }).click();
 	await expect(status(page)).toContainText('Removed the rule office.');
@@ -330,7 +330,7 @@ test('the result of a change is on screen where the focus goes', async ({ page, 
 	await dialog.getByRole('button', { name: 'Save rule' }).click();
 	await onScreen('Saved the rule office.');
 	await stays();
-	await page.getByRole('button', { name: 'Remove rule office' }).filter({ visible: true }).click();
+	await rowButton(page, page.getByRole('button', { name: 'Remove rule office' }).filter({ visible: true }), 'rule office', 'Remove').press();
 	await page.getByRole('dialog').getByRole('button', { name: 'Remove rule' }).click();
 	await onScreen('Removed the rule office.');
 });

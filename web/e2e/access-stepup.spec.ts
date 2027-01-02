@@ -1,5 +1,5 @@
 import type { Page } from '@playwright/test';
-import { callAction, expect, expireStepUp, signIn, test, envBox } from './fixtures';
+import { callAction, expect, expireStepUp, signIn, test, envBox, rowButton } from './fixtures';
 import { mockAction, mockActionError, mockServiceDetail, serviceFixture } from './seed';
 import type { Admin, TestServer } from './server';
 
@@ -184,7 +184,7 @@ const flows: Flow[] = [
 			await mockAction(page, 'servers.list', { enabled: true, servers: [local, { ...local, name: 'web-2', kind: 'remote' }] });
 			await mockAction(page, 'registries.list', { registries: [{ host: 'ghcr.io', has_secret: true, allow_private: false, servers: [], updated_at: '2026-12-13T10:05:00Z', username: 'ci' }] });
 			await page.goto(`${server.baseURL}/settings/registries`);
-			await page.getByRole('button', { name: 'Servers for ghcr.io' }).click();
+			await rowButton(page, page.getByRole('button', { name: 'Servers for ghcr.io' }), 'ghcr.io', 'Servers').press();
 			const dlg = page.getByRole('dialog', { name: 'Servers allowed to use ghcr.io' });
 			await dlg.getByLabel('web-2').check();
 			await dlg.getByRole('button', { name: 'Save servers' }).click();

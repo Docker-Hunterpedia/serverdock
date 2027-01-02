@@ -335,7 +335,7 @@ test('a page that was open over an update reads again when another version answe
 	await signIn(page, server, admin);
 	await page.goto(`${server.baseURL}/settings/updates`);
 	await expect(page.getByTestId('current')).toHaveText('ServerDock 0.2.0');
-	await expect(page.getByTestId('self-status')).toHaveAttribute('title', 'ServerDock 0.2.0');
+	await expect(page.getByTestId('self-status')).toContainText('0.2.0');
 	await page.getByRole('button', { name: 'Update to 0.3.0' }).focus();
 
 	// Somebody updates in another tab; this one is not touched. First the new version answers in its trial.
@@ -377,7 +377,7 @@ test('focus on the Update button goes to the heading when the button goes by its
 	await page.clock.install();
 	await signIn(page, server, admin);
 	await page.goto(`${server.baseURL}/`);
-	await expect(page.getByTestId('self-status')).toHaveAttribute('title', 'ServerDock 0.2.0');
+	await expect(page.getByTestId('self-status')).toContainText('0.2.0');
 	const narrow = (page.viewportSize()?.width ?? 0) < 900;
 	if (narrow) await page.getByRole('button', { name: 'Menu', exact: true }).click();
 	const button = page.getByRole('button', { name: narrow ? 'Update ServerDock to 0.3.0' : 'Update ServerDock: version 0.3.0 is ready' });
@@ -399,7 +399,7 @@ test('a read that fails after the version changed is tried again', async ({ page
 	await signIn(page, server, admin);
 	await page.goto(`${server.baseURL}/settings/updates`);
 	await expect(page.getByTestId('current')).toHaveText('ServerDock 0.2.0');
-	await expect(page.getByTestId('self-status')).toHaveAttribute('title', 'ServerDock 0.2.0');
+	await expect(page.getByTestId('self-status')).toContainText('0.2.0');
 	const asked = is.asked;
 	version = '0.3.0';
 	is.down = true;
@@ -420,7 +420,7 @@ test('an open page follows an update made elsewhere that is rolled back', async 
 	await page.clock.install();
 	await signIn(page, server, admin);
 	await page.goto(`${server.baseURL}/settings/updates`);
-	await expect(page.getByTestId('self-status')).toHaveAttribute('title', 'ServerDock 0.2.0');
+	await expect(page.getByTestId('self-status')).toContainText('0.2.0');
 	version = '0.3.0';
 	is.update = { ...OFFER, current: '0.3.0', newer: false, job: { id: 9, state: 'running', step: 'checking' } };
 	await page.clock.fastForward(16_000);

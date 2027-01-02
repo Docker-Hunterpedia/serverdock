@@ -1,6 +1,6 @@
 # Update ServerDock
 
-Move ServerDock to a newer version with one button. Your apps keep running. You update from the **Update** button in the top bar, or from **Settings › Updates**; both open the same window.
+Move ServerDock to a newer version with one button. Your apps keep running. You update from the **Update** button at the bottom of the menu, or from **Settings › Updates**; both open the same window.
 
 **You need:** to be an administrator, and a newer release.
 
@@ -14,15 +14,15 @@ ServerDock looks for a new release once a day, and when you choose **Check now**
 
 ### 1. Notice the Update button
 
-When a newer ServerDock is out, administrators see **Update** in the top bar. On a phone it is in the menu.
+When a newer ServerDock is out, administrators see **Update** at the bottom of the menu on the left. On a phone it is in the menu.
 
-![The dashboard with the button Update in the top bar highlighted.](images/update-serverdock-1-button.webp)
+![The dashboard with the button Update at the bottom of the menu highlighted.](images/update-serverdock-1-button.webp)
 
 ### 2. Open Settings, Updates
 
-In the menu, press **All settings** (1), then **Updates** (2).
+In the menu, press the heading **Settings** (1), then the card **Updates** (2).
 
-![The Settings page. Highlighted: 1, All settings in the menu; 2, Updates.](images/update-serverdock-2-settings.webp)
+![The Settings page. Highlighted: 1, the heading Settings in the menu; 2, Updates.](images/update-serverdock-2-settings.webp)
 
 ### 3. Look at what you run
 

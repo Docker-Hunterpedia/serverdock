@@ -8,7 +8,7 @@ ServerDock can tell you when something needs you: in Telegram, Discord, Slack, n
 
 ### 1. Open Notifications
 
-In the menu on the left, under **Settings**, press **Notifications**.
+In the menu on the left, under **Settings**, press **Server**, then **Notifications**.
 
 ![The Notifications page with the Notifications entry of the menu highlighted.](images/notifications-1-open.webp)
 

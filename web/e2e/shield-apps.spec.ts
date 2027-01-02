@@ -1,5 +1,5 @@
 import type { Page } from '@playwright/test';
-import { callAction, expect, expectNoAxeViolations, signIn, target, test } from './fixtures';
+import { callAction, expect, expectNoAxeViolations, signIn, target, test, rowButton } from './fixtures';
 import { mockAction, mockActionError, seedService } from './seed';
 import type { Admin, TestServer } from './server';
 
@@ -91,14 +91,14 @@ test('bans: unban, a lost answer, a range to block and View requests', async ({ 
 	await sound(page, 'the bans');
 
 	await page.route('**/api/v1/actions/guard.unban', (r) => r.abort());
-	const unban = page.getByRole('button', { name: 'Unban 203.0.113.9 of shop/api' }).filter({ visible: true });
-	await unban.click();
+	const unban = rowButton(page, page.getByRole('button', { name: 'Unban 203.0.113.9 of shop/api' }).filter({ visible: true }), '203.0.113.9 of shop/api', 'Unban');
+	await unban.press();
 	await page.getByRole('dialog').getByRole('button', { name: 'Unban' }).click();
 	await expect(alert(page)).toContainText('may or may not have gone through');
 	await page.unroute('**/api/v1/actions/guard.unban');
 	await mockAction(page, 'guard.unban', { removed: true });
 	const sent = bodies(page, 'guard.unban');
-	await unban.click();
+	await unban.press();
 	await page.getByRole('dialog').getByRole('button', { name: 'Unban' }).click();
 	await expect(status(page)).toContainText('took the request to unban 203.0.113.9');
 	expect(sent[0]).toMatchObject({ service: 'shop/api', address: '203.0.113.9' });
@@ -109,7 +109,7 @@ test('bans: unban, a lost answer, a range to block and View requests', async ({ 
 	await expect(rule.getByLabel('Name')).toHaveValue(/^Blocked range \d{4}-\d\d-\d\d \d\d:\d\d$/);
 	await rule.getByRole('button', { name: 'Cancel' }).click();
 
-	await page.getByRole('button', { name: 'View requests of 203.0.113.9' }).filter({ visible: true }).click();
+	await rowButton(page, page.getByRole('button', { name: 'View requests of 203.0.113.9' }).filter({ visible: true }), '203.0.113.9 of shop/api', 'View requests').press();
 	await expect(page.getByRole('textbox', { name: 'Visitor address or range' })).toHaveValue('203.0.113.9');
 	// The address is not put into the URL.
 	expect(page.url()).not.toContain('203.0.113.9');

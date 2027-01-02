@@ -1,4 +1,6 @@
 <script lang="ts">
+	import Line from '../../../../../lib/Line.svelte';
+	import Card from '../../../../../lib/Card.svelte';
 	// Settings > Security > API tokens (mockup 02). "Create a token…" is a two-step dialog: the form, then the token shown once
 	// with Copy and "I have copied it". Closing the dialog clears the token from memory.
 	import { getContext, tick } from 'svelte';
@@ -158,28 +160,40 @@
 	}
 </script>
 
-<section aria-labelledby="tokens-heading" data-table="tokens">
-	<h2 id="tokens-heading" tabindex="-1">API tokens</h2>
+<div data-table="tokens">
+<Card id="tokens" headingId="tokens-heading" title="API tokens">
+	{#snippet actions()}
+		<button type="button" class="primary" onclick={openCreate}>Create a token…</button>
+	{/snippet}
 	<p class="hint">A token lets a script or an AI client call ServerDock without your password. It can never change credentials or run destructive actions.</p>
 	<p class="hint">For an AI client, create a Read token and use the MCP endpoint at <code>/mcp</code>. <a href={MCP_DOCS_URL} target="_blank" rel="noopener noreferrer">How to connect an AI client (opens the website)</a></p>
-	<p><button type="button" class="primary" onclick={openCreate}>Create a token…</button></p>
 	<ResponsiveTable
 		caption="API tokens"
 		hideCaption
 		columns={[
 			{ key: 'name', label: 'Name' },
-			{ key: 'prefix', label: 'Prefix' },
-			{ key: 'scope', label: 'Access' },
-			{ key: 'expires', label: 'Expires' },
-			{ key: 'used', label: 'Last used' },
-			{ key: 'state', label: 'State' },
-			{ key: 'action', label: 'Action' }
+			{ key: 'prefix', label: 'Prefix', phone: 'detail' },
+			{ key: 'scope', label: 'Access', phone: 'row' },
+			{ key: 'expires', label: 'Expires', phone: 'row' },
+			{ key: 'used', label: 'Last used', phone: 'row' },
+			{ key: 'state', label: 'State', phone: 'state' },
+			{ key: 'action', label: 'Action', phone: 'action' }
 		]}
 		rows={tokens}
 		rowKey={(t) => t.id}
 		rowLabel={(t) => t.name}
 		empty="No API tokens yet."
 	>
+		{#snippet phone(t)}
+			<Line
+				about="token {t.name} (sd_{t.prefix}…)"
+				menu={t.revoked ? [] : [{ label: 'Revoke', danger: true, onpick: () => revokeToken(t, tokens.indexOf(t)) }]}
+				facts={[`sd_${t.prefix}…`, `${t.scope}${t.can_propose ? ', may ask for changes' : ''}${t.log_projects?.length ? `, may read logs of ${t.log_projects.join(', ')}` : ''}${t.upload_only ? `, only uploads to ${t.upload_service ?? 'a deleted app'}` : ''}`, `expires ${absolute(t.expires_at)}`, `last used ${absolute(t.last_used_at)}`]}
+			>
+				{#snippet name()}{t.name}{/snippet}
+				{#snippet badge()}<span><Mark symbol={tokenState(t).symbol} icon={tokenState(t).icon} /> {tokenState(t).word}</span>{/snippet}
+			</Line>
+		{/snippet}
 		{#snippet cell(t, key)}
 			{#if key === 'name'}{t.name}
 			{:else if key === 'prefix'}<code>sd_{t.prefix}…</code>
@@ -193,7 +207,8 @@
 			{/if}
 		{/snippet}
 	</ResponsiveTable>
-</section>
+</Card>
+</div>
 
 <Dialog bind:this={dlg} title={created ? 'Your new token' : 'Create a token'} onclose={wipe}>
 	<Alerts error={dlgError} links={dlgLinks} status={dlgStatus} bind:this={dlgAlerts} />
@@ -275,7 +290,6 @@
 </Dialog>
 
 <style>
-	h2:focus,
 	h3:focus {
 		outline: none;
 	}

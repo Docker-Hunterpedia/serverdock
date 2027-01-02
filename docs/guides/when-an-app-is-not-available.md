@@ -22,7 +22,7 @@ Press the name on the card of your service, here **web**.
 
 ### 3. Open Domains
 
-On the **General** tab, press **Domains**.
+Press the **Domains** tab.
 
 ![The top of the page of web with Domains highlighted under the General tab.](images/when-an-app-is-not-available-2-domains.webp)
 

@@ -196,7 +196,7 @@
 
 
 {#if !dialog}
-<nav aria-label="Breadcrumb"><ol class="crumbs"><li><a href="/">Projects</a></li><li aria-current="page">Compose stack</li></ol></nav>
+<nav aria-label="Breadcrumb"><ol class={['crumbs', page.url.searchParams.get('project') && 'onbar']}><li><a href="/projects">Projects</a></li><li aria-current="page">Compose stack</li></ol></nav>
 <div class="head">
 	<div>
 		<PageHeading>Deploy a Compose stack</PageHeading>

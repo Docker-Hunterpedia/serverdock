@@ -1,5 +1,5 @@
 import type { Page } from '@playwright/test';
-import { expect, expectNoAxeViolations, test, target } from './fixtures';
+import { expect, expectNoAxeViolations, openAccount, test, target } from './fixtures';
 
 // Plan 0020 D3 and D4: the theme switch, its no-flash script under the CSP, and the /settings redirect.
 
@@ -7,8 +7,6 @@ const token = (page: Page, name: string) => page.evaluate((n) => getComputedStyl
 const LIGHT_BG = '#fff'; // the built CSS writes #ffffff and #000000 short
 const DARK_BG = '#000';
 
-/** The theme is in the account menu at the end of the top bar. */
-const openAccount = (page: Page) => page.getByRole('banner').getByRole('button', { name: 'Account menu' }).click();
 const group = (page: Page) => page.getByRole('group', { name: 'Theme' });
 
 test.describe('theme switch', () => {
@@ -148,7 +146,7 @@ test.describe('CSP and the theme script', () => {
 				}
 			}, theme);
 			await page.goto('/');
-			await expect(page.getByRole('heading', { level: 1, name: 'Your projects' })).toBeVisible();
+			await expect(page.getByRole('heading', { level: 1, name: 'Home' })).toBeVisible();
 			expect(await page.evaluate(() => (window as unknown as { __csp: string[] }).__csp)).toEqual([]);
 			if (theme) await expect(page.locator('html')).toHaveAttribute('data-theme', theme);
 		}
@@ -158,13 +156,13 @@ test.describe('CSP and the theme script', () => {
 test.describe('/settings', () => {
 	test('opens the Settings home and Back does not loop', async ({ page }) => {
 		await page.goto('/');
-		await expect(page.getByRole('heading', { level: 1, name: 'Your projects' })).toBeVisible();
+		await expect(page.getByRole('heading', { level: 1, name: 'Home' })).toBeVisible();
 		await page.goto('/settings');
 		await expect(page).toHaveURL(/\/settings$/);
 		await expect(page.getByRole('heading', { level: 1, name: 'Settings' })).toBeVisible();
 		// (The root layout moves focus to the h1 on in-app navigation only, never on a first load.)
 		await page.goBack();
 		await expect(page).toHaveURL(/\/$/);
-		await expect(page.getByRole('heading', { level: 1, name: 'Your projects' })).toBeVisible();
+		await expect(page.getByRole('heading', { level: 1, name: 'Home' })).toBeVisible();
 	});
 });

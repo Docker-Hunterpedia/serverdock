@@ -1,4 +1,6 @@
 <script lang="ts">
+	import Line from '../../../../../../lib/Line.svelte';
+	import ActionRow from '../../../../../../lib/ActionRow.svelte';
 	// Database › Health (plan 0064 A): one reading when the page is opened and when asked again. Nothing is read
 	// otherwise, and nothing is stored: there is no history. Query texts are asked for by a button of their own and
 	// stay only while the page is open.
@@ -9,7 +11,8 @@
 	import ConfirmDialog from '../../../../../../lib/ConfirmDialog.svelte';
 	import GuideLink from '../../../../../../lib/GuideLink.svelte';
 	import NeedsAdmin from '../../../../../../lib/NeedsAdmin.svelte';
-	import PageHeading from '../../../../../../lib/PageHeading.svelte';
+	import DatabaseHead from '../../../../../../lib/DatabaseHead.svelte';
+	import RefreshButton from '../../../../../../lib/RefreshButton.svelte';
 	import ResponsiveTable from '../../../../../../lib/ResponsiveTable.svelte';
 	import StatusIcon from '../../../../../../lib/StatusIcon.svelte';
 	import StepUpDialog from '../../../../../../lib/StepUpDialog.svelte';
@@ -81,7 +84,7 @@
 			if (c !== ctrl) return;
 			view = out;
 			unread = '';
-			readAt = new Date().toLocaleTimeString('en-GB');
+			readAt = `${new Date().toISOString().slice(11, 19)} UTC`;
 			const hidden = hid && announce !== 'Query texts are hidden.' ? ' Query texts are hidden again.' : '';
 			if (announce || hidden) say((announce + hidden).trim());
 		} catch (e) {
@@ -183,23 +186,16 @@
 {#if !isAdmin()}
 	<NeedsAdmin />
 {:else}
-<nav aria-label="Breadcrumb">
-	<ol class="crumbs onbar"><li><a href="/databases">Databases</a></li><li><a href="/databases/{ref}">{ref}</a></li><li aria-current="page">Health</li></ol>
-</nav>
-
-<div class="head">
-	<div>
-		<PageHeading>Health of {ref}</PageHeading>
-		<p class="sub">
-			{#if busy}Reading…{:else if readAt && view?.reading}Read at {readAt}.{:else if unread}Not read.{/if}
-			Nothing is read while this page is closed, so there is no history here.
-		</p>
-	</div>
-	<div class="actions">
+<DatabaseHead tab="health">
+	{#snippet actions()}
 		<GuideLink href={docUrl('guides/database-health/')} about="database health" />
-		<button type="button" aria-disabled={!!changing} onclick={() => !busy && !changing && void read(false, 'Read again.')}>Read again</button>
-	</div>
-</div>
+		<RefreshButton label="Read again" busy={!!changing} onclick={() => !busy && !changing && void read(false, 'Read again.')} />
+	{/snippet}
+</DatabaseHead>
+<p class="sub">
+	{#if busy}Reading…{:else if readAt && view?.reading}Read at {readAt}.{:else if unread}Not read.{/if}
+	Nothing is read while this page is closed, so there is no history here.
+</p>
 
 <p class="sr" role="status">{status}</p>
 
@@ -261,6 +257,7 @@
 
 		<div class="stack" bind:this={slowCard}>
 			<Card id="slow" title={redis ? 'Slow log' : 'Slow queries'} landmark={false}>
+				{#snippet actions()}{#if view?.slow?.state === 'on' && !redis}<button type="button" aria-pressed={view.texts} aria-disabled={!!changing} onclick={() => !busy && !changing && void read(!view?.texts, view?.texts ? 'Query texts are hidden.' : 'Query texts are shown.')}>Show query texts</button>{/if}{/snippet}
 				{#if view.slow.state === 'on'}
 					{#if view.reading.slow_unread}<p class="unknown-note"><StatusIcon name="error" /> Slow queries could not be read this time. Read again to try once more.</p>{/if}
 					{#if redis}
@@ -271,13 +268,6 @@
 							{:else}Query text can hold personal data, so it is hidden. Showing it is recorded in the audit log.{/if}
 						</p>
 					{/if}
-					<div class="actions">
-						{#if !redis}
-							<button type="button" aria-pressed={view.texts} aria-disabled={!!changing} onclick={() => !busy && !changing && void read(!view?.texts, view?.texts ? 'Query texts are hidden.' : 'Query texts are shown.')}>Show query texts</button>
-						{/if}
-						{#if view.slow.can_reset}<button type="button" aria-disabled={!!changing} onclick={reset}>Start again from zero…</button>{/if}
-						{#if view.slow.can_turn_off}<button type="button" aria-disabled={!!changing} onclick={() => turn(false)}>Turn off slow queries…</button>{/if}
-					</div>
 					{#if !view.reading.slow_unread}
 					<ResponsiveTable
 						caption={redis ? 'Slow log' : 'Slow queries'}
@@ -286,21 +276,27 @@
 						columns={redis
 							? [
 									{ key: 'q', label: 'Command' },
-									{ key: 'at', label: 'When' },
-									{ key: 'worst', label: 'Took' }
+									{ key: 'at', label: 'When', phone: 'row' },
+									{ key: 'worst', label: 'Took', phone: 'row' }
 								]
 							: [
 									{ key: 'q', label: 'Query' },
-									{ key: 'calls', label: 'Times run' },
-									{ key: 'mean', label: 'Average' },
-									{ key: 'worst', label: 'Slowest' },
-									...(view.texts ? [{ key: 'text', label: 'Text' }] : [])
+									{ key: 'calls', label: 'Times run', phone: 'row' },
+									{ key: 'mean', label: 'Average', phone: 'row' },
+									{ key: 'worst', label: 'Slowest', phone: 'row' },
+									...(view.texts ? [{ key: 'text', label: 'Text', phone: 'row' }] : [])
 								]}
 						{rows}
 						rowKey={(q) => q.id}
 						rowLabel={(q) => q.command ?? `Query ${number(q)}`}
 						empty={redis ? 'No slow command is in the log.' : 'No query is recorded yet.'}
 					>
+						{#snippet phone(q)}
+							<Line facts={redis ? [new Date((q.at ?? 0) * 1000).toLocaleString('en-GB'), `took ${took(q.max_ms)}`] : [`run ${q.calls} times`, `average ${took(q.mean_ms ?? 0)}`, `slowest ${took(q.max_ms)}`, !view?.texts && 'text hidden']}>
+								{#snippet name()}{#if redis}<code>{q.command}</code>{:else}Query {number(q)}{/if}{/snippet}
+								{#snippet note()}{#if !redis && view?.texts}{#if q.text !== undefined}<code>{q.text}</code>{:else}Text not shown: ServerDock cannot tell what in it is a value{/if}{/if}{/snippet}
+							</Line>
+						{/snippet}
 						{#snippet cell(q, key)}
 							{#if key === 'q'}
 								{#if redis}<code>{q.command}</code>
@@ -315,6 +311,18 @@
 							{:else}{took(q.max_ms)}{/if}
 						{/snippet}
 					</ResponsiveTable>
+					{/if}
+					{#if view.slow.can_reset}
+						<ActionRow name="Start from zero">
+							Forgets what was recorded so far and records again.
+							{#snippet action()}<button type="button" aria-disabled={!!changing} onclick={reset}>Start again from zero…</button>{/snippet}
+						</ActionRow>
+					{/if}
+					{#if view.slow.can_turn_off}
+						<ActionRow name="Stop recording">
+							Turns the module off for this database.
+							{#snippet action()}<button type="button" aria-disabled={!!changing} onclick={() => turn(false)}>Turn off slow queries…</button>{/snippet}
+						</ActionRow>
 					{/if}
 				{:else}
 					<p>
@@ -337,6 +345,9 @@
 <StepUpDialog bind:this={stepUp} />
 
 <style>
+	.sub {
+		margin-bottom: 0.75rem;
+	}
 	.found,
 	.plain {
 		margin: 0;

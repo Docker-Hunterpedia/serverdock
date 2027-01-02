@@ -91,13 +91,13 @@ The setup asks for it in step 5 of 6. Type the name in **Panel domain** (1), pre
 
 ![Step 5 of 6. Highlighted: 1, Panel domain; 2, Check DNS; 3, Save and continue.](images/first-deploy-5-address.webp)
 
-The last page lists what was set up. Press **Go to your projects**.
+The last page lists what was set up. Press **Go to your projects**. It opens **Home**, the first page of the dashboard.
 
 ### 9. Or set it later in Settings
 
-If you pressed **Skip for now**, press **All settings** (1) in the menu, then **Panel address** (2).
+If you pressed **Skip for now**, press the heading **Settings** (1) in the menu, then the card **Panel address** (2).
 
-![The Settings page. Highlighted: 1, All settings in the menu; 2, the card Panel address.](images/first-deploy-6-settings.webp)
+![The Settings page. Highlighted: 1, the heading Settings in the menu; 2, the card Panel address.](images/first-deploy-6-settings.webp)
 
 Type the name in **Panel domain** (1), press **Check DNS** (2), then **Save panel domain** (3).
 
@@ -111,7 +111,7 @@ The card first says **Setting up**. When **HTTPS** says **Secure**, open `https:
 
 ### 11. Make your sign-in safe again
 
-Your first sign-in went over a self-signed connection. Open **All settings**, then **Security**, on the new name, and do the four steps in **Make your sign-in safe again**.
+Your first sign-in went over a self-signed connection. Open **Settings**, then **Security**, on the new name, and do the four steps in **Make your sign-in safe again**.
 
 ![The card Make your sign-in safe again with its four steps highlighted.](images/first-deploy-9-checklist.webp)
 
@@ -131,7 +131,7 @@ A **project** is a group of services that belong together. A **service** is one 
 
 Press **Projects** (1) in the menu, then **Create project** (2).
 
-![The Projects page. Highlighted: 1, Projects in the menu; 2, Create project.](images/first-deploy-11-projects.webp)
+![The page Your projects. Highlighted: 1, Projects in the menu; 2, Create project.](images/first-deploy-11-projects.webp)
 
 Type a name such as `hello` (1) and press **Create project** (2). The project is saved with its first service, which you add next.
 
@@ -176,7 +176,7 @@ At your DNS provider, make an `A` record such as `app.example.com` with your ser
 
 ### 19. Open the Domains page of the service
 
-Open the service from its project. On its **General** tab, press **Domains** (1), then **Add domain** (2).
+Open the service from its project. Press its **Domains** tab (1), then **Add domain** (2).
 
 ![A service's Domains page. Highlighted: 1, Domains; 2, Add domain.](images/first-deploy-17-domains-tab.webp)
 
@@ -218,7 +218,7 @@ ServerDock can back up its own state (the database, keys and settings) every day
 
 ### 22. Set the backup passphrase
 
-Open **All settings**, **Backups**, and press **Set a passphrase…**.
+Open **Settings**, then **Backups**, and press **Set a passphrase…**.
 
 ![The page Backups: the passphrase is not set. Highlighted: Set a passphrase.](images/first-deploy-20-passphrase.webp)
 
@@ -286,7 +286,7 @@ What a file may hold is on [the support page](../compose-support.md). The rules 
 ## Next steps
 
 - **Roll back:** every deploy is a snapshot; **Roll back to #N** runs an earlier one again.
-- **API and AI clients:** create a token in Settings › Security › API tokens. Scripts use the [REST API](../api/openapi.json); AI clients use the [MCP endpoint](mcp.md): they read, and ask a person to approve a change.
+- **API and AI clients:** create a token in Settings › API tokens. Scripts use the [REST API](../api/openapi.json); AI clients use the [MCP endpoint](mcp.md): they read, and ask a person to approve a change.
 - **Look inside:** a [terminal in an app's container](terminal.md), a [shell on the server](server-shell.md), and the [data explorer](databases.md#looking-at-the-data) for a database.
 - **More than one server or app:** [add a server](add-a-server.md), [move an app](moving-apps.md), [build elsewhere](builds-elsewhere.md), [previews of pull requests](previews.md), [take over apps that already run](adopting.md).
 - **On your phone:** [alerts as notifications](phone-app.md).

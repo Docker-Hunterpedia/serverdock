@@ -1,4 +1,5 @@
 <script lang="ts">
+	import RefreshButton from '../../../../lib/RefreshButton.svelte';
 	// One move (plan 0046 A): where it stands, read again while it is being worked on and the tab
 	// is seen, and cancelled from here. It can be left and opened again.
 	import { beforeNavigate } from '$app/navigation';
@@ -165,7 +166,7 @@
 		<PageHeading>{copy ? 'Copy' : 'Move'} of an app</PageHeading>
 		{#if move}<p class="sub"><a href="/moves">All moves</a> · Started {absolute(move.created_at)}: <code>{move.from || `${move.from_was} (deleted)`}</code> on {serverWord(move.from_server)} to <code>{move.to || `${move.to_was} (deleted)`}</code> on {serverWord(move.to_server)}</p>{/if}
 	</div>
-	<div class="actions"><button type="button" onclick={() => load()}>Refresh</button></div>
+	<div class="actions"><RefreshButton onclick={() => load()} /></div>
 </div>
 
 <Alerts error={alert} links={[]} {status} bind:this={alerts} />

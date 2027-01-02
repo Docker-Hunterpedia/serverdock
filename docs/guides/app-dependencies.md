@@ -1,6 +1,6 @@
 # Check the packages your apps use
 
-Your apps use packages written by others, and some of them have known security problems. ServerDock can check an app's lock file against a public database. You find it under **ShieldDock › App dependencies**. It is off for every app until you switch it on.
+Your apps use packages written by others, and some of them have known security problems. ServerDock can check an app's lock file against a public database. You find it under **ShieldDock**, on the tab **Dependencies**. It is off for every app until you switch it on.
 
 **You need:** to be an administrator, and an app that is built from a Git repository, on a branch.
 
@@ -22,9 +22,9 @@ In the same dialog you can keep names at home: **Never send names that begin wit
 
 ### 1. Open App dependencies
 
-In the menu, press **ShieldDock** (1), then **App dependencies** (2).
+In the menu, press **ShieldDock** (1), then the tab **Dependencies** (2).
 
-![ShieldDock. Highlighted: 1, ShieldDock in the menu; 2, the tab App dependencies.](images/app-dependencies-1-open.webp)
+![ShieldDock. Highlighted: 1, ShieldDock in the menu; 2, the tab Dependencies.](images/app-dependencies-1-open.webp)
 
 ### 2. Read How this works
 
@@ -46,7 +46,7 @@ Under **Never send names that begin with** (1), give the beginnings of names tha
 
 ### 5. Press Refresh
 
-The row says **Being checked**. Wait a few minutes, then press **Refresh**.
+The row says **Being checked**. Wait a few minutes, then press **Refresh** (the button with two arrows).
 
 ![The list while a check runs, with the button Refresh highlighted.](images/app-dependencies-refresh.webp)
 

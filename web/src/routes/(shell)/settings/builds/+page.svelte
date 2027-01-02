@@ -1,4 +1,6 @@
 <script lang="ts">
+	import Badge from '../../../../lib/Badge.svelte';
+	import Line from '../../../../lib/Line.svelte';
 	import StatusIcon from '../../../../lib/StatusIcon.svelte';
 	// Settings > Builds (plan 0007): the limits of the build container, the GitHub App, and the git tokens.
 	// Loaded on opening and by "Try again"; nothing polls. A saved token is never shown or returned: Edit keeps it
@@ -416,12 +418,12 @@
 
 	const tokenColumns = [
 		{ key: 'name', label: 'Name' },
-		{ key: 'host', label: 'Host' },
-		{ key: 'user', label: 'User' },
-		{ key: 'token', label: 'Token' },
-		{ key: 'used', label: 'Used by' },
-		{ key: 'updated', label: 'Updated' },
-		{ key: 'actions', label: 'Actions' }
+		{ key: 'host', label: 'Host', phone: 'detail' },
+		{ key: 'user', label: 'User', phone: 'row' },
+		{ key: 'token', label: 'Token', phone: 'row' },
+		{ key: 'used', label: 'Used by', phone: 'row' },
+		{ key: 'updated', label: 'Updated', phone: 'row' },
+		{ key: 'actions', label: 'Actions', phone: 'actions' }
 	];
 </script>
 
@@ -537,6 +539,16 @@
 			</div>
 		{:else if tokens.length > 0}
 			<ResponsiveTable caption="Stored git tokens" hideCaption columns={tokenColumns} rows={tokens} rowKey={(t: GitToken) => t.name} rowLabel={(t: GitToken) => t.name} empty="No git tokens yet.">
+				{#snippet phone(t: GitToken)}
+					<Line
+						about="for {t.name}"
+						menu={[{ label: 'Edit', onpick: () => { opener = document.activeElement as HTMLButtonElement; void openForm('edit', t); } }, { label: 'Delete', danger: true, onpick: () => removeToken(t) }]}
+						facts={[t.host, t.username, `used by ${t.used_by} ${t.used_by === 1 ? 'service' : 'services'}`, `updated ${absolute(t.updated_at)}`]}
+					>
+						{#snippet name()}<code>{t.name}</code>{/snippet}
+						{#snippet badge()}{#if t.has_token}<Badge icon="ok" word="Saved" />{:else}<Badge icon="error" word="Lost: save it again" tone="strong" />{/if}{/snippet}
+					</Line>
+				{/snippet}
 				{#snippet cell(t: GitToken, key: string)}
 					{#if key === 'name'}<code>{t.name}</code>
 					{:else if key === 'host'}<code>{t.host}</code>

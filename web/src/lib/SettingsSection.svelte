@@ -40,7 +40,7 @@
 	</ol>
 </nav>
 <div class="phonebar">
-	<a href="/settings" class="back"><svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="m15 6-6 6 6 6" /></svg>Back to Settings</a>
+	<a href="/settings" class="back"><svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="m15 6-6 6 6 6" /></svg><span class="sr">Back to </span>Settings</a>
 	<span class="pname" aria-hidden="true">{heading}</span>
 </div>
 <h1 tabindex="-1">{heading}</h1>
@@ -56,10 +56,8 @@
 		margin: 0 0 0.5rem;
 		padding: 0;
 		list-style: none;
-		font-size: 0.6875rem;
+		font-size: 0.75rem;
 		font-weight: 600;
-		letter-spacing: 0.09em;
-		text-transform: uppercase;
 		color: var(--faint);
 	}
 	h1 {
@@ -94,8 +92,8 @@
 		}
 		.phonebar {
 			display: flex;
-			align-items: center;
-			gap: 0.75rem;
+			flex-direction: column;
+			align-items: flex-start;
 			margin-bottom: 0.25rem;
 		}
 		.back {
@@ -113,8 +111,14 @@
 			stroke-linejoin: round;
 		}
 		.pname {
-			font-weight: 700;
+			font-size: 1.375rem;
+			font-weight: 600;
+			letter-spacing: -0.03em;
+			line-height: 1.25;
 			overflow-wrap: anywhere;
+		}
+		.sdesc {
+			font-size: 0.8125rem;
 		}
 		h1 {
 			position: absolute;

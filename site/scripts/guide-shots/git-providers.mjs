@@ -51,7 +51,7 @@ const tab = (name) => (p) => p.locator('main').getByRole('link', { name, exact: 
 const card = (id) => (p) => [p.getByTestId(id)];
 
 export default [
-	['git-providers-1-builds', '/services/shop/web/builds', null, main, 700, [tab('Deploys'), tab('Builds'), button('Build from a git repository')]],
+	['git-providers-1-builds', '/services/shop/web/builds', null, main, 700, [tab('Builds'), button('Build from a git repository')]],
 	['git-providers-2-token', '/settings/builds', answers({ 'git_tokens.list': { tokens: [] } }), panel('Git tokens'), undefined, [button('Add token')]],
 	['git-providers-3-token-form', '/settings/builds', answers({ 'git_tokens.list': { tokens: [] } }, async (p) => {
 		await p.getByRole('button', { name: 'Add token' }).click();

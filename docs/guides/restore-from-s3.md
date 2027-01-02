@@ -16,7 +16,7 @@ ServerDock backs up its own data every day: accounts, settings, secrets, certifi
 
 ### 1. Open the backups settings
 
-In the menu, under **Settings**, press **Backups**.
+In the menu, under **Settings**, press **Maintenance**, then **Backups**.
 
 ![The Backups page with the menu. Highlighted: Backups in the menu.](images/restore-from-s3-1-open.webp)
 

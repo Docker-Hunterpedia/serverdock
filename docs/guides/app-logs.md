@@ -82,7 +82,7 @@ The line under the buttons says how many lines were read, and for which time. Ea
 
 ## After a crash
 
-On the page **Projects**, the card **Needs attention** links to the output.
+On **Home**, the card **Needs attention** links to the output.
 
 1. For an app that has exited or keeps restarting, press **Open its output**. It opens the Logs tab. Press **Start live output** to see the newest lines. A last line without a line end is not shown there: set **To** under **Read or search output** to read it. ServerDock does not know the time of that crash.
 

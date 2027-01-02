@@ -28,8 +28,10 @@
 		onclick?: (e: MouseEvent) => void;
 		/** On the canvas the lines are only drawn: they are said to a screen reader instead. */
 		quiet?: boolean;
+		/** The grid on a phone: three rows, and no "as of" (the page says when it was read, once). */
+		compact?: boolean;
 	};
-	let { s, uses, now, menu, onkeydown, onclick, quiet = false }: Props = $props();
+	let { s, uses, now, menu, onkeydown, onclick, quiet = false, compact = false }: Props = $props();
 	const l = $derived(s.last_deploy);
 	const kind = $derived(s.database ? engineOf(s.image_ref) : s.static ? 'Static site' : s.git ? 'Built from Git' : builtHere(s.image_ref) ? 'Uploaded folder' : s.image_ref);
 	const address = $derived.by(() => {
@@ -54,21 +56,32 @@
 	}
 </script>
 
-<div class="face">
+<div class={['face', { compact }]}>
 	<span class="sq" aria-hidden="true"><Icon name={s.database ? 'databases' : s.static ? 'globe' : 'services'} /></span>
 	<div class="nm">
-		<h3><a href={servicePath(s)} draggable="false" data-open aria-describedby={uses.length && quiet ? `${uid}-uses` : undefined} onkeydown={keys} {onclick}>{s.name}</a></h3>
-		<span class="kind">{kind}</span>
+		<h3 title={compact ? s.name : undefined}><a href={servicePath(s)} draggable="false" data-open aria-describedby={uses.length && quiet ? `${uid}-uses` : undefined} onkeydown={keys} {onclick}>{s.name}</a></h3>
+		<span class="kind" title={compact ? kind : undefined}>{kind}</span>
 	</div>
+	{#if compact}<StateBadge state={s.state} instances={s.instances} />{/if}
 	<button type="button" class="dots" bind:this={dots} aria-haspopup="menu" aria-expanded={popmenu.open && popmenu.from === dots} onclick={(e) => show(e.currentTarget, e.currentTarget)}><Icon name="more" /><span class="sr">Actions for {s.name}</span></button>
 </div>
-<p class={['addr', { none: !address }]}>{#if site}<a class="open" href={site} target="_blank" rel="noopener noreferrer" draggable="false"><Icon name="external" /><span>{address}</span><span class="sr"> (opens the preview in a new tab)</span></a>{:else if address}<Icon name="globe" /><span>{address}</span>{:else}<span>{s.database ? 'Reached by the project’s services' : 'Not exposed'}</span>{/if}</p>
-<div class="st"><StateBadge state={s.state} instances={s.instances} /> <span class="asof">as of <time datetime={new Date(now).toISOString()}>{absolute(new Date(now)).slice(11)}</time></span></div>
-{#if uses.length}
-	{#if quiet}<span class="sr" id="{uid}-uses">Uses {uses.map((u) => u.to).join(' and ')}</span>
-	{:else}<p class="uses">Uses {#each uses as u, i (u.to)}{i ? ', ' : ''}<b title={u.names.join(', ')}>{u.to}</b>{/each}</p>{/if}
+{#snippet where()}
+	<p class={['addr', { none: !address }]}>{#if site}<a class="open" href={site} target="_blank" rel="noopener noreferrer" draggable="false"><Icon name="external" /><span>{address}</span><span class="sr"> (opens the preview in a new tab)</span></a>{:else if address}<Icon name="globe" /><span>{address}</span>{:else}<span>{s.database ? 'Reached by the project’s services' : 'Not exposed'}</span>{/if}</p>
+{/snippet}
+{#snippet facts()}
+	{#if uses.length}
+		{#if quiet}<span class="sr" id="{uid}-uses">Uses {uses.map((u) => u.to).join(' and ')}</span>
+		{:else}<p class="uses">Uses {#each uses as u, i (u.to)}{i ? ', ' : ''}<b title={u.names.join(', ')}>{u.to}</b>{/each}</p>{/if}
+	{/if}
+	{#if s.lock}<p class="lockmark"><Icon name="lock" /> Locked</p>{/if}
+{/snippet}
+{#if compact}
+	<div class="line">{@render where()}{@render facts()}</div>
+{:else}
+	{@render where()}
+	<div class="st"><StateBadge state={s.state} instances={s.instances} /> <span class="asof">as of <time datetime={new Date(now).toISOString()}>{absolute(new Date(now)).slice(11)}</time></span></div>
+	{@render facts()}
 {/if}
-{#if s.lock}<p class="lockmark"><Icon name="lock" /> Locked</p>{/if}
 {#if problem}<p class="why"><StatusIcon name="warn" /> {problem}</p>{/if}
 <p class="last">
 	{#if l}
@@ -226,5 +239,43 @@
 	.wrong {
 		color: var(--red);
 		font-weight: 600;
+	}
+	/* The phone's three rows: the name is cut before the state is, and the address gives way to "Locked". */
+	.compact {
+		flex-wrap: wrap;
+		justify-content: flex-end;
+		align-items: center;
+		gap: 0.75rem;
+	}
+	.compact .nm {
+		flex: 1 1 6rem;
+	}
+	.compact h3,
+	.compact .kind {
+		overflow: hidden;
+		white-space: nowrap;
+		text-overflow: ellipsis;
+	}
+	.compact .dots {
+		margin: 0 -0.625rem 0 -0.5rem;
+	}
+	.line {
+		display: flex;
+		flex-wrap: wrap;
+		align-items: center;
+		justify-content: space-between;
+		gap: 0.25rem 0.75rem;
+		margin-top: 0.75rem;
+	}
+	.line > :global(p) {
+		margin: 0;
+	}
+	.line > .addr {
+		flex: 1 1 10rem;
+		min-width: 0;
+	}
+	.compact ~ .last {
+		margin-top: 0.75rem;
+		padding-top: 0.75rem;
 	}
 </style>

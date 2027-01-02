@@ -2,9 +2,9 @@
 
 A push that arrives while ServerDock is down, for example during its own update, is lost unless the Git host (GitHub, GitLab or the like) sends it again. Two to three minutes after each start, ServerDock asks each Git host for the newest commit of the branches it watches. A commit is one saved change in Git.
 
-Where pushes were already shown to deploy an app, ServerDock **builds and deploys the newest commit by itself**. Otherwise it only tells you, on **Projects** in the menu and on the app's page, and you press **Deploy**.
+Where pushes were already shown to deploy an app, ServerDock **builds and deploys the newest commit by itself**. Otherwise it only tells you, on **Home** and on the app's page, and you press **Deploy**.
 
-**You need:** an app built from git with automatic builds on, and an administrator to see the notice on **Projects**.
+**You need:** an app built from git with automatic builds on, and an administrator to see the notice on **Home**.
 
 **It takes** a minute for each app.
 
@@ -29,9 +29,9 @@ When a build or a deploy is running, or the app's server or the Git host does no
 
 ## See what was caught up
 
-In the menu, press **Projects**, open the services and press the app's name. Press the **Deploys** tab (1), then **Builds** (2). In **Started by**, the build says **Caught up after a restart: no delivery was received** (3). It waits behind builds you or a push start.
+In the menu, press **Projects**, open the services and press the app's name. Press the **Builds** tab (1). In **Started by**, the build says **Caught up after a restart: no delivery was received** (2). It waits behind builds you or a push start.
 
-![The Builds page of web. Highlighted: 1, the Deploys tab; 2, Builds; 3, the text Caught up after a restart: no delivery was received.](images/missed-pushes-9-caught-up.webp)
+![The Builds page of web. Highlighted: 1, the Builds tab; 2, the text Caught up after a restart: no delivery was received.](images/missed-pushes-9-caught-up.webp)
 
 If you roll back or choose another version while it builds, it is not deployed and the build fails with **You chose another version meanwhile.**
 
@@ -43,9 +43,9 @@ A restore of a snapshot of the whole server that is less than a day old cannot b
 
 ### 1. Read the notice
 
-In the menu, press **Projects** (1). Under **Needs attention**, administrators are told how many apps have a newer commit and how many could not be checked. Press **Open Services** (2). **Dismiss** (3) closes the notice until the next start.
+In the menu, press **Home** (1). Under **Needs attention**, administrators are told how many apps have a newer commit and how many could not be checked. Press **Open Services** (2). **Dismiss** (3) closes the notice until the next start.
 
-![The page Your projects with a notice about a newer commit under Needs attention. Highlighted: 1, Projects in the menu; 2, Open Services; 3, Dismiss.](images/missed-pushes-1-notice.webp)
+![Home with a notice about a newer commit under Needs attention. Highlighted: 1, Home in the menu; 2, Open Services; 3, Dismiss.](images/missed-pushes-1-notice.webp)
 
 ### 2. Find the app
 
@@ -65,7 +65,7 @@ The app's page says that there is a newer commit on the branch, and when it look
 
 It names the commit and says what runs now. If the version that runs was rolled back to, or is an image you set, deploying replaces it. Press **Build and deploy**.
 
-It builds the newest commit of the branch and deploys it, like a push would. The build is queued: follow it under **Deploys › Builds**.
+It builds the newest commit of the branch and deploys it, like a push would. The build is queued: follow it on the app's **Builds** tab.
 
 ![The question Build and deploy shop/web, with the commit and what runs now. The button Build and deploy is highlighted.](images/missed-pushes-4-confirm.webp)
 
@@ -94,11 +94,11 @@ A warning stays until the address is changed, a verified push arrives, or a late
 
 ## Check the source
 
-1. Open the app, then the **Deploys** tab (1), then **Builds** (2).
+1. Open the app, then the **Builds** tab (1).
 2. Look at **Repository** and **Branch** in the card **Source**.
-3. If they are wrong, press **Edit source** (3), change **Repository address** or **Branch**, and press **Save source**.
+3. If they are wrong, press **Edit source** (2), change **Repository address** or **Branch**, and press **Save source**.
 
-![The Builds page of web. Highlighted: 1, the Deploys tab; 2, Builds; 3, Edit source.](images/missed-pushes-8-source.webp)
+![The Builds page of web. Highlighted: 1, the Builds tab; 2, Edit source.](images/missed-pushes-8-source.webp)
 
 ## If something goes wrong
 
@@ -111,7 +111,7 @@ After the one further look five minutes later, ServerDock does not try again unt
 | What you see | What to do |
 |---|---|
 | **no answer** or **it is limiting requests** | Look at your Git host. Press **Deploy** to build the newest commit yourself. |
-| **the token was refused** | Save a new Git token under **All settings > Builds**. |
+| **the token was refused** | Save a new Git token under **Settings > Builds**. |
 | **the repository was not found** or **There is no branch … any more.** | Check the source, as above. |
 
 ## Which apps are looked at

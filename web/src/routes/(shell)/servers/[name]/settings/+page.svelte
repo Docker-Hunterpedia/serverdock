@@ -1,4 +1,5 @@
 <script lang="ts">
+	import Line from '../../../../../lib/Line.svelte';
 	// What can be turned on and set on the server (plan 0049 S4 and S6). Every change is a job on the server; the page reads
 	// the settings again when it ended, so what shows is what the server says.
 	import { afterRunning } from '../../../../../lib/host/run.svelte';
@@ -194,16 +195,22 @@
 		<div class="duo">
 			<div>
 				<Card id="panel-updates" title="System updates from the dashboard" landmark={false}>
+					{#snippet actions()}
+						{#if set?.updates === 'on' || set?.updates === 'off'}
+							{const to = $derived(set?.updates !== 'on')}
+							<button type="button" onclick={() => run?.ask(setUpdates(to, ended))}>Turn {to ? 'on' : 'off'}<span class="sr"> system updates from the dashboard</span></button>
+						{/if}
+					{/snippet}
 					<p class="state">{#if set.updates === 'on'}<Badge icon="ok" word="On" />{:else}<Badge symbol="○" word="Off" tone="dashed" />{/if} <span>Install updates and restart the server with buttons.</span></p>
-					{#if set.updates === 'on' || set.updates === 'off'}
-						{const to = $derived(set.updates !== 'on')}
-						<button type="button" onclick={() => run?.ask(setUpdates(to, ended))}>Turn {to ? 'on' : 'off'}<span class="sr"> system updates from the dashboard</span></button>
-					{:else if set.updates === 'off_console'}<p class="note">It was turned off on the server, so only the server turns it on: <code>sudo serverdock host-updates enable</code></p>
-					{:else}<p class="note">Not available on this server.</p>{/if}
+					{#if set.updates === 'off_console'}<p class="note">It was turned off on the server, so only the server turns it on: <code>sudo serverdock host-updates enable</code></p>
+					{:else if set.updates !== 'on' && set.updates !== 'off'}<p class="note">Not available on this server.</p>{/if}
 				</Card>
 
 				{#if set.read && auto}
 					<Card id="auto" title="Automatic security updates" landmark={false}>
+						{#snippet actions()}
+							{#if auto?.on && !auto.masked_timers.length}<button type="button" onclick={() => saveAuto(false)} disabled={auto.by_hand && !takeOver}>Turn off<span class="sr"> automatic security updates</span></button>{/if}
+						{/snippet}
 						<p class="state">{#if auto.on}<Badge icon="ok" word="On" />{:else}<Badge symbol="○" word="Off" tone="dashed" />{/if} <span>{auto.on && !auto.security_only ? 'More than security fixes is installed by itself: the server’s own settings say so.' : 'Only security fixes are installed by themselves.'}</span></p>
 						{#if auto.masked_timers.length}
 							<p><StatusIcon name="warn" /> The server’s update timers were blocked by hand, so this cannot be turned on. On the server: <code>sudo systemctl unmask {auto.masked_timers.join(' ')}</code></p>
@@ -222,7 +229,6 @@
 								{#if auto.by_hand}<label class="chk"><input type="checkbox" bind:checked={takeOver} /> Override what was set by hand on the server</label>{/if}
 								<div class="actions">
 									<button type="submit" disabled={auto.by_hand && !takeOver}>{auto.on ? 'Save' : 'Turn on'}<span class="sr"> automatic security updates</span></button>
-									{#if auto.on}<button type="button" onclick={() => saveAuto(false)} disabled={auto.by_hand && !takeOver}>Turn off<span class="sr"> automatic security updates</span></button>{/if}
 								</div>
 							</form>
 						{/if}
@@ -249,9 +255,12 @@
 			{#if set.read}
 				<div>
 					<Card id="term" title="Terminal on the server" landmark={false}>
+						{#snippet actions()}
+							{#if set?.terminal.state === 'on'}<TerminalSwitch id="user" on account={set.terminal.account} onchange={ended} />{/if}
+						{/snippet}
 						<p class="state">{#if set.terminal.state === 'on'}<Badge icon="warn" word="On" />{:else}<Badge symbol="○" word="Off" tone="dashed" />{/if} <span>{set.terminal.state === 'on' && set.terminal.account ? `It runs as ${set.terminal.account}. ` : ''}Whoever takes over the dashboard can use it.</span></p>
 						{#if set.terminal.state === 'off_console'}<p class="note">It was turned off on the server, so only the server turns it on: <code>sudo serverdock host-shell enable --user NAME</code></p>
-						{:else}<TerminalSwitch id="user" on={set.terminal.state === 'on'} account={set.terminal.account} accounts={keys?.accounts ?? []} why={keysError ? 'The Linux users could not be read, so the terminal cannot be turned on here now.' : keys ? '' : 'Reading the Linux users…'} onchange={ended} />{/if}
+						{:else if set.terminal.state !== 'on'}<TerminalSwitch id="user" on={false} account={set.terminal.account} accounts={keys?.accounts ?? []} why={keysError ? 'The Linux users could not be read, so the terminal cannot be turned on here now.' : keys ? '' : 'Reading the Linux users…'} onchange={ended} />{/if}
 					</Card>
 
 					<Card id="zone" title="Time zone" landmark={false}>
@@ -290,17 +299,27 @@
 						cardsWhenTight
 						columns={[
 							{ key: 'name', label: 'Name' },
-							...(many ? [{ key: 'account', label: 'User' }] : []),
-							{ key: 'type', label: 'Type' },
-							{ key: 'print', label: 'Fingerprint' },
-							{ key: 'used', label: 'Last used' },
-							{ key: 'act', label: 'Actions' }
+							...(many ? [{ key: 'account', label: 'User', phone: 'row' }] : []),
+							{ key: 'type', label: 'Type', phone: 'row' },
+							{ key: 'print', label: 'Fingerprint', phone: 'detail' },
+							{ key: 'used', label: 'Last used', phone: 'row' },
+							{ key: 'act', label: 'Actions', phone: 'actions' }
 						]}
 						{rows}
 						rowKey={(r) => `${r.account} ${r.key.fingerprint}`}
 						rowLabel={(r) => `${nameOf(r.key)} of ${r.account}${which(r)}`}
 						empty="No key is set."
 					>
+						{#snippet phone(r)}
+							<Line
+								about="{nameOf(r.key)} of {r.account}{which(r)}"
+								menu={keys?.ssh.changeable && r.key.removable ? [{ label: 'Remove', danger: true, onpick: () => removeKey(r) }] : []}
+								facts={[many && r.account, r.key.type, r.key.last_used ? `last used ${absolute(r.key.last_used)}` : 'last use not known', r.key.restricted && 'with restrictions', !(keys?.ssh.changeable && r.key.removable) && 'only on the server']}
+							>
+								{#snippet name()}{nameOf(r.key)}{/snippet}
+								{#snippet note()}<code>{r.key.fingerprint}</code>{/snippet}
+							</Line>
+						{/snippet}
 						{#snippet cell(r, key)}
 							{#if key === 'name'}<b>{nameOf(r.key)}</b>{#if r.key.restricted}<span class="small">With restrictions</span>{/if}
 							{:else if key === 'account'}{r.account}

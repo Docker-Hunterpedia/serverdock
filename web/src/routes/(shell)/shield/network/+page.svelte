@@ -1,4 +1,5 @@
 <script lang="ts">
+	import ActionRow from '../../../../lib/ActionRow.svelte';
 	// ShieldDock > Network data (plan 0040, E and G): the downloaded lists and file, each off until a
 	// person switches it on. A download is queued, not done, and missing data never reads as no match.
 	import { onDestroy, onMount, tick } from 'svelte';
@@ -100,15 +101,23 @@
 					{/if}
 					{#if i.servers.length}
 						<ul aria-label="Servers">
-							{#each i.servers as s (s.server)}<li>{s.server || 'This server'}: {STATES[s.state] ?? s.state}{s.state === 'sending' && s.size ? ` (${Math.floor(((s.have ?? 0) * 100) / s.size)} %)` : ''}</li>{/each}
+							{#each i.servers as s (s.server)}<li>{!s.server || s.server === 'local' ? 'This server' : s.server}: {STATES[s.state] ?? s.state}{s.state === 'sending' && s.size ? ` (${Math.floor(((s.have ?? 0) * 100) / s.size)} %)` : ''}</li>{/each}
 						</ul>
 					{/if}
-					<p class="small">{i.auto ? `Updates by itself, ${EVERY[i.kind]}.` : 'Does not update by itself.'}</p>
-					<p class="acts">
-						<button type="button" aria-disabled={busy ? 'true' : undefined} onclick={() => run(i, () => guardChange('netdata.set', { kind: i.kind, auto: !i.auto }), i.auto ? 'Automatic download switched off.' : 'Automatic download switched on; a download was queued.')}>{i.auto ? 'Switch automatic download off' : `Download ${EVERY[i.kind]}`}<span class="sr"> {of(i)}</span></button>
-						<button type="button" aria-disabled={busy ? 'true' : undefined} onclick={() => run(i, () => guardChange('netdata.refresh', { kind: i.kind }), 'A download was queued, not done yet. Use Refresh to see how it went.')}>Download now<span class="sr"> {of(i)}</span></button>
-						{#if i.present}<button type="button" aria-disabled={busy ? 'true' : undefined} onclick={() => remove(i)}>Delete<span class="sr"> {of(i)}</span></button>{/if}
-					</p>
+					<ActionRow name="Automatic download">
+						{i.auto ? `Updates by itself, ${EVERY[i.kind]}.` : 'Does not update by itself.'}
+						{#snippet action()}<button type="button" aria-disabled={busy ? 'true' : undefined} onclick={() => run(i, () => guardChange('netdata.set', { kind: i.kind, auto: !i.auto }), i.auto ? 'Automatic download switched off.' : 'Automatic download switched on; a download was queued.')}>{i.auto ? 'Switch automatic download off' : `Download ${EVERY[i.kind]}`}<span class="sr"> {of(i)}</span></button>{/snippet}
+					</ActionRow>
+					<ActionRow name="Download now">
+						Queues one download of this list.
+						{#snippet action()}<button type="button" aria-disabled={busy ? 'true' : undefined} onclick={() => run(i, () => guardChange('netdata.refresh', { kind: i.kind }), 'A download was queued, not done yet. Use Refresh to see how it went.')}>Download now<span class="sr"> {of(i)}</span></button>{/snippet}
+					</ActionRow>
+					{#if i.present}
+						<ActionRow name="Delete the list">
+							Deletes it here and on the servers and switches its download off. Rules that need it stop matching.
+							{#snippet action()}<button type="button" aria-disabled={busy ? 'true' : undefined} onclick={() => remove(i)}>Delete<span class="sr"> {of(i)}</span></button>{/snippet}
+						</ActionRow>
+					{/if}
 				</Card>
 			{/each}
 		</div>

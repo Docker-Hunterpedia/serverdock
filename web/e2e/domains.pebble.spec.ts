@@ -87,7 +87,7 @@ async function signInUI(page: Page, origin: string, admin: Admin, n: number) {
 	await page.getByRole('button', { name: /recovery code/i }).click();
 	await page.locator('#recovery').fill(admin.recoveryCodes[n]);
 	await page.getByRole('button', { name: /verify|sign in|confirm/i }).first().click();
-	await expect(page.getByRole('heading', { name: 'Your projects', level: 1 })).toBeVisible();
+	await expect(page.getByRole('heading', { name: 'Home', level: 1 })).toBeVisible();
 }
 
 test('add a domain and see it become Secure; no requests once it is', async ({ browserName }, info) => {

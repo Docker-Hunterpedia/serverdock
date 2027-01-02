@@ -131,7 +131,7 @@ const read = async (p) => ({
 	running: await p.getByTestId('current').innerText({ timeout: 1000 }).catch(() => '-'),
 	updateTo: await p.locator('button', { hasText: /^Update to / }).allInnerTexts(),
 	topBar: await p.getByRole('banner').getByRole('button', { name: /^Update/ }).count(),
-	footer: await p.getByTestId('self-status').getAttribute('title'),
+	footer: await p.getByTestId('self-status').locator('.version').innerText(),
 	text: (await p.locator('body').innerText()).match(/ServerDock \d+\.\d+\.\d+[^\n]*/g)
 });
 note(`same document: ${await page.evaluate(() => window.__sameDocument === true)}, loads since before the press: ${loads.n}`);

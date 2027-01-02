@@ -1,4 +1,6 @@
 <script lang="ts">
+	import Row from '../../../../../../../lib/Line.svelte';
+	import ActionRow from '../../../../../../../lib/ActionRow.svelte';
 	// Service > Requests (plan 0040, B and G): the request log of the app, searched on demand, one
 	// request with its trace, and the settings of the log and the request ID. The lines come from
 	// strangers: they are shown as text only.
@@ -166,11 +168,11 @@
 	const around = (l: Line) => ({ from: stamp(new Date(new Date(l.time).getTime() - 3_600_000)), to: stamp(new Date(new Date(l.time).getTime() + 300_000)) });
 	const columns = [
 		{ key: 'time', label: 'Time' },
-		{ key: 'request', label: 'Request' },
-		{ key: 'status', label: 'Status' },
-		{ key: 'visitor', label: 'Visitor' },
-		{ key: 'decision', label: 'Protection' },
-		{ key: 'do', label: 'Details' }
+		{ key: 'request', label: 'Request', phone: 'detail' },
+		{ key: 'status', label: 'Status', phone: 'state' },
+		{ key: 'visitor', label: 'Visitor', phone: 'row' },
+		{ key: 'decision', label: 'Protection', phone: 'row' },
+		{ key: 'do', label: 'Details', phone: 'action' }
 	];
 	const logFields: (keyof Form)[] = ['request_id', 'log_mode', 'log_sample', 'log_days', 'log_address', 'log_country', 'log_show_uuids', 'log_hide'];
 	const shown = (v: string | boolean) => (typeof v === 'boolean' ? (v ? 'on' : 'off') : v.replace(/\n/g, ', ') || 'none');
@@ -233,9 +235,12 @@
 			</details>
 			<p class="actions">
 				<button type="submit" class="primary" aria-disabled={searching ? 'true' : undefined}>Search requests</button>
-				<button type="button" onclick={traceTyped}>Trace this request ID</button>
 			</p>
 		</form>
+		<ActionRow name="Trace one request">
+			Shows everything kept about the ID typed in Request ID.
+			{#snippet action()}<button type="button" onclick={traceTyped}>Trace this request ID</button>{/snippet}
+		</ActionRow>
 
 		{#if result}
 			<div data-testid="search-info">
@@ -247,6 +252,12 @@
 				</p>
 			</div>
 			<ResponsiveTable caption="Requests, newest first" hideCaption cardsWhenTight {columns} rows={lines} rowKey={(l: Line) => l.row!} rowLabel={(l: Line) => visible(`${l.method} ${l.path}`)} empty="No requests match.">
+				{#snippet phone(l: Line)}
+					<Row facts={[absolute(l.time), `${visible(l.address ?? 'address not shown')}${l.country ? ` ${visible(l.country)}` : ''}`, l.via, l.decision && reasonWord(l.decision)]}>
+						{#snippet name()}<button type="button" onclick={() => open(l, l.id)}>{visible(l.method)} {visible(l.path)}<span class="sr">: details</span></button>{/snippet}
+						{#snippet badge()}<span>{status(l)}</span>{/snippet}
+					</Row>
+				{/snippet}
 				{#snippet cell(l: Line, key: string)}
 					{#if key === 'time'}{absolute(l.time)}
 					{:else if key === 'request'}{visible(l.method)} <Cut text={l.path} max={60} what="path" />

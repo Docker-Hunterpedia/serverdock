@@ -1,4 +1,5 @@
 <script lang="ts">
+	import Line from '../../../../lib/Line.svelte';
 	// ShieldDock > App dependencies (plan 0061): off until an administrator switches it on for
 	// an app. No polling: Refresh shows what a queued check found.
 	import { onDestroy, onMount, tick } from 'svelte';
@@ -145,15 +146,37 @@
 					cardsWhenTight
 					columns={[
 						{ key: 'app', label: 'App' },
-						{ key: 'state', label: 'State' },
-						{ key: 'found', label: 'Problems' },
-						{ key: 'act', label: 'Actions' }
+						{ key: 'state', label: 'State', phone: 'state' },
+						{ key: 'found', label: 'Problems', phone: 'row' },
+						{ key: 'act', label: 'Actions', phone: 'actions' }
 					]}
 					rows={apps}
 					rowKey={(a) => a.service}
 					rowLabel={(a) => a.service}
 					empty="There are no apps yet."
 				>
+					{#snippet phone(a)}
+						{const off = $derived(!a.on && a.state !== 'unavailable')}
+						{const found = $derived(a.on && a.state === 'ok' ? depProblems(a) : '')}
+						<Line
+							about="for {a.service}"
+							facts={off ? ['Not checked', !admin && 'an administrator can switch it on'] : a.state === 'unavailable' ? [a.reason] : [a.file && `${a.file}${a.whole_repo ? ', which covers the whole repository' : ''}`, a.state === 'ok' && a.asked_at ? `checked ${absolute(a.asked_at)}` : a.reason]}
+							menu={[
+								...(a.on && a.state !== 'waiting' && a.state !== 'unavailable' ? [{ label: 'Check now', disabled: busy, onpick: () => checkNow(a, document.activeElement as HTMLButtonElement) }] : []),
+								...(admin && a.on ? [{ label: 'Turn off', disabled: busy, onpick: () => turnOff(a, document.activeElement as HTMLButtonElement) }] : [])
+							]}
+						>
+							{#snippet name()}{#if a.counts?.total}<button type="button" onclick={() => show(a)}>{a.service}<span class="sr">: details</span></button>{:else}{a.service}{/if}{/snippet}
+							{#snippet badge()}
+								{#if a.state === 'unavailable'}<Badge symbol="○" word={DEP_WORDS[a.state]} tone="dashed" />
+								{:else if off}<Badge symbol="○" word="Off" tone="dashed" />
+								{:else if a.state === 'ok' && a.counts?.total}<Badge icon="warn" word="{a.counts.total} {a.counts.total === 1 ? 'problem' : 'problems'}" />
+								{:else if a.state === 'ok'}<Badge icon="ok" word={found || DEP_WORDS[a.state]} />
+								{:else}<Badge symbol="?" word={DEP_WORDS[a.state]} tone="dashed" />{/if}
+							{/snippet}
+							{#snippet action()}{#if admin && a.state !== 'unavailable' && (!a.on || a.state === 'waiting')}<button type="button" class="line-button" aria-disabled={busy} onclick={(e) => turnOn(a, e.currentTarget)}>Turn on<span class="sr"> for {a.service}</span></button>{/if}{/snippet}
+						</Line>
+					{/snippet}
 					{#snippet cell(a, key)}
 						{#if key === 'app'}<span><b>{a.service}</b>{#if a.file}{' '}<span class="small">{a.file}{a.whole_repo ? ', which covers the whole repository' : ''}</span>{/if}</span>
 						{:else if key === 'state'}

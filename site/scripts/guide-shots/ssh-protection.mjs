@@ -20,10 +20,10 @@ const seen = async (p) => {
 const open = (then) => answered('host.ssh_keys', OPEN, then);
 const password = panel('Password sign-in');
 const root = panel('Root sign-in');
-const own = (p) => p.getByRole('button', { name: /^Use the server’s own setting \(now/ });
+const own = (p) => p.getByRole('button', { name: /^Use the server’s own setting/ }).first();
 
 export default [
-	['ssh-protection-1-open', '/shield', null, win, 620, [link('ShieldDock'), link('SSH protection')]],
+	['ssh-protection-1-open', '/shield', null, win, 620, [link('ShieldDock'), link('SSH')]],
 	['ssh-protection-keys', '/shield/ssh', null, panel('Keys on this server'), undefined, [link('Add or remove keys')]],
 	['ssh-protection-page', '/shield/ssh', open(), main, 1048, [button('Turn password sign-in off')]],
 	['ssh-protection-confirm', '/shield/ssh', open(press('Turn password sign-in off')), dialog, undefined, [inDialog('Turn password sign-in off')]],

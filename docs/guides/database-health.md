@@ -22,7 +22,7 @@ Press **Health** under the name of the database.
 
 ### 3. Read the numbers
 
-The numbers are at the top of the page. Press **Read again** for new ones.
+The numbers are at the top of the page. Press **Read again** (the button with two arrows) for new ones.
 
 ![The health of a database: its numbers and what stands out, with Read again highlighted.](images/database-health-page.webp)
 

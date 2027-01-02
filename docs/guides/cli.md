@@ -12,9 +12,9 @@ An API token is a long password made for a program. You make it in the dashboard
 
 ### 1. Open API tokens
 
-In the menu, press **All settings** (1), then the card **API tokens** (2).
+In the menu, press the heading **Settings** (1), then the card **API tokens** (2).
 
-![The Settings page. Highlighted: 1, All settings in the menu; 2, the card API tokens.](images/cli-1-settings.webp)
+![The Settings page. Highlighted: 1, the heading Settings in the menu; 2, the card API tokens.](images/cli-1-settings.webp)
 
 ### 2. Start a new token
 
@@ -170,7 +170,7 @@ It first shows what goes and what stays, and asks before it sends. The app is re
 
 **Left behind:** what `.dockerignore` names (or `<Dockerfile>.dockerignore`), `.git`, `.env` files, private keys and password files. **`.gitignore` is not read:** without a `.dockerignore`, everything git ignores is sent too, except names that look secret. A link that leads out of the folder stops the command. The limits are 100 MB to send, 512 MB of files and 50,000 entries.
 
-**Who may:** an administrator's admin token, or a token that may only upload to one app. Make the latter in **Settings › Security › API tokens**: choose **Write** and fill in **Only upload to one app** as `project/name`. It can send to that app and read its builds and deploys, and nothing else in the dashboard, so it is the one to give a CI job. But what it sends **runs as the app**: whoever holds the token can read the app's variables and secrets, its volumes and the databases it uses.
+**Who may:** an administrator's admin token, or a token that may only upload to one app. Make the latter in **Settings › API tokens**: choose **Write** and fill in **Only upload to one app** as `project/name`. It can send to that app and read its builds and deploys, and nothing else in the dashboard, so it is the one to give a CI job. But what it sends **runs as the app**: whoever holds the token can read the app's variables and secrets, its volumes and the databases it uses.
 
 ![The form Create a token with the field Only upload to one app highlighted.](images/cli-5-upload.webp)
 

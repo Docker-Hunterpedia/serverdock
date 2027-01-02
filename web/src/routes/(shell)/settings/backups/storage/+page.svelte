@@ -161,6 +161,9 @@
 
 <div class="stack">
 	<Card id="targets" title="Backup targets" testid="targets">
+		{#snippet actions()}
+			{#if list && !list.waiting && targets.length < MAX}<button type="button" class="primary" id="add-target" onclick={() => open(null)}>Add a target</button>{/if}
+		{/snippet}
 		<p>Backups are compressed, encrypted on this server with a key sealed by the master key, sent to a target, then read back and checked. Keep a copy of the master key off this server: without it no backup can be opened. <a href={DATABASES_DOCS_URL}>How backups work</a></p>
 		{#if list?.waiting}<p class="unknown-note">{list.waiting}</p>{/if}
 		{#if !list}
@@ -197,10 +200,7 @@
 				{/each}
 			</ul>
 		{/if}
-		{#if list && !list.waiting}
-			{#if targets.length < MAX}<div class="actions"><button type="button" id="add-target" onclick={() => open(null)}>Add a target</button></div>
-			{:else}<p class="small">There are {MAX} targets, which is the most.</p>{/if}
-		{/if}
+		{#if list && !list.waiting && targets.length >= MAX}<p class="small">There are {MAX} targets, which is the most.</p>{/if}
 	</Card>
 
 	{#if list && editing !== undefined}

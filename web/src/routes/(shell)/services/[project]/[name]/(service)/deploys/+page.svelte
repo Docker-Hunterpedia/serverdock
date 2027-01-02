@@ -1,4 +1,5 @@
 <script lang="ts">
+	import Line from '../../../../../../../lib/Line.svelte';
 	import Badge from '../../../../../../../lib/Badge.svelte';
 	import Card from '../../../../../../../lib/Card.svelte';
 	import ConfirmDialog from '../../../../../../../lib/ConfirmDialog.svelte';
@@ -24,10 +25,10 @@
 	const lockedOut = $derived(!isAdmin() && !!ctx.service?.lock);
 	const columns = [
 		{ key: 'number', label: 'Deploy' },
-		{ key: 'result', label: 'Result' },
-		{ key: 'image', label: 'Image' },
-		{ key: 'when', label: 'When' },
-		{ key: 'actions', label: 'Actions' }
+		{ key: 'result', label: 'Result', phone: 'state' },
+		{ key: 'image', label: 'Image', phone: 'detail' },
+		{ key: 'when', label: 'When', phone: 'row' },
+		{ key: 'actions', label: 'Actions', phone: 'actions' }
 	];
 
 	async function rollBack(d: DeployItem) {
@@ -76,6 +77,23 @@
 			rowLabel={(r: DeployItem) => `Deploy #${r.number}`}
 			empty="No deploys."
 		>
+			{#snippet phone(r: DeployItem)}
+				{const res = $derived(deployResult(r, neverLiveBefore(ctx.deploys ?? [], r.number)))}
+				{const back = $derived(canRollBackTo(r) && !ctx.noStart)}
+				<Line
+					about=""
+					menu={back && !(folder || lockedOut) ? [{ label: `Roll back to #${r.number}`, disabled: ctx.busy, onpick: () => rollBack(r) }] : []}
+					facts={[r.kind !== 'deploy' && (KIND_WORDS[r.kind] ?? r.kind), absolute(r.created_at), `by ${triggeredBy(r, me.username)}`, stagesSummary(r)]}
+				>
+					{#snippet name()}<a href={deployPath(ctx.project, ctx.name, r.number)}>Deploy #{r.number}</a>{/snippet}
+					{#snippet badge()}<Badge symbol={res.symbol} icon={res.icon} word={res.word} tone={r.status === 'failed' ? 'strong' : res.word === 'Unknown' ? 'dashed' : 'normal'} />{/snippet}
+					{#snippet note()}
+						<code>{r.image_ref || 'unknown'}</code>{#if r.image_removed}{' '}· image deleted{/if}
+						{#if r.status === 'failed' && r.reason}<p>{r.reason}</p>{/if}
+						{#if (folder || lockedOut) && back}<p>Roll back needs an administrator</p>{:else if !back && r.was_live && !r.active && r.rollback === 'unavailable'}<p>Image deleted: can't roll back</p>{/if}
+					{/snippet}
+				</Line>
+			{/snippet}
 			{#snippet cell(r: DeployItem, key: string)}
 				{#if key === 'number'}
 					#{r.number}{#if r.kind !== 'deploy'}{' '}<span class="small dkind">{KIND_WORDS[r.kind] ?? r.kind}</span>{/if}

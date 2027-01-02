@@ -17,7 +17,7 @@ const prev = at > 0 ? GUIDES[at - 1] : undefined;
 const next = at >= 0 ? GUIDES[at + 1] : undefined;
 ---
 
-<Base title={doc.title} description={doc.description} path={doc.route}>
+<Base title={doc.title} description={doc.description} path={doc.route} bare>
 	<DocPage doc={doc} current={current}>
 		{at >= 0 && (
 			<nav class="pager" aria-label="More guides">

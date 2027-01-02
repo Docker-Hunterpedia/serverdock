@@ -1,4 +1,5 @@
 <script lang="ts">
+	import RefreshButton from '../../lib/RefreshButton.svelte';
 	import StatusIcon from '../../lib/StatusIcon.svelte';
 	import Mark from '../../lib/Mark.svelte';
 	import { onDestroy, onMount, tick } from 'svelte';
@@ -7,13 +8,16 @@
 	import { flash } from '../../lib/flow.svelte';
 	import { can, isAdmin } from '../../lib/me.svelte';
 	import Icon from '../../lib/Icon.svelte';
+	import type { NavIcon } from '../../lib/Icon.svelte';
 	import NewProject from '../../lib/NewProject.svelte';
 	import PageHeading from '../../lib/PageHeading.svelte';
-	import ProjectCard from '../../lib/ProjectCard.svelte';
-	import ViewToggle from '../../lib/ViewToggle.svelte';
+	import Empty from '../../lib/Empty.svelte';
+	import RecentDeploys, { type Recent } from '../../lib/RecentDeploys.svelte';
 	import { groupProjects } from '../../lib/projects';
 	import type { ProjectRef } from '../../lib/environments';
 	import { isDeploying } from '../../lib/serviceslist';
+	import { waiting } from '../../lib/waiting.svelte';
+	import { attention, fold, forgetSolved, hideLine, isHidden, showAll } from '../../lib/attention.svelte';
 	import { ApiError, runAction, signedOutReason } from '../../lib/api';
 	import { listServers, type ServerRow } from '../../lib/servers';
 	import { getMaintenance, type Maintenance } from '../../lib/maintenance';
@@ -80,6 +84,7 @@
 	let maintenance: Maintenance | undefined = $state();
 	let shield: ShieldStatus | undefined = $state();
 	let host: HostStatus | undefined = $state();
+	let recent: Recent[] | undefined = $state();
 	let serverRows: ServerRow[] | undefined = $state();
 	let requests: number | undefined = $state();
 	let setup: Setup | undefined = $state();
@@ -93,7 +98,7 @@
 	let alerts: Alerts | undefined = $state();
 	let ctrl: AbortController | undefined;
 
-	// A member's Overview (plan 0039) is the services, the busiest ones and the server's CPU and memory: what only an
+	// A member's Home (plan 0039) is the services and the deploys: what only an
 	// administrator may read is never asked for, and is not said to be unread.
 	const admin = isAdmin();
 	const ask = <T,>(action: string, fn: () => Promise<T>) => (can(action) ? soft(fn()) : Promise.resolve({ ok: true as const, x: undefined }));
@@ -115,9 +120,9 @@
 		error = null;
 		ackError = null;
 		clearTimeout(clearTimer);
-		status = announce ? 'Refreshing the projects…' : '';
+		status = announce ? 'Refreshing…' : '';
 		try {
-			const [list, exp, dock, chk, dl, pn, mnt, shd, stp, svr, chg, prj] = await Promise.all([
+			const [list, exp, dock, chk, dl, pn, mnt, shd, stp, svr, chg, prj, dep] = await Promise.all([
 				listServices(c.signal),
 				ask('system.exposure', () => getExposure(c.signal)),
 				ask('system.docker', () => getDocker(c.signal)),
@@ -137,7 +142,8 @@
 				ask('overview.setup', () => getSetup(c.signal)),
 				ask('servers.list', () => listServers(c.signal)),
 				ask('changes.list', () => runAction<{ pending: number }>('changes.list', { brief: true }, c.signal)),
-				ask('projects.list', () => listProjectRefs(c.signal))
+				ask('projects.list', () => listProjectRefs(c.signal)),
+				ask('deploys.recent', () => runAction<{ deploys: Recent[] }>('deploys.recent', { limit: 8 }, c.signal))
 			]);
 			// Secure sign-in is read only while the checklist shows; if it cannot be read the item is left out.
 			// Whether the panel can install or restart is read only when a warning would offer it.
@@ -157,7 +163,10 @@
 			serverRows = svr.x?.servers;
 			requests = chg.x?.pending;
 			refs = prj.x ?? [];
+			recent = dep.x?.deploys;
 			setup = stp.x;
+			await tick();
+			if (exp.ok && dock.ok && chk.ok && shd.ok && svr.ok && chg.ok && mnt.ok && (dl || !admin)) forgetSolved(entries);
 			loadedAt = new Date().toISOString();
 			if (announce) {
 				const needing = attentionEntries({ services: list, docker: dock.x, checks: chk.x, exposed: exp.x?.containers.length, domains: admin ? dl : undefined, panel: pn, maintenance: mnt.x, shield: shd.x, servers: svr.x?.servers, requests: chg.x?.pending }).length;
@@ -180,6 +189,7 @@
 			shield = undefined;
 			host = undefined;
 			serverRows = undefined;
+			recent = undefined;
 			setup = undefined;
 			passkeys = undefined;
 			status = '';
@@ -238,6 +248,16 @@
 		}
 	}
 
+	/** Hides one line in this browser. */
+	async function hide(e: { key: string; text: string }) {
+		hideLine(e);
+		status = `Hidden in this browser: "${e.text}" It shows again when it changes.`;
+		await tick();
+		const next = document.querySelector<HTMLElement>('[data-testid="needs-attention"] [data-hide]');
+		if (next) next.focus();
+		else focusAttention();
+	}
+
 	// ---- Dismiss for notices and Hide for the checklist (plan 0020 D7, D8): stored on the server, for every browser ----
 	let dismissBusy = $state(false);
 	async function dismissNotice(e: { key: string; text: string; dismissKey?: string }) {
@@ -290,6 +310,11 @@
 
 	// The domain entries offer certificate work, so a member sees them on the service's Domains tab only.
 	const entries = $derived(attentionEntries({ services, docker, checks, exposed: exposure?.containers.length, domains: admin ? dlist : undefined, panel, maintenance, shield, host, servers: serverRows, requests }));
+	const listed = $derived(entries.filter((e) => !isHidden(e)));
+	// The bell's dot shows only what a page has read.
+	$effect(() => {
+		if (services) waiting.n = listed.length;
+	});
 
 	let retryBusy = $state(false);
 	async function retryNow(d: { name: string }) {
@@ -323,35 +348,56 @@
 		retryBusy = false;
 	}
 
-	// ---- the projects ----
+	// ---- the figures ----
 	let newProject: NewProject | undefined = $state();
-	let query = $state('');
-	type Show = 'all' | 'deploying' | 'attention';
 	let refs: ProjectRef[] = $state.raw([]);
-	let show: Show = $state('all');
 	const attn = (s: Service) => attentionOf(s).length > 0;
 	const projects = $derived(groupProjects(services ?? [], attn, refs));
 	const deploying = $derived((services ?? []).filter(isDeploying));
 	const failed = $derived((services ?? []).filter((s) => s.last_deploy?.status === 'failed'));
-	const running = $derived((services ?? []).filter((s) => s.state === 'running').length);
-	const troubled = $derived(projects.filter((p) => p.bad > 0).length);
-	const busy = $derived(projects.filter((p) => p.deploying > 0).length);
-	const chips = $derived([
-		{ key: 'all' as Show, label: 'All', n: projects.length },
-		{ key: 'deploying' as Show, label: 'Deploying', n: busy },
-		{ key: 'attention' as Show, label: 'Needs attention', n: troubled }
-	]);
-	const q = $derived(query.trim().toLowerCase());
-	const shown = $derived(
-		projects.filter((p) => (show === 'all' || (show === 'deploying' ? p.deploying > 0 : p.bad > 0)) && (q === '' || p.name.toLowerCase().includes(q) || p.title.toLowerCase().includes(q) || p.services.some((s) => `${s.name} ${s.image_ref} ${s.domains?.map((d) => d.name).join(' ') ?? ''}`.toLowerCase().includes(q))))
-	);
-	const connected = $derived((serverRows ?? []).filter((s) => s.status === 'connected' || s.kind === 'local').length);
+	const apart = $derived((serverRows ?? []).filter((s) => s.status !== 'connected' && s.kind !== 'local').length);
 	const count = (n: number, one: string) => `${n} ${one}${n === 1 ? '' : 's'}`;
-	const named = (l: Service[]) => l.slice(0, 2).map((s) => s.service).join(', ') + (l.length > 2 ? ` and ${l.length - 2} more` : '');
+	type Figure = { fact: string; label: string; icon: NavIcon; href: string; value: string; line: string; tone?: string };
+	const figures = $derived.by((): Figure[] => {
+		const out: Figure[] = [
+			{ fact: 'services', label: 'Services', icon: 'services', href: '/services', value: `${services?.length ?? 0}`, line: `across ${count(projects.length, 'project')}` },
+			{
+				fact: 'deploying',
+				label: 'Deploying',
+				icon: 'up',
+				href: deploying.length ? '/services?show=deploying' : '/services',
+				value: `${deploying.length}`,
+				line: deploying.length === 0 ? 'nothing in progress' : `${deploying[0].service}${deploying.length > 1 ? ` and ${deploying.length - 1} more` : ''}`,
+				tone: deploying.length ? 'busy' : ''
+			},
+			{
+				fact: 'failed',
+				label: 'Failed',
+				icon: 'stop',
+				href: failed.length ? '/services?show=attention' : '/services',
+				value: `${failed.length}`,
+				line: failed.length === 0 ? 'no failed deploys' : failed.length === 1 ? 'last deploy failed' : 'last deploys failed',
+				tone: failed.length ? 'bad' : ''
+			}
+		];
+		if (admin)
+			out.push({
+				fact: 'servers',
+				label: 'Servers',
+				icon: 'servers',
+				href: '/servers',
+				value: serverRows ? `${serverRows.length}` : 'unknown',
+				line: !serverRows ? 'could not be read' : apart === 0 ? 'all connected' : `${apart} not connected`,
+				tone: !serverRows ? '' : apart ? 'bad' : 'ok'
+			});
+		return out;
+	});
+	/** The icon of what a row of Needs attention opens. */
+	const opens = (href: string) => (href.includes('/deploys') ? 'list' : href.includes('/logs') ? 'terminal' : href.includes('/shield') || href.includes('/servers') ? 'shield' : 'chevron');
 </script>
 
 <svelte:head>
-	<title>Projects · ServerDock</title>
+	<title>Home · ServerDock</title>
 </svelte:head>
 
 {#if unrecorded}
@@ -374,13 +420,11 @@
 
 <div class="head">
 	<div>
-		<p class="eyebrow">ServerDock</p>
-		<PageHeading>Your projects</PageHeading>
+		<PageHeading>Home</PageHeading>
 	</div>
 	<div class="actions">
-		<button type="button" onclick={() => !loading && load(true)} aria-disabled={loading ? 'true' : undefined}>Refresh</button>
+		<RefreshButton onclick={() => !loading && load(true)} busy={loading} />
 		{#if admin}
-			<a class="button" href="/compose">Import a Compose file</a>
 			<button type="button" class="primary" onclick={() => newProject?.open()}><Icon name="plus" /> Create project</button>
 		{/if}
 	</div>
@@ -390,10 +434,77 @@
 
 
 {#if error}
-	<p class="note"><span aria-hidden="true">◌</span> Status unknown: could not load the projects. Use Refresh to try again.</p>
+	<p class="note"><span aria-hidden="true">◌</span> Status unknown: could not load the page. Use Refresh to try again.</p>
 {:else if services === undefined}
-	<p class="note">Loading the projects…</p>
+	<p class="note">Loading…</p>
 {:else}
+	<ul class="figures" role="list" aria-label="In numbers">
+		{#each figures as f (f.fact)}
+			<li data-fact={f.fact}>
+				<a href={f.href}>
+					<span class="cap"><Icon name={f.icon} />{f.label}</span>
+					<span class={['num', { word: f.value === 'unknown' }]}>{f.value}</span>
+					<span class="line">{#if f.tone}<span class={['dot', f.tone]} aria-hidden="true"></span>{/if}{f.line}</span>
+				</a>
+			</li>
+		{/each}
+	</ul>
+
+	{#if entries.length > 0}
+		<div class="stack">
+			<Card id="attention" title="Needs attention" count={entries.length} folded={attention.folded || listed.length === 0}>
+				{#snippet actions()}
+					{#if entries.length > listed.length}<button type="button" class="quiet" onclick={async () => { showAll(); await tick(); focusAttention(); }}>{entries.length - listed.length} hidden · Show</button>{/if}
+					{#if listed.length > 0}<button type="button" class="quiet fold" aria-expanded={!attention.folded} aria-controls="attention-body" title={attention.folded ? 'Open' : 'Fold'} onclick={() => fold(!attention.folded)}><Icon name="chevron" /><span class="sr">Needs attention, the list</span></button>{/if}
+				{/snippet}
+				<ul class="rows alist" role="list" data-testid="needs-attention">
+					{#each listed as e (e.key)}
+						<li data-kind={e.kind}>
+							<Mark symbol={e.symbol} icon={e.icon} />
+							<div>
+								{#if e.notice}<span class="wordtag">Notice</span>{/if}
+								{#if e.kind === 'service' && e.service}
+									<span class="say"><a href={servicePath(e.service)}>{e.service.service}</a>: {e.text}</span>
+									{#if e.href}<div class="acts"><a class="button line-button" href={e.href}><Icon name={opens(e.href)} />{e.hrefText}<span class="sr"> ({e.service.service})</span></a></div>{/if}
+								{:else if e.kind === 'check' && e.check}
+									<strong>{e.text}</strong>
+									{#if e.fix?.button}
+										<div class="acts"><a class="button line-button" href={e.fix.button.href}><Icon name={opens(e.fix.button.href)} />{e.fix.button.label}<span class="sr">{e.fix.button.sr}</span></a></div>
+									{:else}
+										<div class="acts"><a href={e.href}>{e.hrefText}<span class="sr">: {e.check.title}</span></a>{#if safeDocs(e.check.docs)}<a href={safeDocs(e.check.docs)} target="_blank" rel="noopener noreferrer">Read about {checkTopic(e.check.id)} (opens the website)</a>{/if}</div>
+									{/if}
+								{:else if e.kind === 'docker' && docker}
+									{e.text}
+									<div class="acts"><button type="button" class="line-button" onclick={acknowledge} aria-disabled={ackBusy ? 'true' : undefined}>Acknowledge Docker version change ({docker.engine})</button></div>
+								{:else if e.kind === 'domain' && e.domain}
+									{const d = $derived(e.domain)}
+									{e.text}
+									<div class="acts">
+										<a href={domainPath(d.service, d.name)}>Open details<span class="sr"> for {d.name}</span></a>
+										{#if e.replace && (d.state === 'expired' || d.code === 'byo_expiring' || d.code === 'cert_key_lost')}<a href="{domainPath(d.service, d.name)}/certificate">Replace certificate<span class="sr"> for {d.name}</span></a>{/if}
+										{#if isPausedName(d) && retryAvailable(d)}<button type="button" class="line-button" onclick={() => retryNow(d)} aria-disabled={retryBusy ? 'true' : undefined}>Try again now<span class="sr"> for {d.name}</span></button>{/if}
+									</div>
+								{:else}
+									{#if e.warning}<span class="sr">Warning: </span>{/if}<span class="say">{#each withCommands(e.text) as p, i (i)}{#if p.code}<code>{p.text}</code>{:else}{p.text}{/if}{/each}</span>
+									{#if e.fix?.note}<span class="fixnote" data-testid="fix-note">{#each withCommands(e.fix.note) as p, i (i)}{#if p.code}<code>{p.text}</code>{:else}{p.text}{/if}{/each}</span>{/if}
+									{#if e.href || e.dismissKey || e.fix?.button || e.guide}
+										<div class="acts">
+											{#if e.fix?.button}<a class="button line-button" href={e.fix.button.href}><Icon name={opens(e.fix.button.href)} />{e.fix.button.label}</a>{/if}
+											{#if e.href}<a class={{ button: !e.external, 'line-button': !e.external }} href={e.href} target={e.external ? '_blank' : undefined} rel={e.external ? 'noopener noreferrer' : undefined}>{e.hrefText}{#if e.kind === 'proxy'}<span class="sr"> (choose a service)</span>{/if}</a>{/if}
+											{#if e.guide}<a href={e.guide} target="_blank" rel="noopener noreferrer">{GUIDE_TEXT}<span class="sr">: {e.text.split(':')[0]}</span></a>{/if}
+											{#if e.dismissKey}<button type="button" class="line-button" data-dismiss aria-label="Dismiss: {e.text}" onclick={() => dismissNotice(e)} aria-disabled={dismissBusy ? 'true' : undefined}>Dismiss</button>{/if}
+										</div>
+									{/if}
+								{/if}
+							</div>
+							{#if !e.dismissKey}<button type="button" class="quiet hide" data-hide title="Hide until it changes" onclick={() => hide(e)}><Icon name="close" /><span class="sr">Hide until it changes: {e.service ? `${e.service.service}: ` : ''}{e.text}</span></button>{/if}
+						</li>
+					{/each}
+				</ul>
+			</Card>
+		</div>
+	{/if}
+
 	{#if steps}
 		{const doneN = $derived(steps.filter((x) => x.done).length)}
 		<div class="stack">
@@ -415,77 +526,6 @@
 		</div>
 	{/if}
 
-	<dl class="strip">
-		<div data-fact="services">
-			<dt>Services</dt>
-			<dd><a class="fig" href="/services">{services.length}</a><span class="small">{running} running in {count(projects.length, 'project')}</span></dd>
-		</div>
-		<div data-fact="deploying">
-			<dt>Deploying</dt>
-			<dd>{#if deploying.length}<a class="fig" href="/services?show=deploying">{deploying.length}</a>{:else}<span class="fig">0</span>{/if}<span class="small">{deploying.length ? named(deploying) : 'Nothing in progress'}</span></dd>
-		</div>
-		<div data-fact="failed">
-			<dt>Failed deploys</dt>
-			<dd>{#if failed.length}<a class="fig bad" href="/services?show=attention">{failed.length}</a>{:else}<span class="fig">0</span>{/if}<span class="small">{failed.length ? named(failed) : 'The last deploy of every service went well'}</span></dd>
-		</div>
-		{#if admin}
-			<div data-fact="servers">
-				<dt>Servers</dt>
-				<dd>{#if serverRows}<a class="fig" href="/infrastructure">{serverRows.length}</a><span class="small">{connected === serverRows.length ? 'All connected' : `${connected} connected`}</span>{:else}<span class="fig"><span aria-hidden="true">◌</span><span class="sr">Unknown</span></span><span class="small">Could not be read</span>{/if}</dd>
-			</div>
-		{/if}
-	</dl>
-
-	{#if entries.length > 0}
-		<div class="stack">
-			<Card id="attention" title="Needs attention">
-				<ul class="rows alist" role="list" data-testid="needs-attention">
-					{#each entries as e (e.key)}
-						<li data-kind={e.kind}>
-							<Mark symbol={e.symbol} icon={e.icon} />
-							<div>
-								{#if e.notice}<span class="wordtag">Notice</span>{/if}
-								{#if e.kind === 'service' && e.service}
-									<a href={servicePath(e.service)}>{e.service.service}</a>: {e.text}
-									{#if e.href}<div class="acts"><a href={e.href}>{e.hrefText}<span class="sr"> ({e.service.service})</span></a></div>{/if}
-								{:else if e.kind === 'check' && e.check}
-									<strong>{e.text}</strong>
-									{#if e.fix?.button}
-										<div class="acts"><a class="button" href={e.fix.button.href}>{e.fix.button.label}<span class="sr">{e.fix.button.sr}</span></a></div>
-									{:else}
-										<div class="acts"><a href={e.href}>{e.hrefText}<span class="sr">: {e.check.title}</span></a>{#if safeDocs(e.check.docs)}<a href={safeDocs(e.check.docs)} target="_blank" rel="noopener noreferrer">Read about {checkTopic(e.check.id)} (opens the website)</a>{/if}</div>
-									{/if}
-								{:else if e.kind === 'docker' && docker}
-									{e.text}
-									<div class="acts"><button type="button" onclick={acknowledge} aria-disabled={ackBusy ? 'true' : undefined}>Acknowledge Docker version change ({docker.engine})</button></div>
-								{:else if e.kind === 'domain' && e.domain}
-									{const d = $derived(e.domain)}
-									{e.text}
-									<div class="acts">
-										<a href={domainPath(d.service, d.name)}>Open details<span class="sr"> for {d.name}</span></a>
-										{#if e.replace && (d.state === 'expired' || d.code === 'byo_expiring' || d.code === 'cert_key_lost')}<a href="{domainPath(d.service, d.name)}/certificate">Replace certificate<span class="sr"> for {d.name}</span></a>{/if}
-										{#if isPausedName(d) && retryAvailable(d)}<button type="button" onclick={() => retryNow(d)} aria-disabled={retryBusy ? 'true' : undefined}>Try again now<span class="sr"> for {d.name}</span></button>{/if}
-									</div>
-								{:else}
-									{#if e.warning}<span class="sr">Warning: </span>{/if}<span class="say">{#each withCommands(e.text) as p, i (i)}{#if p.code}<code>{p.text}</code>{:else}{p.text}{/if}{/each}</span>
-									{#if e.fix?.note}<span class="fixnote" data-testid="fix-note">{#each withCommands(e.fix.note) as p, i (i)}{#if p.code}<code>{p.text}</code>{:else}{p.text}{/if}{/each}</span>{/if}
-									{#if e.href || e.dismissKey || e.fix?.button || e.guide}
-										<div class="acts">
-											{#if e.fix?.button}<a class="button" href={e.fix.button.href}>{e.fix.button.label}</a>{/if}
-											{#if e.href}<a href={e.href} target={e.external ? '_blank' : undefined} rel={e.external ? 'noopener noreferrer' : undefined}>{e.hrefText}{#if e.kind === 'proxy'}<span class="sr"> (choose a service)</span>{/if}</a>{/if}
-											{#if e.guide}<a href={e.guide} target="_blank" rel="noopener noreferrer">{GUIDE_TEXT}<span class="sr">: {e.text.split(':')[0]}</span></a>{/if}
-											{#if e.dismissKey}<button type="button" data-dismiss aria-label="Dismiss: {e.text}" onclick={() => dismissNotice(e)} aria-disabled={dismissBusy ? 'true' : undefined}>Dismiss</button>{/if}
-										</div>
-									{/if}
-								{/if}
-							</div>
-						</li>
-					{/each}
-				</ul>
-			</Card>
-		</div>
-	{/if}
-
 	{#if services.length === 0}
 		<Card id="empty" title="No services yet" testid="empty-card">
 			{#if admin}
@@ -498,21 +538,16 @@
 			{/if}
 		</Card>
 	{:else}
-		<div class="toolbar" role="group" aria-label="Filter projects">
-			<label class="sr" for="proj-q">Search projects and services</label>
-			<input class="search" id="proj-q" type="search" placeholder="Search projects and services" bind:value={query} autocomplete="off" spellcheck="false" />
-			<ul class="chips" role="list">
-				{#each chips as c (c.key)}
-					<li><button type="button" class="chip" aria-pressed={show === c.key} onclick={() => (show = c.key)}>{c.label}{' '}<span class="n">{c.n}</span></button></li>
-				{/each}
-			</ul>
-			<div class="right"><ViewToggle /></div>
-		</div>
-		<p class="sr" role="status">{q || show !== 'all' ? `Showing ${shown.length} of ${count(projects.length, 'project')}` : ''}</p>
-		<ul class="grid" role="list" data-testid="projects">
-			{#each shown as p (p.name)}<li><ProjectCard {p} now={Date.parse(loadedAt)} /></li>{/each}
-		</ul>
-		{#if shown.length === 0}<p class="note">No project matches. <button type="button" class="link" onclick={() => ((query = ''), (show = 'all'))}>Clear the filter</button></p>{/if}
+		<Card id="recent-deploys" title="Recent deploys" testid="recent-deploys">
+			{#snippet actions()}<a class="tap" href="/projects">All projects</a>{/snippet}
+			{#if !recent}
+				<p class="note"><span aria-hidden="true">◌</span> Unknown: the recent deploys could not be read. Use Refresh to try again.</p>
+			{:else if recent.length === 0}
+				<Empty icon="up"><p>No deploys yet.</p></Empty>
+			{:else}
+				<RecentDeploys deploys={recent} now={Date.parse(loadedAt)} />
+			{/if}
+		</Card>
 	{/if}
 {/if}
 
@@ -582,19 +617,23 @@
 		font-weight: 700;
 	}
 	.alist > li {
-		grid-template-columns: 1.375rem minmax(0, 1fr);
+		grid-template-columns: 1.375rem minmax(0, 1fr) auto;
 		align-items: center;
+		padding: 0.375rem 0;
+	}
+	.alist .acts .button,
+	.alist .acts button {
+		gap: 0.4375rem;
+		font-size: 0.8125rem;
+		font-weight: 600;
 	}
 	/* What to do is at the end of the line, where there is room. */
 	@media (min-width: 56.25rem) {
-		.alist > li {
-			padding: 0.25rem 0;
-			min-height: 2.75rem;
-		}
 		.alist > li > div {
 			display: flex;
 			flex-wrap: wrap;
 			align-items: center;
+			gap: 0 0.25rem;
 		}
 		/* A long sentence wraps beside its buttons, not over a row of them. */
 		.alist .say {
@@ -605,23 +644,130 @@
 			margin-left: auto;
 		}
 	}
+	.quiet {
+		min-height: 2rem;
+		border-color: transparent;
+		background: none;
+		color: var(--muted);
+		font-size: 0.8125rem;
+		font-weight: 500;
+	}
+	.quiet:hover {
+		background: var(--surface-2);
+		color: var(--text);
+	}
+	.fold,
+	.hide {
+		width: 2rem;
+		padding: 0;
+		justify-content: center;
+	}
+	.fold[aria-expanded='true'] :global(svg) {
+		transform: rotate(180deg);
+	}
+	@media (pointer: coarse) {
+		.quiet {
+			min-height: 2.75rem;
+		}
+		.fold,
+		.hide {
+			width: 2.75rem;
+		}
+	}
+	.alist > li:first-child {
+		padding-top: 0;
+	}
+	.alist > li:last-child {
+		padding-bottom: 0;
+	}
 	.fixnote {
 		display: block;
 		flex-basis: 100%;
 		color: var(--muted);
 	}
-	.right {
-		margin-left: auto;
-	}
-	.grid {
+	.figures {
 		display: grid;
-		grid-template-columns: repeat(auto-fill, minmax(min(100%, 19rem), 1fr));
-		gap: 0.875rem;
-		margin: 0;
+		grid-template-columns: repeat(2, minmax(0, 1fr));
+		gap: 0.75rem;
+		margin: 0 0 0.875rem;
 		padding: 0;
 		list-style: none;
 	}
+	@media (min-width: 68.75rem) {
+		.figures {
+			grid-template-columns: repeat(auto-fit, minmax(0, 1fr));
+			grid-auto-flow: column;
+			grid-auto-columns: minmax(0, 1fr);
+			grid-template-columns: none;
+		}
+	}
+	.figures a {
+		display: flex;
+		flex-direction: column;
+		gap: 0.25rem;
+		height: 100%;
+		padding: 0.75rem min(1rem, 4vw);
+		border: 1px solid var(--line);
+		border-radius: 0.75rem;
+		background: var(--surface);
+		color: var(--text);
+		text-decoration: none;
+	}
+	.figures a:hover {
+		border-color: var(--field);
+	}
+	.cap,
+	.line {
+		display: flex;
+		align-items: center;
+		gap: 0.4375rem;
+		min-width: 0;
+		color: var(--muted);
+		font-size: 0.8125rem;
+		overflow-wrap: anywhere;
+	}
+	.cap {
+		font-weight: 600;
+	}
+	.cap :global(.icon) {
+		width: 1rem;
+		height: 1rem;
+	}
+	.num {
+		font-size: 1.75rem;
+		font-weight: 700;
+		line-height: 1.2;
+	}
+	.num.word {
+		font-size: 1.25rem;
+		color: var(--muted);
+	}
 	p {
 		margin: 0 0 0.75rem;
+	}
+	/* A phone: 16 px above and below each line, the mark and "×" beside its first line, the buttons 12 px under the words. */
+	@media (max-width: 56.24rem) {
+		:global(.panel-body:has(> .alist)) {
+			padding-block: 0;
+		}
+		.alist > li,
+		.alist > li:first-child,
+		.alist > li:last-child {
+			align-items: start;
+			padding: 1rem 0;
+			line-height: 1.4;
+		}
+		.alist > li > :global(:first-child) {
+			margin-top: 0.0625rem;
+		}
+		.alist .acts {
+			gap: 0.5rem 0.75rem;
+			margin-top: 0.75rem;
+		}
+		.hide {
+			width: 2.75rem;
+			min-height: 2.75rem;
+			margin: -0.75rem -0.8125rem -0.75rem 0;
+		}
 	}
 </style>

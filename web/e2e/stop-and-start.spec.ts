@@ -1,5 +1,5 @@
 import type { Page } from '@playwright/test';
-import { expect, expectNoAxeViolations, signIn, test } from './fixtures';
+import { expect, expectNoAxeViolations, signIn, test, inAppMenu, appAction } from './fixtures';
 import { deployFixture, mockAction, mockServiceDetail, mockServices, serviceFixture } from './seed';
 
 // Plan 0052: Stop and Start on a service's page and in the list of services. A test server has no Docker, so the
@@ -24,7 +24,7 @@ test('Stop asks first, says what goes away and who uses it, and claims only that
 	await mockAction(page, 'projects.links', { links: [{ from: 'worker', to: 'api', names: ['API_URL'] }], unread: [] });
 	await mockAction(page, 'services.stop', { service: 'shop/api', job: 7, status: 'queued' });
 	await page.goto(`${server.baseURL}/services/shop/api`);
-	await page.getByRole('button', { name: 'Stop', exact: true }).click();
+	await (await appAction(page, 'Stop')).click();
 	const dlg = page.getByRole('dialog', { name: 'Stop shop/api?' });
 	await expect(dlg).toContainText('shop.example.com');
 	await expect(dlg).toContainText('These services use it and may fail: worker.');
@@ -53,7 +53,7 @@ test('A stopped service says so, offers Start, and a redeploy says that it start
 	await expect(page.getByRole('button', { name: 'Restart', exact: true })).toHaveCount(0);
 	await expect(page.getByRole('button', { name: 'Stop', exact: true })).toHaveCount(0);
 	await sound(page, 'a stopped service');
-	await page.getByRole('button', { name: 'Redeploy', exact: true }).click();
+	await (await inAppMenu(page, 'Redeploy')).click();
 	const dlg = page.getByRole('dialog');
 	await expect(dlg).toContainText('It is stopped: this also starts it.');
 	await dlg.getByRole('button', { name: 'Cancel' }).click();
@@ -92,18 +92,17 @@ test('After a Stop that failed the list does not call the running service stoppe
 	await expect(page.locator('main')).not.toContainText('still stopped');
 });
 
-test('The list of services offers Stop or Start in the menu of a row, by keyboard', async ({ page, server, admin }) => {
+test('The list of services offers Stop or Start at the end of a row, by keyboard', async ({ page, server, admin }) => {
 	await signIn(page, server, admin);
 	await mockServices(page, [running, serviceFixture({ project: 'shop', name: 'web', state: 'stopped', stop: { at: '2026-11-20T14:02:00.000Z' } })]);
 	await page.goto(`${server.baseURL}/services`);
 	await expect(page.locator('main')).toContainText('1 stopped');
-	const menu = page.getByRole('button', { name: 'Actions for shop/web' });
-	await menu.focus();
-	await page.keyboard.press('Enter');
-	await page.keyboard.press('ArrowDown');
-	await expect(page.getByRole('button', { name: 'Start', exact: true })).toBeFocused();
-	await expect(page.getByRole('button', { name: 'Stop', exact: true })).toHaveCount(0);
-	await sound(page, 'the list with a menu open');
+	const start = page.getByRole('button', { name: 'Start shop/web' });
+	await start.focus();
+	await expect(start).toBeFocused();
+	await expect(page.getByRole('button', { name: 'Stop shop/web' })).toHaveCount(0);
+	await expect(page.getByRole('button', { name: 'Stop shop/api' })).toBeVisible();
+	await sound(page, 'the list with its buttons');
 });
 
 test('A Start that failed is said in the badge and the banner, whatever the containers do', async ({ page, server, admin }) => {
@@ -124,16 +123,12 @@ test('A member finds the reason an administrator\u2019s Stop is not theirs to en
 	});
 	await mockServices(page, [serviceFixture({ project: 'shop', name: 'web', state: 'stopped', stop: { at: '2026-11-20T14:02:00.000Z', by_admin: true } })]);
 	await page.goto(`${server.baseURL}/services`);
-	const menu = page.getByRole('button', { name: 'Actions for shop/web' });
-	await menu.focus();
-	await page.keyboard.press('Enter');
-	await page.keyboard.press('ArrowDown');
-	const start = page.getByRole('button', { name: /^Start/ });
+	const start = page.getByRole('button', { name: 'Start shop/web' });
+	await start.focus();
 	await expect(start).toBeFocused();
 	await expect(start).toHaveAttribute('aria-disabled', 'true');
-	await expect(start).toContainText('An administrator stopped this service; ask one to start it.');
-	expect(await page.evaluate(() => [...document.querySelectorAll('.pop')].every((p) => p.scrollWidth <= p.clientWidth))).toBe(true);
-	await sound(page, 'a refused Start in the menu');
+	await expect(start).toHaveAccessibleDescription('An administrator stopped this service; ask one to start it.');
+	await sound(page, 'a refused Start in the list');
 });
 
 test('Leaving the page while the question before a Stop is being read asks nothing later', async ({ page, server, admin }) => {
@@ -146,7 +141,7 @@ test('Leaving the page while the question before a Stop is being read asks nothi
 		await route.fulfill({ json: { data: { links: [], unread: [] } } });
 	});
 	await page.goto(`${server.baseURL}/services/shop/api`);
-	await page.getByRole('button', { name: 'Stop', exact: true }).click();
+	await (await appAction(page, 'Stop')).click();
 	await expect(page.getByRole('status').filter({ hasText: 'Checking which services use shop/api' })).toBeVisible();
 	// Another page of the same service: what asked is still there, so only its own note of leaving holds the question back.
 	await page.getByRole('navigation', { name: 'Service sections' }).getByRole('link', { name: 'Deploys' }).click();

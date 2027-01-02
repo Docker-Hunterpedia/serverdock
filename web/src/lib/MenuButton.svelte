@@ -44,6 +44,10 @@
 	let list: HTMLElement | undefined = $state();
 	const uid = $props.id();
 
+	// A "⋯" of one entry would only hide it: the entry is then the button itself.
+	const only = $derived(compact && items.length === 1 && items[0] !== 'separator' ? items[0] : undefined);
+	const whose = $derived(label.replace(/^(Actions|More) for /, ''));
+
 	/** A side of the button with less room than this is not used: the menu then covers the button. */
 	const LEAST = 132;
 	function place() {
@@ -114,6 +118,13 @@
 
 <svelte:window onpointerdown={outside} onresize={() => (open = false)} onscroll={() => open && place()} />
 
+{#snippet words(text: string)}{text}<span class="sr">: {whose}{about ? ` ${about}` : ''}</span>{/snippet}
+
+{#if only?.href}
+	<a class="button only" href={only.href} target={only.external ? '_blank' : undefined} rel={only.external ? 'noopener noreferrer' : undefined}>{@render words(only.label)}</a>
+{:else if only}
+	<button type="button" class="only" aria-disabled={only.disabled ? 'true' : undefined} title={only.disabled ? only.why : undefined} onclick={() => !only.disabled && only.onpick?.()}>{@render words(only.label)}</button>
+{:else}
 <!-- svelte-ignore a11y_no_static_element_interactions (Escape, arrows and focus leaving, of the controls inside) -->
 <div class={['menu-button-root', { compact }]} bind:this={root} onkeydown={keydown} onfocusout={left}>
 	<button type="button" class="trigger" bind:this={button} aria-expanded={open} aria-controls="{uid}-menu" onclick={toggle}>
@@ -137,8 +148,12 @@
 		</div>
 	{/if}
 </div>
+{/if}
 
 <style>
+	.only {
+		white-space: nowrap;
+	}
 	.trigger {
 		display: inline-flex;
 		align-items: center;

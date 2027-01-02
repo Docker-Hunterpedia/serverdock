@@ -14,8 +14,14 @@ This release helps you look after what already runs: why a database is slow, dat
 - Lock the deploys of an app, so that the version that runs stays.
 - A push that arrived while ServerDock was down is deployed by itself after the start.
 - Visitors see a readable page that comes back by itself while an app is away.
+- A calmer, compact dashboard with a new first page, Home.
 
 ### New
+- **A new look for the dashboard,** compact on a wide screen and on a phone, in dark and light. Light is softer: white cards on grey panels. On a phone the lists are a few lines for each entry. [Guide](https://serverdock.oday-bakkour.com/docs/guides/project-page/).
+- **Home** is the first page: what needs attention, which you can fold or hide line by line until it changes, figures of the server and the recent deploys. The list of projects is now **Your projects**, at `/projects`.
+- **A calmer menu.** The settings are four groups that open one at a time. **Moves** is reached from **Servers**; **Change requests** from **Home**, the bell and the search. A bar at the top of a wide screen has the search, the time in UTC, a bell with what waits, and one button to choose the server a page shows.
+- A button stands in the page's head, in a card's head or in a row that says what it does. A menu with one entry is that button, and **Stop** or **Start** is on the row of the list of services. On the Docker page one **Clean up** button says what each choice removes. The tabs of a service are one row: **Builds**, **Domains**, **Protection** and **Jobs** are no longer below another tab.
+- The API and the CLI can list the newest deploys of all services (`deploys.recent`), and `metrics.top` can return every app when asked for all.
 - **Lock deploys.** Keep the version that runs: a locked service refuses new ones from people, pushes, CI jobs and automatic updates until somebody lifts the lock. Restart, Stop and Start still work, and an administrator can still roll back. [Guide](https://serverdock.oday-bakkour.com/docs/guides/deploy-lock/).
 - **Missed pushes catch up.** Two to three minutes after a start, ServerDock builds and deploys the newest commit that arrived while it was down. It does so only where a push has already been shown to deploy the app, and not after more than a day away. A stopped or locked app, or a version you chose yourself, is never replaced. Everything else is shown with a **Deploy** button, as before. [Guide](https://serverdock.oday-bakkour.com/docs/guides/missed-pushes/).
 - A database has a **Health** page: connections, size, cache hits, long and slow queries, and a plain sentence for what stands out. It is read when you open it, never in the background. [Guide](https://serverdock.oday-bakkour.com/docs/guides/database-health/).

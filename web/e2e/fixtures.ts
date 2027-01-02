@@ -21,12 +21,45 @@ export const OWN_FIGURES_UNKNOWN = /^ServerDock itself\s*◌ unknown$/;
  * The home page (Projects) has loaded: its figures are there. Needs attention and Getting started are on it; the
  * server's rings, facts, busiest services and recent activity are on Infrastructure > Monitoring.
  */
-export const homeLoaded = (page: Page) => expect(page.locator('dl [data-fact="services"]')).toBeVisible();
+export const homeLoaded = (page: Page) => expect(page.locator('ul [data-fact="services"]')).toBeVisible();
 
-/** Signs out as a person does: the account menu at the end of the top bar. */
+/** Redeploy of an app's page is behind its "⋯" button: opens it and gives the entry. */
+export async function inAppMenu(page: Page, name: 'Redeploy' | 'Refresh' | 'Restart' | 'Stop') {
+	await page.getByRole('button', { name: /^More for / }).click();
+	return page.locator('.more-menu').getByRole('button', { name, exact: true });
+}
+
+/** A phone and a narrow window: the areas, and the account with them, are behind "Menu". */
+export const narrow = (page: Page) => (page.viewportSize()?.width ?? 1280) < 900;
+
+/** Restart and Stop of an app are beside Deploy on a wide screen, and in the "⋯" on a phone. */
+export async function appAction(page: Page, name: 'Restart' | 'Stop') {
+	return narrow(page) ? inAppMenu(page, name) : page.getByRole('button', { name, exact: true });
+}
+
+/** A button of a list's row: in the row on a wide screen; on a phone, with two or more, in the row's "⋯" (lib/Line.svelte). `opener` is what has the focus again afterwards. */
+export function rowButton(page: Page, wide: Locator, whom: string, item: string) {
+	if (!narrow(page)) return { opener: wide, press: () => wide.click() };
+	const opener = page.getByRole('button', { name: `Actions for ${whom}`, exact: true });
+	const press = async () => {
+		await opener.click();
+		await page.getByRole('list', { name: `Actions for ${whom}` }).getByRole('button', { name: item, exact: true }).click();
+	};
+	return { opener, press };
+}
+
+/** Opens the account menu: at the end of the top bar, on a phone at the end of the menu. Returns what holds it. */
+export async function openAccount(page: Page) {
+	if (narrow(page)) await page.getByRole('banner').getByRole('button', { name: 'Menu', exact: true }).click();
+	const at = narrow(page) ? page.locator('.drawer-foot') : page.getByRole('banner');
+	await at.getByRole('button', { name: 'Account menu' }).click();
+	return at;
+}
+
+/** Signs out as a person does. */
 export async function signOut(page: Page) {
-	await page.getByRole('banner').getByRole('button', { name: 'Account menu' }).click();
-	await page.getByRole('banner').getByRole('button', { name: 'Sign out' }).click();
+	const at = await openAccount(page);
+	await at.getByRole('button', { name: 'Sign out' }).click();
 }
 
 /** The variables of a service are one text, NAME=value on each line (Service > Environment and New service). */

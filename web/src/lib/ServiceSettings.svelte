@@ -1,4 +1,5 @@
 <script lang="ts">
+	import ActionRow from './ActionRow.svelte';
 	import { previewNumber } from './previews';
 	import StatusIcon from './StatusIcon.svelte';
 	import GuideLink from './GuideLink.svelte';
@@ -685,7 +686,15 @@
 			</form>
 		</section>
 		{/if}
-		{#if !svc.lock}<div class="actions" data-testid="lock-setting"><button type="button" onclick={() => ctx.askLock?.()} aria-disabled={ctx.busy ? 'true' : undefined}>Lock deploys…</button></div>{/if}
+		{#if !svc.lock}
+		<section aria-labelledby="h-lock" data-testid="lock-setting">
+			<h2 id="h-lock">Deploy lock</h2>
+			<ActionRow name="Keep the live version">
+				While locked, nothing deploys this service: no push and no button.
+				{#snippet action()}<button type="button" onclick={() => ctx.askLock?.()} aria-disabled={ctx.busy ? 'true' : undefined}>Lock deploys…</button>{/snippet}
+			</ActionRow>
+		</section>
+		{/if}
 	</div>
 
 	{#if !svc.static}
@@ -715,24 +724,48 @@
 			<MoveSection project={ctx.project} name={ctx.name} server={svc.server ?? ''} />
 		{/if}
 		<section aria-labelledby="h-danger" class="danger">
-			<h2 id="h-danger">Danger zone</h2>
+			<div class="dhead">
+				<h2 id="h-danger">Danger zone</h2>
+				{#if !kept && (canStop(svc, isAdmin()) || canStart(svc, isAdmin()))}<GuideLink href={docUrl('guides/stop-and-start/')} about="stopping and starting" />{/if}
+			</div>
 			{#if svc.needs_attention === 'delete_confirm_again'}<p><StatusIcon name="warn" /> A delete of this service was queued and did not run: the sign-in that queued it had ended. Nothing was deleted. Deploys and restarts that were queued were cancelled, and a deploy that was running was stopped or, if it had already switched, finished early. The service was left as it was.</p>{/if}
 			{#if !kept && (canStop(svc, isAdmin()) || canStart(svc, isAdmin()))}
-				<p>{wantedStopped(svc) ? `${ctx.ref} is stopped, or was asked to stop. Start runs it again.` : `Stop ${ctx.ref}: it stops answering until you start it again. Nothing is deleted.`}</p>
-				<div class="actions">
-					{#if canStart(svc, isAdmin())}<button type="button" onclick={() => ctx.start?.()} aria-disabled={ctx.busy ? 'true' : undefined}>Start service</button>{/if}
-					{#if canStop(svc, isAdmin())}<button type="button" onclick={() => ctx.stop?.()} aria-disabled={ctx.busy ? 'true' : undefined}>{stopWord(svc)} service</button>{/if}
-					<GuideLink href={docUrl('guides/stop-and-start/')} about="stopping and starting" />
-				</div>
+				{#if canStart(svc, isAdmin())}
+					<ActionRow name="Start service">
+						{ctx.ref} is stopped, or was asked to stop; this runs it again.
+						{#snippet action()}<button type="button" onclick={() => ctx.start?.()} aria-disabled={ctx.busy ? 'true' : undefined}>Start service</button>{/snippet}
+					</ActionRow>
+				{/if}
+				{#if canStop(svc, isAdmin())}
+					<ActionRow name="Stop service">
+						{ctx.ref} stops answering until you start it again; nothing is deleted.
+						{#snippet action()}<button type="button" onclick={() => ctx.stop?.()} aria-disabled={ctx.busy ? 'true' : undefined}>{stopWord(svc)} service</button>{/snippet}
+					</ActionRow>
+				{/if}
 			{/if}
-			<p>Delete {ctx.ref}: stops and removes its containers and deletes its deploy history and logs. This cannot be undone. Its volumes stay on this server unless you choose to delete them.</p>
 			<Alerts error={dSummary} status={dStatus} bind:this={dAlerts} />
-			<div class="actions"><button type="button" class="danger-confirm" onclick={() => deleteService()} aria-disabled={ctx.busy ? 'true' : undefined}>{deleteAgain ? 'Delete again' : 'Delete service'}</button></div>
+			<ActionRow name="Delete service">
+				Removes the containers, deploy history and logs of {ctx.ref} for good; its volumes stay unless you choose to delete them.
+				{#snippet action()}<button type="button" class="danger-confirm" onclick={() => deleteService()} aria-disabled={ctx.busy ? 'true' : undefined}>{deleteAgain ? 'Delete again' : 'Delete service'}</button>{/snippet}
+			</ActionRow>
 		</section>
 	</div>
 </div>
 
 <style>
+	/* The head of the Danger zone: its heading, and the guide at the end. */
+	.dhead {
+		display: flex;
+		flex-wrap: wrap;
+		align-items: center;
+		justify-content: space-between;
+		gap: 0.5rem 1rem;
+		margin-bottom: 0.25rem;
+	}
+	.dhead h2 {
+		margin: 0;
+		font-size: 0.9375rem;
+	}
 	.settings :global([hidden]) {
 		display: none !important;
 	}

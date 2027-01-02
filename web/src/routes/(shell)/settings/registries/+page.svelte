@@ -1,4 +1,8 @@
 <script lang="ts">
+	import { screen } from '../../../../lib/screen.svelte';
+	import Line from '../../../../lib/Line.svelte';
+	import Empty from '../../../../lib/Empty.svelte';
+	import Card from '../../../../lib/Card.svelte';
 	import StatusIcon from '../../../../lib/StatusIcon.svelte';
 	// Settings > Registries (plan 0005 step 14): the sign-in details ServerDock sends when it pulls from a private
 	// registry. A saved password is never shown or returned: Edit keeps it unless Replace is chosen.
@@ -291,19 +295,38 @@
 	<p class="note">Loading the registries…</p>
 {:else}
 	{#if registries.length === 0 && mode === 'closed'}
-		<section class="empty" aria-labelledby="empty-title" data-testid="registries-empty">
+		<Empty icon="pkg" testid="registries-empty">
 			<h2 id="empty-title">No registries yet</h2>
 			<p>Public images need nothing here. Add a registry to pull private images from it, for example ghcr.io.</p>
 			<p><button type="button" class="primary" onclick={(e) => { opener = e.currentTarget; void open('add'); }}>Add registry</button></p>
 			<p><a class="docs" href={REGISTRY_DOCS_URL} target="_blank" rel="noopener noreferrer">Read about private registries (opens GitHub)</a></p>
-		</section>
+		</Empty>
 	{:else}
-		{#if mode === 'closed'}
-			<div class="toolbar"><button type="button" class="primary" onclick={() => open('add')}>Add registry</button></div>
-		{/if}
-		{#if registries.length > 0}
+		<Card id="registry-list" title="All registries">
+			{#snippet actions()}
+				{#if mode === 'closed'}<button type="button" class="primary" onclick={() => open('add')}>Add registry</button>{/if}
+			{/snippet}
+		{#if registries.length > 0 && !screen.wide}
+			<ul class="rows-phone" role="list" aria-label="Registries" data-testid="registries">
+				{#each registries as r (r.host)}
+					<li data-registry={r.host}>
+						<Line
+							about="for {r.host}"
+							menu={[
+								...(remotes.length > 0 || sentTo(r).length > 0 ? [{ label: 'Servers', onpick: () => { opener = document.activeElement as HTMLElement; openServers(r); } }] : []),
+								{ label: 'Edit', onpick: () => { opener = document.activeElement as HTMLElement; void open('edit', r); } },
+								{ label: 'Delete', danger: true, onpick: () => remove(r) }
+							]}
+							facts={[r.username || 'no user', r.has_secret ? 'password set' : 'password not set', r.allow_private ? 'private addresses allowed' : 'private addresses blocked', sentTo(r).length ? `sent to this server, ${sentTo(r).join(', ')}` : 'sent to this server only', `updated ${absolute(r.updated_at)}`]}
+						>
+							{#snippet name()}<code>{r.host}</code>{/snippet}
+						</Line>
+					</li>
+				{/each}
+			</ul>
+		{:else if registries.length > 0}
 			<table class="s64" data-testid="registries">
-				<caption>Registries</caption>
+				<caption class="sr">Registries</caption>
 				<thead>
 					<tr>
 						<th scope="col">Host</th>
@@ -334,6 +357,7 @@
 				</tbody>
 			</table>
 		{/if}
+		</Card>
 	{/if}
 
 {/if}
@@ -398,15 +422,6 @@
 	.srv .chk {
 		display: flex;
 	}
-	.empty {
-		border: 1px dashed var(--faint);
-		border-radius: 0.75rem;
-		padding: 1rem 1.125rem;
-		background: var(--surface-soft);
-	}
-	.empty p {
-		margin: 0 0 0.75rem;
-	}
 	.chk {
 		display: inline-flex;
 		align-items: center;
@@ -455,6 +470,25 @@
 	td.nolabel {
 		white-space: nowrap;
 	}
+	/* Wide, the list keeps the card's own edges and its actions stand at the end of the row. */
+	@media (min-width: 64rem) {
+		table {
+			margin: 0;
+		}
+		tr > :first-child {
+			padding-left: 0;
+		}
+		tr > :last-child {
+			padding-right: 0;
+		}
+		tbody tr:last-child > * {
+			border-bottom: 0;
+		}
+		td.nolabel {
+			width: 1%;
+			text-align: right;
+		}
+	}
 	@media (max-width: 63.99rem) {
 		table,
 		tbody,
@@ -498,5 +532,18 @@
 		td.nolabel {
 			white-space: normal;
 		}
+	}
+	.rows-phone {
+		margin: 0;
+		padding: 0;
+		list-style: none;
+	}
+	.rows-phone li {
+		padding: 0.875rem 0;
+		border-top: 1px solid var(--line);
+	}
+	.rows-phone li:first-child {
+		border-top: 0;
+		padding-top: 0;
 	}
 </style>

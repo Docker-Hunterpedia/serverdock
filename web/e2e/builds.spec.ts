@@ -1,5 +1,5 @@
 import type { Page } from '@playwright/test';
-import { callAction, countApiRequests, expect, expectNoAxeViolations, expectSettingsCrumb, expireStepUp, isPhone, letTheAccountAge, signIn, test } from './fixtures';
+import { callAction, countApiRequests, expect, expectNoAxeViolations, expectSettingsCrumb, expireStepUp, isPhone, letTheAccountAge, signIn, test, rowButton } from './fixtures';
 import { mockActionError, seedService } from './seed';
 import type { TestServer } from './server';
 
@@ -487,7 +487,7 @@ test.describe('Settings > Builds', () => {
 		await noHScroll(page);
 		await expectTargets(page, card);
 
-		await row.getByRole('button', { name: /Edit/ }).click();
+		await rowButton(page, row.getByRole('button', { name: /Edit/ }), 'gh-read', 'Edit').press();
 		await expect(page.getByLabel('Name', { exact: true })).toHaveAttribute('readonly', '');
 		await expect(page.getByLabel('Token', { exact: true })).toHaveCount(0); // kept unless replaced
 		await page.getByLabel('User name').fill('oauth2');
@@ -495,7 +495,7 @@ test.describe('Settings > Builds', () => {
 		await expect(page.getByRole('status').filter({ hasText: 'Saved the token gh-read.' })).toBeVisible();
 		await expect(card.locator('[data-row="gh-read"]:visible')).toContainText('oauth2');
 
-		await card.locator('[data-row="gh-read"]:visible').getByRole('button', { name: /Delete/ }).click();
+		await rowButton(page, card.locator('[data-row="gh-read"]:visible').getByRole('button', { name: /Delete/ }), 'gh-read', 'Delete').press();
 		await dialog(page, 'Delete the token gh-read?').getByRole('button', { name: 'Delete gh-read' }).click();
 		await expect(page.getByRole('status').filter({ hasText: 'Deleted the token gh-read.' })).toBeVisible();
 		await expect(card.getByTestId('tokens-empty')).toBeVisible();

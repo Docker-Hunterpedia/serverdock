@@ -2,8 +2,11 @@
 import { MAIN_NAV } from '../nav';
 import { REPO, STARS } from '../config';
 import Logo from './Logo.astro';
+import Icon from './Icon.astro';
 
 const here = Astro.url.pathname;
+// Home and 404 have their own filled button: one a view.
+const ownPrimary = here === '/' || here.startsWith('/404');
 // A guide is published under /docs/, but belongs to Guides.
 const at = here.startsWith('/docs/guides/') ? '/guides/' : here;
 const current = (href: string) => (at.startsWith(href) ? 'page' : undefined);
@@ -28,7 +31,7 @@ const current = (href: string) => (at.startsWith(href) ? 'page' : undefined);
 					</span>
 				)}
 			</a>
-			<a class="btn btn--small btn--primary" href="/install/">Install</a>
+			<a class:list={['btn', 'btn--small', { 'btn--primary': !ownPrimary }]} href="/install/"><Icon name="install" />Install</a>
 			<details class="menu">
 				<summary>Menu</summary>
 				<nav aria-label="Menu">

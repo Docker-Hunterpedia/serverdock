@@ -24,7 +24,7 @@ Until you have done this, the Devices page shows these instructions in place of 
 
 ### 3. Open Devices
 
-On the device that should get the alerts, open **Settings > Devices**: in the menu, under **Settings**, press **Devices**. (On a small screen, open the menu first.)
+On the device that should get the alerts, open **Settings > Devices**: in the menu, under **Settings**, press **Account**, then **Devices**. (On a small screen, open the menu first.)
 
 ![The Devices page with the Devices entry of the menu highlighted.](images/phone-app-3-open.webp)
 

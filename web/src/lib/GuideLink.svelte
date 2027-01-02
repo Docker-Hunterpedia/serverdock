@@ -14,4 +14,18 @@
 		width: 1rem;
 		height: 1rem;
 	}
+	@media (max-width: 56.24rem) {
+		:global(.head .actions) .guide,
+		:global(.panel-actions) .guide {
+			width: var(--target);
+			padding: 0;
+			gap: 0;
+			font-size: 0;
+		}
+		:global(.head .actions) .guide :global(.icon),
+		:global(.panel-actions) .guide :global(.icon) {
+			width: 1.25rem;
+			height: 1.25rem;
+		}
+	}
 </style>

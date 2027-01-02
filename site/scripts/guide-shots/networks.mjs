@@ -67,7 +67,7 @@ const pending = (d) => {
 const box = (name) => (p) => p.getByRole('region', { name });
 
 export default [
-	['networks-1-open', '/', null, win, 975, [(p) => p.getByRole('link', { name: 'Projects', exact: true }).first(), (p) => p.locator('[data-project="shop"]')]],
+	['networks-1-open', '/projects', null, win, 975, [(p) => p.getByRole('link', { name: 'Projects', exact: true }).first(), (p) => p.locator('[data-project="shop"]')]],
 	['networks-2-tab', PAGE, networks(open), win, 660, [(p) => p.getByRole('link', { name: 'Networks', exact: true })]],
 	['networks-3-preset', PAGE, networks(open), main, 445, [(p) => p.getByRole('button', { name: /^Protect the database/ })]],
 	['networks-4-confirm', PAGE, networks(open, protect), dialog, undefined, [inDialog('Protect the database')]],

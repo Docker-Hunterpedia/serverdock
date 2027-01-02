@@ -9,9 +9,9 @@ const { doc, current, nav = true } = Astro.props;
 const toc = doc.headings.filter((h) => h.depth === 2 || h.depth === 3).map((h) => ({ href: `#${h.slug}`, label: h.text }));
 ---
 
-<div class="sec">
-	<div class={`wrap docs${toc.length > 0 ? ' docs--toc' : ''}`}>
-		{nav ? <DocsNav current={current} /> : <div></div>}
+<div class="docs">
+	{nav ? <DocsNav current={current} /> : <div></div>}
+	<div class:list={['doc-panel', { 'doc-panel--toc': toc.length > 0 }]}>
 		{toc.length > 0 && <Toc items={toc} />}
 		<div class="docs-main">
 			<DocBody doc={doc} />

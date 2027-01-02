@@ -29,7 +29,7 @@ const progress = (job, current, wait) => async (p) => {
 
 export default [
 	['update-serverdock-1-button', '/', offered, win, 420, [button(/^Update ServerDock: version/)]],
-	['update-serverdock-2-settings', '/settings', noBar, win, 1100, [link('All settings'), link('Updates')]],
+	['update-serverdock-2-settings', '/settings', noBar, win, 1100, [link('Settings'), (p) => p.locator('main a[href="/settings/updates"]').first()]],
 	['update-serverdock-3-page', '/settings/updates', offerUpdate(), panel('ServerDock updates'), undefined, [button('Check now'), button(/^Turn the daily check/)]],
 	['update-serverdock-4-backup', '/settings/backups', noBar, win, 760, [button('Back up now')]],
 	['update-serverdock-5-open', '/settings/updates', offerUpdate(), panel('ServerDock updates'), undefined, [button('Update to 0.4.0')]],

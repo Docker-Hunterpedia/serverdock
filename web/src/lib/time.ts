@@ -22,3 +22,6 @@ export function relative(iso: string | number | Date | null | undefined, now: nu
 	if (h < 48) return `${h} h ago`;
 	return `${Math.floor(h / 24)} days ago`;
 }
+
+/** "2 Jan, 05:36 UTC": for a narrow place where the year says nothing. */
+export const shortUTC = (iso: string) => `${new Date(iso).toLocaleString('en-GB', { timeZone: 'UTC', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })} UTC`;

@@ -40,13 +40,13 @@ const notice = wide(answers({ 'system.maintenance': (d) => d.attention.push({ co
 const list = wide(answers({ 'services.list': (d) => { d.services.find((s) => s.service === 'shop/web').push_check = NEWER; d.services.find((s) => s.service === 'shop/api').push_check = NO_ANSWER; } }, banner('svc-push-check')));
 
 export default [
-	['missed-pushes-1-notice', '/', notice, win, 760, [menu, (p) => p.getByRole('link', { name: 'Open Services' }), (p) => p.getByRole('button', { name: /Dismiss: 1 app/ })]],
-	['missed-pushes-2-list', '/services', list, (p) => [p.getByRole('button', { name: 'Actions for shop/web' }).locator('xpath=ancestor::*[self::section or self::details or self::article][1]')], undefined, [(p) => p.getByTestId('svc-push-check').filter({ visible: true }).first()]],
+	['missed-pushes-1-notice', '/', notice, win, 760, [(p) => p.getByRole('link', { name: 'Home', exact: true }).first(), (p) => p.getByRole('link', { name: 'Open Services' }), (p) => p.getByRole('button', { name: /Dismiss: 1 app/ })]],
+	['missed-pushes-2-list', '/services', list, (p) => [p.getByRole('button', { name: 'Stop shop/web' }).locator('xpath=ancestor::*[self::section or self::details or self::article][1]')], undefined, [(p) => p.getByTestId('svc-push-check').filter({ visible: true }).first()]],
 	['missed-pushes-3-line', '/services/shop/web', app(NEWER, 'newer-commit'), main, 420, [(p) => p.getByRole('button', { name: 'Deploy the newer commit' })]],
 	['missed-pushes-4-confirm', '/services/shop/web', app(NEWER, 'newer-commit', press('Deploy the newer commit')), dialog, undefined, [inDialog('Build and deploy')]],
 	['missed-pushes-5-unsure', '/services/shop/web', app(UNSURE, 'newer-commit'), main, 480, [banner('newer-commit')]],
 	['missed-pushes-6-warning', '/services/shop/web', app(OTHER, 'repo-warning'), main, 400, [banner('repo-warning')]],
 	['missed-pushes-7-not-asked', '/services/shop/web', app(NO_ANSWER, 'push-check-failed'), main, 400, [banner('push-check-failed')]],
-	['missed-pushes-8-source', '/services/shop/web/builds', answers({ 'services.get': (d) => Object.assign(d, { git }) }, banner('git-repo')), (p) => [p.getByRole('navigation', { name: 'Service sections' }), ...panel('Source')(p)], undefined, [(p) => p.getByRole('navigation', { name: 'Service sections' }).getByRole('link', { name: 'Deploys' }), subTab('Builds'), button('Edit source')]],
-	['missed-pushes-9-caught-up', '/services/shop/web/builds', answers({ 'services.get': (d) => Object.assign(d, { git }), 'builds.list': (d) => d.builds.push(CAUGHT) }, (p) => p.getByText(LABEL)), (p) => [p.getByRole('navigation', { name: 'Service sections' }), ...panel('Builds')(p)], undefined, [(p) => p.getByRole('navigation', { name: 'Service sections' }).getByRole('link', { name: 'Deploys' }), subTab('Builds'), (p) => p.getByText(LABEL).filter({ visible: true }).first()]],
+	['missed-pushes-8-source', '/services/shop/web/builds', answers({ 'services.get': (d) => Object.assign(d, { git }) }, banner('git-repo')), (p) => [p.getByRole('navigation', { name: 'Service sections' }), ...panel('Source')(p)], undefined, [subTab('Builds'), button('Edit source')]],
+	['missed-pushes-9-caught-up', '/services/shop/web/builds', answers({ 'services.get': (d) => Object.assign(d, { git }), 'builds.list': (d) => d.builds.push(CAUGHT) }, (p) => p.getByText(LABEL)), (p) => [p.getByRole('navigation', { name: 'Service sections' }), ...panel('Builds')(p)], undefined, [subTab('Builds'), (p) => p.getByText(LABEL).filter({ visible: true }).first()]],
 ];

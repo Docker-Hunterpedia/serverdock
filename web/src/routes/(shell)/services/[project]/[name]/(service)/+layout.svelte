@@ -1,4 +1,7 @@
 <script lang="ts">
+	import { reveal } from '../../../../../../lib/reveal';
+	import Empty from '../../../../../../lib/Empty.svelte';
+	import RefreshButton from '../../../../../../lib/RefreshButton.svelte';
 	import NewerCommit from '../../../../../../lib/NewerCommit.svelte';
 	import { deployLines } from '../../../../../../lib/pushcheck';
 	import { builtHere, NO_BUILD } from '../../../../../../lib/versions';
@@ -6,8 +9,7 @@
 	import { afterNavigate, beforeNavigate, goto } from '$app/navigation';
 	import { page } from '$app/state';
 	import { onDestroy, tick, untrack } from 'svelte';
-	import { bar } from '../../../../../../lib/bar.svelte';
-	import Icon from '../../../../../../lib/Icon.svelte';
+	import Icon, { type NavIcon } from '../../../../../../lib/Icon.svelte';
 	import Alerts from '../../../../../../lib/Alerts.svelte';
 	import GuideLink from '../../../../../../lib/GuideLink.svelte';
 	import { docUrl } from '../../../../../../lib/site';
@@ -17,8 +19,8 @@
 	import { ADMIN_STOPPED, alsoStarts, bare, canStart, canStop, powerEnd, stopWord, wantedStopped, stoppingText } from '../../../../../../lib/power';
 	import ConfirmDialog from '../../../../../../lib/ConfirmDialog.svelte';
 	import { screen } from '../../../../../../lib/screen.svelte';
+	import MenuButton from '../../../../../../lib/MenuButton.svelte';
 	import SideMenu from '../../../../../../lib/SideMenu.svelte';
-	import SubPages from '../../../../../../lib/SubPages.svelte';
 	import { partsOf } from '../../../../../../lib/servicesettings';
 	import EnvironmentSwitcher from '../../../../../../lib/EnvironmentSwitcher.svelte';
 	import FormDialog from '../../../../../../lib/FormDialog.svelte';
@@ -142,18 +144,6 @@
 	// Plain values, so that a service read again does not make the preview's line read its own again.
 	const previewBase = $derived(svc?.environment_of);
 	const previewNo = $derived(previewNumber(svc?.environment));
-	// The phone top bar names the service and shows its state (it is the page's context when the h1 has scrolled away).
-	// Plan 0016 step 12; commit 59774ed dropped this effect by mistake, so the bar said only "ServerDock" on service pages.
-	$effect(() => {
-		bar.title = ctx.notFound ? '' : `${ctx.project}/${ctx.name}`;
-		bar.state = ctx.notFound ? '' : (svc?.state ?? '');
-		bar.instances = ctx.notFound ? undefined : svc?.instances;
-		return () => {
-			bar.title = '';
-			bar.state = '';
-			bar.instances = undefined;
-		};
-	});
 	const live = $derived(ctx.live);
 	// Moved to another server (plan 0046): nothing is deployed or restarted here.
 	const moved = $derived(svc?.state === 'moved');
@@ -178,8 +168,8 @@
 		['settings', 'Settings'],
 		['jobs', 'Jobs']
 	];
-	// Five tabs (plan 0051 D4); what belongs together is in one of them, as pages of its own with their own address.
-	const TABS = [['', 'domains', 'protection', 'jobs'], ['deploys', 'builds'], ['logs'], ['requests'], ['environment']];
+	// One row of tabs, each a page with its own address. Terminal is a button of the page and Settings is reached from General.
+	const TABS: Record<string, NavIcon> = { '': 'info', domains: 'globe', deploys: 'up', builds: 'wrench', logs: 'list', requests: 'chart', environment: 'code', protection: 'shield', jobs: 'clock' };
 	// An app that is only kept has its history and Delete; the other tabs are not there.
 	const KEPT_TABS = ['', 'deploys', 'settings'];
 	// Settings and the terminal hold nothing a member may use.
@@ -189,14 +179,29 @@
 	const beside = $derived(screen.wide && splitWidth >= 35 * parseFloat(getComputedStyle(document.documentElement).fontSize));
 	const sections = $derived(SECTIONS.filter(([key]) => (!kept || KEPT_TABS.includes(key)) && ((key !== 'settings' && key !== 'terminal') || isAdmin()) && !(svc?.static && (key === 'logs' || key === 'terminal' || (key === 'jobs' && !svc.static.dir.startsWith('/'))))));
 	const sectionHref = (key: string) => (svc ? servicePath(svc) : '') + (key && `/${key}`);
-	const tabs = $derived(TABS.map((t) => sections.filter(([k]) => t.includes(k))).filter((t) => t.length > 0));
-	// What is done less often, behind the "⋯" button: each has a page of its own.
+	const tabs = $derived(Object.keys(TABS).flatMap((k) => sections.filter(([key]) => key === k)));
+	/** Refresh stands beside the other buttons while something on the page could not be read or is no longer followed. */
+	const refreshShown = $derived(!svc || !!ctx.loadError || ctx.runtimeFailed || ctx.followStopped || svc.state === 'unknown');
+	function refresh() {
+		if (ctx.loading) return;
+		void ctx.load(true);
+		ctx.extraRefresh?.();
+	}
+	// What is done less often, behind the "⋯" button.
 	const more = $derived.by(() => {
 		if (!svc) return [];
+		// Redeploy and Refresh are in here, unless the state of the page needs one of them beside the other buttons.
+		const often: MoreItem[] = [];
+		// A phone has one button beside the "⋯": Restart and Stop are in it.
+		if (!screen.wide && !svc.static && !ctx.noStart && !wantedStopped(svc)) often.push({ label: 'Restart', icon: 'restart', onpick: () => (refusal ? ctx.alert(refusal) : !live ? ctx.alert(noLive) : restart()), off: ctx.busy || !live || !!refusal, why: refusal ? 'server-refusal-text' : !live ? 'no-live' : undefined });
+		if (!screen.wide && !ctx.noStart && canStop(svc, isAdmin())) often.push({ label: stopWord(svc), icon: 'stop', onpick: () => (refusal ? ctx.alert(refusal) : ctx.stop?.()), off: ctx.busy || !!refusal, why: refusal ? 'server-refusal-text' : undefined });
+		if (!ctx.noStart && !folder) often.push({ label: 'Redeploy', icon: 'restart', onpick: () => (refusal ? ctx.alert(refusal) : !live ? ctx.alert(noLive) : redeploy()), off: ctx.busy || !live || !!refusal || !!locked, why: refusal ? 'server-refusal-text' : locked ? 'lock-text' : !live ? 'no-live' : undefined });
+		if (!refreshShown) often.push({ label: 'Refresh', icon: 'refresh', onpick: refresh, off: ctx.loading });
 		const lockEntry: MoreItem[] = !kept && !svc.lock && can('services.lock_deploys') ? [{ label: 'Lock deploys…', icon: 'lock', onpick: () => ctx.askLock?.() }] : [];
-		if (!isAdmin()) return lockEntry;
+		if (!isAdmin()) return [...often, ...lockEntry];
 		const has = (k: string) => sections.some(([key]) => key === k);
-		const out: MoreItem[] = [];
+		const out: MoreItem[] = [...often];
+		if (!screen.wide && isAdmin() && !svc.static && !kept) out.unshift({ href: sectionHref('terminal'), label: 'Terminal', icon: 'terminal' });
 		if (svc.database) out.push({ href: `/databases/${ctx.ref}`, label: 'Database page', icon: 'databases' });
 		if (has('jobs')) out.push({ href: sectionHref('jobs'), label: 'Jobs and commands', icon: 'list' });
 		if (!kept && !svc.database) out.push({ href: sectionHref('move'), label: 'Move to another server', icon: 'refresh' });
@@ -204,7 +209,6 @@
 		out.push({ href: `${sectionHref('')}#part-delete`, label: 'Delete service', icon: 'archive', danger: true });
 		return out;
 	});
-	const inTab = $derived(tabs.find((t) => t.some(([k]) => k === section)));
 	/** A member beside a folder of the server: only Redeploy and Restart (plan 0039). */
 	const folder = $derived(!isAdmin() && usesServerFolder(svc));
 	const section = $derived(page.route.id?.split('/(service)')[1]?.slice(1) ?? '');
@@ -467,57 +471,54 @@
 <FormDialog bind:this={formDialog} />
 
 {#if ctx.notFound}
-	<PageHeading>Service not found</PageHeading>
-	<p>There is no service called <code>{ctx.ref}</code>. It may have been deleted.</p>
-	<p><a class="button" href="/services">Back to Services</a></p>
+	<Empty>
+		<PageHeading>Service not found</PageHeading>
+		<p>There is no service called <code>{ctx.ref}</code>. It may have been deleted.</p>
+		<p><a class="button" href="/services">Back to Services</a></p>
+	</Empty>
 {:else}
 	<nav aria-label="Breadcrumb">
 		<ol class="crumbs onbar" role="list">
-			<li><a href="/">Projects</a></li>
+			<li><a href="/projects">Projects</a></li>
 			<li><a href={projectPath(ctx.project)}>{ctx.project}{#if svc?.environment_of}{' '}({svc.environment} of {svc.environment_of}){/if}</a></li>
 			<li><span aria-current="page">{ctx.name}</span></li>
 		</ol>
 	</nav>
-	<div class="head">
+	<div class="head app-head">
 		<div class="who">
 			{#if svc}<span class="sq" aria-hidden="true"><Icon name={svc.database ? 'databases' : svc.static ? 'globe' : 'services'} /></span>{/if}
 		<div>
 			<PageHeading>{ctx.name} {#if svc}<StateBadge state={svc.state} instances={svc.instances} />{/if}</PageHeading>
 			<div class="subline">
 				{#if svc}<p class="sub">{svc.git ? 'Git build' : builtHere(svc.image_ref) ? 'Built from an upload' : 'Docker image'} · {svc.static ? 'Static site' : strategyWord(svc.effective_strategy ?? svc.strategy)}{#if remote}{' · '}<span data-testid="on-server">on {#if isAdmin()}<a href={serverPath(svc.server)}>{svc.server}</a>{:else}{svc.server}{/if}</span>{/if}</p>{/if}
-				{#if svc && !previewNo && !screen.wide}<EnvironmentSwitcher project={ctx.project} app={ctx.name} current={svc.environment ?? ''} />{/if}
-			</div>
 			{#if svc?.last_deploy}
 				{const at = $derived(svc.last_deploy.finished_at ?? svc.last_deploy.created_at)}
 				<p class="sub lastdeploy">Deploy #{svc.last_deploy.number}, {svc.last_deploy.status === 'running' ? 'deploying' : deployStatusInfo(svc.last_deploy.status).word.toLowerCase()}, <time datetime={at} title={absolute(at)}>{relative(at, Date.now())}</time></p>
 			{/if}
+			{#if svc && !previewNo && !screen.wide}<EnvironmentSwitcher project={ctx.project} app={ctx.name} current={svc.environment ?? ''} />{/if}
+			</div>
 		</div>
 		</div>
 		<div class="actions">
-			<button type="button" onclick={() => {
-				if (ctx.loading) return;
-				void ctx.load(true);
-				ctx.extraRefresh?.();
-			}} aria-disabled={ctx.loading ? 'true' : undefined}>Refresh</button>
+			{#if !folder && !ctx.noStart}
+				<button type="button" class="primary" onclick={() => (refusal ? ctx.alert(refusal) : deploy())} aria-disabled={!svc || ctx.busy || refusal || locked ? 'true' : undefined} aria-describedby={refusal ? 'server-refusal-text' : locked ? 'lock-text' : undefined}><Icon name="up" />Deploy</button>
+			{:else if folder && !ctx.noStart}
+				<button type="button" onclick={() => (refusal ? ctx.alert(refusal) : !live ? ctx.alert(noLive) : redeploy())} aria-disabled={!svc || ctx.busy || !live || refusal || locked ? 'true' : undefined} aria-describedby={refusal ? 'server-refusal-text' : locked ? 'lock-text' : svc && !live ? 'no-live' : undefined}><Icon name="restart" />Redeploy</button>
+			{/if}
 			{#if svc && !ctx.noStart && canStart(svc, isAdmin())}
 				{const refused = $derived(!isAdmin() && !!svc.stop?.by_admin)}
-				<button type="button" onclick={() => (refusal ? ctx.alert(refusal) : refused ? ctx.alert(ADMIN_STOPPED) : ctx.start?.())} aria-disabled={ctx.busy || refusal || refused ? 'true' : undefined} aria-describedby={refusal ? 'server-refusal-text' : refused ? 'admin-stopped' : undefined}>Start</button>
+				<button type="button" onclick={() => (refusal ? ctx.alert(refusal) : refused ? ctx.alert(ADMIN_STOPPED) : ctx.start?.())} aria-disabled={ctx.busy || refusal || refused ? 'true' : undefined} aria-describedby={refusal ? 'server-refusal-text' : refused ? 'admin-stopped' : undefined}><Icon name="play" />Start</button>
 			{/if}
-			{#if svc && !ctx.noStart && canStop(svc, isAdmin())}
-				<button type="button" onclick={() => (refusal ? ctx.alert(refusal) : ctx.stop?.())} aria-disabled={ctx.busy || refusal ? 'true' : undefined} aria-describedby={refusal ? 'server-refusal-text' : undefined}>{stopWord(svc)}</button>
+			{#if !svc?.static && !ctx.noStart && !wantedStopped(svc) && screen.wide}
+				<button type="button" onclick={() => (refusal ? ctx.alert(refusal) : !live ? ctx.alert(noLive) : restart())} aria-disabled={!svc || ctx.busy || !live || refusal ? 'true' : undefined} aria-describedby={refusal ? 'server-refusal-text' : svc && !live ? 'no-live' : undefined}><Icon name="restart" />Restart</button>
 			{/if}
-			{#if !svc?.static && !ctx.noStart && !wantedStopped(svc)}
-				<button type="button" onclick={() => (refusal ? ctx.alert(refusal) : !live ? ctx.alert(noLive) : restart())} aria-disabled={!svc || ctx.busy || !live || refusal ? 'true' : undefined} aria-describedby={refusal ? 'server-refusal-text' : svc && !live ? 'no-live' : undefined}>Restart</button>
+			{#if svc && !ctx.noStart && canStop(svc, isAdmin()) && screen.wide}
+				<button type="button" onclick={() => (refusal ? ctx.alert(refusal) : ctx.stop?.())} aria-disabled={ctx.busy || refusal ? 'true' : undefined} aria-describedby={refusal ? 'server-refusal-text' : undefined}><Icon name="stop" />{stopWord(svc)}</button>
 			{/if}
-			{#if !ctx.noStart}
-				<button type="button" onclick={() => (refusal ? ctx.alert(refusal) : !live ? ctx.alert(noLive) : redeploy())} aria-disabled={!svc || ctx.busy || !live || refusal || locked ? 'true' : undefined} aria-describedby={refusal ? 'server-refusal-text' : locked ? 'lock-text' : svc && !live ? 'no-live' : undefined}>Redeploy</button>
+			{#if isAdmin() && svc && !svc.static && !kept && screen.wide}
+				<a class="button" href={sectionHref('terminal')}><Icon name="terminal" />Terminal</a>
 			{/if}
-			{#if !folder && !ctx.noStart}
-				<button type="button" class="primary" onclick={() => (refusal ? ctx.alert(refusal) : deploy())} aria-disabled={!svc || ctx.busy || refusal || locked ? 'true' : undefined} aria-describedby={refusal ? 'server-refusal-text' : locked ? 'lock-text' : undefined}>Deploy</button>
-			{/if}
-			{#if isAdmin() && svc && !svc.static && !kept}
-				<a class="button" href={sectionHref('terminal')}>Terminal</a>
-			{/if}
+			{#if refreshShown}<RefreshButton onclick={refresh} busy={ctx.loading} />{/if}
 			<MoreMenu label="More for {ctx.ref}" items={more} />
 		</div>
 	</div>
@@ -604,14 +605,13 @@
 		{/if}
 
 		<!-- svelte-ignore a11y_no_noninteractive_element_interactions (only keeps the focused tab inside the strip; the links are the controls) -->
-		<nav aria-label="Service sections" class="tabstrip" onfocusin={showTab}>
+		<nav aria-label="Service sections" class="tabstrip" {@attach reveal} onfocusin={showTab}>
 			<ul role="list">
-				{#each tabs as t (t[0][0])}
-					<li><a href={sectionHref(t[0][0])} aria-current={t !== inTab ? undefined : t.length === 1 ? 'page' : 'true'}>{t[0][1]}</a></li>
+				{#each tabs as [key, label] (key)}
+					<li><a href={sectionHref(key)} aria-current={key === section ? 'page' : undefined}><Icon name={TABS[key]} />{label}</a></li>
 				{/each}
 			</ul>
 		</nav>
-		{#if inTab && inTab.length > 1}<SubPages section={inTab[0][1]} pills items={inTab.map(([key, label]) => ({ href: sectionHref(key), label }))} current={sectionHref(section)} />{/if}
 
 		{#if gone}<p class="banner" tabindex="-1" bind:this={goneNote} data-subpage data-testid="kept-gone"><StatusIcon name="info" /> The {gone} page is not there for this app: {moved ? 'it was moved to another server' : 'a move that failed left it behind'}, so only its deploy history{isAdmin() ? ' and Delete are' : ' is'} left.</p>{/if}
 
@@ -622,8 +622,10 @@
 
 		<div class={{ split: !!setItems }} bind:clientWidth={splitWidth}>
 			<div class={{ two: !!setItems }}>
+				<!-- A phone gets one button above the page: a list at its end would be found after all the scrolling. -->
+				{#if setItems && !screen.wide}<div class="jump"><MenuButton label="Jump to a setting" icon="list" items={setItems.map(({ label, icon, href }) => ({ label, icon, href }))} /></div>{/if}
 				<!-- When the list stands at the right it comes after the page in reading order too. -->
-				{#if setItems && !beside}<SideMenu label="Settings of {ctx.name}" items={setItems} current={page.url.hash ? `${sectionHref('')}${page.url.hash}` : ''} />{/if}
+				{#if setItems && !beside && screen.wide}<SideMenu label="Settings of {ctx.name}" items={setItems} current={page.url.hash ? `${sectionHref('')}${page.url.hash}` : ''} />{/if}
 				<div class="pagebody">{#if !goneHere}{@render children()}{/if}</div>
 				{#if setItems && beside}<SideMenu label="Settings of {ctx.name}" items={setItems} current={page.url.hash ? `${sectionHref('')}${page.url.hash}` : ''} />{/if}
 			</div>
@@ -668,15 +670,12 @@
 		display: grid;
 		place-items: center;
 		flex: none;
-		width: 3rem;
-		height: 3rem;
+		width: 2.625rem;
+		height: 2.625rem;
 		border: 1px solid var(--line-2);
 		border-radius: 0.5rem;
 		background: var(--surface-soft);
 		color: var(--muted);
-	}
-	.lastdeploy {
-		margin-top: 0.25rem;
 	}
 	.split {
 		container-type: inline-size;
@@ -686,8 +685,49 @@
 			.two {
 				display: grid;
 				grid-template-columns: minmax(0, 1fr) 13rem;
-				gap: 2rem;
+				gap: 1rem;
 			}
+		}
+	}
+	.jump {
+		margin: 0 0 0.75rem;
+	}
+	/* A phone: the name with its state, one short line of facts with the environment, and one row of two buttons. */
+	@media (max-width: 56.24rem) {
+		.app-head > .who {
+			display: flex;
+			flex: 0 0 100%;
+			flex-wrap: nowrap;
+			align-items: flex-start;
+			gap: 0.75rem;
+		}
+		.app-head > .who > .sq {
+			flex: none;
+			order: 0;
+		}
+		.app-head > .who > div {
+			flex: 1 1 0;
+			order: 0;
+		}
+		.subline {
+			gap: 0 0.5rem;
+		}
+		.app-head > .actions {
+			display: flex;
+			flex: 0 0 100%;
+			flex-wrap: wrap;
+			gap: 0.5rem;
+			margin-top: 0.5rem;
+		}
+		/* Deploy, or what stands in its place, takes the room that is left. */
+		.app-head > .actions > button:not(:global(.icon-only)) {
+			flex: 1 1 6rem;
+			order: 0;
+			margin: 0;
+		}
+		.app-head > .actions > :global(.more-menu) {
+			order: 1;
+			margin: 0;
 		}
 	}
 </style>

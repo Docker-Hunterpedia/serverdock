@@ -4,6 +4,7 @@
 	import { onDestroy, tick } from 'svelte';
 	import StaticSite from '../../../../../../lib/StaticSite.svelte';
 	import Card from '../../../../../../lib/Card.svelte';
+	import Donut from '../../../../../../lib/Donut.svelte';
 	import DomainState from '../../../../../../lib/DomainState.svelte';
 	import StateBadge from '../../../../../../lib/StateBadge.svelte';
 	import StatusIcon from '../../../../../../lib/StatusIcon.svelte';
@@ -19,7 +20,7 @@
 	import ServiceSettings from '../../../../../../lib/ServiceSettings.svelte';
 	import KeptApp from '../../../../../../lib/KeptApp.svelte';
 	import { SEC6_DOCS_URL, appAddress, breakable, isKept, servicePath, sharesPanelText, strategyWord } from '../../../../../../lib/services';
-	import { absolute } from '../../../../../../lib/time';
+	import { shortUTC } from '../../../../../../lib/time';
 
 	const ctx = useService();
 	const svc = $derived(ctx.service!);
@@ -108,7 +109,7 @@
 				<div>
 					<dt>Version</dt>
 					<dd>#{live.number}</dd>
-					<dd class="sl">live since {absolute(live.finished_at || live.created_at)}</dd>
+					<dd class="sl">live since {shortUTC(live.finished_at || live.created_at)}</dd>
 				</div>
 				<div>
 					<dt>Running for</dt>
@@ -126,7 +127,7 @@
 					<div>
 						<dt>CPU</dt>
 						{#if rt?.cpu_pct !== undefined && rt.cpu_pct !== null}
-							<dd>{cpu(rt.cpu_pct)}</dd>
+							<dd><Donut pct={rt.cpu_pct} /> {cpu(rt.cpu_pct)}</dd>
 							<dd class="sl">of one core{list ? ', all containers together' : ''}</dd>
 						{:else}
 							<dd class="unk"><span aria-hidden="true">◌</span> Unknown</dd>
@@ -136,12 +137,12 @@
 					<div>
 						<dt>Memory</dt>
 						{#if rt?.mem_bytes !== undefined && rt.mem_bytes !== null}
-							<dd>{mem(rt.mem_bytes)}</dd>
+							<dd>{#if !list && rt.mem_limit_bytes}<Donut pct={(rt.mem_bytes / rt.mem_limit_bytes) * 100} />{' '}{/if}{mem(rt.mem_bytes)}</dd>
 							{#if list}
 								<!-- The limit is per container, the figure is their sum: one bar would compare the two. -->
 								<dd class="sl">all containers together</dd>
 							{:else if rt.mem_limit_bytes}
-								<dd class="sl">of {mem(rt.mem_limit_bytes)} limit<meter class="bar" aria-hidden="true" min="0" max={rt.mem_limit_bytes} value={Math.min(rt.mem_bytes, rt.mem_limit_bytes)}></meter></dd>
+								<dd class="sl">of {mem(rt.mem_limit_bytes)} limit</dd>
 							{:else}
 								<dd class="sl">no limit set</dd>
 							{/if}
@@ -321,7 +322,7 @@
 		margin: 0;
 	}
 	.facts dt + dd {
-		font-size: 1.375rem;
+		font-size: 1.25rem;
 		font-weight: 600;
 		line-height: 1.4;
 	}
@@ -333,7 +334,7 @@
 		display: none;
 	}
 	.problem {
-		margin-bottom: 1.125rem;
+		margin-bottom: 0.875rem;
 		padding: 0.625rem 0.875rem;
 		border: 1px solid var(--line-2);
 		border-radius: 0.625rem;
@@ -373,12 +374,6 @@
 		color: var(--muted);
 		font-size: 0.8125rem;
 		font-weight: 400;
-	}
-	.bar {
-		display: block;
-		width: 100%;
-		height: 0.5rem;
-		margin-top: 0.25rem;
 	}
 	.why {
 		border: 1px solid var(--line-2);

@@ -1,6 +1,11 @@
 <script lang="ts">
+	import Line from '../../../lib/Line.svelte';
+	import Card from '../../../lib/Card.svelte';
+	import Icon from '../../../lib/Icon.svelte';
+	import RefreshButton from '../../../lib/RefreshButton.svelte';
 	// Servers (plans 0028 D7 and 0031 D12): this server and the servers that report to it, each with its status in words and
 	// icon. "Add server" issues a one-time enrollment token. A server's own page has Check now, Re-enroll and Revoke.
+	import { page } from '$app/state';
 	import { onDestroy, onMount, tick } from 'svelte';
 	import Alerts from '../../../lib/Alerts.svelte';
 	import Badge from '../../../lib/Badge.svelte';
@@ -38,7 +43,11 @@
 			}
 		}
 	}
-	onMount(() => void load());
+	onMount(async () => {
+		await load();
+		// "Add server" of the server switcher leads here.
+		if (enabled && page.url.searchParams.get('add') === '1') enroll?.open();
+	});
 	onDestroy(() => ctrl?.abort());
 
 	const remote = $derived((servers ?? []).filter((s) => s.kind !== 'local'));
@@ -58,13 +67,12 @@
 
 <div class="head">
 	<div>
-		<p class="eyebrow">Infrastructure</p>
 		<PageHeading>Servers</PageHeading>
 		<p class="sub">Where your apps run · <a href="/moves">Moves of apps</a></p>
 	</div>
 	<div class="actions">
-		<button type="button" onclick={() => load(true)}>Refresh</button>
-		<button type="button" class="primary" onclick={() => (enabled ? enroll?.open() : off())} aria-disabled={enabled ? undefined : 'true'} aria-describedby={enabled ? undefined : 'off-why'}>Add server…</button>
+		<RefreshButton onclick={() => load(true)} />
+		<button type="button" class="primary" onclick={() => (enabled ? enroll?.open() : off())} aria-disabled={enabled ? undefined : 'true'} aria-describedby={enabled ? undefined : 'off-why'}><Icon name="plus" />Add server…</button>
 	</div>
 </div>
 
@@ -82,24 +90,46 @@
 			<p><a class="docs" href={GUIDE_URL} target="_blank" rel="noopener noreferrer">How to add a server (opens the website)</a></p>
 		</section>
 	{/if}
-	<div data-testid="servers">
+	<Card id="server-list" title="All servers" testid="servers">
 		<ResponsiveTable
 			caption="Servers"
 			hideCaption
 			columns={[
 				{ key: 'name', label: 'Name' },
-				{ key: 'status', label: 'Status' },
-				{ key: 'projects', label: 'Projects' },
-				{ key: 'services', label: 'Services' },
-				{ key: 'agent', label: 'Agent' },
-				{ key: 'cert', label: 'Certificate' },
-				{ key: 'seen', label: 'Last seen' }
+				{ key: 'status', label: 'Status', phone: 'state' },
+				{ key: 'projects', label: 'Projects', phone: 'row' },
+				{ key: 'services', label: 'Services', phone: 'row' },
+				{ key: 'agent', label: 'Agent', phone: 'row' },
+				{ key: 'cert', label: 'Certificate', phone: 'row' },
+				{ key: 'seen', label: 'Last seen', phone: 'row' }
 			]}
 			rows={servers}
 			rowKey={(s) => s.name}
 			rowLabel={(s) => (s.kind === 'local' ? 'This server' : s.name)}
 			empty="No servers."
 		>
+			{#snippet phone(s)}
+				{const local = $derived(s.kind === 'local')}
+				{const days = $derived(!local && s.cert_not_after ? (certDaysLeft(s) ?? 0) : undefined)}
+				<Line
+					facts={[
+						`${s.projects} ${s.projects === 1 ? 'project' : 'projects'}`,
+						`${s.services} ${s.services === 1 ? 'service' : 'services'}`,
+						local ? `ServerDock ${s.hub_version ?? ''}` : s.agent_version ? `agent ${s.agent_version}` : 'agent unknown',
+						!local && (s.cert_not_after ? `certificate until ${absolute(s.cert_not_after)}` : 'no certificate'),
+						!local && (s.last_seen_at ? `last seen ${absolute(s.last_seen_at)}` : 'never seen')
+					]}
+				>
+					{#snippet name()}{#if local}<a href={serverPath('local')} data-server="local">This server</a>{:else}<a href={serverPath(s.name)}><code data-server={s.name}>{s.name}</code></a>{/if}{/snippet}
+					{#snippet badge()}
+						{const m = $derived(statusMark(s.status, expired(s)))}
+						<Badge symbol={m.symbol} icon={m.icon} word={m.word} tone={s.status === 'instance_changed' ? 'strong' : s.status === 'revoked' || s.status === 'pending' ? 'dashed' : 'normal'} />
+					{/snippet}
+					{#snippet note()}
+						{#if s.status === 'pending' && s.token_expires_at}Token works until {absolute(s.token_expires_at)}.{' '}{/if}{#if s.attention}{s.attention}{' '}{/if}{#if s.status === 'too_old'}Upgrade its agent.{' '}{/if}{#if days !== undefined && days <= CERT_WARN_DAYS}{expiresText(days)}{days < 0 ? ': re-enroll it' : ''}{/if}
+					{/snippet}
+				</Line>
+			{/snippet}
 			{#snippet cell(s, key)}
 				{#if key === 'name'}
 					{#if s.kind === 'local'}<a href={serverPath('local')} data-server="local">This server</a>{:else}<a href={serverPath(s.name)}><code data-server={s.name}>{s.name}</code></a>{/if}
@@ -126,7 +156,7 @@
 				{:else}Never{/if}
 			{/snippet}
 		</ResponsiveTable>
-	</div>
+	</Card>
 	{#if remote.length === 0}
 		<section class="panel" aria-labelledby="empty-title" data-testid="servers-empty">
 			<h2 id="empty-title">Only this server so far</h2>

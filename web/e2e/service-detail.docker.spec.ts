@@ -1,5 +1,5 @@
 import type { Page } from '@playwright/test';
-import { callAction, expect, expectNoAxeViolations, expireStepUp, letTheAccountAge, signIn, test, waitForDeploy } from './fixtures';
+import { callAction, expect, expectNoAxeViolations, expireStepUp, letTheAccountAge, signIn, test, waitForDeploy, appAction } from './fixtures';
 import { DOCKER_SOCKET, TEST_APP_IMAGE, startServer, uniqueProject } from './server';
 
 // Plan 0004 step 13: the flows that deploy for real (rollback, restart, public port,
@@ -53,7 +53,7 @@ test.describe('Service detail with real Docker', () => {
 			await expect(page.locator('[data-row="3"]:visible').getByText('Rollback', { exact: true })).toBeVisible();
 
 			// Restart: queued, then done.
-			await page.getByRole('button', { name: 'Restart', exact: true }).click();
+			await (await appAction(page, 'Restart')).click();
 			await dialog(page, `Restart ${ref}?`).getByRole('button', { name: 'Restart now' }).click();
 			await expect(page.getByRole('status').filter({ hasText: 'Restart queued' })).toBeVisible();
 			await expect.poll(() => server.query<{ state: string }>(`SELECT state FROM jobs WHERE kind = 'restart'`)[0]?.state, { timeout: 60_000 }).toBe('succeeded');

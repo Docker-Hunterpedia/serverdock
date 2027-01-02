@@ -1,4 +1,6 @@
 <script lang="ts">
+	import Badge from '../../../../lib/Badge.svelte';
+	import Line from '../../../../lib/Line.svelte';
 	// ShieldDock > App protection (plan 0040, G): every protected app as its server confirmed it,
 	// Under attack, the rules for all apps and the settings of the request logs.
 	import { onDestroy, onMount } from 'svelte';
@@ -105,10 +107,10 @@
 	const tokens = $derived(people.reduce((n, p) => n + p.tokens, 0));
 	const columns = [
 		{ key: 'app', label: 'App' },
-		{ key: 'server', label: 'Server' },
-		{ key: 'state', label: 'Protection' },
-		{ key: 'attack', label: 'Under attack' },
-		{ key: 'do', label: 'Action' }
+		{ key: 'server', label: 'Server', phone: 'detail' },
+		{ key: 'state', label: 'Protection', phone: 'row' },
+		{ key: 'attack', label: 'Under attack', phone: 'row' },
+		{ key: 'do', label: 'Action', phone: 'actions' }
 	];
 </script>
 
@@ -127,6 +129,22 @@
 			{#if failed}<p class="note"><span aria-hidden="true">◌</span> Status unknown: could not load again. What is shown may be out of date.</p>{/if}
 			<Card id="apps" title="Your apps" testid="protected-apps">
 				<ResponsiveTable caption="Your apps" hideCaption {columns} {rows} rowKey={(r: Row) => r.service} rowLabel={(r: Row) => r.service} empty="No app has a domain or a public port yet, so there is nothing to protect.">
+					{#snippet phone(r: Row)}
+						{const st = $derived(r.app?.status ?? { state: 'off', reason: undefined })}
+						{const server = $derived(new Set(rows.map((x) => x.server || 'local')).size > 1 && (r.server && r.server !== 'local' ? r.server : 'This server'))}
+						<Line facts={[server, st.reason, r.app?.attack_until && `under attack until ${absolute(r.app.attack_until)}`]}>
+							{#snippet name()}<a href={hrefOf(r.service)}>{r.service}</a>{/snippet}
+							{#snippet badge()}
+								<span data-state={st.state}>{#if r.app?.attack_until}<Badge icon="error" word="Under attack" tone="strong" />{:else if st.state === 'off'}<Badge symbol="○" word={stateMark(st.state).word} tone="dashed" />{:else if st.state === 'enforcing'}<Badge icon="ok" word={stateMark(st.state).word} />{:else}<Badge symbol={stateMark(st.state).symbol} word={stateMark(st.state).word} />{/if}</span>
+							{/snippet}
+							{#snippet action()}
+								{#if !isOn(r)}
+									{#if r.app && consoleOff(r.app.status)}<a class="button line-button" href={hrefOf(r.service)}>Switch on again<span class="sr"> for {r.service}</span></a>
+									{:else}<button type="button" class="line-button" onclick={() => starter?.open(r.service)}>Turn on<span class="sr"> protection for {r.service}</span></button>{/if}
+								{/if}
+							{/snippet}
+						</Line>
+					{/snippet}
 					{#snippet cell(r: Row, key: string)}
 						{#if key === 'app'}<a class="long" href={hrefOf(r.service)}>{r.service}</a>
 						{:else if key === 'server'}{r.server && r.server !== 'local' ? r.server : 'This server'}

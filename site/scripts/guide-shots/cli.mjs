@@ -47,7 +47,7 @@ const building = async (p) => {
 };
 
 export default [
-	['cli-1-settings', '/settings', noBar, win, 700, [link('All settings'), (p) => p.locator('main').getByRole('link', { name: /API tokens/ }).first()]],
+	['cli-1-settings', '/settings', noBar, win, 700, [link('Settings'), (p) => p.locator('main').getByRole('link', { name: /API tokens/ }).first()]],
 	['cli-2-create', TOKENS, tokens, main, 560, [button(/Create a token/)]],
 	['cli-3-form', TOKENS, form(false), dialog, undefined, [inside('Name'), inside('Write'), inDialog(/^Create token/)]],
 	['cli-4-token', TOKENS, form(false, create), dialog, undefined, [inDialog('Copy token'), inDialog('I have copied it')]],

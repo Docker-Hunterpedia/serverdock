@@ -60,7 +60,7 @@ const reenroll = async (p) => {
 	await p.getByRole('dialog').getByTestId('reenroll-clears').getByText(/registr/).waitFor();
 };
 // The buttons at the foot of the card Status.
-const foot = (p) => [p.getByTestId('server-status').locator('.actions')];
+const foot = (p) => [p.getByTestId('server-status').locator('.action-row').first(), p.getByTestId('server-status').locator('.action-row').last()];
 const revoked = { state: 'revoked', status: 'revoked', connected: false, caps: [] };
 
 export default [

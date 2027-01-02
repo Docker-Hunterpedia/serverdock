@@ -1,4 +1,6 @@
 <script lang="ts">
+	import ActionRow from '../../../../lib/ActionRow.svelte';
+	import RefreshButton from '../../../../lib/RefreshButton.svelte';
 	// Settings > Backups > Overview (plan 0010, 0027): the daily panel backup, the passphrase (a dialog), the copies off this
 	// server and the dismissed notices. The passphrase is never kept by the server; restore has its own page (plan 0054).
 	import { getContext } from 'svelte';
@@ -123,7 +125,7 @@
 	<div class="stack">
 		<Card id="backups" title="Daily panel backup">
 			{#snippet actions()}
-				<button type="button" onclick={() => view.load(true)}>Refresh</button>
+				<RefreshButton onclick={() => view.load(true)} />
 			{/snippet}
 			<p class="txt">Every day ServerDock backs up its database, keys and certificates into one encrypted archive. Your apps' own data (volumes) is not in it.</p>
 			{#if m.backup.local_only}
@@ -143,11 +145,18 @@
 				<dt>Last run</dt>
 				<dd>{#if m.backup.last}{absolute(m.backup.last.at)}: {m.backup.last.outcome === 'ok' ? 'Done' : m.backup.last.outcome === 'skipped' ? 'Skipped' : 'Failed'}. {m.backup.last.message}{:else}Not run yet{/if}</dd>
 			</dl>
-			<div class="acts">
-				<button type="button" onclick={backupNow} aria-disabled={view.busy || !m.backup.passphrase_set ? 'true' : undefined}>Back up now</button>
-				<button type="button" onclick={toggleDaily} aria-disabled={view.busy ? 'true' : undefined}>Turn the daily backup {m.backup.daily_on ? 'off' : 'on'}</button>
-				<button type="button" onclick={() => dlg?.open()}>{m.backup.passphrase_set ? 'Change passphrase…' : 'Set a passphrase…'}</button>
-			</div>
+			<ActionRow name="Back up now">
+				Queues one archive of the panel’s state.
+				{#snippet action()}<button type="button" onclick={backupNow} aria-disabled={view.busy || !m.backup.passphrase_set ? 'true' : undefined}>Back up now</button>{/snippet}
+			</ActionRow>
+			<ActionRow name="Daily backup">
+				{m.backup.daily_on ? 'Turning it off means archives are made only when you ask.' : 'Makes one archive every day.'}
+				{#snippet action()}<button type="button" onclick={toggleDaily} aria-disabled={view.busy ? 'true' : undefined}>Turn the daily backup {m.backup.daily_on ? 'off' : 'on'}</button>{/snippet}
+			</ActionRow>
+			<ActionRow name="Passphrase">
+				Every archive is encrypted with it and cannot be opened without it.
+				{#snippet action()}<button type="button" onclick={() => dlg?.open()}>{m.backup.passphrase_set ? 'Change passphrase…' : 'Set a passphrase…'}</button>{/snippet}
+			</ActionRow>
 		</Card>
 
 		{#if m.backup.remote}
@@ -164,23 +173,31 @@
 					<dd>{r.copies}{#if r.newest}{', newest '}{absolute(r.newest)}{/if}{#if r.kept_by_bucket_count > 0}{' · '}{r.kept_by_bucket_count} older {r.kept_by_bucket_count === 1 ? 'copy is' : 'copies are'} kept by the bucket's lock or lifecycle rule{/if}</dd>
 					{#if r.last_error}<dt>Last problem</dt><dd><StatusIcon name="error" /> {r.last_error}</dd>{/if}
 				</dl>
-				<div class="acts">
-					<button type="button" onclick={toggleOffsite} aria-disabled={view.busy ? 'true' : undefined}>Turn off-site copies {r.enabled ? 'off' : 'on'}</button>
-					<a href="/settings/backups/storage" class="button">Open Storage</a>
-				</div>
+				<ActionRow name="Off-site copies">
+					{r.enabled ? 'Turning it off keeps state backups on this server only.' : 'Each new state backup is also copied off this server.'}
+					{#snippet action()}<button type="button" onclick={toggleOffsite} aria-disabled={view.busy ? 'true' : undefined}>Turn off-site copies {r.enabled ? 'off' : 'on'}</button>{/snippet}
+				</ActionRow>
+				<ActionRow name="Where copies go">
+					The target is chosen under Storage.
+					{#snippet action()}<a href="/settings/backups/storage" class="button">Open Storage</a>{/snippet}
+				</ActionRow>
 			</Card>
 		{/if}
 
 		<Card id="restore" title="Restore">
-			<p class="txt">Bring ServerDock back from one of these backups, after a practice run that changes nothing.</p>
-			<div class="acts"><a href="/settings/backups/restore" class="button">Restore ServerDock…</a></div>
+			<ActionRow name="Restore from a backup">
+				Brings ServerDock back, after a practice run that changes nothing.
+				{#snippet action()}<a href="/settings/backups/restore" class="button">Restore ServerDock…</a>{/snippet}
+			</ActionRow>
 		</Card>
 
 		<Card id="notices" title="Notices">
-			<p class="txt">A notice you dismissed on the Projects page stays hidden in every browser, and so does the Getting started checklist.</p>
-			<div class="acts"><button type="button" onclick={showAgain} aria-disabled={view.busy ? 'true' : undefined}>Show dismissed notices</button></div>
+			<ActionRow name="Dismissed notices">
+				Shows them again in every browser, with the Getting started checklist.
+				{#snippet action()}<button type="button" onclick={showAgain} aria-disabled={view.busy ? 'true' : undefined}>Show dismissed notices</button>{/snippet}
+			</ActionRow>
 		</Card>
-		<p class="txt">Database backups and their schedules are on each database's page, in the cards Backup schedule and Backups. <a href="/databases">Go to Databases</a></p>
+		<p class="txt after">Database backups and their schedules are on each database's page, in the cards Backup schedule and Backups. <a href="/databases">Go to Databases</a></p>
 	</div>
 {/if}
 
@@ -205,6 +222,9 @@
 </Dialog>
 
 <style>
+	.after {
+		margin-top: 0.875rem;
+	}
 	.txt {
 		margin: 0 0 0.75rem;
 		max-width: 44rem;

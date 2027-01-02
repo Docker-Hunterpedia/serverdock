@@ -1,4 +1,5 @@
 <script lang="ts">
+	import Empty from '../../../../lib/Empty.svelte';
 	// One adoption (plan 0044, D6). It goes on without this page: the page only reads it, again while ServerDock works,
 	// and says each state once. Nothing here calls an app taken over before its state is "adopted".
 	import { page } from '$app/state';
@@ -141,7 +142,7 @@
 
 <div class="stack narrow">
 	{#if none}
-		<p>There is no adoption of this name.</p>
+		<Empty><p>There is no adoption of this name.</p><p><a class="button" href="/adopt">Back to Adopt</a></p></Empty>
 	{:else if !a}
 		<p>{readError ? 'It could not be read. Trying again.' : 'Loading…'}</p>
 	{:else}

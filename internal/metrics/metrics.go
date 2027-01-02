@@ -160,6 +160,7 @@ type Collector struct {
 	by   map[int64]*series
 	last map[string]cpuMark // container id -> last CPU reading
 	path map[string]string  // container id -> its cgroup directory ("" = not found)
+	box  map[string]Box     // container id -> its newest sample (only containers that run now)
 	tick int
 	buf  [8 << 10]byte // the read buffer, reused by every Tick (Run is the only caller)
 	// dropped counts services not collected because MaxSeries was reached.
@@ -185,7 +186,7 @@ func New(cfg Config) *Collector {
 	if cfg.Now == nil {
 		cfg.Now = time.Now
 	}
-	return &Collector{cfg: cfg, by: map[int64]*series{}, last: map[string]cpuMark{}, path: map[string]string{}, dropped: map[int64]bool{}}
+	return &Collector{cfg: cfg, by: map[int64]*series{}, last: map[string]cpuMark{}, path: map[string]string{}, box: map[string]Box{}, dropped: map[int64]bool{}}
 }
 
 // Run collects every Interval until ctx ends.
@@ -233,29 +234,41 @@ func (c *Collector) Tick(ctx context.Context) {
 		if dir == "" {
 			continue
 		}
+		b := Box{Service: tg.Service, Process: tg.Process, Point: Point{T: now.Unix(), CPU: float32(math.NaN()), Mem: -1}}
 		if usec, ok := readCPU(dir, c.buf[:]); ok {
 			c.mu.Lock()
 			prev, had := c.last[tg.ID]
 			c.last[tg.ID] = cpuMark{usec: usec, at: now}
 			c.mu.Unlock()
 			if had && now.After(prev.at) && usec >= prev.usec {
-				a.cpu += float64(usec-prev.usec) / float64(now.Sub(prev.at).Microseconds()) * 100
+				pct := float64(usec-prev.usec) / float64(now.Sub(prev.at).Microseconds()) * 100
+				a.cpu += pct
 				a.cpuOK = true
+				b.CPU = float32(pct)
 			}
 		}
 		if m, ok := readMem(dir, c.buf[:]); ok {
 			a.mem += m.use
 			a.memOK = true
+			b.Mem = m.use
 			if m.bare.Valid && !tg.Process && (!a.peak.Valid || m.bare.Int64 > a.peak.Int64) {
 				a.peak = m.bare
 			}
 		}
+		c.mu.Lock()
+		c.box[tg.ID] = b
+		c.mu.Unlock()
 	}
 	c.mu.Lock()
 	for id := range c.last {
 		if !seen[id] {
 			delete(c.last, id)
 			delete(c.path, id)
+		}
+	}
+	for id := range c.box {
+		if !seen[id] {
+			delete(c.box, id)
 		}
 	}
 	for _, svc := range order {
@@ -414,6 +427,28 @@ func (c *Collector) Latest(since time.Time) map[int64]Point {
 	for id, s := range c.by {
 		if p, ok := s.fine.last(); ok && p.T > since.Unix() {
 			out[id] = p
+		}
+	}
+	return out
+}
+
+// Box is the newest sample of one container.
+type Box struct {
+	Service int64
+	// Process is set for a container of an extra process, which can have a memory limit of its own.
+	Process bool
+	Point
+}
+
+// Boxes returns the newest sample of each container that is newer than since. Only containers that
+// ran at the last Tick are kept, so this holds no history.
+func (c *Collector) Boxes(since time.Time) map[string]Box {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	out := make(map[string]Box, len(c.box))
+	for id, b := range c.box {
+		if b.T > since.Unix() {
+			out[id] = b
 		}
 	}
 	return out

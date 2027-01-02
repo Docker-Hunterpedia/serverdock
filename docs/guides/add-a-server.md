@@ -101,13 +101,13 @@ Until the token is used, the server shows **Waiting to enroll** and how long the
 
 ### 7. Check that it is connected
 
-The server shows **Connected**. Press **Refresh** if it still waits.
+The server shows **Connected**. Press **Refresh** (the button with two arrows) if it still waits.
 
 ![The list of servers with the row of web1, Connected, highlighted.](images/add-a-server-6-connected.webp)
 
 ### 8. Open the server
 
-Press its name. The **Overview** tab shows the status, what runs there, and the buttons of this server at the foot of the card **Status**. The other tabs work for the hub only.
+Press its name. The **Overview** tab shows the status, what runs there, and the buttons of this server at the foot of the card **Status**, each in a row that says what it does. The other tabs work for the hub only.
 
 ![The page of the server web1 with its card Status.](images/add-a-server-7-page.webp)
 
@@ -182,9 +182,9 @@ Also good to know about certificates:
    Its containers, volumes and images stay: `docker ps -a`, `docker volume ls`. Remove what you no longer want by hand, after you have the data you need. Containers left there keep the apps' variables in plain text, so remove them before giving the machine away. The keys of its certificates are in the agent's data and go with the folder. The commands fit the SSH install. After an enrollment by hand, delete the folder given as `--data`.
 
    If the machine is lost or was taken over, its site certificates stay valid until they expire. Revoke them at their authority, and change the registry passwords and app secrets it had.
-5. **Remove** the server from the list with the button on its page (2). **Delete its DNS records** (1) is beside it, for records that are still there.
+5. **Remove** the server from the list with **Remove** in the card **Status** (2). The row above it has **Delete its DNS records** (1), for records that are still there.
 
-   ![The buttons of a revoked server. Highlighted: 1, Delete its DNS records; 2, Remove.](images/add-a-server-13-remove.webp)
+   ![The rows with the buttons of a revoked server. Highlighted: 1, Delete its DNS records; 2, Remove.](images/add-a-server-13-remove.webp)
 
 6. Type the server's name (1) and press **Remove web1** (2), with your server's name. It takes a signed-in administrator and the server's name. It is refused, by name, while anything still points to the server. The history of deploys and builds keeps the name.
 

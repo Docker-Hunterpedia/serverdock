@@ -57,8 +57,8 @@ async function healthy(page: Page, over: Over = {}) {
 // Infrastructure > Monitoring.
 async function openHome(page: Page, server: { baseURL: string }) {
 	await page.goto(`${server.baseURL}/`);
-	await expect(page.getByRole('heading', { level: 1, name: 'Your projects' })).toBeVisible();
-	await expect(page.locator('dl [data-fact="services"]')).toBeVisible();
+	await expect(page.getByRole('heading', { level: 1, name: 'Home' })).toBeVisible();
+	await expect(page.locator('ul [data-fact="services"]')).toBeVisible();
 }
 async function openMonitoring(page: Page, server: { baseURL: string }) {
 	await page.goto(`${server.baseURL}/infrastructure`);
@@ -147,11 +147,11 @@ test.describe('Server usage rings (plan 0017 D6)', () => {
 		await openMonitoring(page, server);
 		await expect(ring(page, 'swap').getByRole('img', { name: 'Swap: no swap set up' })).toBeVisible();
 		await expect(ring(page, 'swap')).toContainText('No swap set up');
-		await expect(ring(page, 'swap').locator('rect.arc')).toHaveCount(0);
+		await expect(ring(page, 'swap').locator('circle.arc')).toHaveCount(0);
 		await expect(ring(page, 'swap')).not.toContainText('◌');
 	});
 
-	test('High: a word, a label ending ", high" and a taller bar, announced once; 89 % has none of it', async ({ page, server, admin }) => {
+	test('High: a word, a label ending ", high" and a thicker ring, announced once; 89 % has none of it', async ({ page, server, admin }) => {
 		await healthy(page, { host: { ...HOST, cpu_used_pct: 92, mem_available_bytes: 0.3 * GIB } });
 		await signIn(page, server, admin);
 		await openMonitoring(page, server);
@@ -170,7 +170,7 @@ test.describe('Server usage rings (plan 0017 D6)', () => {
 			return (label + ' ' + (c.textContent ?? '')).match(/high/gi)?.length ?? 0;
 		});
 		expect(said).toBe(1);
-		const w = (loc: ReturnType<typeof ring>) => loc.locator('svg[role="img"]').evaluate((c) => c.getBoundingClientRect().height);
+		const w = (loc: ReturnType<typeof ring>) => loc.locator('circle.arc').evaluate((c) => parseFloat(getComputedStyle(c).strokeWidth));
 		expect(await w(cpu)).toBeGreaterThan(await w(ring(page, 'disk')));
 		await expect(ring(page, 'memory').locator('.hi')).toHaveText('High');
 		await expect(ring(page, 'disk').locator('.hi')).toHaveCount(0);
@@ -184,15 +184,14 @@ test.describe('Server usage rings (plan 0017 D6)', () => {
 		await expect(ring(page, 'cpu').getByRole('img', { name: 'CPU: 89 percent used, average over 15 s' })).toBeVisible();
 	});
 
-	test('geometry: a nearly full bar stays inside its track, and the layout is 4 in a row or 2x2', async ({ page, server, admin }) => {
+	test('geometry: a nearly full ring is never over full, and the layout is 4 in a row or 2x2', async ({ page, server, admin }) => {
 		await healthy(page, { host: { ...HOST, cpu_used_pct: 99, mem_available_bytes: 0.1 * GIB, disk_free_bytes: 2 * GIB, swap_free_bytes: 0.01 * GIB } });
 		await signIn(page, server, admin);
 		await openMonitoring(page, server);
 		for (const k of ['cpu', 'memory', 'disk', 'swap']) {
-			const track = (await ring(page, k).locator('rect.track').boundingBox())!;
-			const bar = (await ring(page, k).locator('rect.arc').boundingBox())!;
-			expect(bar.width, k).toBeGreaterThan(track.width * 0.9);
-			expect(bar.x + bar.width, k).toBeLessThanOrEqual(track.x + track.width + 0.5);
+			const arc = await ring(page, k).locator('circle.arc').getAttribute('stroke-dasharray');
+			expect(parseFloat(arc!), k).toBeGreaterThan(90);
+			expect(parseFloat(arc!), k).toBeLessThanOrEqual(100);
 		}
 		const tops = await Promise.all(['cpu', 'memory', 'disk', 'swap'].map(async (k) => (await ring(page, k).boundingBox())!));
 		const width = page.viewportSize()!.width;
@@ -210,7 +209,7 @@ test.describe('Server usage rings (plan 0017 D6)', () => {
 		await healthy(page, { host: { ...HOST, cpu_used_pct: 95 } });
 		await signIn(page, server, admin);
 		await openMonitoring(page, server);
-		expect(await ring(page, 'cpu').locator('rect.arc').evaluate((c) => getComputedStyle(c).fill)).not.toBe('none');
+		expect(await ring(page, 'cpu').locator('circle.arc').evaluate((c) => getComputedStyle(c).stroke)).not.toBe('none');
 		await expect(ring(page, 'cpu').locator('.hi')).toBeVisible();
 	});
 });
@@ -319,7 +318,7 @@ test.describe('Overview structure', () => {
 		};
 		await openHome(page, server);
 		await expect(page.getByRole('heading', { name: 'Needs attention' })).toBeVisible();
-		expect(await outline()).toEqual(['Your projects', 'Needs attention', 'shop']);
+		expect(await outline()).toEqual(['Home', 'Needs attention', 'Recent deploys']);
 		await gone();
 		await openMonitoring(page, server);
 		await expect(page.getByRole('heading', { name: 'Recent activity' })).toBeVisible();
@@ -447,7 +446,7 @@ test.describe('Busiest services (plan 0017 D5)', () => {
 		await mockTop(page, [{ service: 'shop/api', cpu_pct: 1.4, mem_bytes: 1024 ** 2 }, { service: 'blog/web', cpu_pct: 0.2, mem_bytes: 1024 ** 2 }]);
 		await signIn(page, server, admin);
 		await openMonitoring(page, server);
-		const cards = page.getByTestId('busiest-card').locator('ul.cards li:visible');
+		const cards = page.getByTestId('busiest-card').locator('ul.lines li:visible');
 		await expect(cards).toHaveCount(2);
 		for (const li of await cards.all()) await expect(li.getByRole('term')).toHaveText(['Status', 'CPU', 'Memory']);
 		expect(await overflow(page)).toBeLessThanOrEqual(0);
@@ -806,7 +805,7 @@ test.describe('Getting started, plan 0020 D8', () => {
 		await signIn(page, server, admin);
 		await openHome(page, server);
 		await expect(page.getByTestId('getting-started')).toHaveCount(0);
-		await expect(page.getByTestId('projects')).toBeVisible();
+		await expect(page.getByTestId('recent-deploys')).toBeVisible();
 	});
 
 	test('on a phone the steps stack without sideways scroll', async ({ page, server, admin }) => {

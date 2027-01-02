@@ -1,23 +1,13 @@
 <script lang="ts">
-	// ServerDock's own memory and CPU at the bottom of every page (plan 0016 D7). Mounted once, so there is one poller (R5). It polls system.info every 15 s while
-	// the page is visible (status.ts) and is not a live region: it updates every 15 s and must not interrupt anyone.
-	import { onMount } from 'svelte';
-	import { startStatusPolling, type Status } from './status';
-	import { sawVersion } from './update.svelte';
+	// ServerDock's own memory and CPU (plan 0016 D7). The shell runs the one poller (status.ts, R5) and puts this at the
+	// foot of the menu, or at the end of the page where there is no menu beside it. It is not a live region: the figures
+	// change every 15 s and must not interrupt anyone.
+	import type { Status } from './status';
 
-	let { onSignedOut }: { onSignedOut: (code: string) => void } = $props();
-	let status: Status = $state({ state: 'unknown' });
-
-	onMount(() => {
-		const poller = startStatusPolling((s) => {
-			status = s;
-			if (s.state === 'ok') sawVersion(s.version);
-		}, onSignedOut);
-		return () => poller.stop();
-	});
+	let { status }: { status: Status } = $props();
 </script>
 
-<div class="self" data-testid="self-status" title={status.state === 'ok' ? `ServerDock ${status.version}` : undefined}>
+<div class="self" data-testid="self-status">
 	<p class="who">ServerDock itself</p>
 	{#if status.state === 'ok'}
 		<p class="figures">
@@ -34,19 +24,16 @@
 	.self {
 		display: flex;
 		flex-wrap: wrap;
-		align-items: center;
-		gap: 0 0.75rem;
-		min-height: 2.5rem;
+		gap: 0 0.5rem;
+		min-width: 0;
 		font-size: 0.75rem;
 		color: var(--faint);
+		overflow-wrap: anywhere;
 	}
 	p {
 		margin: 0;
 	}
 	.figures {
 		color: var(--muted);
-	}
-	.version {
-		margin-left: auto;
 	}
 </style>

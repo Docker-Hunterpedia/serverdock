@@ -1,12 +1,19 @@
 <script lang="ts">
+	import Line from '../../../lib/Line.svelte';
+	import MoreMenu from '../../../lib/MoreMenu.svelte';
+	import Icon from '../../../lib/Icon.svelte';
+	import RefreshButton from '../../../lib/RefreshButton.svelte';
 	// Monitoring, the first page of Infrastructure: this server's CPU, memory and disk, what runs on it, its busiest services
 	// and what happened last. Read on load and by Refresh; no polling. A member sees the CPU, the memory and the services.
 	import { onDestroy, onMount, tick } from 'svelte';
 	import Alerts from '../../../lib/Alerts.svelte';
 	import Card from '../../../lib/Card.svelte';
+	import ServerSwitcher from '../../../lib/ServerSwitcher.svelte';
+	import { screen } from '../../../lib/screen.svelte';
 	import PageHeading from '../../../lib/PageHeading.svelte';
 	import ResponsiveTable from '../../../lib/ResponsiveTable.svelte';
 	import Ring from '../../../lib/Ring.svelte';
+	import Donut from '../../../lib/Donut.svelte';
 	import StateBadge from '../../../lib/StateBadge.svelte';
 	import { runAction } from '../../../lib/api';
 	import { listDatabases, type Database } from '../../../lib/databases';
@@ -109,9 +116,9 @@
 	const busiest = $derived(topRows(top, services ?? []));
 	const topColumns = [
 		{ key: 'service', label: 'Service' },
-		{ key: 'status', label: 'Status' },
-		{ key: 'cpu', label: 'CPU' },
-		{ key: 'mem', label: 'Memory' }
+		{ key: 'status', label: 'Status', phone: 'state' },
+		{ key: 'cpu', label: 'CPU', phone: 'inline' },
+		{ key: 'mem', label: 'Memory', phone: 'inline' }
 	];
 	const lines = $derived(collapseRuns(activity ?? []).map((it, i) => ({ ...activityLine(it, i, dlist?.domains), n: it.n, from: it.from })));
 </script>
@@ -122,17 +129,19 @@
 
 <div class="head">
 	<div>
-		<p class="eyebrow">Infrastructure</p>
 		<PageHeading>This server</PageHeading>
 		{#if loadedAt}
 			<p class="sub">{#if sub.at && !error}{sub.lead}{sub.lead ? ' · ' : ''}updated <time datetime={sub.at.iso}>{sub.at.text}</time>{:else}{error ? 'Last loaded' : 'Loaded'} <time datetime={loadedAt}>{clockText(loadedAt)}</time>{/if}</p>
 		{/if}
 	</div>
 	<div class="actions">
-		{#if admin}<a class="button" href="/servers/local">Server details</a>{/if}
-		<button type="button" onclick={() => !loading && load(true)} aria-disabled={loading ? 'true' : undefined}>Refresh</button>
+		{#if admin && screen.wide}<a class="button" href="/servers/local"><Icon name="servers" />Server details</a>{/if}
+		<RefreshButton onclick={() => !loading && load(true)} busy={loading} />
+		{#if admin && !screen.wide}<MoreMenu label="More for this server" items={[{ label: 'Server details', icon: 'servers', href: '/servers/local' }]} />{/if}
 	</div>
 </div>
+
+{#if !screen.wide}<ServerSwitcher />{/if}
 
 <Alerts {error} {status} bind:this={alerts} />
 
@@ -168,14 +177,21 @@
 				<p class="note">No samples yet: nothing ran in the last minute.</p>
 			{:else}
 				<ResponsiveTable caption="Busiest services" hideCaption columns={topColumns} rows={busiest} rowKey={(r: TopRow) => r.service} rowLabel={(r: TopRow) => r.service} empty="">
+					{#snippet phone(r: TopRow)}
+						<Line>
+							{#snippet name()}<a href={servicePath(r)}>{r.service}</a>{/snippet}
+							{#snippet badge()}{#if r.state}<StateBadge state={r.state} instances={r.instances} />{:else}<span aria-hidden="true">◌</span>{' '}Unknown{/if}{/snippet}
+							{#snippet more()}CPU {r.cpu === '◌' ? 'unknown' : `${r.cpu} of one core`} · memory {r.mem === '◌' ? 'unknown' : r.mem}{/snippet}
+						</Line>
+					{/snippet}
 					{#snippet cell(r: TopRow, key: string)}
 						{#if key === 'service'}
 							<a href={servicePath(r)}>{r.service}</a>
 						{:else if key === 'status'}
 							{#if r.state}<StateBadge state={r.state} instances={r.instances} />{:else}<span aria-hidden="true">◌</span>{' '}Unknown{/if}
 						{:else if key === 'cpu'}
-							{#if r.cpu === '◌'}<span aria-hidden="true">◌</span><span class="sr">Unknown</span>{:else}{r.cpu}<span class="sr"> of one core</span>{/if}
-						{:else if r.mem === '◌'}<span aria-hidden="true">◌</span><span class="sr">Unknown</span>{:else}{r.mem}{/if}
+							{#if r.cpu === '◌'}<span aria-hidden="true">◌</span><span class="sr">Unknown</span>{:else}<span class="use"><Donut pct={r.cpuPct} />{r.cpu}<span class="sr"> of one core</span></span>{/if}
+						{:else if r.mem === '◌'}<span aria-hidden="true">◌</span><span class="sr">Unknown</span>{:else}<span class="use">{#if r.memPct !== undefined}<Donut pct={r.memPct} />{/if}{r.mem}</span>{/if}
 					{/snippet}
 				</ResponsiveTable>
 			{/if}

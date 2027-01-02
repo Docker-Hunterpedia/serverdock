@@ -106,7 +106,7 @@ const PAGE = '/services/environments?project=shop';
 const card = (name) => (p) => panel(name)(p);
 
 export default [
-	['environments-1-open', '/', null, win, 975, [menu, shop]],
+	['environments-1-open', '/projects', null, win, 975, [menu, shop]],
 	['environments-2-switcher', '/projects/shop', staging(openSwitcher('production')), win, 470, [switcher('production'), inSwitcher('Compare and promote')]],
 	['environments-3-add', PAGE, staging(undefined, { alone: true }), main, 480, [(p) => p.getByRole('link', { name: 'Add an environment…' })]],
 	['environments-4-form', '/services/clone?project=shop&as=environment', fill, card('New environment'), undefined, [(p) => p.getByLabel('Name of the environment'), (p) => p.getByRole('group', { name: 'Secret variables and files' }), button('Add environment…')]],

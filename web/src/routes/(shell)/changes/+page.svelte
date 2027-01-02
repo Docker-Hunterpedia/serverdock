@@ -1,4 +1,7 @@
 <script lang="ts">
+	import Line from '../../../lib/Line.svelte';
+	import Empty from '../../../lib/Empty.svelte';
+	import RefreshButton from '../../../lib/RefreshButton.svelte';
 	// Change requests (plan 0038): what an AI client asked for over MCP. Nothing here has happened yet: a person reads what
 	// would run and approves or rejects it. The client's own words are shown as a quote and never in a title, button or dialog.
 	import { plain } from '../../../lib/labels';
@@ -133,10 +136,9 @@
 
 <div class="head">
 	<div>
-		<p class="eyebrow">Projects</p>
 		<PageHeading>Change requests</PageHeading>
 	</div>
-	<button type="button" onclick={() => load(true)}>Refresh</button>
+	<div class="actions"><RefreshButton onclick={() => load(true)} /></div>
 </div>
 <p class="hint">An AI client can ask for a change here if its token may. Nothing happens before you approve it. <a href={MCP_DOCS_URL} target="_blank" rel="noopener noreferrer">How it works (opens the website)</a></p>
 <Alerts {error} {status} bind:this={alerts} />
@@ -168,7 +170,7 @@
 			</div>
 		</Card>
 	{:else}
-		<p>Nothing is waiting for you.</p>
+		<Empty icon="archive"><p>Nothing is waiting for you.</p></Empty>
 	{/each}
 
 	{#if settled.length > 0}
@@ -178,15 +180,22 @@
 				hideCaption
 				columns={[
 					{ key: 'what', label: 'Request' },
-					{ key: 'by', label: 'Asked by' },
-					{ key: 'when', label: 'When' },
-					{ key: 'state', label: 'Result' }
+					{ key: 'by', label: 'Asked by', phone: 'row' },
+					{ key: 'when', label: 'When', phone: 'row' },
+					{ key: 'state', label: 'Result', phone: 'state' }
 				]}
 				rows={settled}
 				rowKey={(r) => r.id}
 				rowLabel={(r) => r.target}
 				empty=""
 			>
+				{#snippet phone(r)}
+					<Line facts={[WORDS[r.action] ?? r.action, `asked by ${plain(r.token)}${r.owner ? ` of ${r.owner} (${r.owner_role})` : ''}`, absolute(r.decided_at ?? r.created_at)]}>
+						{#snippet name()}<a href="/services/{r.target.split(/[ #]/)[0]}">{r.target}</a>{/snippet}
+						{#snippet badge()}<span><Mark symbol={mark(r).symbol} icon={mark(r).icon} /> {mark(r).word}</span>{/snippet}
+						{#snippet note()}{#if r.result}{r.result} {/if}{#if r.reads_logs}{READS_LOGS}{/if}{/snippet}
+					</Line>
+				{/snippet}
 				{#snippet cell(r, key)}
 					{#if key === 'what'}{WORDS[r.action] ?? r.action}: <a href="/services/{r.target.split(/[ #]/)[0]}">{r.target}</a>
 					{:else if key === 'by'}{plain(r.token)}{#if r.owner}<span class="small">{' '}of {r.owner} ({r.owner_role})</span>{/if}{#if r.reads_logs}<span class="small">. {READS_LOGS}</span>{/if}

@@ -1,4 +1,5 @@
 <script lang="ts">
+	import Line from '../../../../../../../lib/Line.svelte';
 	import { LOCKED_REFUSAL } from '../../../../../../../lib/lock';
 	import StatusIcon from '../../../../../../../lib/StatusIcon.svelte';
 	// Service > Builds (plan 0007): the git source, the builds with a live log, and the webhook.
@@ -68,11 +69,11 @@
 
 	const columns = [
 		{ key: 'number', label: 'Build' },
-		{ key: 'state', label: 'State' },
-		{ key: 'commit', label: 'Commit' },
-		{ key: 'trigger', label: 'Started by' },
-		{ key: 'when', label: 'When' },
-		{ key: 'deploy', label: 'Deploy' }
+		{ key: 'state', label: 'State', phone: 'state' },
+		{ key: 'commit', label: 'Commit', phone: 'detail' },
+		{ key: 'trigger', label: 'Started by', phone: 'row' },
+		{ key: 'when', label: 'When', phone: 'row' },
+		{ key: 'deploy', label: 'Deploy', phone: 'row' }
 	];
 
 	// Build in GitHub Actions (plan 0045 F). The steps are loaded when they are opened, or when the app has a deploy hook.
@@ -438,6 +439,21 @@
 			</div>
 		{:else}
 			<ResponsiveTable caption="Builds of this service, newest first" hideCaption {columns} rows={builds} rowKey={(b: BuildItem) => b.number} rowLabel={(b: BuildItem) => `Build #${b.number}`} empty="No build has run yet.">
+				{#snippet phone(b: BuildItem)}
+					{const s = $derived(buildState(b.status))}
+					{const href = $derived(commitURL(git?.repo_url, b.commit))}
+					<Line facts={[b.caught_up ? 'caught up after a restart: no delivery was received' : triggerWord(b.trigger), absolute(b.created_at)]}>
+						{#snippet name()}<button type="button" aria-pressed={selected === b.number} onclick={() => void select(b.number)}>Build #{b.number}<span class="sr"> (show its log)</span>{#if selected === b.number}<span aria-hidden="true">{' '}(open)</span>{/if}</button>{/snippet}
+						{#snippet badge()}<Badge symbol={s.symbol} icon={s.icon} word={s.word} tone={tone(b.status)} class="build-state" />{/snippet}
+						{#snippet more()}
+							{#if b.source === 'upload'}uploaded folder
+							{:else if href}<a {href} target="_blank" rel="noopener noreferrer"><code>{shortCommit(b.commit)}</code><span class="sr"> (opens GitHub)</span></a>
+							{:else if shortCommit(b.commit)}<code>{shortCommit(b.commit)}</code>
+							{:else}commit not fetched{/if}
+							{#if b.deploy}{' '}· <a href={deployPath(ctx.project, ctx.name, b.deploy)}>Deploy #{b.deploy}</a>{/if}
+						{/snippet}
+					</Line>
+				{/snippet}
 				{#snippet cell(b: BuildItem, key: string)}
 					{#if key === 'number'}
 						<button type="button" class="linklike" aria-pressed={selected === b.number} onclick={() => void select(b.number)}>{#if selected === b.number}<span class="mark" aria-hidden="true">▸</span>{/if}Build #{b.number}<span class="sr"> (show its log)</span>{#if selected === b.number}<!-- the pressed state already says it to a screen reader; the word says it to the eye, also in forced colours --><span aria-hidden="true" class="open">(open)</span>{/if}</button>

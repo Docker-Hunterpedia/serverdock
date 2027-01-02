@@ -1,4 +1,4 @@
-import { expect, expectNoAxeViolations, signIn, test } from './fixtures';
+import { expect, expectNoAxeViolations, signIn, test, rowButton } from './fixtures';
 import { mockAction } from './domains-helpers';
 import { seedService } from './seed';
 
@@ -70,7 +70,7 @@ test('notifications: channels, add a webhook, send a test, recent alerts; axe', 
 	await expect(table.getByText('POST to hooks.example.com').filter({ visible: true }).first()).toBeVisible();
 	// The secret is never shown back.
 	await expect(page.getByText('a-long-signing-key-1234')).toHaveCount(0);
-	await table.getByRole('button', { name: 'Send test to ops' }).filter({ visible: true }).first().click();
+	await rowButton(page, table.getByRole('button', { name: 'Send test to ops' }).filter({ visible: true }).first(), 'ops', 'Send test').press();
 	await expect(page.getByRole('alert').filter({ hasText: 'The test to ops was not delivered: the webhook answered HTTP 401' })).toBeVisible();
 	await expectNoAxeViolations(page, 'notifications, with a channel');
 	await noSideScroll(page);
@@ -258,7 +258,7 @@ test('notifications: saving asks for no code, and a 409 reloads; digest and Shie
 	await expect(page.getByTestId('recent-alerts').getByText('Held for the daily digest').filter({ visible: true }).first()).toBeVisible();
 	await expect(page.getByTestId('recent-alerts').getByText('ShieldDock').filter({ visible: true }).first()).toBeVisible();
 	const table = page.getByTestId('channels');
-	await table.getByRole('button', { name: 'Edit ops' }).filter({ visible: true }).first().click();
+	await rowButton(page, table.getByRole('button', { name: 'Edit ops' }).filter({ visible: true }).first(), 'ops', 'Edit').press();
 	await page.getByRole('button', { name: 'Save changes' }).click();
 	const edit = page.getByRole('dialog', { name: 'Edit ops' });
 	await expect(edit.getByRole('alert')).toContainText('changed meanwhile');
@@ -278,7 +278,7 @@ test('notifications: deleting a channel asks for no code and says it may take 10
 	await signIn(page, server, admin);
 	await page.goto(`${server.baseURL}/settings/notifications`);
 	const table = page.getByTestId('channels');
-	await table.getByRole('button', { name: 'Delete ops' }).filter({ visible: true }).first().click();
+	await rowButton(page, table.getByRole('button', { name: 'Delete ops' }).filter({ visible: true }).first(), 'ops', 'Delete').press();
 	await page.getByRole('dialog').getByRole('button', { name: 'Delete ops' }).click();
 	await expect(page.getByRole('status').filter({ hasText: '10 seconds' })).toBeVisible();
 	release();

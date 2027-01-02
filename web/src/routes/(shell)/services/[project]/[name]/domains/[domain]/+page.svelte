@@ -1,4 +1,7 @@
 <script lang="ts">
+	import ActionRow from '../../../../../../../lib/ActionRow.svelte';
+	import Empty from '../../../../../../../lib/Empty.svelte';
+	import RefreshButton from '../../../../../../../lib/RefreshButton.svelte';
 	// Domain details (plan 0006 step 12, UI item 2): HTTPS, DNS, what this server serves, the
 	// certificate and Remove. One status region (Alerts) says every result once; the page's
 	// alert says a failure once; focus moves only to a failure summary. The page asks again
@@ -428,13 +431,15 @@
 <ConfirmDialog bind:this={confirm} />
 
 {#if notFound}
-	<PageHeading>Domain not found</PageHeading>
-	<p>There is no domain <code>{domainName}</code> on <code>{ref}</code>. It may have been removed.</p>
-	<p><a class="button" href={domainsPath(ref)}>Back to Domains</a></p>
+	<Empty>
+		<PageHeading>Domain not found</PageHeading>
+		<p>There is no domain <code>{domainName}</code> on <code>{ref}</code>. It may have been removed.</p>
+		<p><a class="button" href={domainsPath(ref)}>Back to Domains</a></p>
+	</Empty>
 {:else}
 	<nav aria-label="Breadcrumb">
-		<ol class="crumbs" role="list">
-			<li><a href="/">Projects</a></li>
+		<ol class="crumbs onbar" role="list">
+			<li><a href="/projects">Projects</a></li>
 			<li>{project}</li>
 			<li><a href={servicePath({ project, name: svcName })}>{svcName}</a></li>
 			<li><a href={domainsPath(ref)}>Domains</a></li>
@@ -464,7 +469,7 @@
 			<p class="note" data-testid="polling-stopped">Not checking any more. This domain is still setting up, so what is shown may be out of date.</p>
 		{/if}
 		{#if watch.stopped || watch.loadError}
-			<div class="toolbar"><button type="button" onclick={() => watch.refresh(true)}>Refresh</button></div>
+			<div class="toolbar"><RefreshButton onclick={() => watch.refresh(true)} /></div>
 		{/if}
 
 		<div class="row">
@@ -592,18 +597,20 @@
 						{#if !priv}<button type="button" onclick={useAutomatic} aria-disabled={busy ? 'true' : undefined}>Switch {d.name} to automatic HTTPS</button>{/if}
 					</div>
 				{:else}
-					<div class="acts"><a class="button" href="{domainPath(ref, d.name)}/certificate">Use my own certificate<span class="sr"> for {d.name}</span></a></div>
-					<p class="hint cardtext">Uses a stored certificate you provide, for example a Cloudflare Origin certificate, or one your own authority signs, instead of Let's Encrypt.</p>
+					<ActionRow name="Your own certificate">
+						Uses a stored certificate, for example a Cloudflare Origin certificate, or one your own authority signs, instead of Let’s Encrypt.
+						{#snippet action()}<a class="button" href="{domainPath(ref, d.name)}/certificate">Use my own certificate<span class="sr"> for {d.name}</span></a>{/snippet}
+					</ActionRow>
 				{/if}
 			</Card>
 		</div>
 
 		<div class="stack">
 			<Card id="remove" title="Remove domain" landmark={false}>
-				<div class="cardtext">
-					<p>Visitors can no longer reach <strong>{svcName}</strong> at {d.name}. {upload ? (d.certificate_name ? `The stored certificate ${d.certificate_name} is kept.` : '') : 'ServerDock keeps the stored certificate, so adding the domain again reuses it.'}</p>
-				</div>
-				<div class="actions"><button type="button" class="danger-confirm" onclick={remove} aria-disabled={busy ? 'true' : undefined}>Remove {d.name}</button></div>
+				<ActionRow name="Remove this domain">
+					Visitors can no longer reach <strong>{svcName}</strong> at {d.name}. {upload ? (d.certificate_name ? `The stored certificate ${d.certificate_name} is kept.` : '') : 'ServerDock keeps the stored certificate, so adding the domain again reuses it.'}
+					{#snippet action()}<button type="button" class="danger-confirm" onclick={remove} aria-disabled={busy ? 'true' : undefined}>Remove {d.name}</button>{/snippet}
+				</ActionRow>
 			</Card>
 		</div>
 		{:else}

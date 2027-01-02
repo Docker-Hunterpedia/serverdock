@@ -1,4 +1,5 @@
 <script lang="ts">
+	import Line from '../../../../lib/Line.svelte';
 	// Settings > People (plan 0039): who can sign in, the open invitations, and what an administrator does with them. The
 	// invitation link is shown once, in its dialog, and is gone with it.
 	import { beforeNavigate, goto } from '$app/navigation';
@@ -275,16 +276,31 @@
 					cardsWhenTight
 					columns={[
 						{ key: 'name', label: 'Name' },
-						{ key: 'role', label: 'Role' },
-						{ key: 'seen', label: 'Last seen' },
-						{ key: 'access', label: 'Signed in' },
-						{ key: 'actions', label: 'Actions' }
+						{ key: 'role', label: 'Role', phone: 'state' },
+						{ key: 'seen', label: 'Last seen', phone: 'row' },
+						{ key: 'access', label: 'Signed in', phone: 'row' },
+						{ key: 'actions', label: 'Actions', phone: 'actions' }
 					]}
 					rows={data.people}
 					rowKey={(p: Person) => p.id}
 					rowLabel={(p: Person) => p.username}
 					empty="Nobody."
 				>
+					{#snippet phone(p: Person)}
+						<Line
+							about="for {p.username}"
+							menu={p.username === me.username ? [] : [
+								{ label: p.role === 'admin' ? 'Make member…' : 'Make administrator…', disabled: busy, onpick: () => setRole(p) },
+								{ label: 'Sign out…', disabled: busy, onpick: () => signOutPerson(p) },
+								{ label: 'Remove…', danger: true, disabled: busy, onpick: () => remove(p) }
+							]}
+							facts={[`joined ${absolute(p.joined).slice(0, 10)}`, `last seen ${absolute(p.last_seen_at)}`, `${plural(p.sessions, 'session')}, ${plural(p.tokens, 'token')}, ${plural(p.passkeys, 'passkey')}`]}
+						>
+							{#snippet name()}{p.username}{p.username === me.username ? ' (you)' : ''}{/snippet}
+							{#snippet badge()}<span>{roleWord(p.role)}</span>{/snippet}
+							{#snippet note()}{#if p.username === me.username}Your own sign-in is under <a href="/settings/security">Security</a>.{/if}{/snippet}
+						</Line>
+					{/snippet}
 					{#snippet cell(p: Person, key: string)}
 						{#if key === 'name'}<span class="wrap">{p.username}{p.username === me.username ? ' (you)' : ''}</span><span class="small">joined {absolute(p.joined).slice(0, 10)}</span>
 						{:else if key === 'role'}{roleWord(p.role)}
@@ -311,15 +327,21 @@
 					cardsWhenTight
 					columns={[
 						{ key: 'name', label: 'Name' },
-						{ key: 'by', label: 'Invited by' },
-						{ key: 'expires', label: 'Expires' },
-						{ key: 'actions', label: 'Action' }
+						{ key: 'by', label: 'Invited by', phone: 'detail' },
+						{ key: 'expires', label: 'Expires', phone: 'row' },
+						{ key: 'actions', label: 'Action', phone: 'actions' }
 					]}
 					rows={data.invitations}
 					rowKey={(i: Invite) => i.id}
 					rowLabel={(i: Invite) => i.username}
 					empty="Nobody is waiting to join."
 				>
+					{#snippet phone(i: Invite)}
+						<Line facts={[`invited by ${i.invited_by}`, `expires ${absolute(i.expires_at)}`]}>
+							{#snippet name()}{i.username}{/snippet}
+							{#snippet action()}<button type="button" class="line-button" onclick={() => cancelInvite(i)} aria-disabled={busy ? 'true' : undefined}>Cancel<span class="sr">{' '}the invitation of {i.username}</span></button>{/snippet}
+						</Line>
+					{/snippet}
 					{#snippet cell(i: Invite, key: string)}
 						{#if key === 'name'}<span class="wrap">{i.username}</span>
 						{:else if key === 'by'}<span class="wrap">{i.invited_by}</span>

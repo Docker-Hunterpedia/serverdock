@@ -326,8 +326,8 @@
 
 {#if !dialog}
 <nav aria-label="Breadcrumb">
-	<ol class="crumbs" role="list">
-		<li><a href="/">Projects</a></li>
+	<ol class={['crumbs', page.url.searchParams.get('project') && 'onbar']} role="list">
+		<li><a href="/projects">Projects</a></li>
 		<li><span aria-current="page">New service</span></li>
 	</ol>
 </nav>

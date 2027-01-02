@@ -1,6 +1,6 @@
 import type { Page } from '@playwright/test';
 import type { components } from '../src/lib/api-types';
-import { expect, expectNoAxeViolations, expireStepUp, signIn, test, isPhone } from './fixtures';
+import { expect, expectNoAxeViolations, expireStepUp, inAppMenu, signIn, test, isPhone } from './fixtures';
 import { dom, mockDomains, msg } from './domains-helpers';
 import { seedService } from './seed';
 import type { Admin, TestServer } from './server';
@@ -643,7 +643,7 @@ test('[mocked previews] the line at the top of a preview project', async ({ page
 	await expectNoAxeViolations(page, 'a preview project, the line');
 	// Reading the service again does not read the preview again.
 	const again = page.waitForResponse('**/api/v1/actions/services.get');
-	await page.getByRole('button', { name: 'Refresh' }).first().click();
+	await (await inAppMenu(page, 'Refresh')).click();
 	await again;
 	await expect(line).toBeVisible();
 	expect(reads).toBe(1);

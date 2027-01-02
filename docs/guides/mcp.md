@@ -10,9 +10,9 @@ ServerDock has an [MCP](https://modelcontextprotocol.io) endpoint (MCP is a comm
 
 ### 1. Open API tokens
 
-In the menu, press **All settings** (1), then the card **API tokens** (2).
+In the menu, press the heading **Settings** (1), then the card **API tokens** (2).
 
-![The Settings page. Highlighted: 1, All settings in the menu; 2, the card API tokens.](images/mcp-1-settings.webp)
+![The Settings page. Highlighted: 1, the heading Settings in the menu; 2, the card API tokens.](images/mcp-1-settings.webp)
 
 ### 2. Start a new token
 
@@ -122,9 +122,9 @@ The client gets two more tools: `describe_change` lists what can be asked for, a
 
 ### 2. See that a request waits
 
-The request appears on **Change requests** (1) and under **Needs attention** on the Projects page, where **Open Change requests** (2) takes you there.
+The request appears under **Needs attention** on **Home** and under the bell at the top. Press **Open Change requests**: it takes you to the page **Change requests**.
 
-![The page Your projects. Highlighted: 1, Change requests in the menu; 2, Open Change requests.](images/mcp-7-attention.webp)
+![Home with the card Needs attention. Highlighted: Open Change requests.](images/mcp-7-attention.webp)
 
 ### 3. Read the request
 

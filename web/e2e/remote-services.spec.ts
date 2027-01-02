@@ -1,4 +1,4 @@
-import { countApiRequests, expect, expectNoAxeViolations, signIn, test } from './fixtures';
+import { countApiRequests, expect, expectNoAxeViolations, signIn, test, inAppMenu } from './fixtures';
 import { mockAction, mockServiceDetail, serviceFixture } from './seed';
 
 // Plan 0031 (M10b, D12): where a service runs. New service's server choice, the banner and disabled deploy on a service whose
@@ -132,11 +132,12 @@ test.describe('a service on another server', () => {
 		await expect(banner).toContainText('web-2 is offline. Deploys and changes are refused until it connects.');
 		await expect(banner).toContainText('was last seen 2026-12-13 10:05 UTC');
 		await expect(banner).toContainText('not what is running now');
-		for (const n of ['Deploy', 'Restart', 'Redeploy']) {
-			const b = page.getByRole('button', { name: n, exact: true });
+		for (const n of ['Deploy', 'Restart', 'Redeploy'] as const) {
+			const b = n === 'Redeploy' ? await inAppMenu(page, n) : page.getByRole('button', { name: n, exact: true });
 			await expect(b).toHaveAttribute('aria-disabled', 'true');
 			await expect(b).toHaveAccessibleDescription('web-2 is offline. Deploys and changes are refused until it connects.'); // the refusal only, not the whole banner
 		}
+		await page.keyboard.press('Escape');
 		await page.getByRole('button', { name: 'Deploy', exact: true }).click({ force: true });
 		await expect(page.getByRole('alert').filter({ hasText: 'web-2 is offline' })).toBeVisible();
 		await expect(page.getByTestId('card-running')).toContainText('Nothing is running'); // no live version in the fixture

@@ -10,8 +10,10 @@ interface Props {
 	/** Path with leading and trailing slash, e.g. "/features/". */
 	path: string;
 	noindex?: boolean;
+	/** The page draws its own panels (docs and guides: side menu and article). */
+	bare?: boolean;
 }
-const { title, description, path, noindex = false } = Astro.props;
+const { title, description, path, noindex = false, bare = false } = Astro.props;
 const fullTitle = `${title} · ServerDock`;
 const canonical = SITE + path;
 ---
@@ -39,7 +41,7 @@ const canonical = SITE + path;
 	<body>
 		<a class="skip-link" href="#main">Skip to main content</a>
 		<Header />
-		<main id="main" tabindex="-1">
+		<main id="main" tabindex="-1" class:list={[bare ? 'bare' : 'shell']}>
 			<slot />
 		</main>
 		<Footer />

@@ -1,7 +1,7 @@
 import type { Route, Page } from '@playwright/test';
 // @ts-expect-error the demo's answers are plain JavaScript
 import { SERVER_READS } from '../scripts/demo-server.mjs';
-import { expect, expectNoAxeViolations, signIn, test } from './fixtures';
+import { expect, expectNoAxeViolations, signIn, test, narrow, signOut } from './fixtures';
 import { mockHost } from './seed';
 import { PASSWORD, type Admin } from './server';
 
@@ -128,6 +128,7 @@ test.describe('The pages of the server', () => {
 		await page.goto(`${server.baseURL}/servers/local/logs`);
 		const log = page.getByRole('list', { name: 'Log lines' });
 		await expect(log).toContainText('Deploy 18 of shop/web started');
+		if (narrow(page)) await page.getByRole('button', { name: /^Filters/ }).click();
 		await page.getByLabel('Source').selectOption('signins');
 		await page.getByLabel('Level').selectOption('warning');
 		await expect.poll(() => bodies(h, 'host.logs').at(-1)).toEqual({ source: 'signins', range: '1h', level: 'warning' });
@@ -477,8 +478,7 @@ test.describe('The pages of the server: a change that goes on belongs to who ask
 			a.remove();
 		}, href);
 	async function outAndIn(page: Page, admin: Admin) {
-		await page.getByRole('banner').getByRole('button', { name: 'Account menu' }).click();
-		await page.getByRole('banner').getByRole('button', { name: 'Sign out' }).click();
+		await signOut(page);
 		await expect(page).toHaveURL(/\/signed-out/);
 		await goTo(page, '/login');
 		await page.getByLabel('Username').fill('admin');
@@ -803,10 +803,7 @@ for (const [what, fail] of [
 		await signIn(page, server, admin);
 		await page.goto(server.baseURL);
 		await page.route('**/api/v1/auth/logout', fail);
-		const out = async () => {
-			await page.getByRole('banner').getByRole('button', { name: 'Account menu' }).click();
-			await page.getByRole('banner').getByRole('button', { name: 'Sign out' }).click();
-		};
+		const out = () => signOut(page);
 		await out();
 		await expect(page.getByRole('alert').filter({ hasText: 'You may still be signed in' })).toBeVisible();
 		await expect(page).not.toHaveURL(/signed-out/);
