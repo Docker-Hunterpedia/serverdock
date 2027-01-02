@@ -34,6 +34,19 @@ func (f *fakeStatuses) Send(_ context.Context, s commitstatus.Status) error {
 	return f.err
 }
 
+// waitEnd waits for the status that says how the build ended. How many came before it is not
+// known: one that says the work goes on is dropped when the build has ended by then.
+func (f *fakeStatuses) waitEnd(t *testing.T) []commitstatus.Status {
+	t.Helper()
+	for n := 1; ; {
+		got := f.wait(t, n)
+		if last := got[len(got)-1].State; last != commitstatus.Pending && last != commitstatus.Running {
+			return got
+		}
+		n = len(got) + 1
+	}
+}
+
 func (f *fakeStatuses) wait(t *testing.T, n int) []commitstatus.Status {
 	t.Helper()
 	for range 500 {
