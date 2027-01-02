@@ -90,6 +90,8 @@ The app's own password still works, or the load is reported as failed.
 
 A database called `<name>_sdload` or `<name>_sdold` on the same server stops a Postgres load: ServerDock uses these names and never touches one it did not make. Rename or remove it first.
 
+If a Postgres load fails and ServerDock cannot clean up after it, the database it made, `<name>_sdload`, can stay and take as much room as the data. The message on the database page names it. The next load removes it before it starts.
+
 ## Files into a volume
 
 On the app's **Settings**, under storage, choose **Load files** at the volume.

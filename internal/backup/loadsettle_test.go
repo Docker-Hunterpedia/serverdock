@@ -248,6 +248,16 @@ func TestWhatALoadSaysEndsWhenItIsNotSoAnyMore(t *testing.T) {
 	}
 }
 
+// A Postgres load that cannot be cleaned up names the database that stays.
+func TestALoadGivenUpNamesTheDatabaseThatStays(t *testing.T) {
+	g := newLoadRig(t, databases.Postgres)
+	x := &loadRun{r: g.run, l: loads.Load{ID: "l1", Stage: stageLoading}, info: databases.Info{Engine: databases.Postgres, Ref: "shop/db", DBName: "app"}}
+	o := x.giveUp("The load stopped.", nil, context.DeadlineExceeded)
+	if o.state != loads.Failed || !strings.Contains(o.message, "app_sdload") {
+		t.Fatal(o.state, o.message)
+	}
+}
+
 // A restart of ServerDock during the backup before a load, and a second one while the next
 // start settles it: the row stays running until the apps can be started.
 func TestARestartDuringALoadStartsTheAppsAtTheNextStart(t *testing.T) {

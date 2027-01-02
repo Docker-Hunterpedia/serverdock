@@ -309,7 +309,8 @@ func (x *loadRun) giveUp(why string, before *agentops.LoadInfo, cause error) out
 	if x.wasEmpty(before) {
 		kept = " Nothing was loaded. The database is empty, as before."
 	}
-	return outcome{state: loads.Failed, message: why + kept + " What was made for the load is removed before the next one."}
+	// The message stays on the database's page, so it says what takes the room.
+	return outcome{state: loads.Failed, message: why + kept + " The database " + x.info.DBName + "_sdload, made for the load, may still be on this server and take as much room as the data. The next load removes it first."}
 }
 
 // end starts the apps the load stopped, unless the database is left incomplete. ok false:
