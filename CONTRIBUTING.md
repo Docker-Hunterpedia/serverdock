@@ -61,6 +61,7 @@ No run of CI, short or full, does any of this. The test code is in the repositor
 - **Idle memory and CPU.** `bench/run.sh`.
 - **Safari (WebKit), Firefox and the other screen sizes**: `cd web && npx playwright test --project=webkit` (or `phone-320`, `zoom-200`, `reduced-motion`, `forced-colors`, `firefox`, `docker-phone`; without `--project` it runs all).
 - **Other Ubuntu and Debian versions, arm64 installs**, and the install scenarios that `install-e2e.yml` does not list.
+- **The slow parts of SSH protection** (about 15 minutes: the timer that goes back, a killed helper, a full disk, several changes in a row), on a throw-away system: `SERVERDOCK_E2E_SYSTEMD=1 go test ./internal/e2e -run '^TestE2EHostSSH$' -v -timeout 50m`. CI runs its short parts.
 - **Docker 25, Docker 27 and Docker release candidates.** CI uses the Docker the runner ships.
 
 The public website has its own workflow, `site.yml`, outside `ci.yml`: it runs on a push to `main` that changes the site, published docs or templates, and by hand. It builds, checks the build (`site/scripts/gates.mjs`) and deploys. It does not run on pull requests (see [The public website](#the-public-website)). The templates workflow (`templates.yml`) does not run on pull requests; it runs nightly, on `release/**` and by hand. The `reproducible` workflow does not run on pull requests.
