@@ -22,21 +22,27 @@ Press **Health** under the name of the database.
 
 ### 3. Read the numbers
 
-The numbers are at the top, and **What we found** says what stands out. Press **Read again** for new numbers.
+The numbers are at the top of the page. Press **Read again** for new ones.
 
 ![The health of a database: its numbers and what stands out, with Read again highlighted.](images/database-health-page.webp)
+
+### 4. Read What we found
+
+The card **What we found** says what stands out in this reading. **Worth a look** names it, and **Try** says what you can do about it.
+
+![The card What we found: 84 of 100 connections are used, and what to try.](images/database-health-found.webp)
 
 ## Turn on slow queries (Postgres)
 
 Postgres records query times only with the module `pg_stat_statements`, which is loaded when it starts.
 
-### 4. Press Turn on slow queries
+### 5. Press Turn on slow queries
 
 On the card **Slow queries**, press **Turn on slow queries**.
 
 ![The card Slow queries, off, with the button Turn on slow queries highlighted.](images/database-health-turn-on.webp)
 
-### 5. Read and confirm
+### 6. Read and confirm
 
 Read what the window says and press **Turn on**. ServerDock may ask for the 6-digit code of your authenticator app.
 
@@ -44,11 +50,37 @@ Read what the window says and press **Turn on**. ServerDock may ask for the 6-di
 
 ServerDock adds the module to the libraries the database already loads and deploys it again. Its apps lose their connection for some seconds. If the database does not start with it, the setting is taken back and it is started as before. Its deploy has the log lines. The module uses about 2 MB of the database's memory (measured on PostgreSQL 17). If your database loads it already, nothing restarts.
 
-### 6. Check that it is on
+### 7. Check that it is on
 
-The card lists the queries with how often each ran and how long it took. **Show query texts** (1) shows their text, and **Turn off slow queries** (2) goes back.
+The card lists the queries with how often each ran and how long it took. Their texts are hidden. **Show query texts** (1) shows them, and **Turn off slow queries** (2) goes back.
 
 ![The slow queries of a database, with their texts hidden. Highlighted: 1, Show query texts; 2, Turn off slow queries.](images/database-health-slow.webp)
+
+## Look at the text of a query
+
+1. On the card **Slow queries**, press **Show query texts**. The column **Text** appears.
+
+   ![The slow queries with their texts shown in the column Text. The button Show query texts is highlighted.](images/database-health-texts.webp)
+
+2. Press **Show query texts** again to hide them. They are also hidden after **Read again**.
+
+Read [Query texts can hold personal data](#query-texts-can-hold-personal-data) before you share one.
+
+## Start the numbers again from zero
+
+Do this after a change, to see only what is slow since then.
+
+1. On the card **Slow queries**, press **Start again from zero**.
+2. Press **Start again from zero** in the window. Your data is not changed.
+
+   ![The window before the recorded numbers are cleared, with Start again from zero highlighted.](images/database-health-reset.webp)
+
+## Turn slow queries off
+
+1. On the card **Slow queries**, press **Turn off slow queries**.
+2. Read the window and press **Turn off**. ServerDock may ask for the 6-digit code. If the database runs with the module, it is deployed again and its apps lose their connection for some seconds.
+
+   ![The window before slow queries are turned off, with Turn off highlighted.](images/database-health-turn-off.webp)
 
 ## What it shows
 
@@ -78,7 +110,7 @@ The page shows only numbers at first. **Show query texts** is recorded in the au
 
 A running query is never shown as text, only its kind and how long it has run. The arguments of Redis commands are never read.
 
-**Start again from zero** clears the recorded numbers of Postgres and MySQL. Your data is not changed.
+**Start again from zero** clears the recorded numbers of Postgres and MySQL, where the card offers it. Your data is not changed.
 
 ## Good to know
 

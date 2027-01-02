@@ -2,7 +2,7 @@
 
 Bring data from somewhere else into an app on ServerDock: a database dump into a managed database, or an archive of files into a volume. A dump is loaded from the page of the database, under **Databases**.
 
-**You need:** to be an administrator, a managed database, and a dump of one database.
+**You need:** to be an administrator, a managed database on the server ServerDock runs on (PostgreSQL, MySQL, MongoDB or Redis), and a dump of one database. A database that holds data also needs a [backup storage](volume-backups.md), because a backup is taken first. Loading files is [below](#files-into-a-volume).
 
 **It takes** as long as the upload and the load of your file: a few minutes for a small one.
 
@@ -42,21 +42,37 @@ It is on the card **Backups**.
 
 ### 3. Choose the file
 
-Choose your file (1) and press **Upload and check** (2). Nothing is changed yet.
+Press the field **Dump file** (1), choose your file, and press **Upload and check** (2). ServerDock may ask for the 6-digit code of your authenticator app. Keep the page open while the file is sent. Nothing is changed yet.
 
 ![The window that asks for the dump file, with the command that makes one. Highlighted: 1, Dump file; 2, Upload and check.](images/loading-data-dialog.webp)
 
-### 4. Read and confirm
+### 4. Read what was found
 
-Read what ServerDock found: the version the file was made with, its tables, and warnings. For MySQL, Redis and MongoDB, tick the apps that use the database. They are stopped before the backup and started after the load, so they are down during both. Apps of other projects are not listed: stop those yourself first. Postgres keeps your apps running; what they write while it loads is not in the new data.
+Under **The file was checked** you read the version the file was made with, its tables, and warnings. If the file holds more than one database, choose one under **Which database of the file**.
 
-Type the name of the database (1) and press **Load the dump** (2). Unless the database is empty, ServerDock asks for a new two-factor code and takes a backup first. If the backup fails, nothing is changed.
+### 5. Tick the apps that use the database (MySQL, Redis, MongoDB)
+
+Under **Apps that use this database**, tick every app that uses it. If none does, tick **No other app of this project uses it**. The ticked apps are stopped before the backup and started after the load, so they are down during both. Apps of other projects are not listed: stop those yourself first.
+
+PostgreSQL does not ask this. It keeps your apps running; what they write while it loads is not in the new data.
+
+![The checked file of a MySQL database, with the list of apps that use the database highlighted.](images/loading-data-apps.webp)
+
+### 6. Type the name and press Load the dump
+
+Type the name of the database (1), as the field shows it, and press **Load the dump** (2). If the database is not empty, ServerDock asks for a new two-factor code and takes a backup first. If the backup fails, nothing is changed.
 
 ![The checked file: what it holds and what will be replaced. Highlighted: 1, the field for the name; 2, Load the dump.](images/loading-data-ready.webp)
 
-### 5. Check that it worked
+### 7. Follow the load
 
-Press **Refresh** at the top of the page to follow the load. When it is done, the card **Backups** says that your file was loaded, and which backup holds the data of before.
+The load is queued. Press **Refresh** at the top of the page to see how far it is.
+
+![The top of the page of the database with the button Refresh highlighted.](images/loading-data-refresh.webp)
+
+### 8. Check that it worked
+
+When it is done, the card **Backups** says that your file was loaded, and which backup holds the data of before.
 
 ![The card Backups after a load: the file was loaded, and how to go back.](images/loading-data-done.webp)
 
@@ -94,17 +110,51 @@ If a Postgres load fails and ServerDock cannot clean up after it, the database i
 
 ## Files into a volume
 
-On the app's **Settings**, under storage, choose **Load files** at the volume.
+Bring the files of an app, such as uploads and pictures, into its volume. This works for an app on the server ServerDock runs on. The data folder of a managed database is not loaded this way: load a dump instead.
 
-```
+Make a `.tar` or `.tar.gz` file of the folder first:
+
+```sh
 tar -czf files.tar.gz -C /path/to/folder .
 ```
 
-ServerDock shows the first names in the archive. If everything is in one folder, it can leave that folder out. Choose who owns the files: **like the volume now** or **as in the archive**.
+### 1. Open Volumes and backups
 
-The files go into a **new** volume. Your app keeps running on its own volume. Look at the result, then press **Switch to it**. The old volume is kept until you delete it.
+In the menu, press **Projects**, then your project and your app. On the tab **General**, press **Volumes and backups** in the list on the right.
 
-The data folder of a managed database is not loaded this way: load a dump instead.
+![The page of web with Volumes and backups highlighted.](images/volume-backups-6-open.webp)
+
+### 2. Press Load files
+
+On the card **Volume backups**, find your volume and press **Load files**.
+
+![The volume uploads with the button Load files highlighted.](images/loading-data-files-button.webp)
+
+### 3. Choose the archive
+
+Press the field **Archive file** (1), choose your file, and press **Upload and check** (2). Keep the page open while the file is sent. Nothing is changed yet.
+
+![The window Load files into uploads of shop/web. Highlighted: 1, Archive file; 2, Upload and check.](images/loading-data-files-dialog.webp)
+
+### 4. Read and confirm
+
+The window shows how many entries the archive has and the first names. If everything is in one folder, **Leave out the folder** puts its contents at the top of the volume. Under **Owner of the files** (1), choose **Like the volume now** or **As in the archive**. Then press **Load into a new volume** (2).
+
+![The checked archive with its first names. Highlighted: 1, Owner of the files; 2, Load into a new volume.](images/loading-data-files-ready.webp)
+
+### 5. Switch to the new volume
+
+Your app keeps running on its own volume. Press **Refresh** at the top of the page until the new volume is listed under **Volumes beside** and your volume's name, here **Volumes beside uploads**. It says **Restored and ready** and **Loaded from a file**. Press **Switch to it**.
+
+![The new volume beside uploads, with the button Switch to it highlighted.](images/loading-data-files-switch.webp)
+
+### 6. Confirm the switch
+
+Type the name of your app, such as `shop/web` (1), and press **Switch** (2). The app is stopped and started again on the new volume, so it is down for a moment. Open your app and look at the files.
+
+![The window Switch uploads of shop/web. Highlighted: 1, the field to type shop/web; 2, the button Switch.](images/volume-backups-13-switch-confirm.webp)
+
+The old volume is kept until you delete it, and you can [switch back](volume-backups.md) the same way.
 
 ## If something goes wrong
 
@@ -124,7 +174,7 @@ Before anything is written, ServerDock looks at the free space, and refuses with
 - **For loading:** on the disk Docker keeps its data on, three times the size of the unpacked dump. When that size is not known (a compressed Postgres custom file or MongoDB archive), five times the file. For files into a volume, the size of the unpacked files.
 - **1 GB stays free** on top. When both are one disk, the numbers are added up.
 
-The disk is also watched while it loads, and the load stops before it is full. For an app on another server, the upload is checked here and the load is watched there.
+The disk is also watched while it loads, and the load stops before it is full. Loading works only for apps on the server ServerDock runs on.
 
 ## Good to know
 
