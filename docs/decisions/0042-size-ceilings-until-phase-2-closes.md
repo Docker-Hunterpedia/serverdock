@@ -64,3 +64,13 @@ Together that ends near 25.6 MB, which is above the ceiling of ADR 0039. It is w
 **Who decided.** The maintainer, in writing (2026-12-26).
 
 **Consequences.** Every page beyond the first load is still loaded only when it is opened, so what a person waits for first does not grow. The check catches a large mistake, no longer a small one: look at the printed totals in review.
+
+## Amendment (2027-01-02): 1 MB of JavaScript
+
+**Context.** With database health, loading data, the security pages, SSH protection and the deploy lock, v0.4.0 measures 798.5 KB gzip of JavaScript in normal use, under the 800 KB by 1.5 KB. The first load is 47.9 KB. A `footprint` look found about 5 KB to save without a cost to somebody who opens a page.
+
+**Decision.** `BUDGET` and `JS_CEILING` are **1 MB** (1000 KB, 1 KB = 1000 bytes). The limits of the first load (50 KB), the terminal chunk (90 KB) and CSS (100 KB) do not change.
+
+**Who decided.** The maintainer, in writing (2027-01-02).
+
+**Consequences.** As above: pages load when they are opened, so what a person waits for first does not grow. With the terminal a browser can download at most 1090 KB, over all pages together.

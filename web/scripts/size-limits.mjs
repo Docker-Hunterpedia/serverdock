@@ -95,12 +95,14 @@
 // that plus at most 5 KB (ADR 0042 point 1), under the ceiling of 636 KB (amendment of 2026-12-26). Reset at the close of Phase 2.
 // The new dashboard (2026-12-26): 651.1 KB measured, first load 46.6 KB, CSS 43.4 KB. The maintainer set the limits to 800 KB of
 // JavaScript and 100 KB of CSS in writing (2026-12-26; ADR 0042 amendment): ceilings, not measurements.
-export const BUDGET = 800_000;
+// v0.4.0 (2027-01-02): 798.5 KB measured, first load 47.9 KB. The maintainer set JavaScript to 1 MB (1000 KB) in writing
+// (ADR 0042 amendment).
+export const BUDGET = 1_000_000;
 
 // ADR 0042 (amended): BUDGET and the allowance below are about everything loaded in normal use, and BUDGET is never above
 // JS_CEILING. The terminal chunk (xterm.js and its fit add-on, loaded only on "Open terminal") counts apart, with a hard limit
 // of its own.
-export const JS_CEILING = 800_000;
+export const JS_CEILING = 1_000_000;
 export const TERMINAL_LIMIT = 90_000;
 
 // The first load: the scripts index.html preloads, which every page needs before it shows anything. 50 KB gzip (ADR 0042
@@ -363,7 +365,10 @@ export const JS_TRACKS = {
 	confirmWhatIsSent: 2_300,
 	// The new dashboard and what comes after it: the rest up to the 800 KB the maintainer set (2026-12-26); 651.1 KB measured.
 	// The project page, shared variables, project settings and the variables page (plan 0051) are inside it: 703.4 KB measured.
-	newDashboard: 169_700
+	newDashboard: 169_700,
+	// v0.4.0 and what comes after it: the rest up to the 1 MB the maintainer set (2027-01-02); 798.5 KB measured in all, of it
+	// 35 KB for database health, loading data, vulnerabilities, end of support, app dependencies, SSH protection and the lock.
+	upTo1MB: 200_000
 };
 export const JS_ALLOWANCE = Object.values(JS_TRACKS).reduce((a, b) => a + b, 0);
 
