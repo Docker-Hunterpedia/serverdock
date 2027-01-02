@@ -1,10 +1,12 @@
 package deploy
 
 import (
+	"bytes"
 	"context"
 	"database/sql"
 	"errors"
 	"fmt"
+	"io"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -31,6 +33,9 @@ type gitHost struct {
 	sha, branch string
 	onRefs      func()        // runs while the branch is being answered
 	slow        time.Duration // before every answer
+	// commit is the object that "fetch" answers with; onFetch runs while it does.
+	commit  []byte
+	onFetch func()
 }
 
 func (h *gitHost) requests(sub string) (n int) {
@@ -51,7 +56,13 @@ func (h *gitHost) client(t *testing.T) *http.Client {
 		h.mu.Lock()
 		defer h.mu.Unlock()
 		h.asked = append(h.asked, r.Host+r.URL.Path)
+		body, _ := io.ReadAll(r.Body)
 		switch {
+		case bytes.Contains(body, []byte("command=fetch")):
+			if h.onFetch != nil {
+				h.onFetch()
+			}
+			w.Write(fetchAnswer(h.commit))
 		case strings.HasSuffix(r.URL.Path, "/git-upload-pack"):
 			if h.refs != 0 {
 				w.Header().Set("Location", "https://elsewhere.example/x")
@@ -120,7 +131,7 @@ func (r *missedRig) app(name, repo string) {
 
 func (r *missedRig) check() MissedPushesOut {
 	r.t.Helper()
-	out, err := r.e.checkMissedPushes(context.Background())
+	out, err := r.e.checkMissedPushes(context.Background(), "test")
 	if err != nil {
 		r.t.Fatal(err)
 	}
@@ -453,7 +464,7 @@ func TestMissedPushesWithoutTheNetworksSayNotChecked(t *testing.T) {
 	r := newMissedRig(t)
 	r.app("web", acme)
 	r.e.GitHTTP, r.e.Policy = nil, nil
-	if _, err := r.e.checkMissedPushes(context.Background()); err == nil {
+	if _, err := r.e.checkMissedPushes(context.Background(), "test"); err == nil {
 		t.Fatal("no error")
 	}
 	if got := r.found("web"); got.Problem != checkNotAsked {

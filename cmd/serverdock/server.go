@@ -1315,6 +1315,7 @@ func runServer(ctx context.Context, cfg serverConfig, log *slog.Logger, ready fu
 	ups := uploads.New(uploads.Config{Dir: filepath.Join(cfg.Data, "uploads"), Free: uploads.LowestFree(agentupgrade.FreeBytes, docker.DataRoot), InUse: deploy.UploadsInUse(st), Log: log})
 	deploy.RegisterMissedPushes(reg, builds.engine) // plan 0066
 	builds.engine.Started = processStart
+	builds.engine.NoCatchUp = proofsErr != nil
 	builds.engine.Uploads = ups
 	builds.engine.RegisterUploads(reg, ups)
 	builds.engine.RegisterImageHooks(reg, func(a alerts.Alert) { // plan 0045: CI deploys

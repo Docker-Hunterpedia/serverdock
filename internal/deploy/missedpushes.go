@@ -1,8 +1,9 @@
 package deploy
 
-// Pushes that arrived while ServerDock was down (plan 0066 Part 1): after a start, one
-// bounded round asks each Git host for the newest commit of the watched branches. It
-// builds and deploys nothing; services.get shows what it found, with the Deploy button.
+// Pushes that arrived while ServerDock was down (plan 0066): after a start, one bounded
+// round asks each Git host for the newest commit of the watched branches. Where pushes are
+// known to reach the app it builds and deploys that commit (catchup.go); else services.get
+// shows what it found, with the Deploy button.
 //
 // A name is no proof of a repository, so its fixed id, learned from a verified push, is
 // compared where the host shows it.
@@ -26,7 +27,7 @@ import (
 
 // MissedPushesReason is the written reason missed_pushes.run may run unattended
 // (docs/security-unattended.md).
-const MissedPushesReason = "missed pushes: after a start, ask the Git hosts for the newest commit of the watched branches and note it; nothing is built or deployed"
+const MissedPushesReason = "missed pushes: after a start, ask the Git hosts for the newest commit of the watched branches, and build and deploy it where a push was shown to do that; else only note it"
 
 // Bounds of one round.
 const (
@@ -75,19 +76,20 @@ type repoTokener interface {
 
 // MissedPushesOut is the output of missed_pushes.run: numbers only.
 type MissedPushesOut struct {
-	Asked  int `json:"asked" doc:"apps that were asked about"`
-	Newer  int `json:"newer" doc:"apps whose branch has a commit that was not built here"`
-	Failed int `json:"failed" doc:"apps that could not be checked"`
+	Asked    int `json:"asked" doc:"apps that were asked about"`
+	Newer    int `json:"newer" doc:"apps whose branch has a commit that was not built here"`
+	Failed   int `json:"failed" doc:"apps that could not be checked"`
+	CaughtUp int `json:"caught_up" doc:"apps whose newer commit a build was started for"`
 }
 
 // RegisterMissedPushes registers missed_pushes.run.
 func RegisterMissedPushes(r *actions.Registry, e *BuildEngine) {
 	actions.Register(r, actions.Def[actions.None, MissedPushesOut]{
-		Name: "missed_pushes.run", Summary: "System only (the job queued after each start): ask the Git hosts once for the newest commit of the watched branches and note what was not built here. It builds and deploys nothing.",
+		Name: "missed_pushes.run", Summary: "System only (the job queued after each start): ask the Git hosts for the newest commit of the watched branches. Where a push was shown to deploy the app and nothing speaks against it, build and deploy that commit; else note it.",
 		Risk: actions.RiskMutate, Scope: actions.ScopeAdmin, ConsoleOnly: true, System: MissedPushesReason,
 		Target: func(actions.None) string { return "missed pushes" },
-		Execute: func(ctx context.Context, _ actions.Call, _ actions.None) (MissedPushesOut, error) {
-			return e.checkMissedPushes(ctx)
+		Execute: func(ctx context.Context, c actions.Call, _ actions.None) (MissedPushesOut, error) {
+			return e.checkMissedPushes(ctx, c.RequestID)
 		},
 	})
 }
@@ -97,6 +99,9 @@ type watchedApp struct {
 	kind, repoURL, branch                 string
 	credential, installation, statusCred  sql.NullInt64
 	githubRepo, repoID, warning, provider sql.NullString
+	// Of plan 0066 Part 2, read before the host is asked.
+	seen, provenAt, hook sql.NullString
+	ref                  string // <project>/<service>
 }
 
 // question is what one request answers: a repository read with one credential.
@@ -109,8 +114,9 @@ func (a watchedApp) question() string {
 
 func (e *BuildEngine) watchedApps(ctx context.Context) ([]watchedApp, error) {
 	rows, err := e.DB.R.QueryContext(ctx, `SELECT g.service_id, g.kind, g.repo_url, g.branch, g.credential_id, g.github_installation,
-		CASE WHEN g.status_provider IS NOT NULL THEN g.status_credential_id END, g.github_repo, g.repo_id, g.repo_warning, w.provider
-		FROM git_sources g JOIN services s ON s.id = g.service_id LEFT JOIN webhooks w ON w.service_id = g.service_id
+		CASE WHEN g.status_provider IS NOT NULL THEN g.status_credential_id END, g.github_repo, g.repo_id, g.repo_warning, w.provider,
+		g.seen_sha, g.push_proven_at, w.public_id, pr.name || '/' || s.name
+		FROM git_sources g JOIN services s ON s.id = g.service_id JOIN projects pr ON pr.id = s.project_id LEFT JOIN webhooks w ON w.service_id = g.service_id
 		WHERE `+watched+` ORDER BY g.check_result IS NOT 'not_reached', COALESCE(g.check_at, ''), g.service_id`)
 	if err != nil {
 		return nil, err
@@ -119,7 +125,7 @@ func (e *BuildEngine) watchedApps(ctx context.Context) ([]watchedApp, error) {
 	var out []watchedApp
 	for rows.Next() {
 		var a watchedApp
-		if err := rows.Scan(&a.service, &a.kind, &a.repoURL, &a.branch, &a.credential, &a.installation, &a.statusCred, &a.githubRepo, &a.repoID, &a.warning, &a.provider); err != nil {
+		if err := rows.Scan(&a.service, &a.kind, &a.repoURL, &a.branch, &a.credential, &a.installation, &a.statusCred, &a.githubRepo, &a.repoID, &a.warning, &a.provider, &a.seen, &a.provenAt, &a.hook, &a.ref); err != nil {
 			return nil, err
 		}
 		out = append(out, a)
@@ -152,11 +158,13 @@ type repoAnswer struct {
 	err  error
 	// GitHub names the repository with its token.
 	id, path string
+	// What the branch was asked with: a secret, held for this round only.
+	user, token string
 	// at is when the host was asked: a push after it is newer than the answer.
 	at string
 }
 
-func (e *BuildEngine) checkMissedPushes(ctx context.Context) (MissedPushesOut, error) {
+func (e *BuildEngine) checkMissedPushes(ctx context.Context, requestID string) (MissedPushesOut, error) {
 	var out MissedPushesOut
 	apps, err := e.watchedApps(ctx)
 	if err != nil {
@@ -222,6 +230,15 @@ func (e *BuildEngine) checkMissedPushes(ctx context.Context) (MissedPushesOut, e
 				return out, err
 			}
 			out.Asked++
+			if result == checkSame {
+				queued, _, err := e.catchUp(run, hc, repo, a, ans, ans.refs[a.branch], requestID)
+				if err != nil {
+					return out, errors.New("a missed push could not be judged")
+				}
+				if queued {
+					out.CaughtUp++
+				}
+			}
 			switch result {
 			case checkSame, checkUnknownID, checkHiddenID:
 				out.Newer++
@@ -279,6 +296,7 @@ func (e *BuildEngine) askRepo(ctx context.Context, hc *http.Client, repo build.R
 	for _, g := range group {
 		branches = append(branches, g.branch)
 	}
+	ans.user, ans.token = user, token
 	ans.refs, ans.err = gitrefs.Refs(ctx, hc, repo, user, token, branches)
 	return ans
 }
@@ -320,6 +338,8 @@ func (e *BuildEngine) judge(ctx context.Context, hc *http.Client, repo build.Rep
 			OR EXISTS (SELECT 1 FROM services s JOIN deploys d ON d.id = s.active_deploy_id WHERE s.id = ?1 AND json_extract(d.snapshot_json, '$.commit') = ?2)`, a.service, sha).Scan(&built); err != nil {
 			return "", errors.New("the builds could not be read")
 		}
+		// Handled before (E2): skipped, refused or queued once.
+		built = built || a.seen.Valid && a.seen.String == sha
 		if built && !a.warning.Valid {
 			break
 		}

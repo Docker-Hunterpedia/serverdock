@@ -8221,6 +8221,8 @@ export interface components {
             build: {
                 /** @description the builder server it was built on; absent: the panel's server */
                 builder?: string;
+                /** @description ServerDock started it by itself after a restart: no delivery was received */
+                caught_up?: boolean;
                 commit?: string;
                 created_at: string;
                 /** @description the number of the deploy this build queued */
@@ -8261,6 +8263,8 @@ export interface components {
             builds: {
                 /** @description the builder server it was built on; absent: the panel's server */
                 builder?: string;
+                /** @description ServerDock started it by itself after a restart: no delivery was received */
+                caught_up?: boolean;
                 commit?: string;
                 created_at: string;
                 /** @description the number of the deploy this build queued */

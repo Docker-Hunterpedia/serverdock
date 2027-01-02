@@ -79,7 +79,9 @@ type BuildEngine struct {
 	PanelDomain func() string
 	// Policy is rule 10's policy for the questions about missed pushes (plan 0066);
 	// GitHTTP replaces its client and CheckPause the pause between two questions (tests).
-	Policy     func(ctx context.Context) (netpolicy.Policy, bool, error)
+	Policy func(ctx context.Context) (netpolicy.Policy, bool, error)
+	// NoCatchUp is set for a start that could not judge how long it was away (plan 0066 E1).
+	NoCatchUp  bool
 	GitHTTP    *http.Client
 	CheckPause time.Duration
 	// CheckFor replaces the longest one look for missed pushes takes (tests).
@@ -316,6 +318,7 @@ type BuildOut struct {
 	FinishedAt  string `json:"finished_at,omitempty"`
 	Builder     string `json:"builder,omitempty" doc:"the builder server it was built on; absent: the panel's server"`
 	Method      string `json:"method,omitempty" enum:"dockerfile,railpack" doc:"how it was built; absent until the build has started"`
+	CaughtUp    bool   `json:"caught_up,omitempty" doc:"ServerDock started it by itself after a restart: no delivery was received"`
 }
 
 // BuildsListOut is the output of builds.list.
@@ -766,7 +769,16 @@ func (e *BuildEngine) start(ctx context.Context, c actions.Call, d *svcDeps, in 
 	// Asked again with the write: a Stop may have come in since, and the deploy this build
 	// ends in takes start: true as judged here.
 	said := saidStart(ctx)
-	nb.InTx = func(ctx context.Context, tx *sql.Tx) error { return mayStart(ctx, tx, r.id, c.Actor, said) }
+	// A build that ServerDock catches up is guarded by what it was judged on, and goes
+	// after what a person or a push asks for (plan 0066 E3).
+	guard := catchUpOf(ctx)
+	nb.Low = guard != nil
+	nb.InTx = func(ctx context.Context, tx *sql.Tx) error {
+		if err := mayStart(ctx, tx, r.id, c.Actor, said); err != nil || guard == nil {
+			return err
+		}
+		return guard.claim(ctx, tx, r.id)
+	}
 	q, err := e.Jobs.EnqueueBuild(ctx, nb)
 	switch {
 	case errors.Is(err, jobs.ErrHeld):
@@ -799,13 +811,13 @@ func (e *BuildEngine) start(ctx context.Context, c actions.Call, d *svcDeps, in 
 // ---- reads ----
 
 const buildCols = `b.number, b.status, COALESCE(b.stage, ''), COALESCE(b.reason_code, ''), COALESCE(b.reason, ''), b.trigger, b.actor_kind, b.ref,
-	COALESCE(b.commit_sha, ''), COALESCE(b.image_tag, ''), b.source, dd.number, b.created_at, COALESCE(b.started_at, ''), COALESCE(b.finished_at, ''), COALESCE(b.builder_name, ''), CASE WHEN b.started_at IS NULL THEN '' ELSE b.method END`
+	COALESCE(b.commit_sha, ''), COALESCE(b.image_tag, ''), b.source, dd.number, b.created_at, COALESCE(b.started_at, ''), COALESCE(b.finished_at, ''), COALESCE(b.builder_name, ''), CASE WHEN b.started_at IS NULL THEN '' ELSE b.method END, b.caught_up`
 
 func scanBuild(sc interface{ Scan(...any) error }) (BuildOut, error) {
 	var b BuildOut
 	var actorKind string
 	var dep sql.NullInt64
-	err := sc.Scan(&b.Number, &b.Status, &b.Stage, &b.ReasonCode, &b.Reason, &b.Trigger, &actorKind, &b.Ref, &b.Commit, &b.ImageTag, &b.Source, &dep, &b.CreatedAt, &b.StartedAt, &b.FinishedAt, &b.Builder, &b.Method)
+	err := sc.Scan(&b.Number, &b.Status, &b.Stage, &b.ReasonCode, &b.Reason, &b.Trigger, &actorKind, &b.Ref, &b.Commit, &b.ImageTag, &b.Source, &dep, &b.CreatedAt, &b.StartedAt, &b.FinishedAt, &b.Builder, &b.Method, &b.CaughtUp)
 	if dep.Valid {
 		n := int(dep.Int64)
 		b.Deploy = &n
@@ -856,7 +868,7 @@ func (e *BuildEngine) one(ctx context.Context, d *svcDeps, service string, numbe
 	var b BuildOut
 	var actorKind string
 	var dep sql.NullInt64
-	err = row.Scan(&b.Number, &b.Status, &b.Stage, &b.ReasonCode, &b.Reason, &b.Trigger, &actorKind, &b.Ref, &b.Commit, &b.ImageTag, &b.Source, &dep, &b.CreatedAt, &b.StartedAt, &b.FinishedAt, &b.Builder, &b.Method, &id, &job)
+	err = row.Scan(&b.Number, &b.Status, &b.Stage, &b.ReasonCode, &b.Reason, &b.Trigger, &actorKind, &b.Ref, &b.Commit, &b.ImageTag, &b.Source, &dep, &b.CreatedAt, &b.StartedAt, &b.FinishedAt, &b.Builder, &b.Method, &b.CaughtUp, &id, &job)
 	if errors.Is(err, sql.ErrNoRows) {
 		return BuildOut{}, 0, job, actions.NotFound("no build #%d of %s/%s", number, project, name)
 	}

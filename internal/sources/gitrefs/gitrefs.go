@@ -135,7 +135,16 @@ func lsRefs(ctx context.Context, hc *http.Client, address, user, token string, b
 	if len(wanted) == 0 { // without a prefix the host would list every ref
 		return map[string]string{}, nil
 	}
-	req, err := http.NewRequest(http.MethodPost, address+"/git-upload-pack", bytes.NewReader(body.Bytes()))
+	data, err := uploadPack(ctx, hc, address, user, token, body.Bytes())
+	if err != nil {
+		return nil, err
+	}
+	return parseRefs(data, wanted)
+}
+
+// uploadPack sends one command of the protocol's version 2.
+func uploadPack(ctx context.Context, hc *http.Client, address, user, token string, body []byte) ([]byte, error) {
+	req, err := http.NewRequest(http.MethodPost, address+"/git-upload-pack", bytes.NewReader(body))
 	if err != nil {
 		return nil, ErrBadAnswer
 	}
@@ -145,11 +154,7 @@ func lsRefs(ctx context.Context, hc *http.Client, address, user, token string, b
 	if token != "" {
 		req.SetBasicAuth(user, token)
 	}
-	data, err := do(ctx, hc, req)
-	if err != nil {
-		return nil, err
-	}
-	return parseRefs(data, wanted)
+	return do(ctx, hc, req)
 }
 
 // parseRefs reads an ls-refs answer: lines "<commit> <ref>", then the end mark. Without
