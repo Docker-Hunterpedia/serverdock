@@ -75,6 +75,34 @@ test.describe('The security pages', () => {
 		await expect(page.getByText(/No known problems/)).toHaveCount(0);
 	});
 
+	const refusal = { status: 409, contentType: 'application/json', body: JSON.stringify({ error: { code: 'conflict', message: 'refused' } }) };
+
+	test('a change that is refused leaves the focus on the error', async ({ page, server, admin, problems }) => {
+		await fake(page, { ...ANSWERS, 'dependencies.status': { apps: [{ service: 'shop/web', on: true, state: 'ok', deploy: 4 }] } });
+		await page.route(/\/api\/v1\/actions\/(security\.check|dependencies\.check)/, (r) => r.fulfill(refusal));
+		await signIn(page, server, admin);
+		for (const path of ['vulnerabilities', 'dependencies']) {
+			await page.goto(`${server.baseURL}/shield/${path}`);
+			await page.getByRole('button', { name: /^Check now/ }).filter({ visible: true }).click();
+			const alert = page.getByRole('alert').filter({ hasText: 'Nothing was changed.' });
+			await expect(alert).toBeFocused();
+			// also after the button is usable again
+			await page.waitForTimeout(300);
+			await expect(alert).toBeFocused();
+		}
+		problems.splice(0, problems.length, ...problems.filter((p) => !p.includes('.check') && !p.includes('409')));
+	});
+
+	test('large text at 320 px does not make vulnerabilities scroll sideways', async ({ page, server, admin }) => {
+		await fake(page, { 'security.vulnerabilities': { vulnerabilities: vulns, more: 0, items: [{ ...item, installed: '3.0.13-0ubuntu3.5' }] } });
+		await page.setViewportSize({ width: 320, height: 568 });
+		await signIn(page, server, admin);
+		await page.goto(`${server.baseURL}/shield/vulnerabilities`);
+		await expect(page.getByRole('button', { name: 'Check now' })).toBeVisible();
+		await page.evaluate(() => (document.documentElement.style.fontSize = '200%'));
+		await noScroll(page);
+	});
+
 	test('Switching an app on says what is sent, by keyboard, and Cancel sends nothing', async ({ page, server, admin }) => {
 		await fake(page, ANSWERS);
 		const sent: string[] = [];

@@ -125,13 +125,16 @@ test('MySQL: the apps that use it are ticked, and closing the dialog gives the f
 	await expect(apps).toHaveAccessibleDescription(/Tick the apps/);
 	await expect(apps).toBeFocused();
 	await page.keyboard.press('Escape');
+	await page.getByRole('button', { name: 'Stop the upload' }).click();
 	await expect(dialog(page)).toHaveCount(0);
 	await expect(page.getByRole('button', { name: 'Load a dump' })).toBeFocused();
 	await expect.poll(() => sent.filter((s) => s.name === 'loads.cancel').map((s) => s.body)).toEqual([{ upload: 'u1' }]);
 });
 
-test('a file that is refused: the reason, and the choice again', async ({ page, server, admin, problems }) => {
-	await fake(page, 'postgres', {});
+test('a file that is refused: the reason, and the choice again with no file', async ({ page, server, admin, problems }) => {
+	const sent = await fake(page, 'postgres', {});
+	let puts = 0;
+	page.on('request', (r) => r.method() === 'PUT' && puts++);
 	const why = 'the dump chooses or changes a database: make a dump of one database';
 	await page.route('**/api/v1/loads/u1', (r) => r.fulfill({ status: 400, contentType: 'application/json', body: JSON.stringify({ error: { code: 'load_refused', message: why } }) }));
 	await signIn(page, server, admin);
@@ -143,6 +146,16 @@ test('a file that is refused: the reason, and the choice again', async ({ page, 
 	await expect(dialog(page).getByRole('alert')).toBeFocused();
 	await sound(page, 'a refused file');
 	await picture(page, 'db-10-refused');
+	// what the input shows is what would be sent: nothing
+	await expect(dialog(page).getByLabel('Dump file')).toHaveValue('');
+	await dialog(page).getByRole('button', { name: 'Upload and check' }).click();
+	await expect(dialog(page).getByLabel('Dump file')).toHaveAccessibleDescription('Choose a file that is not empty.');
+	expect(puts).toBe(1);
+	// given up without a word: nobody cancelled anything
+	await expect.poll(() => sent.filter((s) => s.name === 'loads.cancel').map((s) => s.body)).toEqual([{ upload: 'u1' }]);
+	await page.keyboard.press('Escape');
+	await expect(dialog(page)).toHaveCount(0);
+	await expect(page.getByText(/Upload cancelled|Upload stopped/)).toHaveCount(0);
 	// the browser's own line about the 400 that was asked for here
 	problems.splice(0, problems.length, ...problems.filter((p) => !p.includes('/api/v1/loads/u1')));
 });
@@ -469,4 +482,27 @@ test('a file that takes long to read is asked about until it is read', async ({ 
 	await choose(page);
 	await dialog(page).getByRole('button', { name: 'Upload and check' }).click();
 	await expect(page.getByRole('heading', { name: 'The file was checked' })).toBeFocused({ timeout: 15_000 });
+});
+
+test('a checked file is not thrown away without asking: Escape and Cancel ask', async ({ page, server, admin }) => {
+	const sent = await fake(page, 'postgres', {});
+	await signIn(page, server, admin);
+	await page.goto(`${server.baseURL}/databases/shop/db`);
+	await choose(page);
+	await dialog(page).getByRole('button', { name: 'Upload and check' }).click();
+	await expect(page.getByRole('heading', { name: 'The file was checked' })).toBeFocused();
+	expect(await page.evaluate(() => !window.dispatchEvent(new Event('beforeunload', { cancelable: true }))), 'a reload is not guarded').toBe(true);
+	const ask = page.locator('dialog[open]').filter({ hasText: 'Stop the upload of shop.pgc?' });
+	for (const way of [() => page.keyboard.press('Escape'), () => page.getByRole('button', { name: 'Cancel', exact: true }).click()]) {
+		await way();
+		await expect(ask).toContainText('What was sent is deleted, and nothing was changed.');
+		await ask.getByRole('button', { name: 'Cancel' }).click();
+		await expect(page.getByRole('heading', { name: 'The file was checked' })).toBeVisible();
+	}
+	expect(sent.filter((s) => s.name === 'loads.cancel')).toHaveLength(0);
+	await page.getByRole('button', { name: 'Cancel', exact: true }).click();
+	await ask.getByRole('button', { name: 'Stop the upload' }).click();
+	await expect(dialog(page)).toHaveCount(0);
+	await expect(page.locator('main')).toContainText('Upload cancelled. The file was deleted. Nothing was changed.');
+	expect(sent.filter((s) => s.name === 'loads.cancel')).toHaveLength(1);
 });

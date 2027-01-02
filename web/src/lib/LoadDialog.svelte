@@ -58,8 +58,8 @@
 	let errors: { file?: string; source?: string; apps?: string; name?: string } = $state({});
 	/** A request is with the server and closing has to say what becomes of it. */
 	let queuing = $state(false);
-	/** The file is on its way: leaving, Escape and Cancel ask first. */
-	const sending = $derived(step === 'sending');
+	/** The file is on its way or checked: leaving, Escape and Cancel ask first. */
+	const held = $derived(step !== 'choose');
 
 	const percent = $derived(file?.size ? Math.min(100, Math.floor((sent / file.size) * 100)) : 0);
 
@@ -111,9 +111,9 @@
 	}
 	onDestroy(closed);
 
-	/** Asks before a running upload is thrown away. */
+	/** Asks before an upload, running or finished, is thrown away. */
 	async function askStop(): Promise<boolean> {
-		if (!sending) return true;
+		if (!held) return true;
 		return !!(await asking?.ask({
 			title: `Stop the upload of ${file?.name}?`,
 			lines: [`${percent}% sent. What was sent is deleted, and nothing was changed.`],
@@ -122,7 +122,7 @@
 		}));
 	}
 	async function stop() {
-		if ((await askStop()) && sending) dialog?.close();
+		if ((await askStop()) && held && !queuing) dialog?.close();
 	}
 	/** Escape or Back while the dialog may not just close. */
 	function refused() {
@@ -132,7 +132,7 @@
 
 	let leaving = false;
 	beforeNavigate((nav) => {
-		if (leaving || (!sending && !queuing)) return;
+		if (leaving || (!held && !queuing)) return;
 		if (nav.willUnload) return nav.cancel(); // the browser asks by itself (beforeunload below)
 		const to = nav.to?.url;
 		nav.cancel();
@@ -147,7 +147,7 @@
 	});
 	$effect(() => {
 		const warn = (e: BeforeUnloadEvent) => {
-			if (sending || queuing) e.preventDefault();
+			if (held || queuing) e.preventDefault();
 		};
 		window.addEventListener('beforeunload', warn);
 		return () => window.removeEventListener('beforeunload', warn);
@@ -220,7 +220,14 @@
 			document.getElementById(`${uid}-ready`)?.focus();
 		} catch (err) {
 			if (signal.aborted) return;
-			drop();
+			if (step === 'sending') {
+				// The choice comes back with an empty file input: the file is not kept either, and nobody cancelled anything.
+				file = undefined;
+				const id = upload;
+				upload = '';
+				ctrl.abort();
+				if (id) void cancel(id, false);
+			} else drop();
 			asking?.close();
 			step = 'choose';
 			said = '';
@@ -265,7 +272,7 @@
 	}
 </script>
 
-<Dialog bind:this={dialog} title={volume ? `Load files into ${volume} of ${service}` : `Load a dump into ${service}`} onclose={closed} dismissable={!sending && !queuing} onrefuse={refused} wide headingFirst>
+<Dialog bind:this={dialog} title={volume ? `Load files into ${volume} of ${service}` : `Load a dump into ${service}`} onclose={closed} dismissable={!held && !queuing} onrefuse={refused} wide headingFirst>
 	<div class="guide"><GuideLink href={docUrl('guides/loading-data/')} about="loading data" /></div>
 	<div role="status" class="sr">{said}</div>
 	{#if error}<p class="error" role="alert" tabindex="-1" bind:this={alert}><StatusIcon name="error" /> {error}</p>{/if}
@@ -361,7 +368,7 @@
 				<Field id="{uid}-confirm" label="Type {service} to confirm" bind:value={() => typed, (v) => ((typed = v), (errors = {}))} error={errors.name} autocomplete="off" />
 			{/if}
 			<div class="actions">
-				<button type="button" onclick={() => !queuing && dialog?.close()} aria-disabled={queuing ? 'true' : undefined}>Cancel</button>
+				<button type="button" onclick={() => !queuing && stop()} aria-disabled={queuing ? 'true' : undefined}>Cancel</button>
 				<button type="submit" class={volume ? 'primary' : 'danger-confirm'} aria-disabled={busy ? 'true' : undefined}>{volume ? 'Load into a new volume' : 'Load the dump'}</button>
 			</div>
 			{#if queuing}<p>Queuing the load...</p>{/if}

@@ -42,6 +42,7 @@
 	let busy = $state(false);
 	let run: HostRun | undefined = $state();
 	let bar: KeepBar | undefined = $state();
+	let box: HTMLInputElement | undefined = $state();
 	let ctrl: AbortController | undefined;
 	let timer: ReturnType<typeof setTimeout> | undefined;
 	let gone = false;
@@ -66,8 +67,12 @@
 	async function loadSignIns() {
 		signInsAt = Date.now();
 		try {
-			signIns = await runAction<SignIns>('host.ssh_signins', {}, giveUpAfter(READ_MS));
+			const answer = await runAction<SignIns>('host.ssh_signins', {}, giveUpAfter(READ_MS));
+			// A sign-in that was seen takes the box away: its focus goes to Keep.
+			const onBox = !!box && document.activeElement === box;
+			signIns = answer;
 			signInsFailed = false;
+			if (onBox && answer.proof) void bar?.focus();
 			const seen = signIns.proof;
 			if (wait?.change && seen && heardSignIn !== `${seen.account} ${seen.at}`) {
 				heardSignIn = `${seen.account} ${seen.at}`;
@@ -289,7 +294,7 @@
 		{:else}
 			<p class="note">No new sign-in with a key has been seen yet.</p>
 			{#if signIns?.other}<p class="note">A sign-in of {signIns.other.account} from {signIns.other.address} was seen. It does not count: {signIns.other_from_here ? 'it came from this server or one of its containers, not from your computer.' : 'that account cannot act as root with a key that was checked.'}</p>{/if}
-			<label class="chk"><input type="checkbox" bind:checked={ticked} /> Keep without testing: I did not test SSH. If it does not work, I can get in through my provider’s console (the screen your provider gives to reach the server without SSH).</label>
+			<label class="chk"><input type="checkbox" bind:this={box} bind:checked={ticked} /> Keep without testing: I did not test SSH. If it does not work, I can get in through my provider’s console (the screen your provider gives to reach the server without SSH).</label>
 		{/if}
 	</KeepBar>
 	<div class="sr" role="status" data-testid="ssh-signin-said">{announced}</div>
@@ -355,7 +360,7 @@
 				</ul>
 			{:else if !unread}<p>No account has a key.</p>{/if}
 			{#if unread}<p><StatusIcon name="warn" /> The keys of some accounts could not be read.</p>{/if}
-			<p><a href="/servers/local/settings">Add or remove keys</a></p>
+			<p><a class="tap" href="/servers/local/settings">Add or remove keys</a></p>
 		</Card>
 	{:else if !keysError}<p class="note">Reading…</p>{/if}
 

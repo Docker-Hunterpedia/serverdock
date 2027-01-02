@@ -65,6 +65,54 @@ test.describe('SSH protection', () => {
 		await expectNoAxeViolations(page, 'SSH protection');
 	});
 
+	test('with a change that waits, what has the focus is never under the bar, tabbing backwards', async ({ page, server, admin }) => {
+		const s = await fake(page);
+		s.waiting = true;
+		await page.setViewportSize({ width: 1456, height: 660 });
+		await signIn(page, server, admin);
+		await page.goto(`${server.baseURL}/shield/ssh`);
+		const bar = page.getByTestId('keep-bar');
+		await expect(bar).toContainText('Keep your open terminal open.');
+		await expect(page.getByRole('link', { name: 'Add or remove keys' })).toBeVisible();
+		await page.getByRole('button', { name: 'Copy command' }).last().focus();
+		for (let i = 0; i < 30; i++) {
+			await page.keyboard.press('Shift+Tab');
+			// once the smooth scroll to it has ended
+			await page.waitForTimeout(500);
+			const covered = await page.evaluate(() => {
+				const e = document.activeElement!, k = document.querySelector('[data-testid="keep-bar"]')!;
+				const a = e.getBoundingClientRect(), b = k.getBoundingClientRect();
+				return !k.contains(e) && a.top < b.bottom && a.bottom > b.top && a.left < b.right && a.right > b.left ? e.outerHTML.slice(0, 80) : '';
+			});
+			expect(covered, `step ${i}`).toBe('');
+		}
+	});
+
+	test('a sign-in seen while the box has the focus moves it to Keep', async ({ page, server, admin }) => {
+		const s = await fake(page);
+		s.waiting = true;
+		await signIn(page, server, admin);
+		await page.goto(`${server.baseURL}/shield/ssh`);
+		const box = page.getByRole('checkbox', { name: /I did not test SSH/ });
+		await box.focus();
+		s.proof = true;
+		await expect(box).toHaveCount(0, { timeout: 12_000 });
+		await expect(page.getByTestId('keep-bar').getByRole('button', { name: 'Keep' })).toBeFocused();
+	});
+
+	test('large text at 320 px does not scroll sideways, and the link to the keys is a target on a phone', async ({ page, server, admin }) => {
+		const s = await fake(page);
+		s.waiting = true;
+		await page.setViewportSize({ width: 320, height: 568 });
+		await signIn(page, server, admin);
+		await page.goto(`${server.baseURL}/shield/ssh`);
+		await expect(page.getByTestId('keep-bar')).toContainText('Go back');
+		const keys = page.getByRole('link', { name: 'Add or remove keys' });
+		expect((await keys.boundingBox())!.height).toBeGreaterThanOrEqual(44);
+		await page.evaluate(() => (document.documentElement.style.fontSize = '200%'));
+		await noScroll(page);
+	});
+
 	test('a change waits; Keep works only after the tick, and says what was kept', async ({ page, server, admin }) => {
 		const s = await fake(page);
 		await signIn(page, server, admin);

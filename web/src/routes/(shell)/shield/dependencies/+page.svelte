@@ -43,7 +43,7 @@
 	onMount(() => void load());
 	onDestroy(() => ctrl?.abort());
 
-	/** After a change the focus goes back to the row: to the pressed button, or the row's first. */
+	/** A focus that a change lost goes back to the row: to the pressed button, or the row's first. An error keeps it. */
 	async function run(change: () => Promise<unknown>, done: string, from: HTMLElement) {
 		if (busy) return;
 		const row = from.closest('tr, li');
@@ -58,7 +58,7 @@
 		} finally {
 			busy = false;
 			await tick();
-			(from.isConnected ? from : (row?.querySelector('button') ?? document.getElementById('apps-title')))?.focus();
+			if (document.activeElement === document.body) (from.isConnected ? from : (row?.querySelector('button') ?? document.getElementById('apps-title')))?.focus();
 		}
 	}
 	// The dialog that switches a check on: what is sent, and what stays here.

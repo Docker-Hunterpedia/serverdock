@@ -42,6 +42,28 @@
 	let shown = false;
 	onDestroy(() => clearInterval(timer));
 
+	// A bar that stays in view must not hide what has the focus (WCAG 2.4.11): while it does, the page scrolls a focused
+	// control to below it.
+	let box: HTMLDivElement | undefined = $state();
+	let height = $state(0);
+	$effect(() => {
+		const el = box;
+		const h = height;
+		if (!el || !h) return;
+		const root = document.documentElement;
+		const pad = () => {
+			const room = getComputedStyle(el).position === 'sticky' ? `calc(var(--bar-height) + 1rem + ${h}px)` : '';
+			root.style.scrollPaddingTop = room;
+			el.style.setProperty('--room', room || '0px');
+		};
+		pad();
+		window.addEventListener('resize', pad);
+		return () => {
+			window.removeEventListener('resize', pad);
+			root.style.scrollPaddingTop = '';
+		};
+	});
+
 	/** To the Keep button, once the bar is there. */
 	export async function focus() {
 		await tick();
@@ -102,7 +124,7 @@
 <svelte:document onvisibilitychange={() => document.visibilityState === 'visible' && waiting && void again()} />
 
 {#if waiting && answer}
-	<div class="keep" role="group" aria-label="Keep this change" data-testid="keep-bar">
+	<div class="keep" role="group" aria-label="Keep this change" data-testid="keep-bar" bind:this={box} bind:offsetHeight={height}>
 		<p>
 			<StatusIcon name="warn" /> <b>Keep this change?</b>
 			{#if change}<span>{change}</span>{/if}
@@ -144,6 +166,10 @@
 	.keep p {
 		margin: 0;
 	}
+	/* What is in the bar is in view already: the room made for the rest of the page does not move the page for it. */
+	.keep :global(:is(a, button, input)) {
+		scroll-margin-top: calc(-1 * var(--room, 0px));
+	}
 	.full {
 		flex-basis: 100%;
 	}
@@ -153,7 +179,12 @@
 	}
 	.btns {
 		display: flex;
+		flex-wrap: wrap;
 		gap: 0.5rem;
+	}
+	/* With the steps of a test in it the bar is hundreds of pixels high and would hide what has the focus (WCAG 2.4.11). */
+	.keep:has(:global(ol)) {
+		position: static;
 	}
 	/* On a small screen or at high zoom a bar that stays in view would cover the page. */
 	@media (max-width: 40rem), (max-height: 40rem) {

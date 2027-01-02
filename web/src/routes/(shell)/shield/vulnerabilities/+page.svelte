@@ -68,7 +68,8 @@
 		} finally {
 			busy = false;
 			await tick();
-			document.getElementById('vulns-title')?.focus();
+			// What was said, or the button, may have the focus: only a focus that was lost moves.
+			if (document.activeElement === document.body) document.getElementById('vulns-title')?.focus();
 		}
 	}
 	const turnOn = () => run(() => securitySetDaily(true), 'The daily check is on. The first check was queued.');
@@ -186,7 +187,21 @@
 	.id {
 		white-space: nowrap;
 	}
+	/* In a card it may break when large text leaves it no room; a table column keeps it whole. */
+	:global(.cards) .id {
+		display: inline-block;
+		white-space: normal;
+	}
 	.foot {
 		margin-top: 1rem;
+	}
+	/* Large text on a narrow screen: "Check now" goes under the link. The width is in rem, so usual text keeps its row. */
+	:global(.panel:has(#vulns-title)) {
+		container-type: inline-size;
+	}
+	@container (max-width: 15rem) {
+		:global(#vulns-title + .panel-actions) {
+			flex-wrap: wrap;
+		}
 	}
 </style>

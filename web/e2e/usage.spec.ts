@@ -27,6 +27,12 @@ test('figures as text, unknown never as 0, the period switch, no polling', async
 	await expect(card.getByText('lowest 2.5 %, average 5.0 %, highest 7.5 %')).toBeVisible();
 	await expect(card.getByRole('button', { name: 'Last hour' })).toHaveAttribute('aria-pressed', 'true');
 	await expectNoAxeViolations(page, 'service page with usage');
+	// large text on the narrowest phone: the charts and their words stay inside the page
+	await page.setViewportSize({ width: 320, height: 568 });
+	await page.evaluate(() => (document.documentElement.style.fontSize = '200%'));
+	expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBeLessThanOrEqual(0);
+	await page.evaluate(() => (document.documentElement.style.fontSize = ''));
+	await page.setViewportSize({ width: 1280, height: 800 });
 	await card.getByRole('button', { name: 'Last 24 hours' }).click();
 	await expect(card.getByText('No samples yet')).toBeVisible();
 	await expect(card.getByRole('button', { name: 'Last 24 hours' })).toHaveAttribute('aria-pressed', 'true');
