@@ -178,7 +178,14 @@ export function createData({ version = '0.3.0', now = Date.now, ufw = false } = 
 				{ kind: 'deploy', at: ago(3 * DAY), by: 'you', result: 'ok', subject: 'blog/site', number: 4, status: 'succeeded', deploy_kind: 'deploy', active_number: 4 }
 			]
 		}),
-		'metrics.top': () => ({ collected: true, items: [['shop/api', 8.4, 412, 512], ['shop/web', 5.1, 196, 512], ['shop/db', 3.2, 640], ['monitoring/grafana', 1.1, 148], ['blog/site', 0.6, 210]].map(([s, c, m, l]) => ({ service: s, cpu_pct: c, mem_bytes: m * MIB, ...(l ? { mem_limit_bytes: l * MIB } : {}) })) }),
+		'metrics.top': (b = {}) => {
+			const rows = [['shop/api', 8.4, 412, 512], ['shop/web', 3.2, 196, 512], ['shop/db', 3.1, 640], ['monitoring/grafana', 1.1, 148], ['blog/site', 0.6, 210], ['shop/worker', 0.4, 122, 256], ['blog/cache', 0.2, 18]];
+			const of = ([s, c, m, l]) => ({ cpu_pct: c, mem_bytes: m * MIB, ...(l ? { mem_limit_bytes: l * MIB } : {}) });
+			const own = SERVICES.filter((s) => s.active_deploy);
+			return b.all
+				? { collected: true, mem_total_bytes: 8192 * MIB, items: rows.map((r) => ({ service: r[0], ...of(r) })), containers: rows.flatMap((r) => { const i = own.findIndex((s) => `${s.project}/${s.name}` === r[0]); return i < 0 ? [] : [{ id: hex(i + 1), ...of(r) }]; }) }
+				: { collected: true, items: rows.slice(0, 5).map((r) => ({ service: r[0], ...of(r) })) };
+		},
 		'metrics.service': (b) => ({ service: b.service, range: b.range ?? '1h', step_s: 60, collected: true, mem_limit_bytes: 512 * MIB, latest: { t: ago(0), cpu_pct: 3.2, mem_bytes: 196 * MIB }, points: Array.from({ length: 60 }, (_, i) => ({ t: ago(59 - i), cpu_pct: Math.round((4 + 2.5 * Math.sin(i / 6)) * 10) / 10, mem_bytes: Math.round((190 + 12 * Math.sin(i / 9)) * MIB) })) }),
 		'services.list': () => ({ services: SERVICES }),
 		'services.get': (b) => find(b.service),
@@ -229,6 +236,12 @@ export function createData({ version = '0.3.0', now = Date.now, ufw = false } = 
 		'services.command_output': (b) => ({ run: RUNS.find((x) => x.id === b.run) ?? taskRun(b.run, undefined, 42, { kind: 'before_deploy' }), text: 'Connecting to the database\nRemoving carts older than 30 days\n1,204 rows removed\nDone in 13.8 s\n' }),
 		'services.site': (b) => ({ service: b.service, maintenance: false, logins: b.service === 'internal/admin' ? [{ username: 'sara', updated_at: ago(3 * DAY) }, { username: 'omar', updated_at: ago(9 * DAY) }] : [], plain_http: b.service === 'internal/admin', redirects: b.service === 'shop/web' ? [{ from: '/old-shop', to: '/products', permanent: true }, { from: '/help', to: 'https://help.example.com', permanent: false }] : [] }),
 		'deploys.list': (b) => ({ service: b.service, deploys: deploysOf(find(b.service)) }),
+		'deploys.recent': (b) => ({
+			deploys: SERVICES.filter((s) => s.last_deploy)
+				.flatMap((s) => deploysOf(s).map(({ number, kind, status, image_ref, active, created_at, started_at, finished_at }) => ({ service: s.service, number, kind, status, image_ref, active, created_at, ...(status === 'queued' ? {} : { started_at: started_at ?? created_at }), ...(status === 'running' || status === 'queued' || !finished_at ? {} : { finished_at }) })))
+				.sort((x, y) => Date.parse(y.created_at) - Date.parse(x.created_at))
+				.slice(0, b.limit || 8)
+		}),
 		'deploys.get': (b) => {
 			const d = deploysOf(find(b.service)).find((x) => x.number === b.number) ?? deploysOf(find(b.service))[0];
 			if (!d) return undefined;

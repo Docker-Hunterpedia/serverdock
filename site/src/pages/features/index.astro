@@ -10,7 +10,7 @@ const anyNext = GROUPS.some((g) => g.items.some((f) => f.next));
 ---
 
 <Base title="Features" description={`What ServerDock v${RELEASE!.version} does and what is planned.`} path="/features/">
-	<PageHead kicker="Features" title="Everything it does, by topic.">
+	<PageHead title="Everything it does, by topic.">
 		<p class="lead">What is in v{RELEASE!.version}, the latest release.{anyNext && <> Rows marked <Next /> are built and not released yet.</>} Where something has not been tried against the real thing, the row says so.</p>
 		<ul class="jump" role="list">
 			{GROUPS.map((g) => <li><a href={`#${g.id}`}>{g.name}</a></li>)}
@@ -21,7 +21,7 @@ const anyNext = GROUPS.some((g) => g.items.some((f) => f.next));
 			<div class="wrap">
 				<div class={`two${i % 2 ? ' two--flip' : ''}`}>
 					<div class="head">
-						<p class="kicker">{g.name}</p>
+						<p class="topic">{g.name}</p>
 						<h2 id={g.id}>{g.title}</h2>
 						<p>{g.lead}</p>
 						{g.doc && <a class="more" href={g.doc.href}>{g.doc.label} →</a>}
@@ -43,7 +43,6 @@ const anyNext = GROUPS.some((g) => g.items.some((f) => f.next));
 	<section class="sec" aria-labelledby="phone">
 		<div class="wrap two">
 			<div class="head">
-				<p class="kicker">Everywhere</p>
 				<h2 id="phone">The same panel<br />on a phone.</h2>
 				<p>The web UI is made for desktop and phone, with light, dark and system themes, and works with a keyboard.</p>
 			</div>

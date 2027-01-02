@@ -29,6 +29,7 @@ var memberApps = map[string]bool{
 	"services.env_get":   true,
 	"services.files_get": true,
 	"deploys.list":       true,
+	"deploys.recent":     true,
 	"deploys.get":        true,
 	"builds.list":        true,
 	"builds.get":         true,

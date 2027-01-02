@@ -24,7 +24,7 @@ const on = async (p) => {
 };
 
 export default [
-	['when-an-app-is-not-available-1-open', '/', null, win, 975, [menu, shop]],
+	['when-an-app-is-not-available-1-open', '/projects', null, win, 975, [menu, shop]],
 	['when-an-app-is-not-available-2-domains', '/services/shop/web', null, main, 420, [(p) => p.getByRole('link', { name: 'Domains', exact: true }).first()]],
 	['when-an-app-is-not-available-3-message', '/services/shop/web/domains', write, card, undefined, [message, button('Turn on…')]],
 	['when-an-app-is-not-available-4-confirm', '/services/shop/web/domains', async (p) => {

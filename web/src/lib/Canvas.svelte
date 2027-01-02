@@ -439,7 +439,7 @@
 		<div class="box"><button type="button" class="word" onclick={arrange}><Icon name="arrange" /> Arrange</button></div>
 	</div>
 	<p class="hud hint" bind:this={hint}>
-		{#if ctx.linksFailed}The connections between the services could not be read.{:else if links.length || ctx.unread.length}Lines are read from each app's variables.{#if ctx.unread.length}{' '}Not known for {ctx.unread.join(', ')}.{/if}{/if}
+		{#if ctx.linksFailed}The connections between the services could not be read.{:else if links.length || ctx.unread.length}<span class={{ 'read-from': !ctx.unread.length }}>Lines are read from each app's variables.</span>{#if ctx.unread.length}{' '}Not known for {ctx.unread.join(', ')}.{/if}{/if}
 		<span class="mouse">Drag to move. Ctrl or ⌘ + scroll to zoom. Right click or Shift+F10 for actions. Arrow keys move a focused card.</span>
 		<span class="touch">Drag to move. Pinch to zoom. Use ⋯ for actions.</span>
 	</p>
@@ -453,9 +453,10 @@
 	.canvas {
 		position: relative;
 		min-height: min(22.5rem, 80dvh);
-		margin: -1.25rem -1.5rem -3rem;
+		margin: -0.875rem -1.375rem -1.5rem; /* the page's own padding: never over the panel's border */
+		border-radius: 0 0 0.6875rem 0.6875rem;
 		overflow: clip;
-		background-color: var(--bg);
+		background-color: var(--canvas);
 		background-image: radial-gradient(var(--line-2) 1px, transparent 1.5px);
 		cursor: grab;
 		touch-action: none;
@@ -581,7 +582,7 @@
 		bottom: 0.75rem;
 		max-width: min(34rem, 45%);
 		margin: 0;
-		background: var(--bg);
+		background: var(--canvas);
 		color: var(--faint);
 		font-size: 0.8125rem;
 		text-align: right;
@@ -610,12 +611,23 @@
 	}
 	@media (max-width: 56.24rem) {
 		.canvas {
-			margin: -1.25rem calc(-1 * min(1rem, 5vw)) -2.5rem;
+			margin: -0.875rem calc(-1 * min(1rem, 5vw)) -2rem;
+			border-radius: 0;
 		}
 	}
 	@media (forced-colors: active) {
 		.canvas {
 			background-image: none;
+		}
+	}
+	/* A phone: one line, so that the hint does not cover the first cards. What could not be read is still said. */
+	@media (max-width: 56.24rem) {
+		.read-from {
+			position: absolute;
+			width: 1px;
+			height: 1px;
+			overflow: hidden;
+			clip-path: inset(50%);
 		}
 	}
 </style>

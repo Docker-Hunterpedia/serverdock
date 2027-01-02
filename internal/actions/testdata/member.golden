@@ -16,6 +16,7 @@ app deploys.cancel
 app deploys.get
 app deploys.list
 app deploys.log
+app deploys.recent
 app domains.list
 app environments.diff
 app environments.get

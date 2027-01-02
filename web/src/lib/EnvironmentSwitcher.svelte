@@ -157,6 +157,11 @@
 		background: var(--surface-soft);
 		font-size: 0.875rem;
 	}
+	@media (max-width: 56.24rem) {
+		.face {
+			font-size: 0.8125rem;
+		}
+	}
 	button:hover .face {
 		background: var(--surface-2);
 	}

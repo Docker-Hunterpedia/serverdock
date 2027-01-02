@@ -155,8 +155,8 @@
 <CertDialog bind:this={add} onsaved={uploaded} onsignedout={signedOut} />
 
 <nav aria-label="Breadcrumb">
-	<ol class="crumbs" role="list">
-		<li><a href="/">Projects</a></li>
+	<ol class="crumbs onbar" role="list">
+		<li><a href="/projects">Projects</a></li>
 		<li>{project}</li>
 		<li><a href={servicePath({ project, name: svcName })}>{svcName}</a></li>
 		<li><a href={domainsPath(ref)}>Domains</a></li>

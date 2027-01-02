@@ -1,4 +1,6 @@
 <script lang="ts">
+	import Line from '../../../../lib/Line.svelte';
+	import RefreshButton from '../../../../lib/RefreshButton.svelte';
 	import StatusIcon from '../../../../lib/StatusIcon.svelte';
 	// Settings > Notifications (plan 0011 step 2, plan 0038 C): where alerts are sent, for which projects and apps, and the
 	// recent alerts. Secrets (webhook URLs, keys, tokens, the SMTP password) are stored encrypted and never shown
@@ -377,19 +379,19 @@
 
 	const channelColumns = [
 		{ key: 'name', label: 'Name' },
-		{ key: 'kind', label: 'Kind' },
-		{ key: 'target', label: 'Sends to' },
-		{ key: 'state', label: 'State' },
-		{ key: 'last', label: 'Last send' },
-		{ key: 'actions', label: 'Actions' }
+		{ key: 'kind', label: 'Kind', phone: 'row' },
+		{ key: 'target', label: 'Sends to', phone: 'detail' },
+		{ key: 'state', label: 'State', phone: 'state' },
+		{ key: 'last', label: 'Last send', phone: 'row' },
+		{ key: 'actions', label: 'Actions', phone: 'actions' }
 	];
 	const alertColumns = [
 		{ key: 'title', label: 'Alert' },
-		{ key: 'kind', label: 'Kind' },
-		{ key: 'when', label: 'Last seen' },
-		{ key: 'count', label: 'Times' },
-		{ key: 'sent', label: 'Sent' },
-		{ key: 'state', label: 'State' }
+		{ key: 'kind', label: 'Kind', phone: 'row' },
+		{ key: 'when', label: 'Last seen', phone: 'row' },
+		{ key: 'count', label: 'Times', phone: 'row' },
+		{ key: 'sent', label: 'Sent', phone: 'row' },
+		{ key: 'state', label: 'State', phone: 'state' }
 	];
 </script>
 
@@ -409,9 +411,9 @@
 		<Card id="channels" title="Channels" testid="channels">
 			{#snippet actions()}
 				<GuideLink href={docUrl('guides/notifications/')} about="notifications" />
-				<button type="button" onclick={() => load(true)}>Refresh</button>
+				<RefreshButton onclick={() => load(true)} />
+				{#if mode === 'closed'}<button type="button" class="primary" onclick={() => open('add')}>Add channel</button>{/if}
 			{/snippet}
-			{#if mode === 'closed'}<p><button type="button" class="primary" onclick={() => open('add')}>Add channel</button></p>{/if}
 			<ResponsiveTable
 				hideCaption
 				caption="Notification channels"
@@ -421,6 +423,26 @@
 				rowLabel={(c: Channel) => c.name}
 				empty="No channels yet. Alerts are shown below but sent nowhere until you add one."
 			>
+				{#snippet phone(c: Channel)}
+					<Line
+						about="for {c.name}"
+						menu={[{ label: testing === c.name ? 'Sending…' : 'Send test', disabled: !!testing, onpick: () => test(c) }, { label: 'Edit', onpick: () => open('edit', c) }, { label: 'Delete', danger: true, onpick: () => remove(c) }]}
+						facts={[KIND_WORDS[c.kind] ?? c.kind, channelTarget(c), c.projects?.length ? `only projects ${c.projects.join(', ')}` : '', c.apps?.length ? `${c.projects?.length ? 'and apps' : 'only apps'} ${c.apps.join(', ')}` : '', c.deploys && 'also told when deploys start and end', c.last_error && c.last_attempt_at ? `failed ${absolute(c.last_attempt_at)}, ${c.last_sent_at ? `last delivered ${absolute(c.last_sent_at)}` : 'never delivered'}` : c.last_sent_at ? `delivered ${absolute(c.last_sent_at)}` : 'never sent']}
+					>
+						{#snippet name()}{c.name}{/snippet}
+						{#snippet badge()}
+							{#if !c.has_secret}<Badge icon="error" word="Secret missing" tone="strong" />
+							{:else if !c.enabled}<Badge symbol="○" word="Off" />
+							{:else if c.last_error}<Badge icon="error" word="Last send failed" tone="strong" />
+							{:else}<Badge symbol="●" word="On" />{/if}
+						{/snippet}
+						{#snippet note()}
+							{#if !c.has_secret}<p>Secret missing: save it again.</p>{/if}
+							{#if c.last_error}<p>{c.last_error}</p>{/if}
+							{#if isEmptied(c)}<p><StatusIcon name="warn" /> Only alerts about the server: its projects and apps are all deleted.</p>{/if}
+						{/snippet}
+					</Line>
+				{/snippet}
 				{#snippet cell(c: Channel, key: string)}
 					{#if key === 'name'}{c.name}
 					{:else if key === 'kind'}{KIND_WORDS[c.kind] ?? c.kind}
@@ -456,6 +478,14 @@
 				rowLabel={(a: AlertRow) => a.title}
 				empty="No alerts yet."
 			>
+				{#snippet phone(a: AlertRow)}
+					{const d = $derived(delivery(a))}
+					<Line facts={[ALERT_WORDS[a.kind] ?? a.kind, absolute(a.last_at), a.count > 1 && `${a.count} times`, d.text, d.earlier, a.suppressed > 0 && `${a.suppressed} more not sent (at most one an hour)`]}>
+						{#snippet name()}{a.title}{/snippet}
+						{#snippet badge()}{#if a.resolved_at}<Badge icon="ok" word="Cleared" />{:else}<Badge icon="warn" word="Open" tone="strong" />{/if}{/snippet}
+						{#snippet note()}{#if d.failed}<StatusIcon name="error" /> {/if}{#if a.detail}{a.detail}{/if}{/snippet}
+					</Line>
+				{/snippet}
 				{#snippet cell(a: AlertRow, key: string)}
 					{#if key === 'title'}<span class="wrap">{a.title}</span>{#if a.detail}<span class="small wrap">{a.detail}</span>{/if}
 					{:else if key === 'kind'}{ALERT_WORDS[a.kind] ?? a.kind}

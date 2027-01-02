@@ -1,4 +1,5 @@
 <script lang="ts">
+	import Line from '../../../../lib/Line.svelte';
 	import { onDestroy } from 'svelte';
 	import { ApiError } from '../../../../lib/api';
 	import DockerPane from '../../../../lib/DockerPane.svelte';
@@ -44,9 +45,9 @@
 	noun="volumes"
 	columns={[
 		{ key: 'name', label: 'Name' },
-		{ key: 'size', label: 'Size' },
-		{ key: 'used', label: 'Used by' },
-		{ key: 'managed', label: 'Managed by' }
+		{ key: 'size', label: 'Size', phone: 'row' },
+		{ key: 'used', label: 'Used by', phone: 'row' },
+		{ key: 'managed', label: 'Managed by', phone: 'detail' }
 	]}
 	all={inv.volumes}
 	info={inv.volumes_info}
@@ -54,15 +55,17 @@
 	text={(v) => [v.name]}
 	managed={(v) => v.managed}
 	placeholder="Volume name"
-	count={inv.cleanup.volumes}
-	review="Review unused volumes"
-	reviewKind="volumes"
-	clean="unused volumes are not ServerDock's. Deleting one deletes its data."
 	footnote="A volume's size is read only when you ask, because Docker walks every volume to work it out. Deleting a volume deletes its data; ServerDock has no backup of a volume it did not create."
 >
 	{#snippet controls()}
 		<button type="button" onclick={showSizes} aria-disabled={sizesBusy ? 'true' : undefined}>{sizes ? 'Read sizes again' : 'Show sizes'}</button>
 		<p class="dk-note" role="status">{sizesNote}</p>
+	{/snippet}
+	{#snippet phone(v)}
+		<Line facts={[sizes ? sizeOf(v.name) : 'size not read yet', `driver ${v.driver}`, v.anonymous && 'anonymous', v.not_offered ? `not offered for clean-up: ${v.not_offered}` : '']}>
+			{#snippet name()}<code>{v.name}</code>{/snippet}
+			{#snippet note()}<p>Used by: <UsedBy u={v.used_by} /></p><p><ManagedCell m={v.managed} /></p>{/snippet}
+		</Line>
 	{/snippet}
 	{#snippet cell(v, key)}
 		{#if key === 'name'}

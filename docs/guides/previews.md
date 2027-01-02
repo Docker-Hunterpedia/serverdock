@@ -38,13 +38,13 @@ Leave **Compose file (optional)** empty to preview the project's services as the
 
 ### 4. Give ServerDock access at your Git host
 
-**GitHub** uses the GitHub App (**All settings**, then **Builds**). An app made before previews existed needs two more things. At github.com, open **Settings**, **Developer settings**, **GitHub Apps**, then your app, then **Permissions & events**:
+**GitHub** uses the GitHub App (**Settings**, then **Builds**). An app made before previews existed needs two more things. At github.com, open **Settings**, **Developer settings**, **GitHub Apps**, then your app, then **Permissions & events**:
 
 1. Under repository permissions, set **Pull requests** to **Read-only**.
 2. Under subscribe to events, tick **Pull request**.
 3. Save, and accept the change for each installation.
 
-**GitLab and Gitea** need two git tokens that are stored in ServerDock first, under **All settings**, then **Builds** ([Git hosts](git-providers.md)). Then choose:
+**GitLab and Gitea** need two git tokens that are stored in ServerDock first, under **Settings**, then **Builds** ([Git hosts](git-providers.md)). Then choose:
 
 - **Token that fetches** (1): it reads the repository.
 - **Token that sends commit statuses (another one)** (2): it writes the result on the commit.
@@ -134,7 +134,7 @@ If you lost the secret, press **Replace secret**. The old one stops working at o
 
 ### 12. Open a pull request and look at the preview
 
-Open a pull request at your Git host, or push a commit to one. Then press **Refresh** on the Previews tab: the page does not update by itself. A preview that is made shows **Being made**, then **Ready**. Press **Open preview** (1) to open the app in a new tab. The button beside the address copies it (2).
+Open a pull request at your Git host, or push a commit to one. Then press **Refresh** (the button with two arrows) on the Previews tab: the page does not update by itself. A preview that is made shows **Being made**, then **Ready**. Press **Open preview** (1) to open the app in a new tab. The button beside the address copies it (2).
 
 ![Three previews. Highlighted: 1, Open preview of the ready one; 2, its address with the copy button.](images/previews-11-list.webp)
 

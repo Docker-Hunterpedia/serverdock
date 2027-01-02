@@ -171,7 +171,7 @@
 	{/if}
 
 	{#if list}
-		<h3 tabindex="-1" bind:this={listHeading}>Open terminals</h3>
+		<div class="listhead"><h3 tabindex="-1" bind:this={listHeading}>Open terminals</h3><button type="button" onclick={refresh}>Refresh the list</button></div>
 		<p class={said ? "txt" : "sr"} role="status">{#if failed}<StatusIcon name="error" />{/if} {said}</p>
 		{#if open.length === 0}
 			<p class="note">No terminal is open.</p>
@@ -189,11 +189,18 @@
 				{/each}
 			</ul>
 		{/if}
-		<div class="acts"><button type="button" onclick={refresh}>Refresh the list</button></div>
-	{/if}
+			{/if}
 </Card>
 
 <style>
+	/* The heading of the open terminals, with what reads them again. */
+	.listhead {
+		display: flex;
+		flex-wrap: wrap;
+		align-items: center;
+		justify-content: space-between;
+		gap: 0.5rem 1rem;
+	}
 	.off {
 		max-width: 34rem;
 	}

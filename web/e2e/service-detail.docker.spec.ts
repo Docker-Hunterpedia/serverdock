@@ -1,5 +1,5 @@
 import type { Page } from '@playwright/test';
-import { callAction, expect, expectNoAxeViolations, expireStepUp, letTheAccountAge, signIn, test, waitForDeploy } from './fixtures';
+import { callAction, expect, expectNoAxeViolations, expireStepUp, letTheAccountAge, signIn, test, waitForDeploy, appAction, inAppMenu, refreshApp, openPart } from './fixtures';
 import { DOCKER_SOCKET, TEST_APP_IMAGE, startServer, uniqueProject } from './server';
 
 // Plan 0004 step 13: the flows that deploy for real (rollback, restart, public port,
@@ -35,11 +35,11 @@ test.describe('Service detail with real Docker', () => {
 			await expect(page.locator('[data-row="1"]:visible').getByRole('button', { name: /Roll back/ })).toHaveCount(0);
 
 			// Redeploy: a new deploy of the same image; #1 becomes Replaced and can be rolled back to.
-			await page.getByRole('button', { name: 'Redeploy', exact: true }).click();
+			await (await inAppMenu(page, 'Redeploy')).click();
 			await dialog(page, `Redeploy ${ref}?`).getByRole('button', { name: 'Redeploy', exact: true }).click();
 			await expect(page.getByRole('status').filter({ hasText: 'Redeploy queued as deploy #2' })).toBeVisible();
 			await waitForDeploy(server, ref, 2);
-			await page.getByRole('button', { name: 'Refresh', exact: true }).click();
+			await refreshApp(page);
 			await expect(page.locator('[data-row="2"]:visible')).toContainText('● Live');
 			await expect(page.locator('[data-row="1"]:visible')).toContainText('○ Replaced');
 
@@ -48,12 +48,12 @@ test.describe('Service detail with real Docker', () => {
 			await dialog(page, `Roll back ${ref} to #1?`).getByRole('button', { name: 'Roll back to #1' }).click();
 			await expect(page.getByRole('status').filter({ hasText: 'Rollback to #1 queued as deploy #3' })).toBeVisible();
 			await waitForDeploy(server, ref, 3);
-			await page.getByRole('button', { name: 'Refresh', exact: true }).click();
+			await refreshApp(page);
 			await expect(page.locator('[data-row="3"]:visible')).toContainText('● Live');
-			await expect(page.locator('[data-row="3"]:visible').getByText('Rollback', { exact: true })).toBeVisible();
+			await expect(page.locator('[data-row="3"]:visible')).toContainText('Rollback');
 
 			// Restart: queued, then done.
-			await page.getByRole('button', { name: 'Restart', exact: true }).click();
+			await (await appAction(page, 'Restart')).click();
 			await dialog(page, `Restart ${ref}?`).getByRole('button', { name: 'Restart now' }).click();
 			await expect(page.getByRole('status').filter({ hasText: 'Restart queued' })).toBeVisible();
 			await expect.poll(() => server.query<{ state: string }>(`SELECT state FROM jobs WHERE kind = 'restart'`)[0]?.state, { timeout: 60_000 }).toBe('succeeded');
@@ -61,7 +61,7 @@ test.describe('Service detail with real Docker', () => {
 			// Public port: Cancel changes nothing; Confirm applies at once and the app answers.
 			const port = 30000 + Math.floor(Math.random() * 20000);
 			await page.getByRole('navigation', { name: 'Service sections' }).getByRole('link', { name: 'General' }).click();
-			await page.getByRole('navigation', { name: 'Settings of web' }).getByRole('link', { name: 'Networking' }).click();
+			await openPart(page, 'web', 'Networking');
 			await page.getByRole('textbox', { name: 'Public port' }).fill(String(port));
 			await page.getByRole('button', { name: 'Expose on this port' }).click();
 			await dialog(page, `Expose ${ref} on port ${port}?`).getByRole('button', { name: 'Cancel' }).click();
@@ -79,7 +79,7 @@ test.describe('Service detail with real Docker', () => {
 
 			// Delete: the exact target and no code; the Services list says it was queued.
 			expireStepUp(server);
-			await page.getByRole('navigation', { name: 'Settings of web' }).getByRole('link', { name: 'Danger zone' }).click();
+			await openPart(page, 'web', 'Danger zone');
 			await page.getByRole('button', { name: 'Delete service' }).click();
 			const d = dialog(page, `Delete ${ref}?`);
 			await d.getByLabel(`Type ${ref} to confirm`).fill(ref);
@@ -228,9 +228,9 @@ test.describe('Service detail with real Docker', () => {
 			await d.getByRole('button', { name: 'Roll back to #1' }).click();
 			await expect(page.getByRole('status').filter({ hasText: 'Rollback to #1 queued as deploy #4' })).toBeVisible();
 			await waitForDeploy(server, ref, 4);
-			await page.getByRole('button', { name: 'Refresh', exact: true }).click();
+			await refreshApp(page);
 			await expect(row(4)).toContainText('● Live');
-			await expect(row(4).getByText('Rollback', { exact: true })).toBeVisible();
+			await expect(row(4)).toContainText('Rollback');
 			await expect(row(2)).toContainText('○ Replaced');
 			// The rolled-back deploy itself can be a target later (it was live once it is replaced).
 			await expect(row(2).getByRole('button', { name: 'Roll back to #2' })).toBeVisible();

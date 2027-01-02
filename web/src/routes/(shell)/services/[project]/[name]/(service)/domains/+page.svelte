@@ -1,4 +1,6 @@
 <script lang="ts">
+	import Line from '../../../../../../../lib/Line.svelte';
+	import RefreshButton from '../../../../../../../lib/RefreshButton.svelte';
 	import Mark from '../../../../../../../lib/Mark.svelte';
 	// Service > Domains (plan 0006 step 12, UI item 1): the domains of one service with their
 	// HTTPS state. Loaded on navigation and by Refresh, and polled only while a domain is
@@ -27,10 +29,10 @@
 
 	const columns = [
 		{ key: 'domain', label: 'Domain' },
-		{ key: 'https', label: 'HTTPS' },
-		{ key: 'cert', label: 'Certificate' },
-		{ key: 'dns', label: 'DNS' },
-		{ key: 'details', label: 'Details' }
+		{ key: 'https', label: 'HTTPS', phone: 'state' },
+		{ key: 'cert', label: 'Certificate', phone: 'row' },
+		{ key: 'dns', label: 'DNS', phone: 'row' },
+		{ key: 'details', label: 'Details', phone: 'action' }
 	];
 
 	/** A poll's line goes to the status region only: it never clears an alert that is standing. */
@@ -120,7 +122,7 @@
 		<p class="note" data-testid="polling-stopped">Not checking any more. A domain is still setting up, so the list may be out of date.</p>
 	{/if}
 	{#if watch.stopped || (watch.loadError && watch.list)}
-		<div class="toolbar"><button type="button" onclick={() => watch.refresh(true)}>Refresh</button></div>
+		<div class="toolbar"><RefreshButton onclick={() => watch.refresh(true)} /></div>
 	{/if}
 
 	{#if !watch.list}
@@ -147,6 +149,22 @@
 		</div>
 	{:else}
 		<ResponsiveTable caption="Domains of {ctx.name}" hideCaption {columns} {rows} rowKey={(r: Domain) => r.name} rowLabel={(r: Domain) => r.name} empty="No domains.">
+			{#snippet phone(d: Domain)}
+				{const c = $derived(certificateText(d))}
+				{const dh = $derived(d.dns ? splitHeading(d.dns.message.heading, d.dns.message.code) : undefined)}
+				<Line facts={[d.primary && 'Primary', d.redirect_to && `sends visitors to ${d.redirect_to}`, c.main, c.sub, dh ? `DNS: ${dh.word}` : 'DNS not checked', d.unicode && `ASCII: ${d.name}`]}>
+					{#snippet name()}<a href={domainPath(ref, d.name)}><code>{nameOf(d)}</code></a>{/snippet}
+					{#snippet badge()}<DomainState domain={d} badge />{/snippet}
+					{#snippet note()}
+						{#if stateSub(d)}<p>{stateSub(d)}</p>{/if}
+						{#if !(retryAvailable(d) && isAdmin()) && d.retry_available_at && (d.code === 'acme_paused' || d.code === 'acme_paused_untried' || d.code === 'acme_rate_limited' || d.code === 'acme_identifier_paused')}<p>Try again now is available from {absoluteUTC(d.retry_available_at)}.</p>{/if}
+					{/snippet}
+					{#snippet action()}
+						{#if retryAvailable(d) && isAdmin()}<button type="button" class="line-button" onclick={() => retry(d)} aria-disabled={ctx.busy ? 'true' : undefined}>Try again now<span class="sr"> for {d.name}</span></button>
+						{:else if needsUpload(d) && isAdmin()}<a class="button line-button" href="{domainPath(ref, d.name)}/certificate">Upload certificate<span class="sr"> for {d.name}</span></a>{/if}
+					{/snippet}
+				</Line>
+			{/snippet}
 			{#snippet cell(d: Domain, key: string)}
 				{#if key === 'domain'}
 					<code>{#each breakable(nameOf(d)) as part, i (i)}{part}<wbr />{/each}</code>

@@ -8,6 +8,8 @@ export type Project<T extends Svc = Svc> = {
 	title: string;
 	/** The services of production; when it has none, those of the environments. */
 	services: T[];
+	/** Every service with its environments', as <project>/<service>. */
+	refs: string[];
 	total: number;
 	environments: number;
 	deploying: number;
@@ -42,6 +44,7 @@ export function groupProjects<T extends Svc>(services: T[], attention: (s: T) =>
 				name,
 				title: refs.find((r) => r.name === name)?.title ?? '',
 				services: own.length ? own : all,
+				refs: all.map((s) => `${s.project}/${s.name}`),
 				total: all.length,
 				environments: new Set([...all.map((s) => s.project), ...refs.filter((r) => (r.environment_of || r.name) === name).map((r) => r.name)]).size,
 				deploying: all.filter(isDeploying).length,

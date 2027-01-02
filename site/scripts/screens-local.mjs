@@ -17,7 +17,8 @@ const PHONE = { viewport: { width: 390, height: 844 }, deviceScaleFactor: 2, isM
 
 /** `to` scrolls the element with that text to the top before the capture. */
 const SHOTS = [
-	{ id: 'projects', path: '/', view: WIDE, widths: [900, 1600, 2304, 3200] }, // the whole width of the home page
+	{ id: 'home', path: '/', view: WIDE, widths: [900, 1600, 2304, 3200] }, // the whole width, for the home page of the website
+	{ id: 'projects', path: '/projects' },
 	{ id: 'canvas', path: '/projects/shop' },
 	{ id: 'service', path: '/services/shop/web' },
 	{ id: 'logs', path: '/services/shop/web/logs' },
@@ -32,7 +33,7 @@ const SHOTS = [
 	{ id: 'servers', path: '/servers' },
 	{ id: 'firewall', path: '/servers/local/firewall' },
 	{ id: 'docker', path: '/docker/containers' },
-	{ id: 'phone-projects', path: '/', phone: true },
+	{ id: 'phone-projects', path: '/projects', phone: true },
 	{ id: 'phone-service', path: '/services/shop/web', phone: true },
 ];
 

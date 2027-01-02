@@ -1,5 +1,5 @@
 import type { Page } from '@playwright/test';
-import { expect, expectNoAxeViolations, signIn, test } from './fixtures';
+import { expect, expectNoAxeViolations, signIn, test, inAppMenu } from './fixtures';
 import { deployFixture, deployGetFixture, mockAction, mockDeployLog, seedService, serviceFixture, stageRows } from './seed';
 import type { TestServer } from './server';
 
@@ -64,7 +64,8 @@ test('Resources: saving works, the warning is read with "Saved" above Deploy now
 });
 
 const open = async (page: Page, button: string) => {
-	await page.getByRole('button', { name: button, exact: true }).click();
+	// Redeploy is behind the "⋯" of the app's page.
+	await (button === 'Redeploy' ? await inAppMenu(page, button) : page.getByRole('button', { name: button, exact: true })).click();
 	await expect(dialog(page)).toBeVisible();
 };
 

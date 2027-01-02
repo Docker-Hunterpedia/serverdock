@@ -62,7 +62,7 @@ const outOfMemory = async (p) => {
 const attention = panel('Needs attention');
 
 export default [
-	['app-logs-1-open', '/', null, win, 975, [menu, shop]],
+	['app-logs-1-open', '/projects', null, win, 975, [menu, shop]],
 	['app-logs-2-service', '/projects/shop', canvas, main, 900, [(p) => p.locator('[data-service="web"]')]],
 	['app-logs-3-tab', '/services/shop/web', null, main, 420, [logsTab]],
 	['app-logs-4-start', '/services/shop/web/logs', null, panel('Live output'), undefined, [button('Start live output')]],

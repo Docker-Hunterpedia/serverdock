@@ -1,4 +1,5 @@
 <script lang="ts">
+	import Empty from '../../../../lib/Empty.svelte';
 	// Clone a project (plan 0038, track F) or add an environment (plan 0039): the same services under a new name. Nothing is deployed, and the answer lists
 	// what was left out or changed, so the person knows what to set before the first deploy.
 	import { goto } from '$app/navigation';
@@ -126,8 +127,8 @@
 </svelte:head>
 
 <nav aria-label="Breadcrumb">
-	<ol class="crumbs">
-		<li><a href="/">Projects</a></li>
+	<ol class={['crumbs', from && 'onbar']}>
+		<li><a href="/projects">Projects</a></li>
 		{#if asEnv && from}<li><a href="/services/environments?project={encodeURIComponent(from)}">Environments of {from}</a></li>{/if}
 		<li><span aria-current="page">{asEnv ? 'Add an environment' : 'Clone a project'}</span></li>
 	</ol>
@@ -158,7 +159,7 @@
 		</div>
 	</Card>
 {:else if !from}
-	<p>Choose the project first: open <a href="/services">Services</a> and use “Environments” under it.</p>
+	<Empty icon="overview"><p>Choose the project first: open Services and use “Environments” under it.</p><p><a class="button" href="/services">Go to Services</a></p></Empty>
 {:else}
 	<form novalidate onsubmit={submit} class="narrow" aria-busy={busy} data-hold={busy}>
 		<Card id="clone" title={asEnv ? 'New environment' : 'New project'} landmark={false}>

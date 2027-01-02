@@ -1,6 +1,6 @@
 import { createHmac } from 'node:crypto';
 import type { Page } from '@playwright/test';
-import { expect, expectNoAxeViolations, expireStepUp, signIn, test } from './fixtures';
+import { expect, expectNoAxeViolations, expireStepUp, inAppMenu, signIn, test } from './fixtures';
 import { seedService } from './seed';
 import type { Admin, TestServer } from './server';
 
@@ -79,7 +79,7 @@ test('the steps in order: image, hook with its secret, what to build, environmen
 	await expect(box).toContainText(secret);
 	// A Refresh that fails keeps the secret and its checkbox where they are.
 	await page.route('**/api/v1/actions/image_hooks.get', (route) => route.fulfill({ status: 409, contentType: 'application/json', body: JSON.stringify({ error: { code: 'conflict', message: 'the panel is restarting' } }) }));
-	await page.getByRole('button', { name: 'Refresh', exact: true }).first().click();
+	await (await inAppMenu(page, 'Refresh')).click();
 	await expect(card).toContainText('Status unknown: could not read the deploy hook.');
 	await expect(box).toContainText(secret);
 	await expect(box.getByRole('checkbox', { name: 'I have saved the secret' })).toBeVisible();
@@ -151,7 +151,7 @@ test('a refused request is said with its reason; building here again deletes the
 		headers: { 'Content-Type': 'application/json', 'X-ServerDock-Timestamp': ts, 'X-ServerDock-Delivery': 'run-0001', 'X-ServerDock-Signature': `sha256=${signature}` }
 	});
 	expect(sent.status()).toBeLessThan(500);
-	await page.getByRole('button', { name: 'Refresh', exact: true }).first().click();
+	await (await inAppMenu(page, 'Refresh')).click();
 	await expect(card.getByTestId('ci-refused')).toContainText("not of this app's repository");
 	await expect(card.getByTestId('ci-last')).not.toHaveText('None yet');
 	await expectNoAxeViolations(page, 'the CI steps, a refusal');

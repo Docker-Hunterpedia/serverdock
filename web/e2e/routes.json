@@ -21,6 +21,7 @@
 	"(shell)/infrastructure": {"group": "server", "at": "/infrastructure"},
 	"(shell)/moves": {"group": "server", "at": "/moves"},
 	"(shell)/moves/[id]": {"group": "server", "at": "/moves/1"},
+	"(shell)/projects": {"group": "apps", "at": "/projects"},
 	"(shell)/projects/[project]": {"group": "apps", "at": "/projects/shop"},
 	"(shell)/projects/[project]/grid": {"group": "apps", "at": "/projects/shop/grid"},
 	"(shell)/projects/[project]/previews": {"group": "apps", "at": "/projects/shop/previews"},

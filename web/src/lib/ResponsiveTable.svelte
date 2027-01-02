@@ -3,8 +3,14 @@
 	// the same rows as stacked cards (each card a list of labelled values). Both are
 	// in the DOM; CSS shows one, so each is exposed with the right semantics.
 	import { untrack, type Snippet } from 'svelte';
+	import { screen } from './screen.svelte';
 
-	type Column = { key: string; label: string };
+	/** What a column is on a phone, where each row is a few short lines: the name's line holds `state` and one `action`;
+	 *  `detail` is a grey line under it; `inline` facts share one line; `row` (the default) is a line of its own; `actions`
+	 *  are buttons at the end. A value that says nothing (a dash, "Not applicable") is left out there. The first column is
+	 *  always the name. */
+	type PhoneRole = 'state' | 'action' | 'detail' | 'inline' | 'row' | 'actions';
+	type Column = { key: string; label: string; /** A PhoneRole (a string, so a list built in a script needs no cast). */ phone?: string };
 	type Props = {
 		caption: string;
 		columns: Column[];
@@ -22,8 +28,10 @@
 		/** One class per column, for a shared fixed width set in the page's own CSS (never an inline style). With it the
 		 *  table is laid out fixed: it is never wider than its box, and a long value is cut by the cell's own rule. */
 		colClasses?: string[];
+		/** What a row is on a phone: lines designed for this list (lib/Line.svelte), in place of labelled values. */
+		phone?: Snippet<[Row]>;
 	};
-	let { caption, columns, rows, rowKey, rowLabel, cell, empty, hideCaption = false, cardsWhenTight = false, colClasses }: Props = $props();
+	let { caption, columns, rows, rowKey, rowLabel, cell, empty, hideCaption = false, cardsWhenTight = false, colClasses, phone }: Props = $props();
 
 	// One id per instance: the Services page renders a table for every project.
 	const uid = $props.id();
@@ -33,6 +41,26 @@
 	// The table scrolls inside its own box when it is wider than the content area (the width depends on the system
 	// font). The cue shows only while that is true; it is text, so forced colours cannot remove it.
 	let overflows = $state(false);
+	const ORDER: PhoneRole[] = ['state', 'action', 'detail', 'inline', 'row', 'actions'];
+	const roleOf = (c: Column): PhoneRole => (c.phone as PhoneRole | undefined) ?? (c.key === 'actions' ? 'actions' : c.key === 'state' || c.key === 'status' ? 'state' : 'row');
+	// On a phone the fields stand in the order they are read in; a wide screen keeps the order of the columns.
+	const fields = $derived(screen.wide ? columns.slice(1) : columns.slice(1).toSorted((a, b) => ORDER.indexOf(roleOf(a)) - ORDER.indexOf(roleOf(b))));
+	// A value that says nothing takes no line on a phone. Cells fill in late, so the list is watched.
+	function blanks(list: HTMLUListElement) {
+		// A short value with its label takes half the line, so that a card does not stand half empty.
+		const mark = () => {
+			for (const dd of list.querySelectorAll('dd')) {
+				const text = dd.textContent?.trim() ?? '';
+				const plain = !dd.querySelector('a, button, input, select, svg, img, meter');
+				dd.parentElement?.classList.toggle('nil', plain && /^(—|–|-|Not applicable|None published)?$/.test(text));
+				dd.parentElement?.classList.toggle('short', plain && text.length <= 18);
+			}
+		};
+		mark();
+		const mo = new MutationObserver(mark);
+		mo.observe(list, { subtree: true, childList: true, characterData: true });
+		return () => mo.disconnect();
+	}
 	// With cardsWhenTight the overflowing table is not scrolled but swapped for the cards. It stays in the layout,
 	// invisible and out of the accessibility tree (visibility: hidden), across the same width, laid out at its
 	// min-content width, so the switch back compares that width with the container's and never the table's own
@@ -85,8 +113,14 @@
 
 {#if rows.length === 0}
 	<p class="empty-note">{empty}</p>
+{:else if phone && !screen.wide}
+	<ul class="lines" role="list" aria-label={caption}>
+		{#each rows as r (rowKey(r))}
+			<li data-row={rowKey(r)}>{@render phone(r)}</li>
+		{/each}
+	</ul>
 {:else}
-	<div class={['tables', { tight, dense: cardsWhenTight, fixed: !!colClasses }]}>
+	<div class={['tables', { tight, dense: cardsWhenTight, fixed: !!colClasses, 'acts-end': /^(Actions?|Details)$/.test(columns[columns.length - 1]?.label ?? '') }]}>
 	<p class="scroll-cue" id={cueId} hidden={!overflows || cardsWhenTight}>Scroll sideways for more columns</p>
 	<!-- A focusable, named group: a keyboard user can scroll it with the arrow keys even when no cell holds a link
 	     (the Settings tables). role="group", not "region", so many tables do not each become a landmark. -->
@@ -109,13 +143,13 @@
 		</tbody>
 	</table>
 	</div>
-	<ul class="cards" role="list" aria-label={caption}>
+	<ul class="cards" role="list" aria-label={caption} {@attach blanks}>
 		{#each rows as r (rowKey(r))}
 			<li data-row={rowKey(r)}>
 				<p class="card-title">{@render cell(r, columns[0].key, 'cards')}</p>
 				<dl>
-					{#each columns.slice(1) as c (c.key)}
-						<div><dt>{c.label}</dt><dd>{@render cell(r, c.key, 'cards')}</dd></div>
+					{#each fields as c (c.key)}
+						<div class="f-{roleOf(c)}"><dt>{c.label}</dt><dd>{@render cell(r, c.key, 'cards')}</dd></div>
 					{/each}
 				</dl>
 			</li>
@@ -187,7 +221,7 @@
 	td {
 		text-align: left;
 		vertical-align: middle;
-		padding: 0.625rem 0.75rem;
+		padding: 0.4375rem 0.75rem;
 		border-bottom: 1px solid var(--line);
 		/* Break between words; "anywhere" would also shrink the column's minimum width and split headings mid-word. */
 		overflow-wrap: break-word;
@@ -228,7 +262,7 @@
 	}
 	.cards li {
 		border: 1px solid var(--line);
-		border-radius: 0.75rem;
+		border-radius: 0.625rem;
 		/* the sides do not grow with the text on a small screen */
 		padding: 0.75rem min(1rem, 5vw);
 		background: var(--surface);
@@ -284,6 +318,169 @@
 		}
 		.cards {
 			display: grid;
+			gap: var(--gap);
 		}
+		/* A row: the name and its state, a grey line, the facts in one line, then "label value" lines. */
+		.cards li {
+			position: relative;
+			display: flex;
+			flex-wrap: wrap;
+			align-items: center;
+			column-gap: 0.75rem;
+			row-gap: 0.25rem;
+			min-width: 0;
+			padding: 0.875rem;
+			border-radius: 0.75rem;
+			line-height: 1.4;
+		}
+		.card-title {
+			flex: 1 1 7rem;
+			min-width: 0;
+			margin: 0;
+			font-weight: 600;
+		}
+		dl,
+		dl .nil {
+			display: contents;
+		}
+		dl .nil > * {
+			display: none;
+		}
+		dl div {
+			flex: 0 0 100%;
+			align-items: baseline;
+			gap: 0 0.5rem;
+			min-width: 0;
+			padding: 0;
+		}
+		/* A value under its label: short ones stand two to a line, so that a card does not stand half empty. */
+		dl .f-row {
+			display: block;
+			flex: 1 1 100%;
+		}
+		.f-row :global(.nw) {
+			white-space: normal;
+		}
+		dl .f-row.short {
+			flex: 1 1 calc(50% - 0.5rem);
+		}
+		/* The facts in one line never join the name's line. */
+		.cards li::after {
+			content: '';
+			flex: 0 0 100%;
+			order: 1;
+			height: 0;
+			margin-top: -0.25rem;
+		}
+		.f-detail,
+		.f-inline,
+		.f-row,
+		.f-actions {
+			order: 2;
+		}
+		dt {
+			flex: none;
+			max-width: 100%;
+		}
+		dt,
+		.f-detail dd {
+			color: var(--muted);
+			font-size: 0.8125rem;
+		}
+		dd {
+			flex: 0 1 auto;
+			max-width: 100%;
+		}
+		/* The state, the grey line and the buttons say what they are by themselves. */
+		.f-state dt,
+		.f-action dt,
+		.f-detail dt,
+		.f-actions dt {
+			position: absolute;
+			width: 1px;
+			height: 1px;
+			overflow: hidden;
+			clip-path: inset(50%);
+			white-space: nowrap;
+		}
+		.f-state,
+		.f-action,
+		dl .f-inline {
+			flex: 0 1 auto;
+			max-width: 100%;
+		}
+		/* A button on the name's line stands at its end in every row: the state gives way, not the button. */
+		.f-action {
+			flex: none;
+			margin-left: auto;
+		}
+		.cards li:has(.f-action) .card-title {
+			flex-basis: 4rem;
+		}
+		.cards li:has(.f-action) .f-state {
+			max-width: 42%;
+		}
+		.f-state {
+			align-items: center;
+		}
+		.f-detail dd,
+		.f-actions dd {
+			flex: 1 1 100%;
+		}
+		.f-inline {
+			align-items: center;
+		}
+		.f-actions {
+			margin-top: 0.25rem;
+		}
+		/* The name's link covers the row; what else can be pressed stays above it. */
+		.card-title :global(a)::after {
+			content: '';
+			position: absolute;
+			inset: 0;
+		}
+		dd :global(:is(a, button, input, select, summary, details, label)) {
+			position: relative;
+			z-index: 1;
+		}
+		/* Inside a card the rows are parted by a line: no second border and no second padding. */
+		:global(.panel-body) .cards {
+			gap: 0;
+		}
+		:global(.panel-body) .cards li {
+			padding: 0.75rem 0;
+			border-width: 1px 0 0;
+			border-radius: 0;
+		}
+		:global(.panel-body) .cards li:first-child {
+			padding-top: 0;
+			border-top: 0;
+		}
+		:global(.panel-body) .cards li:last-child {
+			padding-bottom: 0;
+		}
+	}
+	.lines {
+		margin: 0;
+		padding: 0;
+		list-style: none;
+	}
+	.lines li {
+		padding: 0.875rem 0;
+		border-top: 1px solid var(--line);
+	}
+	.lines li:first-child {
+		border-top: 0;
+		padding-top: 0.125rem;
+	}
+	.lines li:last-child {
+		padding-bottom: 0.125rem;
+	}
+	/* What stands above or below the list keeps a line's distance from it. */
+	:global(*) + .lines li:first-child {
+		padding-top: 0.875rem;
+	}
+	.lines:has(+ :global(*)) li:last-child {
+		padding-bottom: 0.875rem;
 	}
 </style>

@@ -71,7 +71,7 @@ Press **Services** (1). The list opens on the **Important** services: ServerDock
 
 ### 6. Open the menu of the service
 
-Press **⋯** at the end of its row. Choose **Start**, **Stop** or **Restart**, or **View log**. Only what can be done now is listed.
+Press **⋯** at the end of its row. Choose **Start**, **Stop** or **Restart**, or **View log**. Only what can be done now is listed. A row where only one thing can be done has that button itself instead of **⋯**.
 
 ![The list of services with the menu of ssh open and Restart highlighted.](images/your-server-7-service-menu.webp)
 

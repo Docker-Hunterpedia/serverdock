@@ -359,7 +359,7 @@ test.describe('Server (Linux) updates', () => {
 		await serve(page, cur);
 		const card = await open(page, server, admin, server);
 		await expect(card.getByTestId('host-pending')).toBeVisible();
-		const menu = page.getByRole('button', { name: 'Server', exact: true });
+		const menu = page.locator('#main').getByRole('button', { name: 'Server', exact: true });
 		const pick = async () => {
 			await menu.click();
 			await page.getByRole('button', { name: 'Restart server', exact: true }).click();

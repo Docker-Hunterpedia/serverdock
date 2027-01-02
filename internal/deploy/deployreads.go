@@ -17,7 +17,7 @@ import (
 	"github.com/Docker-Hunterpedia/serverdock/internal/store"
 )
 
-// deploys.list, deploys.get and deploys.log (plan 0004 step 11): the reads of the
+// deploys.list, deploys.recent, deploys.get and deploys.log (plan 0004 step 11): the reads of the
 // deploy history, the live progress of a pull and the deploy log.
 
 // DeployReadDeps is what the deploy reads need.
@@ -85,6 +85,37 @@ type DeployItem struct {
 type DeploysListOut struct {
 	Service string       `json:"service"`
 	Deploys []DeployItem `json:"deploys"`
+}
+
+// DeploysRecentIn is the input of deploys.recent.
+type DeploysRecentIn struct {
+	Limit int `json:"limit,omitempty" doc:"how many deploys, newest first (1 to 20; default 8)"`
+}
+
+// Validate implements actions.Validator.
+func (in DeploysRecentIn) Validate() error {
+	if in.Limit < 0 || in.Limit > 20 {
+		return errors.New("limit must be between 1 and 20")
+	}
+	return nil
+}
+
+// RecentDeploy is one deploy in deploys.recent: what the Home page shows of it.
+type RecentDeploy struct {
+	Service    string `json:"service" doc:"<project>/<service>"`
+	Number     int    `json:"number"`
+	Kind       string `json:"kind" doc:"deploy, redeploy, rollback or auto_update"`
+	Status     string `json:"status" doc:"queued, running, succeeded, failed, cancelled or superseded"`
+	ImageRef   string `json:"image_ref,omitempty"`
+	Active     bool   `json:"active" doc:"this is the service's live deploy"`
+	CreatedAt  string `json:"created_at"`
+	StartedAt  string `json:"started_at,omitempty"`
+	FinishedAt string `json:"finished_at,omitempty"`
+}
+
+// DeploysRecentOut is the output of deploys.recent.
+type DeploysRecentOut struct {
+	Deploys []RecentDeploy `json:"deploys"`
 }
 
 // DeploysGetIn is the input of deploys.get and deploys.log.
@@ -174,7 +205,7 @@ type DeploysLogOut struct {
 
 type deployReads struct{ DeployReadDeps }
 
-// RegisterDeployReadActions registers deploys.list, deploys.get and deploys.log.
+// RegisterDeployReadActions registers deploys.list, deploys.recent, deploys.get and deploys.log.
 // It panics on a missing database (a wiring bug fails at start).
 func RegisterDeployReadActions(r *actions.Registry, deps DeployReadDeps) {
 	if deps.DB == nil {
@@ -186,6 +217,13 @@ func RegisterDeployReadActions(r *actions.Registry, deps DeployReadDeps) {
 		Risk: actions.RiskRead, Scope: actions.ScopeRead,
 		Execute: func(ctx context.Context, c actions.Call, in DeploysListIn) (DeploysListOut, error) {
 			return d.list(ctx, in, c.Actor.Kind() == actions.KindUser)
+		},
+	})
+	actions.Register(r, actions.Def[DeploysRecentIn, DeploysRecentOut]{
+		Name: "deploys.recent", Summary: "The newest deploys of all services, for the Home page.",
+		Risk: actions.RiskRead, Scope: actions.ScopeRead,
+		Execute: func(ctx context.Context, _ actions.Call, in DeploysRecentIn) (DeploysRecentOut, error) {
+			return d.recent(ctx, in)
 		},
 	})
 	actions.Register(r, actions.Def[DeploysGetIn, DeploysGetOut]{
@@ -252,6 +290,30 @@ func (d *deployReads) serviceID(ctx context.Context, ref string) (int64, error) 
 		return 0, actions.NotFound("no service %s/%s", project, name)
 	}
 	return id, err
+}
+
+// recent reads the newest rows by id, so it never walks the whole history.
+func (d *deployReads) recent(ctx context.Context, in DeploysRecentIn) (DeploysRecentOut, error) {
+	limit := in.Limit
+	if limit == 0 {
+		limit = 8
+	}
+	out := DeploysRecentOut{Deploys: []RecentDeploy{}}
+	rows, err := d.DB.R.QueryContext(ctx, `SELECT p.name || '/' || s.name, d.number, d.kind, d.status, COALESCE(json_extract(d.snapshot_json, '$.image_ref'), ''),
+		COALESCE(d.id = s.active_deploy_id, 0), d.created_at, COALESCE(d.started_at, ''), COALESCE(d.finished_at, '')
+		FROM deploys d JOIN services s ON s.id = d.service_id JOIN projects p ON p.id = s.project_id ORDER BY d.id DESC LIMIT ?`, limit)
+	if err != nil {
+		return out, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var r RecentDeploy
+		if err := rows.Scan(&r.Service, &r.Number, &r.Kind, &r.Status, &r.ImageRef, &r.Active, &r.CreatedAt, &r.StartedAt, &r.FinishedAt); err != nil {
+			return out, err
+		}
+		out.Deploys = append(out.Deploys, r)
+	}
+	return out, rows.Err()
 }
 
 func (d *deployReads) list(ctx context.Context, in DeploysListIn, withNames bool) (DeploysListOut, error) {

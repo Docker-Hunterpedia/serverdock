@@ -1,5 +1,5 @@
 <script lang="ts" module>
-	export type NavIcon = 'unlock' | 'eye' | 'eyeoff' | 'overview' | 'services' | 'databases' | 'docker' | 'shield' | 'settings' | 'signout' | 'menu' | 'close' | 'sun' | 'moon' | 'monitor' | 'collapse' | 'expand' | 'servers' | 'lockshield' | 'key' | 'globe' | 'lock' | 'cert' | 'bell' | 'pkg' | 'wrench' | 'archive' | 'refresh' | 'disk' | 'people' | 'phone' | 'chevron' | 'plus' | 'search' | 'list' | 'more' | 'book' | 'download' | 'arrange' | 'fit' | 'play' | 'stop' | 'external' | 'copy';
+	export type NavIcon = 'unlock' | 'eye' | 'eyeoff' | 'overview' | 'services' | 'databases' | 'docker' | 'shield' | 'settings' | 'signout' | 'menu' | 'close' | 'sun' | 'moon' | 'monitor' | 'collapse' | 'expand' | 'servers' | 'lockshield' | 'key' | 'globe' | 'lock' | 'cert' | 'bell' | 'pkg' | 'wrench' | 'archive' | 'refresh' | 'disk' | 'people' | 'phone' | 'chevron' | 'plus' | 'search' | 'list' | 'more' | 'book' | 'download' | 'arrange' | 'fit' | 'play' | 'stop' | 'external' | 'copy' | 'info' | 'up' | 'restart' | 'terminal' | 'import' | 'broom' | 'link' | 'chart' | 'code' | 'clock' | 'palette' | 'home' | 'question' | 'filter';
 </script>
 
 <script lang="ts">
@@ -10,7 +10,16 @@
 </script>
 
 <svg class="icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false">
-	{#if name === 'overview'}
+	{#if name === 'palette'}
+		<path d="M12 3a9 9 0 1 0 0 18c1.2 0 1.9-.8 1.9-1.8 0-1.2-1-1.5-1-2.6 0-.9.7-1.6 1.7-1.6H17a4 4 0 0 0 4-4c0-4.4-4-8-9-8Z" />
+		<path d="M7.5 12h.01M9.5 8h.01M14 7.5h.01" />
+	{:else if name === 'question'}
+		<circle cx="12" cy="12" r="9" />
+		<path d="M9.5 9.5a2.5 2.5 0 1 1 3.5 2.3c-.7.3-1 .8-1 1.5v.4M12 17h.01" />
+	{:else if name === 'home'}
+		<path d="M3 11 12 4l9 7" />
+		<path d="M5 10v10h14V10M10 20v-5h4v5" />
+	{:else if name === 'overview'}
 		<rect x="3" y="3" width="7" height="7" rx="1.5" />
 		<rect x="14" y="3" width="7" height="7" rx="1.5" />
 		<rect x="3" y="14" width="7" height="7" rx="1.5" />
@@ -35,7 +44,27 @@
 		<circle cx="12" cy="12" r="3" />
 		<path d="M12 2v3M12 19v3M2 12h3M19 12h3M4.9 4.9l2.1 2.1M17 17l2.1 2.1M4.9 19.1L7 17M17 7l2.1-2.1" />
 	{:else if name === 'signout'}
-		<path d="M14 4h5v16h-5M10 8l-4 4 4 4M6 12h10" />
+		<path d="M10 4H5v16h5M15 8l4 4-4 4M19 12H9" />
+	{:else if name === 'chart'}
+		<path d="M4 20V10M10 20V4M16 20v-7M21 20H3" />
+	{:else if name === 'code'}
+		<path d="m8 7-5 5 5 5M16 7l5 5-5 5" />
+	{:else if name === 'clock'}
+		<circle cx="12" cy="12" r="9" /><path d="M12 7v5l3 2" />
+	{:else if name === 'info'}
+		<circle cx="12" cy="12" r="9" /><path d="M12 11v5M12 8h.01" />
+	{:else if name === 'up'}
+		<path d="M12 20V5M6 11l6-6 6 6" />
+	{:else if name === 'restart'}
+		<path d="M4 12a8 8 0 1 0 2.4-5.7M4 4v5h5" />
+	{:else if name === 'terminal'}
+		<rect x="3" y="4" width="18" height="16" rx="2" /><path d="m7 9 3 3-3 3M13 15h4" />
+	{:else if name === 'import'}
+		<path d="M14 3H6v18h12V7zM14 3v4h4M12 11v6M9 14l3 3 3-3" />
+	{:else if name === 'broom'}
+		<path d="M19 4l-6 7M9 10c3-2 7 1 6 5l-3 5H5c2-2 2-7 4-10z" />
+	{:else if name === 'link'}
+		<path d="M10 14a4 4 0 0 0 6 0l3-3a4 4 0 0 0-6-6l-1 1M14 10a4 4 0 0 0-6 0l-3 3a4 4 0 0 0 6 6l1-1" />
 	{:else if name === 'arrange'}
 		<rect x="3" y="3" width="7" height="7" rx="1" /><rect x="14" y="3" width="7" height="7" rx="1" /><rect x="14" y="14" width="7" height="7" rx="1" /><rect x="3" y="14" width="7" height="7" rx="1" />
 	{:else if name === 'fit'}
@@ -105,6 +134,8 @@
 		<path d="M20 11a8 8 0 0 0-14.3-4.3L4 8.5M4 4v4.5h4.5M4 13a8 8 0 0 0 14.3 4.3l1.7-1.8M20 20v-4.5h-4.5" />
 	{:else if name === 'people'}
 		<circle cx="9" cy="8" r="3.5" /><path d="M3 20v-1a6 6 0 0 1 12 0v1M16 5a3.5 3.5 0 0 1 0 6.5M18 14.5a5 5 0 0 1 3 4.5v1" />
+	{:else if name === 'filter'}
+		<path d="M4 6h16M7 12h10M10 18h4" />
 	{:else if name === 'chevron'}
 		<path d="m6 9 6 6 6-6" />
 	{:else if name === 'plus'}

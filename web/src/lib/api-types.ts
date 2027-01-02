@@ -1823,6 +1823,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/actions/deploys.recent": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** The newest deploys of all services, for the Home page. */
+        post: operations["deploys.recent"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/actions/dns.address_set": {
         parameters: {
             query?: never;
@@ -3838,7 +3855,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** The five busiest services right now: CPU (% of one core) and memory from the newest sample of the last minute. Unknown figures are left out. */
+        /** The five busiest services right now: CPU (% of one core) and memory from the newest sample of the last minute. Unknown figures are left out. With all, every measured service and its containers. */
         post: operations["metrics.top"];
         delete?: never;
         options?: never;
@@ -10512,6 +10529,27 @@ export interface components {
             text?: string;
             truncated?: boolean;
         };
+        DeploysRecentInput: {
+            /** @description how many deploys, newest first (1 to 20; default 8) */
+            limit?: number;
+        };
+        DeploysRecentOutput: {
+            deploys: {
+                /** @description this is the service's live deploy */
+                active: boolean;
+                created_at: string;
+                finished_at?: string;
+                image_ref?: string;
+                /** @description deploy, redeploy, rollback or auto_update */
+                kind: string;
+                number: number;
+                /** @description <project>/<service> */
+                service: string;
+                started_at?: string;
+                /** @description queued, running, succeeded, failed, cancelled or superseded */
+                status: string;
+            }[];
+        };
         DnsAddressSetInput: {
             ipv4?: string;
             /** @description both empty forgets the address */
@@ -14900,11 +14938,25 @@ export interface components {
             /** @description 15 for 1h, 60 for 24h, 600 for 30d */
             step_s: number;
         };
-        MetricsTopInput: Record<string, never>;
+        MetricsTopInput: {
+            /** @description true: every service that is measured, and each of their containers, instead of the five busiest */
+            all?: boolean;
+        };
         MetricsTopOutput: {
             /** @description false when the collector is off */
             collected: boolean;
-            /** @description at most 5 services, by CPU (highest first, unknown last), then memory */
+            /** @description with all: the running containers of these services */
+            containers?: {
+                /** @description CPU as a percentage of one core, one decimal; left out when not read */
+                cpu_pct?: number | null;
+                /** @description the container's full id */
+                id: string;
+                /** @description memory without the page cache, in bytes; left out when not read */
+                mem_bytes?: number | null;
+                /** @description the service's memory limit, in bytes, when it has one; left out for an extra process */
+                mem_limit_bytes?: number | null;
+            }[];
+            /** @description by CPU (highest first, unknown last), then memory: at most 5 services, or all measured ones with all */
             items: {
                 /** @description CPU as a percentage of one core, one decimal; left out when not read */
                 cpu_pct?: number | null;
@@ -14915,6 +14967,8 @@ export interface components {
                 /** @description <project>/<service> */
                 service: string;
             }[];
+            /** @description with all: the server's memory, in bytes; left out when not read */
+            mem_total_bytes?: number | null;
             note?: string;
         };
         MovesBackPlanInput: {
@@ -40059,6 +40113,123 @@ export interface operations {
                         /** @enum {string} */
                         audit: "recorded" | "unrecorded" | "not_audited";
                         data?: components["schemas"]["DeploysLogOutput"];
+                        plan?: {
+                            steps?: string[];
+                            summary?: string;
+                        };
+                        request_id: string;
+                    };
+                };
+            };
+            /** @description Error (invalid_input). */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (unauthenticated, token_expired, idle_expired, absolute_expired or revoked). */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (denied, mfa_required, confirm, csrf or origin). */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (unknown_action or not_found). */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (conflict or needs_ack). */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (misdirected). */
+            421: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (rate_limited). */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (action_failed). */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (audit_unavailable, busy or unavailable). */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    "deploys.recent": {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description 1: report what the action would do, run nothing (only for actions with a dry run) */
+                "SD-Dry-Run"?: "1";
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["DeploysRecentInput"];
+            };
+        };
+        responses: {
+            /** @description The action ran (or, with SD-Dry-Run, its plan). */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @enum {string} */
+                        audit: "recorded" | "unrecorded" | "not_audited";
+                        data?: components["schemas"]["DeploysRecentOutput"];
                         plan?: {
                             steps?: string[];
                             summary?: string;

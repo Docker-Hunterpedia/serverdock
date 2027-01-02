@@ -60,7 +60,7 @@ test.describe('SSH protection', () => {
 		await expect(page.getByRole('heading', { name: 'SSH protection', exact: true })).toBeVisible();
 		await expect(page.getByRole('heading', { name: 'Password sign-in' })).toBeVisible();
 		await expect(page.getByText('214 connections did not get in.')).toBeVisible();
-		await expect(page.getByRole('link', { name: /Guide/ })).toHaveAttribute('href', /\/docs\/guides\/ssh-protection\/$/);
+		await expect(page.locator('#main').getByRole('link', { name: /Guide/ })).toHaveAttribute('href', /\/docs\/guides\/ssh-protection\/$/);
 		await noScroll(page);
 		await expectNoAxeViolations(page, 'SSH protection');
 	});

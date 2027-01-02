@@ -1,4 +1,7 @@
 <script lang="ts">
+	import { reveal } from '../../../../lib/reveal';
+	import Empty from '../../../../lib/Empty.svelte';
+	import Icon, { type NavIcon } from '../../../../lib/Icon.svelte';
 	// The head of one server's page, its menus and its tabs (plan 0049 S6). What only the server that ServerDock runs on
 	// has (services, logs, updates, …) says so on the tabs of another server.
 	import { page } from '$app/state';
@@ -7,6 +10,7 @@
 	import Card from '../../../../lib/Card.svelte';
 	import GuideLink from '../../../../lib/GuideLink.svelte';
 	import PageHeading from '../../../../lib/PageHeading.svelte';
+	import { screen } from '../../../../lib/screen.svelte';
 	import StatusIcon from '../../../../lib/StatusIcon.svelte';
 	import { runs } from '../../../../lib/host/run.svelte';
 	import { ApiError } from '../../../../lib/api';
@@ -33,6 +37,7 @@
 		['/terminal', 'Terminal'],
 		['/settings', 'Settings']
 	];
+	const ICONS: Record<string, NavIcon> = { '': 'info', '/services': 'services', '/logs': 'list', '/firewall': 'shield', '/updates': 'up', '/disk': 'disk', '/terminal': 'terminal', '/settings': 'settings' };
 	const tabTitle = $derived(TABS.find((t) => t[0] === sub)?.[1] ?? '');
 	const s = $derived(srv.name === name ? srv.s : undefined);
 	const mark = $derived(s ? statusMark(s.status, !!s.token_expires_at && new Date(s.token_expires_at).getTime() <= Date.now()) : undefined);
@@ -104,25 +109,27 @@
 <svelte:head>{#if missing}<title>Server not found · ServerDock</title>{:else if sub !== '' && !local}<title>{label} · Servers · ServerDock</title>{/if}</svelte:head>
 
 {#if missing}
-	<PageHeading>Server not found</PageHeading>
-	<p>There is no server called <code>{name}</code>. It may have been removed.</p>
-	<p><a class="button" href="/servers">Back to Servers</a></p>
+	<Empty>
+		<PageHeading>Server not found</PageHeading>
+		<p>There is no server called <code>{name}</code>. It may have been removed.</p>
+		<p><a class="button" href="/servers">Back to Servers</a></p>
+	</Empty>
 {:else}
 	{#if !srv.gone}
 		<div class="head server-head">
 			<div>
 				<p class="eyebrow"><a href="/infrastructure">Infrastructure</a> / <a href="/servers">Servers</a></p>
 				<PageHeading>{label}<span class="sr">, {tabTitle}</span> {#if mark}<Badge symbol={mark.symbol} icon={mark.icon} word={mark.word} tone={s?.status === 'instance_changed' ? 'strong' : s?.status === 'revoked' || s?.status === 'pending' ? 'dashed' : 'normal'} />{/if}</PageHeading>
-				{#if facts.length}<ul class="facts" role="list" data-testid="server-facts">{#each facts as f, i (i)}<li>{f}</li>{/each}</ul>{/if}
+				{#if facts.length}<ul class="facts" role="list" data-testid="server-facts" title={facts.join(' · ')}>{#each facts as f, i (i)}<li>{f}</li>{/each}</ul>{/if}
 			</div>
 			<div class="actions">
 				{#if local}<ServerMenus />{/if}
 				<GuideLink href={sub === '/firewall' ? docUrl('guides/firewall/') : docUrl('guides/your-server/')} about="this page" />
 			</div>
 		</div>
-		<nav aria-label="{label} pages" class="tabstrip" bind:this={strip}>
+		<nav aria-label="{label} pages" class="tabstrip" {@attach reveal} bind:this={strip}>
 			<ul role="list">
-				{#each TABS as [at, title] (at)}<li><a href="{base}{at}" aria-current={sub === at ? 'page' : undefined}>{title}</a></li>{/each}
+				{#each TABS as [at, title] (at)}<li><a href="{base}{at}" aria-current={sub === at ? 'page' : undefined}><Icon name={ICONS[at]} />{title}</a></li>{/each}
 			</ul>
 		</nav>
 	{/if}
@@ -168,10 +175,24 @@
 		content: '·' / '';
 		padding: 0 0.5rem;
 	}
-	/* A phone: the three buttons of the head share one row where the font allows it. */
+	/* A phone: the Guide stands beside the title, the server's two menus share the row under it. */
 	@media (max-width: 56.24rem) {
-		.server-head .actions :global(.trigger),
-		.server-head .actions :global(.guide) {
+		.server-head .actions :global(.menu-button-root) {
+			flex: 1 1 8rem;
+			order: 3;
+		}
+		/* The facts on one line, cut where the page ends; all of them are in the title and read out. */
+		.server-head .facts {
+			display: block;
+			flex: 0 0 100%;
+			overflow: hidden;
+			white-space: nowrap;
+			text-overflow: ellipsis;
+		}
+		.server-head .facts li {
+			display: inline;
+		}
+		.server-head .actions :global(.trigger) {
 			gap: 0.375rem;
 			padding-inline: 0.5rem;
 			white-space: normal; /* a label wraps when it alone is wider than the page */
@@ -179,7 +200,6 @@
 	}
 	.tabstrip {
 		position: relative;
-		margin-bottom: 1.125rem;
 	}
 	.run-end.shown {
 		display: flex;

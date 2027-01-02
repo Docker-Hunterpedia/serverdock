@@ -1,4 +1,5 @@
 import { expect, expectNoAxeViolations, signIn, test, isPhone } from './fixtures';
+import { pickServer, switcher } from './switcher';
 import { mockAction, mockServices } from './seed';
 import type { Page } from '@playwright/test';
 
@@ -61,33 +62,31 @@ test('each server has its own lists and says its mode; nothing is removed where 
 	const rows = page.locator('[data-row]:visible');
 	await expect(rows).toContainText(['panel-image:1']);
 	await expect(page.getByTestId('docker-mode')).toHaveCount(0);
-	const select = page.getByLabel('Server', { exact: true });
-	const servers = page.getByRole('navigation', { name: 'Servers' });
-	/** Beside a wide screen's page the servers are a list of links; on a phone, a choice on the page. */
-	const pick = async (name: string) => {
-		if (isPhone(page)) await select.selectOption(name);
-		else await servers.getByRole('link', { name: new RegExp(`^${name || 'This server'} `) }).click();
-	};
+	// In the header on a wide screen; on a phone under the page's title.
+	const shown = switcher(page);
+	const pick = (name: string) => pickServer(page, name);
 	// A server that was never connected, or is revoked, has nothing to answer: no link of theirs asks it for its Docker.
-	if (isPhone(page)) await expect(select.locator('option')).toHaveText(['This server', 'web-1', 'web-2', 'away']);
-	else for (const name of ['new-one', 'gone']) await expect(servers.getByRole('link', { name: new RegExp(`^${name} `) })).toHaveAttribute('href', `/servers/${name}`);
-	if (isPhone(page)) await select.focus();
+	await shown.focus();
 	await pick('web-1');
 	await expect(rows).toContainText(['web-1-image:1']);
 	// The choice stays focused (or is marked as the current one), and what is shown now is said.
-	if (isPhone(page)) await expect(select).toBeFocused();
-	else await expect(servers.getByRole('link', { name: /^web-1 / })).toHaveAttribute('aria-current', 'true');
+	await expect(shown).toBeFocused();
+	await expect(shown).toHaveAccessibleName(/^Server shown: web-1,/);
 	await expect(page.getByRole('status').filter({ hasText: 'Showing Docker on web-1.' })).toHaveCount(1);
 	await expect(page.getByText('panel-image:1')).toHaveCount(0);
 	await expect(page.getByTestId('docker-mode')).toContainText('web-1 is in the mode “view”: everything Docker holds there is shown, and nothing that is not ServerDock’s can be removed from here.');
 	await expect(page.getByTestId('docker-mode')).toContainText('/etc/serverdock-agent/agent.env');
-	await expect(page.getByRole('button', { name: /^Review/ })).toHaveCount(0);
-	await expect(page.getByRole('link', { name: 'Volumes (0)' })).toHaveAttribute('href', '/docker/volumes?server=web-1');
+	await page.getByRole('button', { name: 'Clean up', exact: true }).click();
+	await expect(page.getByText('Not offered from the panel on web-1 in this mode.')).toBeVisible();
+	await expect(page.getByRole('button', { name: /^Unused/ })).toHaveCount(0);
+	await page.keyboard.press('Escape');
+	await expect(page.getByRole('link', { name: 'Volumes 0' })).toHaveAttribute('href', '/docker/volumes?server=web-1');
 	await noSideways(page);
 	await expectNoAxeViolations(page, 'Docker of a server in view');
 	await pick('web-2');
 	await expect(page.getByTestId('docker-mode')).toContainText('unused things that are not ServerDock’s can be removed here');
-	await page.getByRole('button', { name: 'Review unused images (1)' }).click();
+	await page.getByRole('button', { name: 'Clean up', exact: true }).click();
+	await page.getByRole('button', { name: /^Unused images \(1\)/ }).click();
 	await expect(page.getByRole('dialog', { name: 'Remove unused images on web-2' })).toContainText('Nothing to clean up here.');
 	expect(previews).toEqual([{ kind: 'images', server: 'web-2' }]);
 	await page.keyboard.press('Escape');
@@ -109,9 +108,9 @@ test('the clean-up and the disk use of a server: its name is sent, and what is n
 	await page.goto(`${server.baseURL}/settings/housekeeping`);
 	await expect(page.getByTestId('cleanup-summary')).toHaveText('1 image of this server can be removed.');
 	sent.length = 0;
-	const which = page.getByLabel('Server', { exact: true });
+	const which = switcher(page);
 	await which.focus();
-	await which.selectOption('web-1');
+	await pickServer(page, 'web-1');
 	await expect(page.getByTestId('cleanup-summary')).toHaveText('1 image of web-1 can be removed.');
 	await expect(page.getByRole('heading', { name: 'Disk cleanup on web-1' })).toBeVisible();
 	await expect(which).toBeFocused();
@@ -159,13 +158,12 @@ test('a clean-up is of the server its dialog named: Back closes the dialog and n
 	await byServer(page, 'cleanup.run', () => [200, preview()], runs);
 	await signIn(page, server, admin);
 	await page.goto(`${server.baseURL}/settings/housekeeping`);
-	const select = page.getByLabel('Server', { exact: true });
 	const now = page.getByTestId('cleanup').getByRole('button', { name: 'Clean up now' });
 	const summary = page.getByTestId('cleanup-summary');
 	// From web-1 back to this server, and from web-2 back to web-1.
 	for (const [first, then, back] of [[undefined, 'web-1', 'this server'], ['web-1', 'web-2', 'web-1']] as const) {
-		if (first) await select.selectOption(first);
-		await select.selectOption(then);
+		if (first) await pickServer(page, first);
+		await pickServer(page, then);
 		await expect(summary).toHaveText(`1 image of ${then} can be removed.`);
 		await now.click();
 		const dialog = page.getByRole('dialog', { name: `Clean up the disk of ${then} now?` });
@@ -184,7 +182,7 @@ test('the cleanup goes to the named server, asks for no code, and a late result 
 	await answered(page, 'cleanup.run', { ...preview('web-1'), summary: 'removed 1 image.' }, sent);
 	await signIn(page, server, admin);
 	await page.goto(`${server.baseURL}/settings/housekeeping`);
-	await page.getByLabel('Server', { exact: true }).selectOption('web-1');
+	await pickServer(page, 'web-1');
 	await expect(page.getByTestId('cleanup-summary')).toHaveText('1 image of web-1 can be removed.');
 	await page.getByTestId('cleanup').getByRole('button', { name: 'Clean up now' }).click();
 	const dialog = page.getByRole('dialog', { name: 'Clean up the disk of web-1 now?' });
@@ -195,7 +193,7 @@ test('the cleanup goes to the named server, asks for no code, and a late result 
 	expect(sent).toEqual([{ server: 'web-1' }]);
 
 	// A failure is said with its server too, and what is listed is read again.
-	await page.getByLabel('Server', { exact: true }).selectOption('web-2');
+	await pickServer(page, 'web-2');
 	await expect(page.getByTestId('cleanup-summary')).toHaveText('1 image of web-2 can be removed.');
 	const reads: unknown[] = [];
 	await page.unroute('**/api/v1/actions/cleanup.preview');
@@ -219,13 +217,12 @@ test('a Docker removal is of the server its dialog named', async ({ page, server
 	await answered(page, 'docker.prune', { summary: 'Removed 1 image.', outcomes: [] }, sent);
 	await signIn(page, server, admin);
 	await page.goto(`${server.baseURL}/docker/images`);
-	const pick = async (name: string) => {
-		if (isPhone(page)) await page.getByLabel('Server', { exact: true }).selectOption(name);
-		else await page.getByRole('navigation', { name: 'Servers' }).getByRole('link', { name: new RegExp(`^${name} `) }).click();
-	};
-	const review = page.getByRole('button', { name: 'Review unused images (1)' });
+	const pick = (name: string) => pickServer(page, name);
+	const menu = page.getByRole('button', { name: 'Clean up', exact: true });
+	const review = page.getByRole('button', { name: /^Unused images \(1\)/ });
 	const dialog = page.getByRole('dialog', { name: 'Remove unused images on web-1' });
 	await pick('web-1');
+	await menu.click();
 	await review.click();
 	await expect(dialog).toBeVisible();
 	await page.goBack();
@@ -233,6 +230,7 @@ test('a Docker removal is of the server its dialog named', async ({ page, server
 	expect(sent).toEqual([]);
 
 	await pick('web-1');
+	await menu.click();
 	await review.click();
 	await expect(dialog.locator('label[for^="pd-t-"]')).toHaveText('Type prune 1 images on web-1 to confirm');
 	const confirm: string[] = [];
@@ -262,7 +260,7 @@ test('an agent that is too old is said, with the way to upgrade it; a clean-up t
 		await noSideways(page);
 	}
 	await byServer(page, 'cleanup.run', () => [200, { ...preview('web-2'), skipped: 'a deploy started', summary: '0 images removed (up to 0 B); a deploy started.' }]);
-	await page.getByLabel('Server', { exact: true }).selectOption('web-2');
+	await pickServer(page, 'web-2');
 	await expect(page.getByTestId('cleanup-summary')).toHaveText('1 image of web-2 can be removed.');
 	await expect(page.getByRole('link', { name: /^Upgrade the agent/ })).toHaveCount(0);
 	await page.getByTestId('cleanup').getByRole('button', { name: 'Clean up now' }).click();

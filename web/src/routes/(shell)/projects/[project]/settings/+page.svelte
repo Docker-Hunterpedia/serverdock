@@ -1,4 +1,5 @@
 <script lang="ts">
+	import ActionRow from '../../../../../lib/ActionRow.svelte';
 	// The settings of one project (plan 0051 D13): its labels and its environments. The name in addresses cannot change.
 	import { page } from '$app/state';
 	import { goto } from '$app/navigation';
@@ -173,7 +174,7 @@
 			// Queued is not deleted, and the page says so.
 			if (services.length) status = [queued.length ? `Delete queued for ${queued.join(', ')}.` : 'The deletes are already queued.', 'They are not deleted yet. The project goes with its last service; you can leave this page. Use Refresh, or open a service, to see how it went.', out.notice].filter(Boolean).join(' ');
 			else if (out.notice) status = `${name} is deleted. ${out.notice}`;
-			else return await goto('/');
+			else return await goto('/projects');
 			await ctx.load();
 		} catch (e) {
 			if (!(e instanceof ApiError)) throw e;
@@ -192,7 +193,7 @@
 
 <div class="page-col">
 	{#if error}<p class="note" role="alert" id="settings-error" tabindex="-1">{error}</p>{/if}
-	<p class="note" id="settings-said" role="status" tabindex="-1">{status}</p>
+	<p class={status ? 'note' : 'sr'} id="settings-said" role="status" tabindex="-1">{status}</p>
 
 	<Card id="general" title="General">
 		<p class="note">Address name: <code>{base}</code> (used in addresses and by other services; cannot be changed)</p>
@@ -231,10 +232,12 @@
 
 	{#if isAdmin()}
 		<section class="danger" aria-labelledby="del-title">
-			<h2 id="del-title">Delete project</h2>
+			<h2 id="del-title">Danger zone</h2>
 			{const closed = $derived(base !== ctx.project ? `This is an environment of ${base}: delete it in the list above.` : others.length ? 'Delete its other environments first.' : '')}
-			<p class="note" id="del-why">{closed || 'This removes the project, its services and its shared variables. It cannot be undone.'}</p>
-			<button type="button" class="danger-confirm" aria-disabled={closed || busy ? 'true' : undefined} aria-describedby="del-why" onclick={() => !closed && deleteProject()}>Delete project</button>
+			<ActionRow name="Delete project">
+				<span id="del-why">{closed || 'This removes the project, its services and its shared variables. It cannot be undone.'}</span>
+				{#snippet action()}<button type="button" class="danger-confirm" aria-disabled={closed || busy ? 'true' : undefined} aria-describedby="del-why" onclick={() => !closed && deleteProject()}>Delete project</button>{/snippet}
+			</ActionRow>
 		</section>
 	{/if}
 </div>
@@ -245,13 +248,13 @@
 <style>
 	.page-col {
 		display: grid;
-		gap: 1rem;
-		max-width: 48rem;
+		gap: 0.875rem;
 	}
 	.danger {
+		background: var(--surface);
 		padding: 1rem 1.25rem;
 		border: 1px solid var(--red);
-		border-radius: 0.75rem;
+		border-radius: 0.625rem;
 	}
 	.danger h2 {
 		font-size: 0.9375rem;
@@ -277,5 +280,10 @@
 	.p,
 	.c {
 		color: var(--faint);
+	}
+	@media (max-width: 56.24rem) {
+		.danger {
+			padding: 0.875rem;
+		}
 	}
 </style>

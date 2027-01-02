@@ -2,6 +2,7 @@
 import Base from '../layouts/Base.astro';
 import Shot from '../components/Shot.astro';
 import Cmd from '../components/Cmd.astro';
+import Icon from '../components/Icon.astro';
 import Code from '../components/Code.astro';
 import AppCard from '../components/AppCard.astro';
 import CompareTable from '../components/CompareTable.astro';
@@ -86,14 +87,14 @@ const faq = [
 			<h1>Your own PaaS on a 1&nbsp;GB server.</h1>
 			<p class="lead">Deploy apps and databases from an image or a git push, with automatic HTTPS, backups and rollback. One binary on a server you own.</p>
 			<div class="actions">
-				<a class="btn btn--primary" href="/install/">Install ServerDock</a>
-				{demo.url && <a class="btn" href={demo.url}>Try the dashboard</a>}
-				<a class="btn" href="/docs/">Read the docs</a>
+				<a class="btn btn--primary" href="/install/"><Icon name="install" />Install ServerDock</a>
+				{demo.url && <a class="btn" href={demo.url}><Icon name="play" />Try the dashboard</a>}
+				<a class="btn" href="/docs/"><Icon name="book" />Read the docs</a>
 			</div>
 			{demo.url && <p class="hero-note">The demo runs in your browser with sample data. No sign-in.</p>}
 			<Cmd />
 			<p class="hero-note">Run it on a fresh server as a user who can use sudo. It checks a signed release before it runs anything.</p>
-			<Shot id="projects" eager sizes="100vw" />
+			<Shot id="home" eager sizes="100vw" />
 			<p class="demo-note">Demo data, in the dashboard of the current release.</p>
 		</div>
 	</section>
@@ -102,7 +103,6 @@ const faq = [
 		<div class="wrap two two--even">
 			<div>
 				<div class="head">
-					<p class="kicker">Build and deploy</p>
 					<h2 id="push">Push code.<br />Get a running app.</h2>
 					<p>Connect a repository or name an image. The new version starts beside the old one and gets traffic only after its health check passes.</p>
 				</div>
@@ -134,7 +134,6 @@ const faq = [
 	<section class="sec" aria-labelledby="apps">
 		<div class="wrap">
 			<div class="head">
-				<p class="kicker">Templates</p>
 				<h2 id="apps">Ready apps,<br />one click away.</h2>
 				<p>{all.length} templates. {own} are written in this repository with pinned images. The other {all.length - own} come from a public collection and are not tested by ServerDock.</p>
 			</div>
@@ -149,7 +148,6 @@ const faq = [
 		<div class="wrap two two--flip">
 			<div>
 				<div class="head">
-					<p class="kicker">Databases and backups</p>
 					<h2 id="data">A database,<br />and a way back.</h2>
 					<p>Create PostgreSQL, MySQL or Redis in one form. Backups are encrypted, sent to any S3 bucket and read back to check them.</p>
 				</div>
@@ -168,7 +166,6 @@ const faq = [
 		<div class="wrap two">
 			<div>
 				<div class="head">
-					<p class="kicker">ShieldDock</p>
 					<h2 id="shield">It watches<br />the server too.</h2>
 					<p>ShieldDock checks the host and says what to fix in plain words. It can also limit who may open the panel.</p>
 				</div>
@@ -192,13 +189,12 @@ const faq = [
 	<section class="sec" aria-labelledby="watch">
 		<div class="wrap">
 			<div class="head head--center">
-				<p class="kicker">Monitoring</p>
 				<h2 id="watch">See what each<br />service is doing.</h2>
 				<p>CPU and memory per service, live logs and log search, without a second monitoring stack. Alerts go to e-mail, Telegram or a webhook.</p>
 			</div>
 			<div class="charts">
 				<div class="panel chart-card">
-					<div class="chart-top"><h3>CPU · shop/api</h3><strong>8.4%</strong></div>
+					<div class="chart-top"><h3>CPU · shop/api</h3><strong><svg class="ring" viewBox="0 0 20 20" aria-hidden="true"><circle cx="10" cy="10" r="7.500" /><circle class="ring-used" cx="10" cy="10" r="7.500" pathLength="100" stroke-dasharray="8 100" transform="rotate(-90 10 10)" /></svg>8.4%</strong></div>
 					<svg class="spark" viewBox="0 0 300 100" preserveAspectRatio="none" role="img" aria-label="Example chart: CPU use moves between about 5 and 20 percent over an hour.">
 						<line x1="0" y1="25" x2="300" y2="25" /><line x1="0" y1="62" x2="300" y2="62" />
 						<path class="area" d="M0 78 12 74 24 80 36 70 48 72 60 52 72 66 84 70 96 68 108 76 120 72 132 58 144 74 156 70 168 77 180 73 192 40 204 62 216 72 228 70 240 76 252 68 264 74 276 71 288 78 300 73V100H0Z" />
@@ -207,7 +203,7 @@ const faq = [
 					<p class="axis" aria-hidden="true"><span>1 h ago</span><span>example data</span><span>now</span></p>
 				</div>
 				<div class="panel chart-card">
-					<div class="chart-top"><h3>Memory · shop/api</h3><strong>412 MiB</strong></div>
+					<div class="chart-top"><h3>Memory · shop/api</h3><strong><svg class="ring" viewBox="0 0 20 20" aria-hidden="true"><circle cx="10" cy="10" r="7.500" /><circle class="ring-used" cx="10" cy="10" r="7.500" pathLength="100" stroke-dasharray="80 100" transform="rotate(-90 10 10)" /></svg>412 MiB</strong></div>
 					<svg class="spark" viewBox="0 0 300 100" preserveAspectRatio="none" role="img" aria-label="Example chart: memory grows slowly to 412 of 512 MiB over an hour.">
 						<line x1="0" y1="25" x2="300" y2="25" /><line x1="0" y1="62" x2="300" y2="62" />
 						<path class="area" d="M0 52 30 50 60 48 90 49 120 44 150 42 180 41 200 36 230 34 260 31 280 30 300 28V100H0Z" />
@@ -231,7 +227,6 @@ const faq = [
 		<div class="wrap two">
 			<div>
 				<div class="head">
-					<p class="kicker">API</p>
 					<h2 id="api">Every action<br />is an API.</h2>
 					<p>The panel, the REST API, the command line and AI clients call the same list of typed actions. A token can never do more than its scope.</p>
 				</div>
@@ -253,7 +248,6 @@ const faq = [
 	<section class="sec" aria-labelledby="more">
 		<div class="wrap">
 			<div class="head">
-				<p class="kicker">Features</p>
 				<h2 id="more">What a small team needs.<br />Little to look after.</h2>
 			</div>
 			<ul class="grid grid--3" role="list">
@@ -276,7 +270,6 @@ const faq = [
 	<section class="sec" aria-labelledby="versus">
 		<div class="wrap">
 			<div class="head">
-				<p class="kicker">Compare</p>
 				<h2 id="versus">Smaller, with<br />different trade-offs.</h2>
 				<p>Coolify and Dokploy are mature projects with more history. ServerDock aims to stay small and strict.</p>
 			</div>
@@ -301,7 +294,7 @@ const faq = [
 				<p>One command. Signed releases, a public threat model, and the known gaps written down.</p>
 			</div>
 			<div class="hero-cmd"><Cmd id="install-cmd-end" /></div>
-			<div class="head head--center closing"><div class="actions"><a class="btn btn--primary" href="/install/">Install guide</a><a class="btn" href={REPO}>View on GitHub<span class="ext" aria-hidden="true"></span></a></div></div>
+			<div class="head head--center closing"><div class="actions"><a class="btn btn--primary" href="/install/"><Icon name="install" />Install guide</a><a class="btn" href={REPO}><Icon name="code" />View on GitHub<span class="ext" aria-hidden="true"></span></a></div></div>
 		</div>
 	</section>
 </Base>

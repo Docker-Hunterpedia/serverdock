@@ -3,6 +3,7 @@
 import { getCollection } from 'astro:content';
 import Base from '../layouts/Base.astro';
 import PageHead from '../components/PageHead.astro';
+import Icon from '../components/Icon.astro';
 import Toc from '../components/Toc.astro';
 import { REPO, SITE } from '../config';
 import { RELEASE } from '../lib/status';
@@ -19,9 +20,12 @@ const inWords = (d: string) => new Date(`${d}T00:00:00Z`).toLocaleDateString('en
 ---
 
 <Base title="Changelog" description="What is new in each published release of ServerDock: new features, fixes, breaking changes and what to do before you upgrade." path="/changelog/">
-	<PageHead kicker="Changelog" title="What is new.">
+	<PageHead title="What is new.">
 		<p class="lead">Every published release of ServerDock, newest first. ServerDock looks for a new release once a day, unless you turn that off, and shows <b>Update</b> to administrators.</p>
-		<p class="rel-links"><a href="/docs/guides/update-serverdock/">How to update</a> <a href={`${REPO}/releases`}>All releases on GitHub<span class="ext" aria-hidden="true"></span></a></p>
+		<div class="phead-actions" slot="actions">
+			<a class="btn" href="/docs/guides/update-serverdock/"><Icon name="update" />How to update</a>
+			<a class="btn" href={`${REPO}/releases`}><Icon name="list" />All releases on GitHub<span class="ext" aria-hidden="true"></span></a>
+		</div>
 	</PageHead>
 	<div class="sec">
 		<div class="wrap rel-page">

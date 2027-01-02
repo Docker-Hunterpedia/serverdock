@@ -72,7 +72,7 @@ const backConfirm = async (p) => {
 };
 
 export default [
-	['moving-apps-1-open', '/', null, win, 975, [link('Projects'), (p) => p.locator('[data-project="shop"]')]],
+	['moving-apps-1-open', '/projects', null, win, 975, [link('Projects'), (p) => p.locator('[data-project="shop"]')]],
 	['moving-apps-2-card', '/services/shop/worker', (p) => p.setViewportSize({ width: 1100, height: 9500 }), panel('Another server'), undefined, [(p) => p.getByRole('link', { name: 'Move to another server…' })]],
 	['moving-apps-3-form', FORM, form('move', false), panel('Where to'), undefined, [(p) => p.getByLabel('Server', { exact: true }), button('Show the plan')]],
 	['moving-apps-4-plan', FORM, form('move', true), panel('Plan: this server to web1')],
@@ -80,7 +80,7 @@ export default [
 	['moving-apps-6-confirm', FORM, confirm, dialog, undefined, [(p) => p.getByRole('dialog').getByRole('textbox'), inDialog('Move')]],
 	['moving-apps-7-running', '/moves/1', one(running), main, 620, [button('Stop the move…')]],
 	['moving-apps-8-moved', '/moves/1', one(switched), main, 620, [button('Show what going back would do')]],
-	['moving-apps-9-list', '/moves', show({ 'moves.list': { moves: list } }, (p) => p.getByTestId('moves-list').waitFor()), win, 620, [link('Moves')]],
+	['moving-apps-9-list', '/servers', null, win, 620, [link('Servers'), link('Moves of apps')]],
 	['moving-apps-10-back', '/moves/1', one(switched, backPlan), panel('Go back'), undefined, [button('Go back…')]],
 	['moving-apps-11-back-confirm', '/moves/1', one(switched, backConfirm), dialog, undefined, [(p) => p.getByRole('dialog').getByRole('textbox'), inDialog('Go back')]],
 	['moving-apps-12-copy', FORM, form('copy', false), panel('Where to'), undefined, [(p) => p.getByLabel('Copy it there; this one keeps running'), (p) => p.getByRole('group', { name: 'Secret variables and files' }), button('Show the plan')]],

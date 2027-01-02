@@ -1,4 +1,5 @@
 <script lang="ts">
+	import Line from '../../../../lib/Line.svelte';
 	// ShieldDock > End of support (plan 0059, D8): until when the system, Docker, databases and
 	// apps get security fixes. What is not known reads "Unknown", never "Supported".
 	import { onDestroy, onMount } from 'svelte';
@@ -57,15 +58,30 @@
 				cardsWhenTight
 				columns={[
 					{ key: 'what', label: 'What' },
-					{ key: 'version', label: 'Version' },
-					{ key: 'ends', label: 'Security fixes end on' },
-					{ key: 'state', label: 'State' }
+					{ key: 'version', label: 'Version', phone: 'row' },
+					{ key: 'ends', label: 'Security fixes end on', phone: 'row' },
+					{ key: 'state', label: 'State', phone: 'state' }
 				]}
 				rows={data.end_of_support}
 				rowKey={(t) => `${t.kind} ${t.project ?? ''} ${t.name} ${t.product ?? ''}`}
 				rowLabel={what}
 				empty="Nothing was found."
 			>
+				{#snippet phone(t)}
+					{const when = $derived(t.state === 'unknown' ? t.reason : !t.date ? (t.state === 'ended' ? 'it has ended' : 'no date announced') : t.regular ? `long-term support until ${date(t.date)}` : t.state === 'ended' ? `ended ${date(t.date)}` : `fixes until ${date(t.date)}`)}
+					<Line facts={[KINDS[t.kind], version(t), when, t.regular && `regular support ended or ends on ${date(t.regular)}`, !t.regular && t.extended && t.date && 'Ubuntu Pro extends this', t.state === 'supported' && data?.dates_old && `as of ${date(data.dates_from)}`]}>
+						{#snippet name()}{what(t)}{/snippet}
+						{#snippet badge()}{#if t.state === 'supported'}<Badge icon="ok" word="Supported" />{:else if t.state === 'ending'}<Badge icon="warn" word="Ends soon" />{:else if t.state === 'ended'}<Badge icon="error" word="Ended" tone="strong" />{:else}<Badge symbol="?" word="Unknown" tone="dashed" />{/if}{/snippet}
+						{#snippet note()}
+							{#if t.state === 'ending' || t.state === 'ended'}
+								{#if t.kind === 'system'}Move to a newer release, usually on a new server. <a href={docUrl('guides/moving-apps/')}>How to move apps</a>
+								{:else if t.kind === 'database'}<a href="/databases/{t.project}/{t.name}">Upgrade it<span class="sr">: {what(t)}</span></a>
+								{:else if t.kind === 'app'}Raise the runtime version in your repository and deploy.
+								{:else}<a href="/servers/local/updates">Update Docker</a>{/if}
+							{/if}
+						{/snippet}
+					</Line>
+				{/snippet}
 				{#snippet cell(t, key)}
 					{#if key === 'what'}<span>{what(t)} <span class="small">{KINDS[t.kind]}</span></span>
 					{:else if key === 'version'}{version(t) || '–'}

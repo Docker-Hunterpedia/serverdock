@@ -1,4 +1,7 @@
 <script lang="ts">
+	import Line from '../../../../lib/Line.svelte';
+	import Empty from '../../../../lib/Empty.svelte';
+	import RefreshButton from '../../../../lib/RefreshButton.svelte';
 	// The environments of one project side by side (plan 0039, D): what runs in each, promote to production, compare the
 	// names of variables and files, add one, adopt a project, delete one. Loaded on navigation and by Refresh; no polling.
 	import { isAdmin, usesServerFolder } from '../../../../lib/me.svelte';
@@ -431,7 +434,7 @@
 
 <nav aria-label="Breadcrumb">
 	<ol class="crumbs onbar" role="list">
-		<li><a href="/">Projects</a></li>
+		<li><a href="/projects">Projects</a></li>
 		<li><span aria-current="page">Environments</span></li>
 	</ol>
 </nav>
@@ -440,16 +443,15 @@
 		<PageHeading>Environments of {info?.project ?? (project || 'a project')}</PageHeading>
 		<p class="sub">An environment is a separate copy of this project, such as staging, for trying a version before production.</p>
 	</div>
-	{#if project}<div class="actions">{#if canAdd && info}<a class="button primary" href={clonePath(info.project, '&as=environment')}>Add an environment…</a>{/if}<button type="button" onclick={() => !busy && load(true)} aria-disabled={busy ? 'true' : undefined}>Refresh</button></div>{/if}
+	{#if project}<div class="actions">{#if canAdd && info}<a class="button primary" href={clonePath(info.project, '&as=environment')}>Add an environment…</a>{/if}<RefreshButton onclick={() => !busy && load(true)} busy={busy} /></div>{/if}
 </div>
 
 <Alerts {error} {links} {status} bind:this={alerts} />
 
 {#if !project}
-	<p>Choose the project first: open <a href="/services">Services</a> and use “Environments” under it.</p>
+	<Empty icon="overview"><p>Choose the project first: open Services and use “Environments” under it.</p><p><a class="button" href="/services">Go to Services</a></p></Empty>
 {:else if gone}
-	<p>There is no project called <code>{project}</code>. It may have been deleted.</p>
-	<p><a class="button" href="/services">Back to Services</a></p>
+	<Empty><p>There is no project called <code>{project}</code>. It may have been deleted.</p><p><a class="button" href="/services">Back to Services</a></p></Empty>
 {:else if loadFailed}
 	<p class="note"><span aria-hidden="true">◌</span> Status unknown: could not load the environments. Use Refresh to try again.</p>
 {:else if !info}
@@ -496,6 +498,32 @@
 	<Card id="compare-table" title="What runs where" testid="envs">
 		<div class="envtable">
 		<ResponsiveTable caption="Services by environment" hideCaption cardsWhenTight {columns} {rows} rowKey={(r: string) => r} rowLabel={(r: string) => r} empty="These projects have no services.">
+			{#snippet phone(service: string)}
+				<Line>
+					{#snippet name()}{service}{/snippet}
+					{#snippet note()}
+						{#each columns.slice(1) as col (col.key)}
+							{const c = $derived(cellOf(col.key, service))}
+							{const ref = $derived(`${c.env.project}/${service}`)}
+							{const to = $derived(c.svc ? promoteTarget(c.env, c.svc) : undefined)}
+							<div class="env">
+								<p>
+									<b>{col.label}</b> ·
+									{#if !c.svc}<span class="muted">not in it</span>
+									{:else}<a href={servicePath({ project: c.env.project, name: service })}><span class="sr">{ref}: </span>{c.svc.deploy == null ? 'Not live' : `Deploy #${c.svc.deploy}`}</a> <StateBadge state={c.svc.state} />{/if}
+								</p>
+								{#if c.svc}
+									<p class="muted"><code>{c.svc.image}</code>{#if c.svc.commit}{' '}commit <code>{c.svc.commit.slice(0, 7)}</code>{/if}{#if byRef.get(ref)?.database}{' '}· database: not promoted{/if}</p>
+									{#if queued.includes(ref)}<p><strong>Delete queued</strong></p>
+									{:else if byRef.get(ref)?.needs_attention === 'delete_confirm_again' || byRef.get(ref)?.needs_attention === 'delete_interrupted'}<p><StatusIcon name="warn" /> A delete did not finish. Delete again.</p>{/if}
+									{#if to && !queued.includes(ref) && !isAdmin() && usesServerFolder(byRef.get(to))}<p>Promoting to production needs an administrator: that app uses a folder of the server.</p>
+									{:else if to && !queued.includes(ref)}<button type="button" class="line-button" onclick={() => c.svc && promote(c.env, c.svc, to)} aria-disabled={busy ? 'true' : undefined}>Promote to production…<span class="sr">{' '}{ref}</span></button>{/if}
+								{/if}
+							</div>
+						{/each}
+					{/snippet}
+				</Line>
+			{/snippet}
 			{#snippet cell(name: string, key: string)}
 				{#if key === 'service'}
 					<span class="wrap">{name}</span>
@@ -720,5 +748,11 @@
 	}
 	.envlist li:last-child {
 		border-bottom: 0;
+	}
+	.env + .env {
+		margin-top: 0.75rem;
+	}
+	.env p {
+		margin: 0;
 	}
 </style>

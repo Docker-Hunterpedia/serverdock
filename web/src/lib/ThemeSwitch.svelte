@@ -20,7 +20,7 @@
 	let choice: Choice = $state(current());
 
 	// The browser bar colour follows the choice: both theme-color metas get the forced colour, System restores its own.
-	const BAR = { light: '#ffffff', dark: '#000000' };
+	const BAR = { light: '#f4f4f5', dark: '#000000' };
 	function paintBar(c: Choice) {
 		for (const m of document.querySelectorAll<HTMLMetaElement>('meta[name="theme-color"]')) {
 			const own = m.getAttribute('media')?.includes('dark') ? BAR.dark : BAR.light;
@@ -70,8 +70,8 @@
 		display: inline-flex;
 		gap: 0.125rem;
 		padding: 0.125rem;
-		border: 1px solid var(--line);
-		border-radius: 0.5625rem;
+		border: 1px solid var(--line-2);
+		border-radius: 999px;
 		background: var(--surface);
 	}
 	.compact {
@@ -81,17 +81,27 @@
 	.compact .seg {
 		flex-direction: column;
 	}
-	/* Each choice is a 44 px target; the chosen one is filled and outlined, so it never relies on colour alone. */
+	/* Small with a mouse, a full target by touch. The chosen one is filled and outlined, so it never relies on colour alone. */
 	label {
 		display: grid;
 		place-items: center;
-		width: var(--target);
-		height: var(--target);
+		width: 1.75rem;
+		height: 1.75rem;
 		border: 1px solid transparent;
-		border-radius: 0.4375rem;
+		border-radius: 999px;
 		color: var(--muted);
 		position: relative;
 		cursor: pointer;
+	}
+	@media (pointer: coarse) {
+		label {
+			width: var(--target);
+			height: var(--target);
+		}
+	}
+	.seg :global(.icon) {
+		width: 0.9375rem;
+		height: 0.9375rem;
 	}
 	label:hover {
 		color: var(--text);

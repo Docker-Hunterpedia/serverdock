@@ -4,7 +4,7 @@ ServerDock can refuse some of the traffic that reaches your apps: too many reque
 
 You find it in two places:
 
-- the **Protection** page of a service (under its **General** tab): one app;
+- the **Protection** tab of a service: one app;
 - **ShieldDock › App protection**: all protected apps, the rules for all apps, and next to it **Bans**, **Network data** and **Cloudflare lookups**.
 
 A member can see an app's protection, without the addresses in its rules, and cannot change it.
@@ -37,7 +37,7 @@ Scanners and bans are only counted for the first 24 hours. The limit starts at o
 
 ### 4. Open the app's Protection page
 
-Press the app's name, or **Settings** beside it. From the app itself: its **General** tab, then **Protection**.
+Press the app's name, or **Settings** beside it. From the app itself: its **Protection** tab.
 
 ![The page of the app web. Highlighted: Protection under the General tab.](images/app-protection-4-tab.webp)
 
@@ -163,7 +163,7 @@ Probe paths only count while the probe pack is on. Paths under **Excluded prefix
 
 When you switch the probe pack or the bans on, they watch for 24 hours. Tick "Refuse at once, without 24 hours of watch first" to skip that.
 
-**Lift a ban.** Open **ShieldDock › Bans**, choose the server and press **Unban** (1). The address can be banned again for new strikes. **View requests** (2) shows what it did, if the app keeps a request log.
+**Lift a ban.** Open **ShieldDock › Bans**. If you have more than one server, choose it with the button at the top that names the server. Press **Unban** (1). The address can be banned again for new strikes. **View requests** (2) shows what it did, if the app keeps a request log.
 
 ![The Bans page with two banned addresses. Highlighted: 1, Unban; 2, View requests.](images/app-protection-bans.webp)
 
@@ -212,7 +212,7 @@ In the card **Security headers** you can add `nosniff`, `Referrer-Policy`, who m
 
 ServerDock has to know who the visitor is. Behind a proxy it first sees only the proxy's address.
 
-- **Cloudflare with the orange cloud.** The domain has to be marked as behind Cloudflare. Until it is, the state says "Partly enforced", and rules by address, country and ban do not match. Open the service, **Domains** (under its **General** tab), choose the domain and press **Mark as proxied**, or **Turn on Cloudflare's proxy** if ServerDock manages the zone. It needs a signed-in administrator; API tokens are refused.
+- **Cloudflare with the orange cloud.** The domain has to be marked as behind Cloudflare. Until it is, the state says "Partly enforced", and rules by address, country and ban do not match. Open the service, then its **Domains** tab, choose the domain and press **Mark as proxied**, or **Turn on Cloudflare's proxy** if ServerDock manages the zone. It needs a signed-in administrator; API tokens are refused.
 - **A Cloudflare tunnel** made by ServerDock needs no mark. See [Cloudflare Tunnel](cloudflare-tunnel.md).
 - **A proxy of your own:** under **The way in**, choose the header it sends (`X-Forwarded-For` or `X-Real-IP`) and enter its addresses, at most 16. Keep the ranges small: everyone who has an address in them can pretend to be any visitor.
 

@@ -106,7 +106,7 @@
 
 
 {#if !dialog}
-<nav aria-label="Breadcrumb"><ol class="crumbs"><li><a href="/databases">Databases</a></li><li aria-current="page">New database</li></ol></nav>
+<nav aria-label="Breadcrumb"><ol class={['crumbs', page.url.searchParams.get('project') && 'onbar']}><li><a href="/databases">Databases</a></li><li aria-current="page">New database</li></ol></nav>
 
 <div class="head">
 	<div>

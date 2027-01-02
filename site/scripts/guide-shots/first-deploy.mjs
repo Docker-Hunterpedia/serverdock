@@ -64,7 +64,7 @@ export default [
 	['first-deploy-3-authenticator', '/', setup('enroll'), authCard, undefined, [(p) => p.getByLabel(/Code from your authenticator/).first(), button('Create account')]],
 	['first-deploy-4-codes', '/', setup('codes'), authCard, undefined, [field('I have saved these codes'), button('Continue')]],
 	['first-deploy-5-address', '/', setup('address'), authCard, undefined, [field('Panel domain'), button('Check DNS'), button('Save and continue')]],
-	['first-deploy-6-settings', '/settings', null, win, 760, [link('All settings'), (p) => p.locator('main a[href="/settings/panel"]').first()]],
+	['first-deploy-6-settings', '/settings', null, win, 760, [link('Settings'), (p) => p.locator('main a[href="/settings/panel"]').first()]],
 	['first-deploy-7-panel-domain', '/settings/panel', answers({ 'panel.status': noDomain }, (p) => p.getByRole('textbox', { name: 'Panel domain' }).fill('panel.example.com')), panel('Panel domain'), undefined, [(p) => p.getByRole('textbox', { name: 'Panel domain' }), button('Check DNS'), button('Save panel domain')]],
 	['first-deploy-8-secure', '/settings/panel', null, panel('Panel domain'), undefined, [(p) => p.locator('dt:text-is("HTTPS") + dd')]],
 	['first-deploy-9-checklist', '/settings/security', answers({ 'panel.status': checklist }, async (p) => {
@@ -75,7 +75,7 @@ export default [
 		});
 	}), (p) => [p.getByTestId('checklist')], undefined, [(p) => p.getByTestId('checklist').locator('ul')]],
 	['first-deploy-10-passkey', '/settings/security/passkeys', answers({ 'auth.passkeys_list': { available: true, panel_domain: 'localhost', passkeys: [] } }), (p) => [p.locator('main')], 560, [button('Add a passkey…')]],
-	['first-deploy-11-projects', '/', null, win, 620, [link('Projects'), button('Create project')]],
+	['first-deploy-11-projects', '/projects', null, win, 620, [link('Projects'), button('Create project')]],
 	['first-deploy-12-project-name', '/', newProject, dialog, undefined, [inD('Project name'), inDialog('Create project')]],
 	['first-deploy-13-choose', '/projects/hello?new=1', null, win, 760, [(p) => p.locator('main').getByText('Docker image', { exact: true }).locator('xpath=ancestor::*[self::a or self::button][1]')]],
 	['first-deploy-14-form', '/services/new?project=hello', application, panel('Image and name'), undefined, [field('Name'), field('Image'), (p) => p.getByLabel(/Port your app listens on/)]],

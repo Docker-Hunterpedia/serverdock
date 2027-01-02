@@ -1,6 +1,6 @@
 # Move an app to another server
 
-A move makes a new app on the other server, stops the old one, copies its volumes (the folders where it keeps its data) and switches to the new one. The old app and its volumes are kept until you delete them, so that you can go back. You start it from the app's page; **Moves** in the menu lists every move.
+A move makes a new app on the other server, stops the old one, copies its volumes (the folders where it keeps its data) and switches to the new one. The old app and its volumes are kept until you delete them, so that you can go back. You start it from the app's page; the page **Moves of apps**, reached from **Servers**, lists every move.
 
 **You need:** to be an administrator, and a second server that is connected ([Add a server](add-a-server.md)). The app must be deployed, with no saved changes waiting.
 
@@ -69,9 +69,9 @@ The page says **Moved**, and how long the app was down. The old server keeps its
 
 ### 9. Find your moves later
 
-Press **Moves** in the menu. Each line says what happened and why. Press a move to open it. Only the 50 newest are shown.
+In the menu, press **Servers** (1), then **Moves of apps** (2) under the heading. Each line there says what happened and why. Press a move to open it. Only the 50 newest are shown.
 
-![The page Moves of apps with Moves in the menu highlighted.](images/moving-apps-9-list.webp)
+![The page Servers. Highlighted: 1, Servers in the menu; 2, Moves of apps.](images/moving-apps-9-list.webp)
 
 ## Go back
 

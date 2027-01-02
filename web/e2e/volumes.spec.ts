@@ -1,5 +1,5 @@
 import type { Page } from '@playwright/test';
-import { callAction, expect, expectNoAxeViolations, signIn, test } from './fixtures';
+import { callAction, expect, expectNoAxeViolations, signIn, test, refreshApp } from './fixtures';
 import { mockAction, mockActionError, seedService } from './seed';
 import type { Admin, TestServer } from './server';
 
@@ -184,7 +184,7 @@ test('a stopped app and the last restore are read without opening a list', async
 	await expect(last).toContainText('needs 900 MB');
 	await sound(page, 'a failed restore with the app down');
 	await mockAction(page, 'volumes.list', listed([{ name: 'data', mount_path: '/data', last_restore: { state: 'done', backup: 4, queued_at: at, finished_at: at, spare: 30 }, spares: [{ id: 30, state: 'ready', reason: 'restore', backup: 4, since: at }] }]));
-	await page.getByRole('button', { name: 'Refresh' }).click();
+	await refreshApp(page);
 	await expect(status(page)).toContainText(/Updated\. data: Restore of copy 4: done/);
 	await page.reload();
 	await expect(last).toContainText(/Restore of copy 4: done [^]*not in use until you switch to it/);
@@ -214,7 +214,7 @@ test('newer data that was found is a choice; long names fit 320 px with 200 % te
 	await page.setViewportSize(size);
 	await page.unroute('**/api/v1/actions/volumes.list');
 	await mockActionError(page, 'volumes.list', 503, 'unavailable', 'no answer');
-	await page.getByRole('button', { name: 'Refresh' }).click();
+	await refreshApp(page);
 	await expect(section(page)).toContainText('may be out of date');
 });
 

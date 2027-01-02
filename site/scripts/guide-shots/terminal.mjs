@@ -53,7 +53,7 @@ const grid = async (p) => {
 const webCard = (p) => p.locator('main').getByRole('link', { name: 'web', exact: true }).first();
 
 export default [
-	['terminal-1-project', '/', noBar, win, 1060, [link('Projects'), (p) => p.locator('main [data-project="shop"]')]],
+	['terminal-1-project', '/projects', noBar, win, 1060, [link('Projects'), (p) => p.locator('main [data-project="shop"]')]],
 	['terminal-2-app', '/projects/shop', grid, win, 760, [(p) => webCard(p).locator('xpath=ancestor::*[.//*[contains(text(),"shop.example.com")]][1]')]],
 	['terminal-3-button', APP, noBar, win, 460, [link('Terminal')]],
 	['terminal-4-open', PAGE, noBar, card, undefined, [button('Open terminal')]],

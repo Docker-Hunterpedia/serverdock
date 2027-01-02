@@ -1,4 +1,6 @@
 <script lang="ts">
+	import Line from './Line.svelte';
+	import Card from './Card.svelte';
 	import { isAdmin } from './me.svelte';
 	import StatusIcon from './StatusIcon.svelte';
 	// Settings › Security › Passkeys (plan 0013). Adding needs the panel domain and fresh
@@ -93,8 +95,11 @@
 	}
 </script>
 
-<section aria-labelledby="passkeys-heading" data-table="passkeys" data-testid="passkeys">
-	<h2 id="passkeys-heading" tabindex="-1">Passkeys</h2>
+<div data-table="passkeys">
+<Card id="passkeys" headingId="passkeys-heading" title="Passkeys" testid="passkeys">
+	{#snippet actions()}
+		{#if loaded && supported && available}<button type="button" onclick={() => dlg?.open()}>Add a passkey…</button>{/if}
+	{/snippet}
 	<p class="hint">
 		A passkey signs you in with your device’s screen lock instead of a password and code. It works only at the panel’s domain. Your authenticator app and recovery codes keep working.
 	</p>
@@ -103,17 +108,24 @@
 			caption="Passkeys"
 			columns={[
 				{ key: 'name', label: 'Name' },
-				{ key: 'kind', label: 'Kind' },
-				{ key: 'added', label: 'Added' },
-				{ key: 'used', label: 'Last used' },
-				{ key: 'state', label: 'State' },
-				{ key: 'action', label: 'Action' }
+				{ key: 'kind', label: 'Kind', phone: 'detail' },
+				{ key: 'added', label: 'Added', phone: 'row' },
+				{ key: 'used', label: 'Last used', phone: 'row' },
+				{ key: 'state', label: 'State', phone: 'state' },
+				{ key: 'action', label: 'Action', phone: 'action' }
 			]}
 			rows={passkeys}
 			rowKey={(p) => p.id}
 			rowLabel={(p) => p.name}
 			empty="No passkeys yet."
 		>
+			{#snippet phone(p)}
+				<Line about="passkey {p.name}" menu={[{ label: 'Remove', danger: true, onpick: () => remove(p) }]} facts={[p.backup_eligible ? 'Synced passkey' : 'Device-bound passkey', `added ${absolute(p.created_at)}`, p.last_used_at ? `last used ${absolute(p.last_used_at)}` : 'never used']}>
+					{#snippet name()}{p.name}{/snippet}
+					{#snippet badge()}{#if p.usable_here}<span><span aria-hidden="true">●</span> Usable</span>{:else}<span><StatusIcon name="warn" /> Not usable</span>{/if}{/snippet}
+					{#snippet note()}{p.usable_here ? `Usable at ${p.rp_id}` : `Not usable here: made for ${p.rp_id}`}{/snippet}
+				</Line>
+			{/snippet}
 			{#snippet cell(p, key)}
 				{#if key === 'name'}{p.name}
 				{:else if key === 'kind'}{p.backup_eligible ? 'Synced passkey' : 'Device-bound passkey'}
@@ -134,11 +146,10 @@
 			<p class="hint" data-testid="passkey-elsewhere">
 				{#if panelDomain}To add a passkey, open the panel at <a href="https://{panelDomain}/settings/security/passkeys">https://{panelDomain}</a>.{:else}Passkeys need a panel domain with a trusted certificate. {isAdmin() ? 'Set one in Settings › Panel first.' : 'An administrator can set one.'}{/if}
 			</p>
-		{:else}
-			<div class="actions"><button type="button" onclick={() => dlg?.open()}>Add a passkey…</button></div>
 		{/if}
 	{/if}
-</section>
+</Card>
+</div>
 
 <ConfirmDialog bind:this={confirm} />
 <Dialog bind:this={dlg} title="Add a passkey" onclose={() => ((name = ''), (nameError = ''), (dmsg = ''))}>
@@ -151,15 +162,3 @@
 		</div>
 	</form>
 </Dialog>
-
-<style>
-	section {
-		margin: 0 0 2rem;
-	}
-	h2 {
-		margin: 1rem 0 0.5rem;
-	}
-	h2:focus {
-		outline: none;
-	}
-</style>

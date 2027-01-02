@@ -58,7 +58,7 @@ To copy the services too, press **Copy production into a new environment** below
 
 ### 7. Open the menu of the environment
 
-Press the **⋯** button beside it. Choose **Rename** (1) or **Delete** (2). Production has only **Open**.
+Press the **⋯** button beside it. Choose **Rename** (1) or **Delete** (2). Production has only one thing to do, so it has the button **Open** instead.
 
 ![The menu of the environment staging. Highlighted: 1, Rename; 2, Delete.](images/project-settings-7-menu.webp)
 
@@ -82,9 +82,9 @@ Delete the other environments first, and turn previews off.
 
 ### 10. Press Delete project
 
-The button is at the bottom of the tab. While the project still has other environments, it cannot be pressed, and the line above it says why.
+The button is at the bottom of the tab, in the card **Danger zone**. While the project still has other environments, it cannot be pressed, and the line above it says why.
 
-![The red card Delete project with its button highlighted.](images/project-settings-10-delete.webp)
+![The red card Danger zone with the button Delete project highlighted.](images/project-settings-10-delete.webp)
 
 ### 11. Read what goes, then confirm
 

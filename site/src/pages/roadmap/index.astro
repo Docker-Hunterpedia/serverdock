@@ -1,6 +1,7 @@
 ---
 import Base from '../../layouts/Base.astro';
 import PageHead from '../../components/PageHead.astro';
+import Icon from '../../components/Icon.astro';
 import { PLANNED } from '../../data/features';
 import { RELEASE, STATUS, roadColumns } from '../../lib/status';
 
@@ -9,7 +10,7 @@ const columns = roadColumns();
 ---
 
 <Base title="Roadmap" description={`Project status of ServerDock: ${STATUS.stage}, ${STATUS.phase}. v${RELEASE!.version} is the current release.`} path="/roadmap/">
-	<PageHead kicker="Roadmap" title="Where it stands, and what is next.">
+	<PageHead title="Where it stands, and what is next.">
 		<p class="lead">Nothing is shown as done before its milestone closes. <strong>Built, not closed</strong> means merged and tested, with reviews or checks on a real host still open.</p>
 		<dl class="facts facts--4" id="status">
 			<div><dt>Stage</dt><dd>{STATUS.stage}</dd></div>
@@ -24,7 +25,7 @@ const columns = roadColumns();
 			<div class={`road road--${columns.length}`}>
 				{columns.map((c) => (
 					<section class="panel" aria-labelledby={`road-${c.key}`}>
-						<h3 class="panel-head" id={`road-${c.key}`}>{c.title} <span>{c.items.length}</span></h3>
+						<h3 class="panel-head" id={`road-${c.key}`}><span class={`dot dot--${c.key}`} aria-hidden="true"></span>{c.title} <span>{c.items.length}</span></h3>
 						<ul class="checks" role="list">
 							{c.items.map((m) => <li><p><code>{m.id}</code> {m.title}</p></li>)}
 						</ul>
@@ -45,7 +46,7 @@ const columns = roadColumns();
 		<div class="wrap">
 			<h2 id="checklist">Every phase and checklist</h2>
 			<p class="lead">The full text, with what is done and what is still open in each milestone.</p>
-			<div class="actions"><a class="btn" href="/docs/roadmap/">Read the full roadmap</a></div>
+			<div class="actions"><a class="btn" href="/docs/roadmap/"><Icon name="book" />Read the full roadmap</a></div>
 		</div>
 	</section>
 </Base>

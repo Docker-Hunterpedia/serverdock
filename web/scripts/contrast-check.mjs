@@ -21,7 +21,7 @@ import { fileURLToPath } from 'node:url';
 // ---- the pairs (foreground, background, minimum) -------------------------------------------------
 const TEXT = 4.5;
 const UI = 3;
-const SURFACES = ['bg', 'surface', 'surface-2', 'surface-soft'];
+const SURFACES = ['ground', 'canvas', 'bg', 'surface', 'surface-2', 'surface-soft'];
 export const PAIRS = [
 	...['text', 'muted', 'faint'].flatMap((fg) => SURFACES.map((bg) => [fg, bg, TEXT, `${fg} text on ${bg}`])),
 	['on-accent', 'accent', TEXT, 'primary button text on accent'],

@@ -1,5 +1,5 @@
 import type { Page } from '@playwright/test';
-import { callAction, expect, expectNoAxeViolations, expireStepUp, signIn, test, isPhone } from './fixtures';
+import { callAction, expect, expectNoAxeViolations, expireStepUp, signIn, test, appAction, refreshApp } from './fixtures';
 import { deployFixture, mockAction, mockActionError, mockActivity, mockServiceDetail, mockServices, seedService, serviceFixture } from './seed';
 import type { TestServer } from './server';
 
@@ -42,7 +42,7 @@ test('A service with one container looks as before: no list, no count, the usual
 	await expect(page.getByTestId('running-count')).toHaveCount(0);
 	await expect(page.getByTestId('instances')).toHaveCount(0);
 	await expect(page.getByTestId('shape-saved')).toHaveCount(0);
-	await page.getByRole('button', { name: 'Restart', exact: true }).click();
+	await (await appAction(page, 'Restart')).click();
 	await expect(page.getByRole('dialog')).toContainText('The app is down while its container restarts');
 });
 
@@ -93,7 +93,7 @@ test('A restart of several containers: the estimate, the progress on Refresh, an
 	await mockServiceDetail(page, several(all), live);
 	await runtime(page, []);
 	await open(page, server);
-	await page.getByRole('button', { name: 'Restart', exact: true }).click();
+	await (await appAction(page, 'Restart')).click();
 	const ask = page.getByRole('dialog', { name: 'Restart shop/api?' });
 	await expect(ask).toContainText('Restarts one container at a time, about 40 seconds.');
 	await expect(ask).toContainText('served by the other copies');
@@ -101,11 +101,11 @@ test('A restart of several containers: the estimate, the progress on Refresh, an
 
 	const status = page.locator('main .alerts [role="status"]').first();
 	await mockAction(page, 'services.get', several(all, { restart: { container: 2, of: 3 } }));
-	await page.getByRole('button', { name: 'Refresh' }).click();
+	await refreshApp(page);
 	await expect(status).toHaveText('Updated. Restart: container 2 of 3.');
 	await expect(page.getByTestId('restart-progress')).toContainText('container 2 of 3');
 	await mockAction(page, 'services.get', several([all[0], all[1], at('worker.1', 'exited')]));
-	await page.getByRole('button', { name: 'Refresh' }).click();
+	await refreshApp(page);
 	// Nothing is recorded about how it ended: running containers must not read as success.
 	await expect(status).toHaveText('Updated. The restart is no longer running. 2 of 3 containers run. Not running: worker.1. This page does not know whether every one was restarted; see Recent activity.');
 	await expect(page.getByTestId('restart-progress')).toHaveCount(0);
@@ -115,10 +115,10 @@ test('A restart of several containers: the estimate, the progress on Refresh, an
 		[{ state: 'succeeded' }, 'Updated. The restart is over and succeeded. 3 of 3 containers run.']
 	] as const) {
 		await mockAction(page, 'services.get', several(all, { restart: { container: 2, of: 3 } }));
-		await page.getByRole('button', { name: 'Refresh' }).click();
+		await refreshApp(page);
 		await expect(status).toHaveText('Updated. Restart: container 2 of 3.');
 		await mockAction(page, 'services.get', several(all, { last_restart: last }));
-		await page.getByRole('button', { name: 'Refresh' }).click();
+		await refreshApp(page);
 		await expect(status).toHaveText(said);
 	}
 });
@@ -272,7 +272,7 @@ test('A member sees the containers and the saved set, and is offered no change',
 	await open(page, server);
 	await expect(page.getByTestId('running-count')).toHaveText('3 of 3 running');
 	await expect(page.getByTestId('shape-saved')).toHaveText('Set up: web × 2, worker × 1. Saved, runs from the next deploy.');
-	await expect(page.getByRole('link', { name: 'Settings', exact: true })).toHaveCount(0);
+	await expect(page.getByRole('main').getByRole('link', { name: 'Settings', exact: true })).toHaveCount(0);
 	await expect(page.getByRole('link', { name: 'Change copies and workers' })).toHaveCount(0);
 });
 
@@ -293,7 +293,7 @@ test("A refusal that names a worker is at that worker's field, in the form's wor
 	await expect(card).not.toContainText('memory_mb');
 });
 
-test('Long names: the phone bar keeps the app name readable, and nothing overflows at 200% text', async ({ page, server, admin }) => {
+test('Long names: nothing overflows at 200% text', async ({ page, server, admin }) => {
 	const long = 'storefront-checkout-api';
 	const workers = ['scheduler-of-mail', 'queue-of-invoices', 'thumbnail-builder'];
 	await signIn(page, server, admin);
@@ -302,14 +302,6 @@ test('Long names: the phone bar keeps the app name readable, and nothing overflo
 	await runtime(page, list.map((i) => ({ instance: i.name, state: i.state })));
 	await page.goto(`${server.baseURL}/services/shop/${long}`);
 	await expect(page.locator('h1')).toContainText('Web is down');
-	const bar = page.locator('header.bar');
-	// Only the phone's top bar names the service: the wide one is there for search and the account.
-	if (isPhone(page)) {
-		await expect(bar).toContainText('Web down');
-		await expect(bar).not.toContainText('Web is down');
-		const title = (await bar.locator('.bar-title').boundingBox())!;
-		expect(title.width, 'room for the name in the bar').toBeGreaterThanOrEqual(100);
-	}
 	await sound(page, 'the overview with long names');
 	await page.evaluate(() => (document.documentElement.style.fontSize = '200%'));
 	await sound(page, 'the overview with long names at 200% text');
@@ -324,10 +316,10 @@ test('A restart that failed stays said on the overview, and one queued here is t
 	await expect(page.getByTestId('restart-failed')).toHaveCount(0);
 	await mockAction(page, 'services.restart', { status: 'queued' });
 	await mockAction(page, 'services.get', several(all, { last_restart: { state: 'failed', reason: 'the app is not healthy' } }));
-	await page.getByRole('button', { name: 'Restart', exact: true }).click();
+	await (await appAction(page, 'Restart')).click();
 	await page.getByRole('dialog').getByRole('button', { name: 'Restart now' }).click();
 	await expect(page.getByTestId('restart-failed')).toContainText('The last restart failed: the app is not healthy.');
-	await page.getByRole('button', { name: 'Refresh' }).click();
+	await refreshApp(page);
 	await expect(page.locator('main .alerts [role="status"]').first()).toHaveText('Updated. The restart failed: the app is not healthy. 2 of 2 containers run.');
 	await sound(page, 'a failed restart');
 });

@@ -1,4 +1,5 @@
 <script lang="ts">
+	import Line from '../../../lib/Line.svelte';
 	// Databases (plan 0008): the database services, and a button to create one (/databases/new).
 	// A database is an ordinary service; its password lives in a secret variable and is never shown here.
 	import { isAdmin } from '../../../lib/me.svelte';
@@ -7,6 +8,7 @@
 	import Card from '../../../lib/Card.svelte';
 	import PageHeading from '../../../lib/PageHeading.svelte';
 	import StatusIcon from '../../../lib/StatusIcon.svelte';
+	import Icon from '../../../lib/Icon.svelte';
 	import ResponsiveTable from '../../../lib/ResponsiveTable.svelte';
 	import { DATABASES_DOCS_URL, engineLabel, listDatabases, scheduleWords, type Database } from '../../../lib/databases';
 	import { loadErrorMessage } from '../../../lib/services';
@@ -39,11 +41,10 @@
 
 <div class="head">
 	<div>
-		<p class="eyebrow">Projects</p>
 		<PageHeading>Databases</PageHeading>
 		<p class="sub">Databases as services, with encrypted backups · times are UTC</p>
 	</div>
-	{#if isAdmin()}<div class="actions"><a class="primary" href="/databases/new">New database</a></div>{/if}
+	{#if isAdmin()}<div class="actions"><a class="primary" href="/databases/new"><Icon name="plus" />New database</a></div>{/if}
 </div>
 
 <Alerts error={loadError} />
@@ -61,15 +62,21 @@
 				hideCaption
 				columns={[
 					{ key: 'service', label: 'Database' },
-					{ key: 'engine', label: 'Engine' },
-					{ key: 'host', label: 'Address' },
-					{ key: 'backups', label: 'Backups' }
+					{ key: 'engine', label: 'Engine', phone: 'row' },
+					{ key: 'host', label: 'Address', phone: 'detail' },
+					{ key: 'backups', label: 'Backups', phone: 'row' }
 				]}
 				rows={dbs}
 				rowKey={(d) => d.service}
 				rowLabel={(d) => d.service}
 				empty="No databases."
 			>
+				{#snippet phone(d)}
+					<Line facts={[engineLabel(d.engine), `${d.host}:${d.port}`, d.schedule ? `backup ${scheduleWords(d.schedule).toLowerCase()} (${d.timezone}), keep ${d.keep}` : 'no backup schedule']}>
+						{#snippet name()}<a href="/databases/{d.service}">{d.service}</a>{/snippet}
+						{#snippet note()}{#if d.problem}<StatusIcon name="error" /> {d.problem}{/if}{/snippet}
+					</Line>
+				{/snippet}
 				{#snippet cell(d, key)}
 					{#if key === 'service'}
 						<a href="/databases/{d.service}">{d.service}</a>

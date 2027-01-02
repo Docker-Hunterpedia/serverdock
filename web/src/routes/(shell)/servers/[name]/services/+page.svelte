@@ -1,4 +1,7 @@
 <script lang="ts">
+	import Line from '../../../../../lib/Line.svelte';
+	import { reveal } from '../../../../../lib/reveal';
+	import RefreshButton from '../../../../../lib/RefreshButton.svelte';
 	// The server's system services (plan 0049 S6). Each row offers only what the server says may be done to it.
 	import { afterRunning } from '../../../../../lib/host/run.svelte';
 	import { goto } from '$app/navigation';
@@ -136,7 +139,7 @@
 	<div class="tools">
 		<label class="sr" for="unit-q">Search services</label>
 		<input class="search" id="unit-q" type="search" placeholder="Search services" bind:value={query} oninput={sayCount} autocomplete="off" spellcheck="false" />
-		<ul class="chips" role="list" aria-label="Show">
+		<ul class="chips" role="list" aria-label="Show" {@attach reveal}>
 			{#each FILTERS as [id, label, test] (id)}
 				<li><button type="button" class="chip" aria-pressed={show === id} onclick={() => { show = id; sayCount(); }}>{label} <span class="n">{list ? list.filter(test).length : '…'}</span></button></li>
 			{/each}
@@ -144,7 +147,7 @@
 	</div>
 
 	<Card id="units" title="System services" landmark={false}>
-		{#snippet actions()}<button type="button" onclick={() => !loading && load(true)} aria-disabled={loading ? 'true' : undefined}>Refresh</button>{/snippet}
+		{#snippet actions()}<RefreshButton onclick={() => !loading && load(true)} busy={loading} />{/snippet}
 		<p class="sr" role="status">{said}</p>
 		{#if error}<p role="alert"><StatusIcon name="error" /> {error}</p>{/if}
 		{#if srv.jobs?.busy}<p class="note"><StatusIcon name="info" /> {srv.jobs.busy}</p>{/if}
@@ -155,15 +158,22 @@
 				cardsWhenTight
 				columns={[
 					{ key: 'name', label: 'Service' },
-					{ key: 'state', label: 'State' },
-					{ key: 'boot', label: 'Starts at boot' },
-					{ key: 'act', label: 'Actions' }
+					{ key: 'state', label: 'State', phone: 'state' },
+					{ key: 'boot', label: 'Starts at boot', phone: 'row' },
+					{ key: 'act', label: 'Actions', phone: 'action' }
 				]}
 				{rows}
 				rowKey={(u) => u.name}
 				rowLabel={(u) => u.name}
 				empty={show === 'failed' && !query ? 'No service has failed.' : 'No service matches.'}
 			>
+				{#snippet phone(u)}
+					{const w = $derived(stateWord(u))}
+					<Line about="for {short(u)}" menu={menu(u)} facts={[u.description, `starts at boot: ${boot(u).toLowerCase()}`]}>
+						{#snippet name()}{short(u)}{/snippet}
+						{#snippet badge()}{#if w === 'Failed'}<Badge icon="error" word={w} tone="strong" />{:else if w === 'Stopped'}<Badge symbol="○" word={w} tone="dashed" />{:else if u.active === 'active'}<Badge icon="ok" word={w} />{:else}<Badge symbol="…" word={w} />{/if}{/snippet}
+					</Line>
+				{/snippet}
 				{#snippet cell(u, key)}
 					{#if key === 'name'}
 						<span class="unit"><b>{short(u)}</b><span class="small">{u.description}</span></span>

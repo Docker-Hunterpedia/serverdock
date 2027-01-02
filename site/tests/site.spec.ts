@@ -47,7 +47,7 @@ test('the guide search and the guide sidebar work', async ({ page }, info) => {
 	await expect(page.getByRole('heading', { name: 'Manage DNS with Cloudflare' })).toBeVisible();
 	await expect(page.getByRole('heading', { name: 'Add a server' })).toBeHidden();
 	await page.getByRole('searchbox').fill('databases and backups');
-	await expect(page.locator('#found')).toHaveText('4 found');
+	await expect(page.locator('#found')).toHaveText('6 found');
 	await page.getByRole('searchbox').fill('zzzz');
 	await expect(page.locator('#found')).toContainText('No matches');
 	await page.getByRole('searchbox').fill('');
@@ -107,7 +107,7 @@ test.describe('without JavaScript', () => {
 	});
 	test('the guides list is complete and no search box is shown', async ({ page }) => {
 		await page.goto('/guides/');
-		await expect(page.locator('.guides a:visible')).toHaveCount(44);
+		await expect(page.locator('.guides a:visible')).toHaveCount(52);
 		await expect(page.getByRole('searchbox')).toHaveCount(0);
 	});
 });

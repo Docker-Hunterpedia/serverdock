@@ -1,4 +1,5 @@
 <script lang="ts">
+	import Line from '../../../../../../../lib/Line.svelte';
 	// Service > Logs (plan 0011 step 4): the live output of the live version, on demand (nothing is read while no
 	// one watches), and a search over the most recent lines of one or every service. Lines are cleaned and the
 	// app's secret values removed by the server.
@@ -341,14 +342,20 @@
 			caption={timed && !worded ? 'Lines, oldest first' : 'Matching lines, oldest first'}
 			columns={[
 				...(timed ? [{ key: 'time', label: 'Time (UTC)' }] : []),
-				{ key: 'service', label: 'Service' },
-				{ key: 'line', label: 'Line' }
+				{ key: 'service', label: 'Service', phone: 'row' },
+				{ key: 'line', label: 'Line', phone: 'row' }
 			]}
 			rows={matches}
 			rowKey={(m: Match) => m.i}
 			rowLabel={(m: Match) => m.service}
 			empty={notes.length || result.note ? 'No line to show. See the notes above.' : timed ? 'No lines.' : 'No line matched.'}
 		>
+			{#snippet phone(m: Match)}
+				<Line facts={[m.time ? stamp(m.time) : '']}>
+					{#snippet name()}{m.service}{/snippet}
+					{#snippet note()}<code>{m.line}</code>{/snippet}
+				</Line>
+			{/snippet}
 			{#snippet cell(m: Match, key: string)}
 				{#if key === 'time'}<span class="when">{m.time ? stamp(m.time) : ''}</span>{:else if key === 'service'}{m.service}{:else}<code class="line">{m.line}</code>{/if}
 			{/snippet}

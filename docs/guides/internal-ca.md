@@ -25,7 +25,7 @@ The zones cannot be changed afterwards. To change them, replace the CA.
 
 ### 1. Open the certificate settings
 
-In the menu, under **Settings**, press **Certificates**.
+In the menu, under **Settings**, press **Server**, then **Certificates**.
 
 ![The dashboard with the menu. Highlighted: Certificates under Settings.](images/internal-ca-1-open.webp)
 

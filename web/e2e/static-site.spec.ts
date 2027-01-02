@@ -1,5 +1,5 @@
 import type { Page } from '@playwright/test';
-import { expect, expectNoAxeViolations, signIn, test } from './fixtures';
+import { expect, expectNoAxeViolations, signIn, test, inAppMenu } from './fixtures';
 import { deployFixture, mockAction, mockServiceDetail, serviceFixture } from './seed';
 
 // Plan 0043, C: a static site is files that the proxy serves. The screens follow the contract (c3-api.md); the server's
@@ -57,7 +57,8 @@ test('a static site shows its files, not a container, and its settings change th
 	await expect(card).toContainText('Published: version #1');
 	await expect(card).toContainText('/usr/share/nginx/html of the image');
 	await expect(page.getByRole('button', { name: 'Restart', exact: true })).toHaveCount(0);
-	await expect(page.getByRole('button', { name: 'Redeploy', exact: true })).toBeVisible();
+	await expect(await inAppMenu(page, 'Redeploy')).toBeVisible();
+	await page.keyboard.press('Escape');
 	const tabs = page.getByRole('navigation', { name: 'Service sections' });
 	await expect(tabs.getByRole('link', { name: 'Logs' })).toHaveCount(0);
 	await expect(tabs.getByRole('link', { name: 'Terminal' })).toHaveCount(0);

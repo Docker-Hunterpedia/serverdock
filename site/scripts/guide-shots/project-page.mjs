@@ -24,7 +24,7 @@ const item = (name) => (p) => p.getByRole('menuitem', { name });
 const dots = (p) => p.getByRole('button', { name: 'Actions for web' }).click();
 
 export default [
-	['project-page-1-open', '/', null, win, 975, [menu, shop]],
+	['project-page-1-open', '/projects', null, win, 975, [menu, shop]],
 	['project-page-2-canvas', '/projects/shop', canvas(), main, 900, [(p) => p.locator('[data-service="web"]')]],
 	['project-page-3-zoom', '/projects/shop', canvas(), main, 900, [(p) => p.getByRole('group', { name: 'Zoom', exact: true }), button('Arrange')]],
 	['project-page-4-menu', '/projects/shop', canvas(dots, 1200), main, 1100, [item('View logs')]],

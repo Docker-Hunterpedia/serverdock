@@ -1,4 +1,5 @@
 <script lang="ts">
+	import RefreshButton from './RefreshButton.svelte';
 	// What the app protection pages of ShieldDock share: the heading, the way between them, one
 	// error and one status region.
 	import { goto } from '$app/navigation';
@@ -45,7 +46,7 @@
 		<PageHeading>{title}</PageHeading>
 		<p class="sub">{sub}</p>
 	</div>
-	<div class="actions">{#if guide}<GuideLink href={guide.href} about={guide.about} />{/if}<button type="button" onclick={onrefresh}>Refresh</button></div>
+	<div class="actions">{#if guide}<GuideLink href={guide.href} about={guide.about} />{/if}<RefreshButton onclick={onrefresh} /></div>
 </div>
 
 <ShieldTabs />

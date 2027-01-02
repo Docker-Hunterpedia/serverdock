@@ -34,21 +34,18 @@ test('no shell route scrolls sideways at 320 px', async ({ page, server, admin }
 	}
 });
 
-test('on a phone the top bar names the service and its state, and the page keeps one h1', async ({ page, server, admin }) => {
+test('on a phone the top bar holds the product, search and the menu, and the page keeps one h1', async ({ page, server, admin }) => {
 	seedService(server, { project: 'shop', name: 'api', containerPort: 8080, deploys: [{ number: 1, live: true, wasLive: true }] });
 	await page.setViewportSize({ width: 390, height: 844 });
 	await signIn(page, server, admin);
 	await page.goto(`${server.baseURL}/services/shop/api`);
 	const bar = page.getByRole('banner');
-	await expect(bar.locator('p.bar-title')).toHaveText('shop/api');
+	await expect(bar).toContainText('ServerDock');
+	await expect(bar.getByRole('button', { name: 'Search or jump to' })).toBeVisible();
 	await expect(bar.getByRole('heading')).toHaveCount(0);
 	await expect(bar.getByRole('button', { name: 'Menu', exact: true })).toBeVisible();
 	await expect(page.getByRole('main').getByRole('heading', { level: 1 })).toHaveCount(1);
 	await expectNoAxeViolations(page, 'phone top bar on a service page');
-	// off a service page the bar goes back to the product name
-	await page.goto(`${server.baseURL}/services`);
-	await expect(bar.locator('p.bar-title')).toHaveCount(0);
-	await expect(bar).toContainText('ServerDock');
 });
 
 test('the deploy page actions stack on a phone: full width, 44 px high', async ({ page, server, admin }) => {

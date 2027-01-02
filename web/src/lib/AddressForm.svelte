@@ -47,7 +47,8 @@
 		return `Change ${c} ${records(c)} and delete ${d} ${records(d)} at Cloudflare`;
 	});
 
-	function open() {
+	/** The card's head holds the button that opens this. */
+	export function open() {
 		v4 = ipv4;
 		v6 = ipv6;
 		filled = '';
@@ -101,7 +102,6 @@
 	<dt>IPv6</dt>
 	<dd>{ipv6 || 'Not entered'}</dd>
 </dl>
-<div class="actions"><button type="button" onclick={open}>Change address<span class="sr"> of {where}</span></button></div>
 
 {#if change?.records.length}
 	<div class="stale" data-testid="stale-records">

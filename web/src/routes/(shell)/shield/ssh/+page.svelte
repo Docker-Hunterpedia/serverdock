@@ -1,4 +1,5 @@
 <script lang="ts">
+	import ActionRow from '../../../../lib/ActionRow.svelte';
 	// ShieldDock > SSH protection (plan 0060): who can sign in to this server over SSH. A change is a job on the server, and
 	// goes back by itself unless it is kept within 3 minutes. What shows is what the server says.
 	import { goto } from '$app/navigation';
@@ -322,9 +323,15 @@
 				</p>
 				{#if keys.ssh.other_server}<p class="hint">{OTHER_SERVER}</p>{/if}
 				{#if p.password === 'off'}
-					<button type="button" aria-disabled={ready ? undefined : 'true'} onclick={() => ready && ask({ password: 'own', root: p!.root as 'keys' | 'off' | 'own' }, 'Use the server’s own password setting again?', `ServerDock takes its line away. The server’s own setting then counts; it is now: ${p!.own_password}.`, 'Use the server’s setting')}>Use the server’s own setting <span class="small">(now: {p.own_password})</span></button>
+					<ActionRow name="Server’s own setting">
+						ServerDock takes its line away, and the server’s own setting counts again (now: {p.own_password}).
+						{#snippet action()}<button type="button" aria-disabled={ready ? undefined : 'true'} onclick={() => ready && ask({ password: 'own', root: p!.root as 'keys' | 'off' | 'own' }, 'Use the server’s own password setting again?', `ServerDock takes its line away. The server’s own setting then counts; it is now: ${p!.own_password}.`, 'Use the server’s setting')}>Use the server’s own setting</button>{/snippet}
+					</ActionRow>
 				{:else}
-					<button type="button" aria-disabled={!ready || p.refusals.password_off ? 'true' : undefined} aria-describedby={p.refusals.password_off ? 'pw-why' : undefined} onclick={() => ready && !p!.refusals.password_off && ask({ password: 'off', root: p!.root as 'keys' | 'off' | 'own' }, 'Turn password sign-in off?', 'From then on only keys can sign in over SSH, also by keyboard-interactive.', 'Turn password sign-in off', checked(p!.provers.password_off, 'These keys can still sign in:'))}>Turn password sign-in off</button>
+					<ActionRow name="Keys only">
+						From then on only keys can sign in over SSH.
+						{#snippet action()}<button type="button" aria-disabled={!ready || p.refusals.password_off ? 'true' : undefined} aria-describedby={p.refusals.password_off ? 'pw-why' : undefined} onclick={() => ready && !p!.refusals.password_off && ask({ password: 'off', root: p!.root as 'keys' | 'off' | 'own' }, 'Turn password sign-in off?', 'From then on only keys can sign in over SSH, also by keyboard-interactive.', 'Turn password sign-in off', checked(p!.provers.password_off, 'These keys can still sign in:'))}>Turn password sign-in off</button>{/snippet}
+					</ActionRow>
 					{#if p.refusals.password_off}<p class="hint" id="pw-why">{p.refusals.password_off}</p>{/if}
 				{/if}
 			</Card>
@@ -337,17 +344,24 @@
 					{:else if p.root_now === 'yes'}<Badge icon="warn" word="On" /> <span>Root can sign in, also with a password if passwords work.</span>
 					{:else}<Badge symbol="?" word="Unknown" tone="dashed" /> <span>ServerDock cannot tell how root signs in here.</span>{/if}
 				</p>
-				<div class="btns">
-					{#if p.root !== 'keys' && p.root !== 'off'}
-						<button type="button" aria-disabled={!ready || p.refusals.root_keys ? 'true' : undefined} aria-describedby={p.refusals.root_keys ? 'root-keys-why' : undefined} onclick={() => ready && !p!.refusals.root_keys && ask({ password: p!.password as 'off' | 'own', root: 'keys' }, 'Allow root with a key only?', 'Root cannot sign in with a password any more.', 'Allow root with a key only', checked(p!.provers.root_keys, 'These keys can still sign in:'))}>Root with a key only</button>
-					{/if}
-					{#if p.root !== 'off'}
-						<button type="button" aria-disabled={!ready || p.refusals.root_off ? 'true' : undefined} aria-describedby={p.refusals.root_off ? 'root-off-why' : undefined} onclick={() => ready && !p!.refusals.root_off && ask({ password: p!.password as 'off' | 'own', root: 'off' }, 'Turn root sign-in off?', 'Nobody can sign in as root over SSH. Sign in with another account and use sudo.', 'Turn root sign-in off', checked(p!.provers.root_off, 'Sign in afterwards with one of these and use sudo:', true))}>Turn root sign-in off</button>
-					{/if}
-					{#if p.root !== 'own'}
-						<button type="button" aria-disabled={ready ? undefined : 'true'} onclick={() => ready && ask({ password: p!.password as 'off' | 'own', root: 'own' }, 'Use the server’s own setting for root again?', 'ServerDock takes its line away. The server’s own setting then counts, which may allow more.', 'Use the server’s setting')}>Use the server’s own setting<span class="sr"> for root</span></button>
-					{/if}
-				</div>
+				{#if p.root !== 'keys' && p.root !== 'off'}
+					<ActionRow name="Keys only for root">
+						Root cannot sign in with a password any more.
+						{#snippet action()}<button type="button" aria-disabled={!ready || p.refusals.root_keys ? 'true' : undefined} aria-describedby={p.refusals.root_keys ? 'root-keys-why' : undefined} onclick={() => ready && !p!.refusals.root_keys && ask({ password: p!.password as 'off' | 'own', root: 'keys' }, 'Allow root with a key only?', 'Root cannot sign in with a password any more.', 'Allow root with a key only', checked(p!.provers.root_keys, 'These keys can still sign in:'))}>Root with a key only</button>{/snippet}
+					</ActionRow>
+				{/if}
+				{#if p.root !== 'off'}
+					<ActionRow name="No sign-in as root">
+						Another account signs in and uses sudo.
+						{#snippet action()}<button type="button" aria-disabled={!ready || p.refusals.root_off ? 'true' : undefined} aria-describedby={p.refusals.root_off ? 'root-off-why' : undefined} onclick={() => ready && !p!.refusals.root_off && ask({ password: p!.password as 'off' | 'own', root: 'off' }, 'Turn root sign-in off?', 'Nobody can sign in as root over SSH. Sign in with another account and use sudo.', 'Turn root sign-in off', checked(p!.provers.root_off, 'Sign in afterwards with one of these and use sudo:', true))}>Turn root sign-in off</button>{/snippet}
+					</ActionRow>
+				{/if}
+				{#if p.root !== 'own'}
+					<ActionRow name="Server’s own setting">
+						ServerDock takes its line for root away. The server’s setting may allow more.
+						{#snippet action()}<button type="button" aria-disabled={ready ? undefined : 'true'} onclick={() => ready && ask({ password: p!.password as 'off' | 'own', root: 'own' }, 'Use the server’s own setting for root again?', 'ServerDock takes its line away. The server’s own setting then counts, which may allow more.', 'Use the server’s setting')}>Use the server’s own setting<span class="sr"> for root</span></button>{/snippet}
+					</ActionRow>
+				{/if}
 				{#if p.root !== 'keys' && p.root !== 'off' && p.refusals.root_keys}<p class="hint" id="root-keys-why">Root with a key only: {p.refusals.root_keys}</p>{/if}
 				{#if p.root !== 'off' && p.refusals.root_off}<p class="hint" id="root-off-why">Turn root sign-in off: {p.refusals.root_off}</p>{/if}
 			</Card>
@@ -389,11 +403,6 @@
 </JobsGate>
 
 <style>
-	.btns {
-		display: flex;
-		flex-wrap: wrap;
-		gap: 0.5rem;
-	}
 	.said:not(:empty) {
 		font-weight: 600;
 	}

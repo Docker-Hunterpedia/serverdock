@@ -1,5 +1,5 @@
 import type { Locator, Page } from '@playwright/test';
-import { expect, letTheAccountAge, signIn, test } from './fixtures';
+import { expect, letTheAccountAge, signIn, test, inAppMenu, refreshApp } from './fixtures';
 import { DOCKER_SOCKET, TEST_APP_IMAGE, startServer, uniqueProject, type TestServer } from './server';
 
 // Things made and used as a person does, through the panel only, on the real program and a
@@ -31,7 +31,10 @@ async function folderTarget(page: Page, server: TestServer) {
  */
 async function refreshUntil(page: Page, where: Locator, text: string, timeout: number) {
 	await expect(async () => {
-		await page.getByRole('button', { name: 'Refresh', exact: true }).first().click();
+		// A database's page has the button in its head; an app's page has it behind the "⋯".
+		const beside = page.getByRole('button', { name: 'Refresh', exact: true }).first();
+		if (await beside.isVisible()) await beside.click();
+		else await refreshApp(page);
 		await expect(where).toContainText(text, { timeout: 10_000 });
 	}).toPass({ timeout });
 }
@@ -99,7 +102,7 @@ test('an app with a volume, a worker and two copies: its volume is backed up to 
 		const url = `${server.baseURL}/services/${project}/web/settings?part=resources`;
 		const storage = `${server.baseURL}/services/${project}/web/settings?part=storage`;
 		const redeploy = async (live: number) => {
-			await page.getByRole('button', { name: 'Redeploy', exact: true }).click();
+			await (await inAppMenu(page, 'Redeploy')).click();
 			const ask = page.getByRole('dialog', { name: `Redeploy ${project}/web?` });
 			await ask.getByRole('button', { name: 'Redeploy' }).click();
 			await expect.poll(() => server.query<{ n: number }>(`SELECT count(*) AS n FROM deploys WHERE status = 'succeeded'`)[0].n, { timeout: 180_000 }).toBe(live);

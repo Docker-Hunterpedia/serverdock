@@ -196,6 +196,9 @@ Daily comfort (moved from Phase 3 on 2026-12-28):
 - [ ] Azure DevOps, Codeberg sources
 - [ ] Prometheus/OTLP export; request analytics; Coolify's templates (Dokploy's are in, [ADR 0051](decisions/0051-community-templates.md))
 - [ ] **Own error and maintenance pages** for each app: text and logo, no scripts (added by the maintainer, 2026-12-30)
+- [ ] **Wait before an automatic update:** hold a new image version for some days, so that a bad or hacked release is found by others first (added by the maintainer, 2027-01-02)
+- [ ] **Stop an automatic update that brings known vulnerabilities:** opt-in, because it needs a scan of the image (added by the maintainer, 2027-01-02)
+- [ ] **Network map:** a picture of which apps can reach each other (added by the maintainer, 2027-01-02)
 - [ ] Volume file browser; registry cache; optional built-in registry (Zot)
 - [ ] Compose files and adoption keep networks that separate services; until then they are refused with the reason ([ADR 0056](decisions/0056-networks-of-ones-own.md), point 5)
 

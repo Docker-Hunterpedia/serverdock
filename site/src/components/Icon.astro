@@ -1,0 +1,16 @@
+---
+// A small line icon before the text of a main button. It says nothing the text does not.
+const PATHS = {
+	install: 'M12 4v11m-4-4 4 4 4-4M5 20h14',
+	play: 'M8 5.5 18 12 8 18.500z',
+	book: 'M5 5a2 2 0 0 1 2-2h12v15H7a2 2 0 0 0-2 2zm0 15a2 2 0 0 0 2 1h12',
+	home: 'M4 11l8-7 8 7M6 9.500V20h12V9.500',
+	update: 'M12 19V5m-6 6 6-6 6 6',
+	list: 'M9 6h11M9 12h11M9 18h11M4 6h.01M4 12h.01M4 18h.01',
+	code: 'M8 7l-5 5 5 5m8-10 5 5-5 5',
+};
+interface Props { name: keyof typeof PATHS }
+const { name } = Astro.props;
+---
+
+<svg class="icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d={PATHS[name]} /></svg>

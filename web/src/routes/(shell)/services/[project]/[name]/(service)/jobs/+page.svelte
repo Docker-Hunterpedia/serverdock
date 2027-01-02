@@ -1,4 +1,6 @@
 <script lang="ts">
+	import Badge from '../../../../../../../lib/Badge.svelte';
+	import Line from '../../../../../../../lib/Line.svelte';
 	// Service > Jobs (plan 0037): scheduled jobs, the commands around a deploy, the recent runs with their output,
 	// and a command run once (plan 0038).
 	// Loaded on navigation and by Refresh; asked again every 3 s only while a job runs and the page is visible.
@@ -225,15 +227,15 @@
 
 	const columns = [
 		{ key: 'job', label: 'Job' },
-		{ key: 'when', label: 'When' },
-		{ key: 'last', label: 'Last run' },
-		{ key: 'acts', label: 'Actions' }
+		{ key: 'when', label: 'When', phone: 'row' },
+		{ key: 'last', label: 'Last run', phone: 'row' },
+		{ key: 'acts', label: 'Actions', phone: 'actions' }
 	];
 	const runColumns = (what: string) => [
 		{ key: 'job', label: what },
-		{ key: 'result', label: 'Result' },
-		{ key: 'at', label: 'Started' },
-		{ key: 'out', label: 'Output' }
+		{ key: 'result', label: 'Result', phone: 'state' },
+		{ key: 'at', label: 'Started', phone: 'row' },
+		{ key: 'out', label: 'Output', phone: 'row' }
 	];
 </script>
 
@@ -254,6 +256,24 @@
 	{#if loadError}<p class="note"><span aria-hidden="true">◌</span> Status unknown: could not load the jobs. {loadError} <button type="button" onclick={load}>Try again</button></p>{/if}
 	{#if jobs}
 		<ResponsiveTable caption="Scheduled jobs of {ctx.name}" hideCaption cardsWhenTight {columns} rows={jobs} rowKey={(j: CronJob) => j.name} rowLabel={(j: CronJob) => j.name} empty={may ? 'No jobs yet. Add one for a nightly cleanup, a report or a sync.' : 'No jobs yet.'}>
+			{#snippet phone(j: CronJob)}
+				<Line
+					about="for {j.name}"
+					menu={[
+						...(j.running ? [{ label: 'Stop', onpick: () => act('Stopping…', 'cron.stop', { name: j.name }, `${j.name} was told to stop.`) }] : !ctx.noStart ? [{ label: 'Run now', onpick: () => act('Starting…', 'cron.run', { name: j.name }, `${j.name} is running. Its result shows here when it ends.`) }] : []),
+						...(may ? [
+							{ label: 'Edit', onpick: () => edit(j) },
+							{ label: j.off ? 'Turn on' : 'Turn off', onpick: () => act('Saving…', 'cron.update', { ...settings(j), off: !j.off }, `${j.name} is turned ${j.off ? 'on' : 'off'}.`) },
+							{ label: 'Remove', danger: true, onpick: () => remove(j) }
+						] : [])
+					]}
+					facts={[scheduleText(j.schedule), j.timezone, j.off ? 'turned off' : j.next_at ? `next ${absolute(j.next_at)}` : '', j.running ? '' : j.last ? `last run ${absolute(j.last.started_at)}` : 'not run yet']}
+				>
+					{#snippet name()}{j.name}{/snippet}
+					{#snippet badge()}{#if j.running}<span><Mark symbol="…" /> Running</span>{:else if j.off}<Badge symbol="○" word="Off" tone="dashed" />{:else if j.last}{@render result(j.last)}{/if}{/snippet}
+					{#snippet note()}<code>{lineOf(j.command).text}</code>{/snippet}
+				</Line>
+			{/snippet}
 			{#snippet cell(j: CronJob, key: string)}
 				{#if key === 'job'}
 					{j.name}<code class="small cmd">{lineOf(j.command).text}</code>
@@ -298,6 +318,12 @@
 {#if runs.length}
 	<Card id="runs" title="Recent runs">
 		<ResponsiveTable caption="Recent runs of the jobs of {ctx.name}" hideCaption columns={runColumns('Job')} rows={runs} rowKey={(r: TaskRun) => r.id} rowLabel={(r: TaskRun) => `${r.job}, ${absolute(r.started_at)}`} empty="No runs yet.">
+			{#snippet phone(r: TaskRun)}
+				<Line facts={[absolute(r.started_at), took(r) && `took ${took(r)}`, r.manual && 'by hand', !r.has_output && r.state !== 'running' && 'no output kept']}>
+					{#snippet name()}{#if r.has_output}<button type="button" onclick={() => output?.show(ctx.ref, r, r.job ?? 'the job')}>{r.job}<span class="sr">: show output of the run of {absolute(r.started_at)}</span></button>{:else}{r.job}{/if}{/snippet}
+					{#snippet badge()}{@render result(r)}{/snippet}
+				</Line>
+			{/snippet}
 			{#snippet cell(r: TaskRun, key: string)}
 				{#if key === 'job'}{r.job}{#if r.manual}<span class="small">by hand</span>{/if}
 				{:else if key === 'result'}{@render result(r)}
@@ -318,6 +344,13 @@
 	</form>
 	{#if once.length}
 		<ResponsiveTable caption="Commands run once in {ctx.name}" columns={runColumns('Command')} rows={once} rowKey={(r: OneOff) => r.id} rowLabel={(r: OneOff) => lineOf(r.command).text} empty="None yet.">
+			{#snippet phone(r: OneOff)}
+				<Line facts={[absolute(r.started_at), took(r) && `took ${took(r)}`, !r.has_output && r.state !== 'running' && 'no output kept']}>
+					{#snippet name()}{#if r.has_output}<button type="button" onclick={() => output?.show(ctx.ref, r, lineOf(r.command).text)}><code>{lineOf(r.command).text}</code><span class="sr">: show output of the run of {absolute(r.started_at)}</span></button>{:else}<code>{lineOf(r.command).text}</code>{/if}{/snippet}
+					{#snippet badge()}{@render result(r)}{/snippet}
+					{#snippet action()}{#if r.state === 'running'}<button type="button" class="line-button" data-stop="once" onclick={() => act('Stopping…', 'services.command_stop', { run: r.id }, 'The command was told to stop.')}>Stop<span class="sr"> {lineOf(r.command).text}</span></button>{/if}{/snippet}
+				</Line>
+			{/snippet}
 			{#snippet cell(r: OneOff, key: string)}
 				{#if key === 'job'}<code class="cmd">{lineOf(r.command).text}</code>
 				{:else if key === 'result'}{@render result(r)}

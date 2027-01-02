@@ -1,4 +1,5 @@
 <script lang="ts">
+	import Card from './Card.svelte';
 	// Settings > Certificates, the internal CA (plan 0046 G): make it, install its root on devices,
 	// confirm a server, replace it and remove an old root. The panel cannot
 	// see any device, so nothing here says "trusted". The key never leaves the panel and no answer
@@ -272,8 +273,8 @@
 
 <ConfirmDialog bind:this={confirm} />
 
-<section aria-labelledby="ica-title" data-testid="internal-ca" class="ica">
-	<h2 id="ica-title" tabindex="-1">Internal CA</h2>
+<div class="ica">
+<Card id="ica" headingId="ica-title" title="Internal CA" testid="internal-ca">
 	<Alerts error={problem} status={said} bind:this={regions} />
 	<p>For names no public authority can certify, such as wiki.corp.internal. <a href={docUrl('guides/internal-ca/')}>Read the guide</a></p>
 	<p>{DEVICES_ONLY}</p>
@@ -304,7 +305,7 @@
 		{/if}
 
 		{#each data.cas as ca (ca.fingerprint)}
-			<div class="panel card" role="group" aria-labelledby="ica-{ca.fingerprint.slice(0, 12)}" data-testid="ca-{ca.state}">
+			<div class="panel one" role="group" aria-labelledby="ica-{ca.fingerprint.slice(0, 12)}" data-testid="ca-{ca.state}">
 					<h3 id="ica-{ca.fingerprint.slice(0, 12)}">{ca.state === 'active' ? ca.name : `Old root: ${ca.name}`}</h3>
 					<p><strong>{STATE[ca.state] ?? ca.state}</strong></p>
 					<dl>
@@ -366,7 +367,8 @@
 			</div>
 		{/each}
 	{/if}
-</section>
+</Card>
+</div>
 
 <Dialog bind:this={form} title={replacing ? `Replace ${replacing.name}` : 'Make an internal CA'} onclose={clear} headingFirst={!!replacing} wide dismissable={!busy}>
 	<form novalidate onsubmit={make} aria-busy={busy} data-hold={busy}>
@@ -414,8 +416,7 @@
 
 <style>
 	.ica {
-		margin-top: 2rem;
-		max-width: 44rem;
+		margin-top: 1rem;
 		overflow-wrap: anywhere;
 	}
 	.held {
@@ -424,7 +425,7 @@
 		border: 2px solid var(--amber);
 		border-radius: 0.75rem;
 	}
-	.card {
+	.one {
 		margin: 0 0 1rem;
 		padding: 1rem min(1.25rem, 6.25vw);
 	}

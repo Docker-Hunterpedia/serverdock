@@ -1,5 +1,5 @@
 import type { Page } from '@playwright/test';
-import { callAction, countApiRequests, expect, expectNoAxeViolations, expectSettingsCrumb, expireStepUp, signIn, tabToElement, test, expectDialogStart, homeLoaded } from './fixtures';
+import { callAction, countApiRequests, expect, expectNoAxeViolations, expectSettingsCrumb, expireStepUp, signIn, tabToElement, test, expectDialogStart, homeLoaded, rowButton, narrow } from './fixtures';
 import { attentionKind, deployFixture, deployGetFixture, mockAction, mockChecks, mockServiceDetail, mockServices, seedHistory, seedService, serviceFixture, stageRows } from './seed';
 import { startServer, type TestServer } from './server';
 
@@ -369,15 +369,16 @@ test.describe('Settings > Registries', () => {
 			await add.getByRole('button', { name: 'Add registry', exact: true }).click();
 			const tr = page.locator('tr[data-registry="127.0.0.1:5000"]:visible, [data-registry="127.0.0.1:5000"]:visible').first();
 			await expect(tr).toContainText('deploy-bot');
-			await expect(tr).toContainText('● Set');
-			await expect(tr).toContainText('● Blocked');
+			await expect(tr).toContainText(narrow(page) ? 'password set' : '● Set');
+			await expect(tr).toContainText(narrow(page) ? 'private addresses blocked' : '● Blocked');
 			await expect(page.getByRole('status').filter({ hasText: 'Added 127.0.0.1:5000.' })).toBeFocused();
 			expect(await page.evaluate(() => document.documentElement.outerHTML)).not.toContain('registry-password-1');
 			await expectNoAxeViolations(page, 'registries, filled');
 			// Edit: the password stays unless Replace is ticked (one control).
 			const bodies: string[] = [];
 			page.on('request', (rq) => rq.url().endsWith('registries.set') && bodies.push(rq.postData() ?? ''));
-			await tr.getByRole('button', { name: 'Edit 127.0.0.1:5000' }).click();
+			const edits = rowButton(page, tr.getByRole('button', { name: 'Edit 127.0.0.1:5000' }), '127.0.0.1:5000', 'Edit');
+			await edits.press();
 			const edit = page.getByRole('dialog', { name: 'Edit 127.0.0.1:5000' });
 			await expect(edit.getByLabel('Registry host')).toHaveJSProperty('readOnly', true);
 			await expect(edit.getByLabel(/password or token/i)).toHaveCount(0);
@@ -385,16 +386,17 @@ test.describe('Settings > Registries', () => {
 			await edit.getByRole('button', { name: 'Save changes' }).click();
 			await expect(tr).toContainText('renamed-bot');
 			expect(JSON.parse(bodies[0])).toEqual({ host: '127.0.0.1:5000', allow_private: false, keep_secret: true, username: 'renamed-bot' });
-			await tr.getByRole('button', { name: 'Edit 127.0.0.1:5000' }).click();
+			await edits.press();
 			const edit2 = page.getByRole('dialog', { name: 'Edit 127.0.0.1:5000' });
 			await edit2.getByRole('checkbox', { name: 'Replace the saved password' }).check();
 			await expect(edit2.getByLabel('New password or token')).toBeFocused();
 			await expectNoAxeViolations(page, 'registries, edit replace');
 			await edit2.getByRole('button', { name: 'Cancel' }).click();
-			await expect(tr.getByRole('button', { name: 'Edit 127.0.0.1:5000' })).toBeFocused();
+			await expect(edits.opener).toBeFocused();
 			// Delete: a dialog that names the host, Cancel has the focus, Escape gives focus back; then it is gone.
-			const del = tr.getByRole('button', { name: 'Delete 127.0.0.1:5000' });
-			await del.click();
+			const delRow = rowButton(page, tr.getByRole('button', { name: 'Delete 127.0.0.1:5000' }), '127.0.0.1:5000', 'Delete');
+			const del = delRow.opener;
+			await delRow.press();
 			const d = dialog(page, 'Delete the registry 127.0.0.1:5000?');
 			await expect(d).toContainText('cannot pull private images until you add the registry again');
 			await expect(d.getByRole('button', { name: 'Cancel' })).toBeFocused();
@@ -402,7 +404,7 @@ test.describe('Settings > Registries', () => {
 			await expectNoAxeViolations(page, 'registries, delete dialog');
 			await page.keyboard.press('Escape');
 			await expect(del).toBeFocused();
-			await del.click();
+			await delRow.press();
 			await d.getByRole('button', { name: 'Delete 127.0.0.1:5000' }).click();
 			await expect(page.getByRole('status').filter({ hasText: 'Deleted 127.0.0.1:5000' })).toBeFocused();
 			await expect(page.getByTestId('registries-empty')).toBeVisible();

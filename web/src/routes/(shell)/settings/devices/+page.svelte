@@ -230,4 +230,10 @@
 		height: 1.25rem;
 		margin: 0;
 	}
+	@media (max-width: 56.24rem) {
+		.devices > li:first-child {
+			border-top: 0;
+			padding-top: 0;
+		}
+	}
 </style>

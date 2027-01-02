@@ -6,12 +6,14 @@ import (
 	"errors"
 	"fmt"
 	"math"
+	"os"
 	"sort"
 	"strings"
 	"time"
 
 	"github.com/Docker-Hunterpedia/serverdock/internal/actions"
 	"github.com/Docker-Hunterpedia/serverdock/internal/alerts"
+	"github.com/Docker-Hunterpedia/serverdock/internal/checks"
 	"github.com/Docker-Hunterpedia/serverdock/internal/metrics"
 	"github.com/Docker-Hunterpedia/serverdock/internal/store"
 )
@@ -184,8 +186,26 @@ func serviceMemLimit(memMB sql.NullInt64, snapshot string) *int64 {
 	return &b
 }
 
-// topMax is how many services metrics.top returns.
+// topMax is how many services metrics.top returns unless all are asked for.
 const topMax = 5
+
+const procMeminfo = "/proc/meminfo"
+
+// TopIn is the input of metrics.top.
+type TopIn struct {
+	All bool `json:"all,omitempty" doc:"true: every service that is measured, and each of their containers, instead of the five busiest"`
+}
+
+// Validate implements actions.Validator.
+func (TopIn) Validate() error { return nil }
+
+// TopContainer is one running container of a service in metrics.top.
+type TopContainer struct {
+	ID            string   `json:"id" doc:"the container's full id"`
+	CPUPct        *float64 `json:"cpu_pct,omitempty" doc:"CPU as a percentage of one core, one decimal; left out when not read"`
+	MemBytes      *int64   `json:"mem_bytes,omitempty" doc:"memory without the page cache, in bytes; left out when not read"`
+	MemLimitBytes *int64   `json:"mem_limit_bytes,omitempty" doc:"the service's memory limit, in bytes, when it has one; left out for an extra process"`
+}
 
 // TopItem is one service in metrics.top. A figure that was not read is left out, never 0.
 type TopItem struct {
@@ -199,16 +219,20 @@ type TopItem struct {
 type TopOut struct {
 	Collected bool      `json:"collected" doc:"false when the collector is off"`
 	Note      string    `json:"note,omitempty"`
-	Items     []TopItem `json:"items" doc:"at most 5 services, by CPU (highest first, unknown last), then memory"`
+	Items     []TopItem `json:"items" doc:"by CPU (highest first, unknown last), then memory: at most 5 services, or all measured ones with all"`
+	// Containers is filled only when all are asked for.
+	Containers []TopContainer `json:"containers,omitempty" doc:"with all: the running containers of these services"`
+	// MemTotalBytes is what a service without a limit can be measured against.
+	MemTotalBytes *int64 `json:"mem_total_bytes,omitempty" doc:"with all: the server's memory, in bytes; left out when not read"`
 }
 
 // registerMetricsTop adds metrics.top (plan 0017 D4): the busiest services in one call, so
 // the Overview does not ask metrics.service once per service.
 func registerMetricsTop(r *actions.Registry, d MetricsDeps) {
-	actions.Register(r, actions.Def[actions.None, TopOut]{
-		Name: "metrics.top", Summary: "The five busiest services right now: CPU (% of one core) and memory from the newest sample of the last minute. Unknown figures are left out.",
+	actions.Register(r, actions.Def[TopIn, TopOut]{
+		Name: "metrics.top", Summary: "The five busiest services right now: CPU (% of one core) and memory from the newest sample of the last minute. Unknown figures are left out. With all, every measured service and its containers.",
 		Risk: actions.RiskRead, Scope: actions.ScopeRead,
-		Execute: func(ctx context.Context, _ actions.Call, _ actions.None) (TopOut, error) {
+		Execute: func(ctx context.Context, _ actions.Call, in TopIn) (TopOut, error) {
 			out := TopOut{Items: []TopItem{}}
 			if d.Collector == nil {
 				out.Note = "Metrics are not collected on this server."
@@ -236,7 +260,8 @@ func registerMetricsTop(r *actions.Registry, d MetricsDeps) {
 			}
 			defer rows.Close()
 			var items []TopItem
-			for rows.Next() { // an id with no row is a deleted service: it is skipped before the cap
+			limits := map[int64]*int64{} // the services listed, with their memory limit
+			for rows.Next() {            // an id with no row is a deleted service: it is skipped before the cap
 				var id int64
 				var project, name string
 				var memMB sql.NullInt64
@@ -247,13 +272,36 @@ func registerMetricsTop(r *actions.Registry, d MetricsDeps) {
 				mp := toPoint(latest[id])
 				it := TopItem{Service: project + "/" + name, CPUPct: mp.CPUPct, MemBytes: mp.MemBytes}
 				it.MemLimitBytes = serviceMemLimit(memMB, snapshot.String)
+				limits[id] = it.MemLimitBytes
 				items = append(items, it)
 			}
 			if err := rows.Err(); err != nil {
 				return TopOut{}, err
 			}
 			sort.Slice(items, func(i, j int) bool { return topLess(items[i], items[j]) })
-			out.Items = items[:min(len(items), topMax)]
+			if !in.All {
+				out.Items = items[:min(len(items), topMax)]
+				return out, nil
+			}
+			out.Items = append(out.Items, items...)
+			if b, err := os.ReadFile(procMeminfo); err == nil {
+				if m := checks.ParseMeminfo(b); m.HasMemTotal {
+					total := int64(m.MemTotal)
+					out.MemTotalBytes = &total
+				}
+			}
+			for cid, b := range d.Collector.Boxes(d.Now().Add(-time.Minute)) {
+				limit, listed := limits[b.Service]
+				if !listed {
+					continue
+				}
+				if b.Process {
+					limit = nil
+				}
+				mp := toPoint(b.Point)
+				out.Containers = append(out.Containers, TopContainer{ID: cid, CPUPct: mp.CPUPct, MemBytes: mp.MemBytes, MemLimitBytes: limit})
+			}
+			sort.Slice(out.Containers, func(i, j int) bool { return out.Containers[i].ID < out.Containers[j].ID })
 			return out, nil
 		},
 	})

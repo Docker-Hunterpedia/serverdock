@@ -1,5 +1,5 @@
 import { request, type Page } from '@playwright/test';
-import { callAction, expect, expectNoAxeViolations, expireStepUp, letTheAccountAge, nextCode, signIn, tabToElement, target, test, expectDialogStart } from './fixtures';
+import { callAction, expect, expectNoAxeViolations, expireStepUp, letTheAccountAge, nextCode, signIn, tabToElement, target, test, expectDialogStart, appAction, rowButton } from './fixtures';
 import { deployFixture, mockAction, mockActivity, mockServiceDetail, seedService, serviceFixture } from './seed';
 import { PASSWORD, totp, type Admin, type TestServer } from './server';
 
@@ -104,7 +104,7 @@ test('Role change, sign out and removal by the typed name, with a fresh code whe
 	await expect(row(page, 'bob')).toContainText('Member');
 
 	expireStepUp(server);
-	await page.getByRole('button', { name: 'Make administrator… bob' }).click();
+	await rowButton(page, page.getByRole('button', { name: 'Make administrator… bob' }), 'bob', 'Make administrator…').press();
 	const confirm = page.getByRole('dialog', { name: 'Make bob an administrator?' });
 	await expect(confirm).toContainText('a build that is running will not deploy');
 	await sound(page, 'the role dialog');
@@ -115,18 +115,19 @@ test('Role change, sign out and removal by the typed name, with a fresh code whe
 	await expect(status(page)).toContainText('bob is now an administrator');
 	await expect(row(page, 'bob')).toContainText('Administrator');
 
-	await page.getByRole('button', { name: 'Make member… bob' }).click();
+	await rowButton(page, page.getByRole('button', { name: 'Make member… bob' }), 'bob', 'Make member…').press();
 	const down = page.getByRole('dialog', { name: 'Make bob a member?' });
 	await expect(down).toContainText('Invitations they made are deleted.');
 	await down.getByRole('button', { name: 'Make member' }).click();
 	await expect(status(page)).toContainText('bob is now a member');
 
-	await page.getByRole('button', { name: 'Sign out… bob' }).click();
+	await rowButton(page, page.getByRole('button', { name: 'Sign out… bob' }), 'bob', 'Sign out…').press();
 	await page.getByRole('dialog').getByRole('button', { name: 'Sign out everywhere' }).click();
 	await expect(status(page)).toContainText('bob is signed out everywhere.');
 
-	const opener = page.getByRole('button', { name: 'Remove… bob' });
-	await opener.click();
+	const openerRow = rowButton(page, page.getByRole('button', { name: 'Remove… bob' }), 'bob', 'Remove…');
+	const opener = openerRow.opener;
+	await openerRow.press();
 	const dialog = page.getByRole('dialog', { name: 'Remove bob?' });
 	await expectDialogStart(dialog);
 	await expect(dialog).toContainText('change the ones that matter.');
@@ -136,7 +137,7 @@ test('Role change, sign out and removal by the typed name, with a fresh code whe
 	await sound(page, 'the removal dialog');
 	await page.keyboard.press('Escape');
 	await expect(status(page)).toContainText('Nobody was removed.');
-	await opener.click();
+	await openerRow.press();
 	await dialog.getByRole('textbox').fill('bob');
 	const sent = page.waitForRequest((r) => r.url().endsWith('/actions/members.remove'));
 	await dialog.getByRole('button', { name: 'Remove person' }).click();
@@ -184,7 +185,7 @@ test('Join by keyboard: the token leaves the address at once, and the member lan
 	const go = page.getByRole('button', { name: /Continue|Finish|Go to/ }).last();
 	await tabToElement(page, go, 'the last button');
 	await page.keyboard.press('Enter');
-	await expect(h1(page, 'Your projects')).toBeVisible();
+	await expect(h1(page, 'Home')).toBeVisible();
 	expect(server.query<{ scope: string }>('SELECT scope FROM users WHERE username = ?', 'carol')[0].scope).toBe('write');
 });
 
@@ -294,7 +295,7 @@ test('A member: beside a folder of the server only Redeploy and Restart, with th
 	await page.goto(`${server.baseURL}/services/shop/files`);
 	await expect(page.getByTestId('folder-reason')).toHaveText(reason);
 	await expect(page.getByRole('button', { name: 'Redeploy' })).toBeVisible();
-	await expect(page.getByRole('button', { name: 'Restart' })).toBeVisible();
+	await expect(await appAction(page, 'Restart')).toBeVisible();
 	await expect(page.getByRole('button', { name: 'Deploy', exact: true })).toHaveCount(0);
 	await expect(page.locator('main').getByRole('link', { name: 'Settings', exact: true })).toHaveCount(0);
 	await sound(page, 'a member on an app with a folder of the server');
@@ -410,17 +411,18 @@ test('A taken name marks the field; a cancelled removal stays on its button; the
 		await expect(dlg(page).getByRole('heading', { name: heading })).toBeInViewport();
 		await expect(dlg(page).locator('p').filter({ visible: true }).first()).toBeInViewport();
 	};
-	const remove = page.getByRole('button', { name: 'Remove… bob' });
-	await remove.click();
+	const removeRow = rowButton(page, page.getByRole('button', { name: 'Remove… bob' }), 'bob', 'Remove…');
+	const remove = removeRow.opener;
+	await removeRow.press();
 	await inView('Remove bob?');
 	await page.keyboard.press('Escape');
 	await expect(remove).toBeFocused();
 	await expect(status(page)).toContainText('Nobody was removed.');
-	await page.getByRole('button', { name: 'Sign out… bob' }).click();
+	await rowButton(page, page.getByRole('button', { name: 'Sign out… bob' }), 'bob', 'Sign out…').press();
 	await expect(dlg(page)).toContainText('the jobs they queued or are running are cancelled');
 	await expect(status(page)).toBeEmpty();
 	await page.keyboard.press('Escape');
-	await page.getByRole('button', { name: 'Make administrator… bob' }).click();
+	await rowButton(page, page.getByRole('button', { name: 'Make administrator… bob' }), 'bob', 'Make administrator…').press();
 	await inView('Make bob an administrator?');
 });
 
@@ -441,7 +443,7 @@ test('A lost answer never says nothing changed; a list that cannot be read again
 
 	// The change goes through and the list cannot be read after it.
 	await page.route('**/api/v1/actions/members.list', (r) => r.abort());
-	await page.getByRole('button', { name: 'Make administrator… bob' }).click();
+	await rowButton(page, page.getByRole('button', { name: 'Make administrator… bob' }), 'bob', 'Make administrator…').press();
 	await dlg(page).getByRole('button', { name: 'Make administrator' }).click();
 	await expect(status(page)).toContainText('The list could not be read again.');
 	await expect(page.getByTestId('people-stale')).toContainText('may be out of date');
@@ -449,7 +451,7 @@ test('A lost answer never says nothing changed; a list that cannot be read again
 	await page.reload();
 
 	await loseAnswer(page, '**/api/v1/actions/members.remove');
-	await page.getByRole('button', { name: 'Remove… bob' }).click();
+	await rowButton(page, page.getByRole('button', { name: 'Remove… bob' }), 'bob', 'Remove…').press();
 	await dlg(page).getByRole('textbox').fill('bob');
 	await dlg(page).getByRole('button', { name: 'Remove person' }).click();
 	await expect(alert(page)).toContainText(UNSURE);

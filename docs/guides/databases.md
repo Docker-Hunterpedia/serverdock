@@ -72,7 +72,7 @@ Press **Restore** on the backup you want. A window says what happens. Type `<pro
 
 ![The window Restore shop/db from backup 12. Highlighted: 1, the field to type shop/db; 2, the button Restore shop/db.](images/databases-7-restore.webp)
 
-The database's current data is replaced. A new backup of the current data is taken and verified first; if that fails, nothing is restored. Connections may fail while the restore runs. Press **Refresh** to follow it in the card **Restores**.
+The database's current data is replaced. A new backup of the current data is taken and verified first; if that fails, nothing is restored. Connections may fail while the restore runs. Press **Refresh** (the button with two arrows) to follow it in the card **Restores**.
 
 Before the database is touched, ServerDock downloads the whole backup, decrypts it and compares it with what it uploaded. A damaged, incomplete or unreadable backup is refused: the restore says **nothing was restored** and why. So a restore downloads the backup twice.
 
@@ -132,7 +132,7 @@ A job can make a backup before every deploy.
 
 ### Create the token
 
-Open **Settings › Security › API tokens** and press **Create a token…**. Give it a **Name** (1), choose **Admin** under **Access** (2), because a backup needs it, and press **Create token** (3). Copy the token: it is shown only once. Keep it in your CI's secret store. An Admin token can do everything an API token may, so keep it safe.
+Open **Settings › API tokens** and press **Create a token…**. Give it a **Name** (1), choose **Admin** under **Access** (2), because a backup needs it, and press **Create token** (3). Copy the token: it is shown only once. Keep it in your CI's secret store. An Admin token can do everything an API token may, so keep it safe.
 
 ![The window Create a token. Highlighted: 1, the name; 2, Admin under Access; 3, the button that creates the token.](images/databases-10-token.webp)
 

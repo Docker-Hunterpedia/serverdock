@@ -1,4 +1,10 @@
 <script lang="ts">
+	import Line from '../../../../lib/Line.svelte';
+	let address: AddressForm | undefined = $state();
+	import ActionRow from '../../../../lib/ActionRow.svelte';
+	import Empty from '../../../../lib/Empty.svelte';
+	import Donut from '../../../../lib/Donut.svelte';
+	import RefreshButton from '../../../../lib/RefreshButton.svelte';
 	import { unknownOutcome } from '../../../../lib/api';
 	import { unlessLost } from '../../../../lib/labels';
 	// One server (plan 0031 D12): its status and facts, what needs attention, the projects and services on it, and the actions:
@@ -122,11 +128,11 @@
 	const usage = $derived.by(() => {
 		const h = host;
 		if (!h) return [];
-		const out: { name: string; value: string; detail: string }[] = [];
-		if (typeof h.cpu_used_pct === 'number') out.push({ name: 'CPU', value: `${Math.round(h.cpu_used_pct)} %`, detail: h.cpu_count ? `${h.cpu_count} ${h.cpu_count === 1 ? 'core' : 'cores'}` : '' });
+		const out: { name: string; value: string; detail: string; share?: number }[] = [];
+		if (typeof h.cpu_used_pct === 'number') out.push({ name: 'CPU', value: `${Math.round(h.cpu_used_pct)} %`, share: h.cpu_used_pct, detail: h.cpu_count ? `${h.cpu_count} ${h.cpu_count === 1 ? 'core' : 'cores'}` : '' });
 		else out.push(cpuAgain ? { name: 'CPU', value: 'Unknown', detail: 'could not be measured' } : { name: 'CPU', value: '…', detail: 'measured after 15 seconds' });
-		if (h.mem_total_bytes && typeof h.mem_available_bytes === 'number') out.push({ name: 'Memory', value: sizeOf(h.mem_total_bytes - h.mem_available_bytes), detail: `of ${sizeOf(h.mem_total_bytes)}` });
-		if (h.disk_total_bytes && typeof h.disk_free_bytes === 'number') out.push({ name: 'Disk', value: pct(h.disk_total_bytes - h.disk_free_bytes, h.disk_total_bytes), detail: `${sizeOf(h.disk_free_bytes)} free` });
+		if (h.mem_total_bytes && typeof h.mem_available_bytes === 'number') out.push({ name: 'Memory', value: sizeOf(h.mem_total_bytes - h.mem_available_bytes), share: (1 - h.mem_available_bytes / h.mem_total_bytes) * 100, detail: `of ${sizeOf(h.mem_total_bytes)}` });
+		if (h.disk_total_bytes && typeof h.disk_free_bytes === 'number') out.push({ name: 'Disk', value: pct(h.disk_total_bytes - h.disk_free_bytes, h.disk_total_bytes), share: (1 - h.disk_free_bytes / h.disk_total_bytes) * 100, detail: `${sizeOf(h.disk_free_bytes)} free` });
 		if (h.load_avg) out.push({ name: 'Load', value: h.load_avg[1].toFixed(2), detail: 'last 5 minutes' });
 		if (services) {
 			const running = apps.filter((x) => x.state === 'running').length;
@@ -450,9 +456,11 @@
 	{/if}
 	<p><a class="button" href="/servers">Back to Servers</a></p>
 {:else if notFound}
-	<PageHeading>Server not found</PageHeading>
-	<p>There is no server called <code>{name}</code>. It may have been removed.</p>
-	<p><a class="button" href="/servers">Back to Servers</a></p>
+	<Empty>
+		<PageHeading>Server not found</PageHeading>
+		<p>There is no server called <code>{name}</code>. It may have been removed.</p>
+		<p><a class="button" href="/servers">Back to Servers</a></p>
+	</Empty>
 {:else}
 	<Alerts error={shownError} {status} bind:this={alerts} />
 	{#if revoked}
@@ -470,7 +478,7 @@
 		{#if own && usage.length}
 			<dl class="strip usage" data-testid="server-usage">
 				{#each usage as u (u.name)}
-					<div><dt>{u.name}</dt><dd><span class="fig">{u.value}</span><span class="small">{u.detail}</span></dd></div>
+					<div><dt>{u.name}</dt><dd><span class="fig">{#if u.share !== undefined}<Donut pct={u.share} />{' '}{/if}{u.value}</span><span class="small">{u.detail}</span></dd></div>
 				{/each}
 			</dl>
 		{/if}
@@ -479,12 +487,12 @@
 				<Card id="attention" title="Needs attention" testid="server-attention" landmark={false}>
 					<ul class="todo" role="list">
 						{#each reasons as r (r)}<li><StatusIcon name={s.status === 'instance_changed' ? 'error' : 'warn'} /> <span>{r}</span></li>{/each}
-						{#each exited as x (x.service)}<li><StatusIcon name="error" /> <span><b>{x.service}</b> has exited.</span> <a class="button" href={servicePath(x)}>Open app<span class="sr"> {x.service}</span></a></li>{/each}
+						{#each exited as x (x.service)}<li><StatusIcon name="error" /> <span><b>{x.service}</b> has exited.</span> <a class="button line-button" href={servicePath(x)}>Open app<span class="sr"> {x.service}</span></a></li>{/each}
 						{#if own}
-							{#each failed as f (f)}<li><StatusIcon name="error" /> <span><b>{f}</b> failed to run.</span> <a class="button" href="/servers/local/logs?unit={encodeURIComponent(f)}">View log<span class="sr"> of {f}</span></a></li>{/each}
-							{#if restartNeeded}<li><StatusIcon name="warn" /> <span>Installed updates start working after a restart.</span> <a class="button" href="/servers/local/updates?restart">Restart server</a></li>{/if}
-							{#if security}<li><StatusIcon name="warn" /> <span>{security} security {security === 1 ? 'update is' : 'updates are'} waiting.</span> <a class="button" href="/servers/local/updates">See updates</a></li>{/if}
-							{#if canImages}<li><StatusIcon name="info" /> <span>Unused images use up to {sizeOf(images?.bytes)}.</span> <button type="button" onclick={() => space?.clean('images')}>Free {sizeOf(images?.bytes)}</button></li>{/if}
+							{#each failed as f (f)}<li><StatusIcon name="error" /> <span><b>{f}</b> failed to run.</span> <a class="button line-button" href="/servers/local/logs?unit={encodeURIComponent(f)}">View log<span class="sr"> of {f}</span></a></li>{/each}
+							{#if restartNeeded}<li><StatusIcon name="warn" /> <span>Installed updates start working after a restart.</span> <a class="button line-button" href="/servers/local/updates?restart">Restart server</a></li>{/if}
+							{#if security}<li><StatusIcon name="warn" /> <span>{security} security {security === 1 ? 'update is' : 'updates are'} waiting.</span> <a class="button line-button" href="/servers/local/updates">See updates</a></li>{/if}
+							{#if canImages}<li><StatusIcon name="info" /> <span>Unused images use up to {sizeOf(images?.bytes)}.</span> <button type="button" class="line-button" onclick={() => space?.clean('images')}>Free {sizeOf(images?.bytes)}</button></li>{/if}
 						{/if}
 					</ul>
 				</Card>
@@ -494,6 +502,7 @@
 
 		<div class="duo">
 		<Card id="status" title="Status" testid="server-status" landmark={false}>
+			{#snippet actions()}<RefreshButton onclick={refresh} />{/snippet}
 			<dl class="kv">
 				<dt>Connection</dt>
 				<dd>
@@ -569,31 +578,67 @@
 				<dt>Services</dt>
 				<dd>{s.services}</dd>
 			</dl>
-			<div class="actions">
-				<button type="button" onclick={refresh}>Refresh</button>
-				{#if !local}
-					{#if canCheck}<button type="button" onclick={checkNow} aria-disabled={busy ? 'true' : undefined}>Check now</button>{/if}
-					{#if canUpgrade(s)}<button type="button" onclick={upgrade} aria-disabled={busy ? 'true' : undefined}>Upgrade agent<span class="sr"> on {s.name}</span></button>{/if}
-					{#if s.state === 'enrolled' && s.caps?.includes('identity/1') && (certDaysLeft(s) ?? -1) >= 0}<button type="button" onclick={renew} aria-disabled={busy ? 'true' : undefined}>Renew certificate<span class="sr"> of {s.name}</span></button>{/if}
-					{#if s.state === 'enrolled'}<button type="button" onclick={() => enroll?.open(s?.name, true)}>Re-enroll<span class="sr"> {s.name}</span></button>
-					{:else}<button type="button" onclick={() => enroll?.open(s?.name, false)}>New token<span class="sr"> for {s.name}</span></button>{/if}
-					{#if s.state !== 'revoked'}<button type="button" onclick={revoke}>Revoke<span class="sr"> {s.name}</span></button>
-					{:else}<button type="button" onclick={deleteRecords}>Delete its DNS records<span class="sr"> of {s.name}</span></button>
-					<button type="button" onclick={removeServer} aria-disabled={busy ? 'true' : undefined}>Remove<span class="sr"> {s.name}</span></button>{/if}
+			{#if !local}
+				<div class="rows">
+				{#if canCheck}
+					<ActionRow name="Connection check">
+						Reads this server again through its agent.
+						{#snippet action()}<button type="button" onclick={checkNow} aria-disabled={busy ? 'true' : undefined}>Check now</button>{/snippet}
+					</ActionRow>
 				{/if}
-			</div>
+				{#if canUpgrade(s)}
+					<ActionRow name="Agent upgrade">
+						Installs this panel’s version of the agent there. Apps keep running.
+						{#snippet action()}<button type="button" onclick={upgrade} aria-disabled={busy ? 'true' : undefined}>Upgrade agent<span class="sr"> on {s?.name}</span></button>{/snippet}
+					</ActionRow>
+				{/if}
+				{#if s.state === 'enrolled' && s.caps?.includes('identity/1') && (certDaysLeft(s) ?? -1) >= 0}
+					<ActionRow name="Agent certificate">
+						Issues a new certificate for the agent’s connection.
+						{#snippet action()}<button type="button" onclick={renew} aria-disabled={busy ? 'true' : undefined}>Renew certificate<span class="sr"> of {s?.name}</span></button>{/snippet}
+					</ActionRow>
+				{/if}
+				{#if s.state === 'enrolled'}
+					<ActionRow name="Connect it again">
+						Makes a one-time token to enrol the server again.
+						{#snippet action()}<button type="button" onclick={() => enroll?.open(s?.name, true)}>Re-enroll<span class="sr"> {s?.name}</span></button>{/snippet}
+					</ActionRow>
+				{:else}
+					<ActionRow name="Enrollment token">
+						Makes a new one-time token to connect the server.
+						{#snippet action()}<button type="button" onclick={() => enroll?.open(s?.name, false)}>New token<span class="sr"> for {s?.name}</span></button>{/snippet}
+					</ActionRow>
+				{/if}
+				{#if s.state !== 'revoked'}
+					<ActionRow name="Revoke this server">
+						The panel cuts it off. Its apps keep running, unmanaged.
+						{#snippet action()}<button type="button" class="danger-confirm" onclick={revoke}>Revoke<span class="sr"> {s?.name}</span></button>{/snippet}
+					</ActionRow>
+				{:else}
+					<ActionRow name="DNS records">
+						Removes the records ServerDock made for its domains.
+						{#snippet action()}<button type="button" onclick={deleteRecords}>Delete its DNS records<span class="sr"> of {s?.name}</span></button>{/snippet}
+					</ActionRow>
+					<ActionRow name="Remove from the list">
+						Takes the server out of this panel.
+						{#snippet action()}<button type="button" class="danger-confirm" onclick={removeServer} aria-disabled={busy ? 'true' : undefined}>Remove<span class="sr"> {s?.name}</span></button>{/snippet}
+					</ActionRow>
+				{/if}
+				</div>
+			{/if}
 		</Card>
 
 		<!-- One column of two short cards beside the long Status card. -->
 		<div>
 		{#if zones}
 			<Card id="address" title="Public address" landmark={false}>
+				{#snippet actions()}<button type="button" onclick={() => address?.open()}>Change address<span class="sr"> of {local ? 'this server' : s?.name}</span></button>{/snippet}
 				<p class="hint">What ServerDock's DNS records of this server's domains point at.</p>
 				{#if local}
-					<AddressForm ipv4={zones.address.ipv4} ipv6={zones.address.ipv6} known={{ addrs: serverAddrs.list, from: 'what the last Check DNS saw' }} onsay={(t) => void said(t)} onsaved={() => load(false, true)} />
+					<AddressForm bind:this={address} ipv4={zones.address.ipv4} ipv6={zones.address.ipv6} known={{ addrs: serverAddrs.list, from: 'what the last Check DNS saw' }} onsay={(t) => void said(t)} onsaved={() => load(false, true)} />
 				{:else}
 					{const a = $derived(zones.server_addresses.find((x) => x.server === s?.name))}
-					<AddressForm server={s.name} ipv4={a?.ipv4} ipv6={a?.ipv6} known={{ addrs: s.enrolled_from ? [s.enrolled_from] : [], from: 'the address it enrolled from' }} onsay={(t) => void said(t)} onsaved={() => load(false, true)} />
+					<AddressForm bind:this={address} server={s.name} ipv4={a?.ipv4} ipv6={a?.ipv6} known={{ addrs: s.enrolled_from ? [s.enrolled_from] : [], from: 'the address it enrolled from' }} onsay={(t) => void said(t)} onsaved={() => load(false, true)} />
 				{/if}
 			</Card>
 		{/if}
@@ -617,13 +662,19 @@
 					hideCaption
 					columns={[
 						{ key: 'service', label: 'Service' },
-						{ key: 'state', label: 'State' }
+						{ key: 'state', label: 'State', phone: 'state' }
 					]}
 					rows={services}
 					rowKey={(x) => x.service}
 					rowLabel={(x) => x.service}
 					empty=""
 				>
+					{#snippet phone(x)}
+						<Line>
+							{#snippet name()}<a href={servicePath(x)}>{x.service}</a>{/snippet}
+							{#snippet badge()}<StateBadge state={x.state} instances={x.instances} />{/snippet}
+						</Line>
+					{/snippet}
 					{#snippet cell(x, key)}
 						{#if key === 'service'}<a href={servicePath(x)}>{x.service}</a>
 						{:else}<StateBadge state={x.state} instances={x.instances} />{/if}
@@ -637,6 +688,11 @@
 <ServerEnroll bind:this={enroll} onadded={() => load()} />
 
 <style>
+	.rows {
+		margin-top: 0.875rem;
+		border-top: 1px solid var(--line);
+		padding-top: 0.75rem;
+	}
 	.revoked {
 		max-width: 44rem;
 		overflow-wrap: anywhere;
@@ -695,5 +751,22 @@
 		display: block;
 		color: var(--muted);
 		font-size: 0.875rem;
+	}
+	/* A phone: 16 px above and below each line, the button 12 px under the words. */
+	@media (max-width: 56.24rem) {
+		:global(.panel-body:has(> .todo)) {
+			padding-block: 0;
+		}
+		.todo li,
+		.todo li:first-child,
+		.todo li:last-child {
+			align-items: start;
+			gap: 0.75rem 0.625rem;
+			padding: 1rem 0;
+			line-height: 1.4;
+		}
+		.todo li > :global(:first-child) {
+			margin-top: 0.0625rem;
+		}
 	}
 </style>

@@ -7,7 +7,8 @@ export interface ShotFile { name: string; width: number; height: number; bytes: 
 export interface Shot { id: string; path: string; viewport: 'desktop' | 'phone'; files: ShotFile[] }
 
 const ALT: Record<string, string> = {
-	projects: 'The Projects page: counts of services, deploys and servers, a list of what needs attention, and one card for each project.',
+	home: 'The first page, Home: four figures, a list of what needs attention with a button for each line, and the newest deploys.',
+	projects: 'The page Your projects: a search, filters, and one card for each project with the state of its services.',
 	canvas: 'A project shown as connected cards: web and worker use api, and api uses the db database.',
 	service: 'The General tab of the web service: live version, CPU and memory, its domains, health check and container.',
 	logs: 'The Logs tab of a service, with live output and search.',
@@ -22,7 +23,7 @@ const ALT: Record<string, string> = {
 	shield: 'The ShieldDock page: protection of apps, of the panel and of the server, and the server checks with their results.',
 	servers: 'The Servers page: this server and a second one, both connected.',
 	docker: 'The Docker page: every container on the server, its image, state and whether ServerDock manages it.',
-	'phone-projects': 'The Projects page on a phone.',
+	'phone-projects': 'The page Your projects on a phone.',
 	'phone-service': 'A service on a phone: live version, CPU, memory and address.',
 };
 

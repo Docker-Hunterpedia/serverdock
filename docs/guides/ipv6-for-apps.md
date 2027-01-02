@@ -79,6 +79,6 @@ The line reads **Off, although it was asked for.** and says why. The reason is a
 
 ## Good to know
 
-A network that already has IPv6 keeps it when a later check fails. The **Projects** page then shows a warning.
+A network that already has IPv6 keeps it when a later check fails. **Home** then shows a warning.
 
 ServerDock does not see a Docker service under another name, or a setting that was changed and changed back while ServerDock was not running.

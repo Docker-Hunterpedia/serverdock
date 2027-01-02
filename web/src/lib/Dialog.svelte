@@ -130,9 +130,9 @@
 		}
 		dialog :global(.actions) {
 			position: sticky;
-			bottom: -1.5rem;
-			margin: 1rem -1.5rem -1.5rem;
-			padding: 0.5rem 0.75rem;
+			bottom: -1rem;
+			margin: 1rem -1rem -1rem;
+			padding: 0.75rem 1rem;
 			background: var(--surface);
 			border-top: 1px solid var(--line-2);
 		}

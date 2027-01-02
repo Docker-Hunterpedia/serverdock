@@ -8,7 +8,7 @@ You can let other people sign in to your panel, under **Settings > People**. Ser
 
 ### 1. Open People
 
-In the menu on the left, under **Settings**, press **People**.
+In the menu on the left, under **Settings**, press **Account**, then **People**.
 
 ![The People page with the People entry of the menu highlighted.](images/people-1-open.webp)
 

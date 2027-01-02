@@ -1,5 +1,5 @@
 import type { Page } from '@playwright/test';
-import { expect, expectNoAxeViolations, signIn, test } from './fixtures';
+import { expect, expectNoAxeViolations, signIn, test, inAppMenu } from './fixtures';
 import { deployFixture, mockAction, mockActionError, mockServiceDetail, mockServices, serviceFixture } from './seed';
 
 // Plan 0074: the deploy lock on a service's page, in the list and on the project's page. A test server has no Docker, so
@@ -76,11 +76,11 @@ test('A locked service says who, since when and why, and Deploy is read with tha
 	const banner = page.getByTestId('locked');
 	await expect(banner).toContainText("Locked since 20 November by anna: 'No deploys before the fair'. New versions are refused. Restart, Stop and Start work.");
 	await expect(banner.getByRole('link', { name: /Guide/ })).toHaveAttribute('href', /\/docs\/guides\/deploy-lock\/$/);
-	for (const name of ['Deploy', 'Redeploy']) {
-		const button = page.getByRole('button', { name, exact: true });
+	for (const button of [page.getByRole('button', { name: 'Deploy', exact: true }), await inAppMenu(page, 'Redeploy')]) {
 		await expect(button).toHaveAttribute('aria-disabled', 'true');
 		await expect(button).toHaveAccessibleDescription(/Locked since 20 November/);
 	}
+	await page.keyboard.press('Escape');
 	await page.getByRole('button', { name: 'Deploy', exact: true }).focus();
 	await page.keyboard.press('Enter');
 	await expect(page.getByRole('alert').filter({ hasText: 'This service is locked. The lock has to be lifted first.' })).toBeVisible();
@@ -107,7 +107,8 @@ test("A member reads why an administrator's lock is not theirs to lift, and cann
 	const banner = page.getByTestId('locked');
 	await expect(banner).toContainText('An administrator locked this service; ask one to lift it.');
 	await expect(page.getByRole('button', { name: 'Lift the lock' })).toHaveCount(0);
-	await expect(page.getByRole('button', { name: 'Redeploy', exact: true })).toHaveAccessibleDescription(/ask one to lift it/);
+	// Here Redeploy is all there is for the "⋯", so it stands as itself, named for the app.
+	await expect(page.getByRole('button', { name: /^Redeploy ?: shop\/api$/ })).toHaveAccessibleDescription(/ask one to lift it/);
 	await sound(page, "an administrator's lock, as a member");
 	await page.goto(`${server.baseURL}/services/shop/api/deploys`);
 	await expect(page.getByRole('button', { name: 'Roll back to #1' })).toHaveCount(0);

@@ -5,7 +5,7 @@
 </script>
 
 <nav class="vt" aria-label="View">
-	<a href="/" aria-current={list ? undefined : 'page'} title="Cards"><Icon name="overview" /><span class="sr">Cards</span></a>
+	<a href="/projects" aria-current={list ? undefined : 'page'} title="Cards"><Icon name="overview" /><span class="sr">Cards</span></a>
 	<a href="/services" aria-current={list ? 'page' : undefined} title="List"><Icon name="list" /><span class="sr">List</span></a>
 </nav>
 
@@ -29,6 +29,12 @@
 	a[aria-current] {
 		background: var(--surface-2);
 		color: var(--text);
+	}
+	/* A phone shows the cards: the list of services is reached from the count of services. */
+	@media (max-width: 56.24rem) {
+		.vt {
+			display: none;
+		}
 	}
 	@media (forced-colors: active) {
 		a[aria-current] {

@@ -1,5 +1,5 @@
 import type { Page } from '@playwright/test';
-import { expect, expectNoAxeViolations, expireStepUp, signIn, test } from './fixtures';
+import { expect, expectNoAxeViolations, expireStepUp, signIn, test, refreshApp } from './fixtures';
 import { mockAction, mockActivity, seedService } from './seed';
 import type { Admin, TestServer } from './server';
 
@@ -87,7 +87,7 @@ test('a port is confirmed before it is opened, is never said open without the se
 
 	// A port held since a state restore waits for an admin.
 	server.sql(`INSERT INTO port_forwards(service_id, proto, public_port, container_port, mode, allow_json, public, held, created_at, updated_at) VALUES (?, 'udp', 5000, 5000, 'plain', '["203.0.113.7/32"]', 0, 1, 1, 1)`, id);
-	await page.getByRole('button', { name: 'Refresh' }).click();
+	await refreshApp(page);
 	await expect(row).toContainText('Held');
 	await expect(row.getByRole('button', { name: /^Change/ })).toHaveCount(0);
 	await row.getByRole('button', { name: 'Confirm UDP 5000' }).click();

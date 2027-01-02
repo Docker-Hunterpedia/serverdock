@@ -4,7 +4,7 @@ import { answered, button, dialog, inDialog, link, main, panel, press, win } fro
 const checking = answered('dependencies.status', (d) => Object.assign(d.apps.find((a) => a.service === 'blog/web'), { on: true, state: 'checking' }));
 
 export default [
-	['app-dependencies-1-open', '/shield', null, win, 620, [link('ShieldDock'), link('App dependencies')]],
+	['app-dependencies-1-open', '/shield', null, win, 620, [link('ShieldDock'), link('Dependencies')]],
 	['app-dependencies-list', '/shield/dependencies', null, main, undefined, [button(/^Turn on/)]],
 	['app-dependencies-confirm', '/shield/dependencies', press(/^Turn on/), dialog, undefined, [(p) => p.getByLabel(/Never send names that begin with/), inDialog('Turn on and send names')]],
 	['app-dependencies-how', '/shield/dependencies', null, panel('How this works')],

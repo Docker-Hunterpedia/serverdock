@@ -12,7 +12,7 @@ A DNS record is the entry that says which address a name goes to. ServerDock can
 
 ### 1. Open the DNS settings
 
-In the menu, under **Settings**, press **DNS**. If the menu does not list it, press **All settings** and then **DNS**.
+In the menu, under **Settings**, press **Server**, then **DNS**.
 
 ![The dashboard with the menu. Highlighted: DNS under Settings.](images/dns-cloudflare-1-open.webp)
 

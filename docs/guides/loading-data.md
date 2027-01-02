@@ -66,7 +66,7 @@ Type the name of the database (1), as the field shows it, and press **Load the d
 
 ### 7. Follow the load
 
-The load is queued. Press **Refresh** at the top of the page to see how far it is.
+The load is queued. Press **Refresh** (the button with two arrows) at the top of the page to see how far it is.
 
 ![The top of the page of the database with the button Refresh highlighted.](images/loading-data-refresh.webp)
 

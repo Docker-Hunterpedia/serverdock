@@ -114,11 +114,23 @@
 </Card>
 
 <style>
+	/* A segmented control, as every choice between views. */
 	.ranges {
 		display: flex;
 		flex-wrap: wrap;
-		gap: 0.5rem;
+		width: fit-content;
+		max-width: 100%;
+		gap: 2px;
 		margin: 0 0 0.75rem;
+		padding: 2px;
+		border: 1px solid var(--line-2);
+		border-radius: 0.5rem;
+	}
+	.ranges button {
+		min-height: var(--target);
+		border-color: transparent;
+		border-radius: 0.375rem;
+		background: none;
 	}
 	/* Svelte trims a space at the edge of an {#if}: a margin keeps the mark apart from the words. */
 	.mark {

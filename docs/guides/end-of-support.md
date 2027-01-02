@@ -31,7 +31,7 @@ Each row is one thing: this server's system, Docker, each database and each app,
 
 ### 4. Press Refresh after an upgrade
 
-Press **Refresh** to read the list again.
+Press **Refresh** (the button with two arrows) to read the list again.
 
 ![The page End of support with the button Refresh highlighted.](images/end-of-support-refresh.webp)
 

@@ -181,6 +181,51 @@ func TestMetricsTopOrderUnknownsDeletedAndStale(t *testing.T) {
 	}
 }
 
+func TestMetricsTopAll(t *testing.T) {
+	g := newTopRig(t, true)
+	for i := 1; i <= 7; i++ {
+		g.svc(fmt.Sprintf("s%d", i), "1000000", "104857600")
+	}
+	mustExec(t, g.st, `UPDATE services SET memory_mb = 512 WHERE id = ?`, g.ids["s1"])
+	g.col.Tick(context.Background())
+	g.now = g.now.Add(metrics.Interval)
+	g.setCPU("s1", 1_000_000+1_500_000) // 10 % of 15 s
+	g.col.Tick(context.Background())
+	mustExec(t, g.st, `DELETE FROM services WHERE id = ?`, g.ids["s7"])
+	if o, raw := g.top(readTok); len(o.Items) != 5 || o.Containers != nil || o.MemTotalBytes != nil {
+		t.Fatalf("without all: %s", raw)
+	}
+	all := func() TopOut {
+		t.Helper()
+		res, err := g.reg.Invoke(context.Background(), readTok, "metrics.top", json.RawMessage(`{"all":true}`), actions.Options{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return res.Out.(TopOut)
+	}
+	o := all()
+	if len(o.Items) != 6 || len(o.Containers) != 6 { // the deleted service and its container are left out
+		t.Fatalf("%+v", o)
+	}
+	for _, c := range o.Containers {
+		if c.ID != g.cid["s1"] {
+			continue
+		}
+		if c.CPUPct == nil || *c.CPUPct != 10 || c.MemBytes == nil || *c.MemBytes != 100<<20 || c.MemLimitBytes == nil || *c.MemLimitBytes != 512<<20 {
+			t.Fatalf("s1: %+v", c)
+		}
+	}
+	// A container that stopped is gone at the next tick, not shown with its last figures.
+	delete(g.ids, "s2")
+	g.now = g.now.Add(metrics.Interval)
+	g.col.Tick(context.Background())
+	for _, c := range all().Containers {
+		if c.ID == g.cid["s2"] {
+			t.Fatal("a stopped container is still listed")
+		}
+	}
+}
+
 func TestMetricsTopNoNaNOnTheWire(t *testing.T) {
 	g := newTopRig(t, true)
 	g.svc("a", "", "")

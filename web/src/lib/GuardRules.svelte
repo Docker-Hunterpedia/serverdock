@@ -1,4 +1,7 @@
 <script lang="ts">
+	import Badge from './Badge.svelte';
+	import Line from './Line.svelte';
+	import ActionRow from './ActionRow.svelte';
 	// The rules of one app, or (service '') of all apps (plan 0040, C). The list is saved whole, with
 	// the version it was read at. A rule that would refuse the person saving it wants a tick; a
 	// change made meanwhile by somebody else is shown and the typed rule is kept.
@@ -222,10 +225,10 @@
 	const byAddress = $derived((f.action === 'only' || f.action === 'allow') && privateAddresses(lines(f.cidrs)));
 	const columns = $derived([
 		{ key: 'name', label: 'Rule' },
-		{ key: 'what', label: 'What it does' },
-		{ key: 'state', label: 'State' },
-		{ key: 'ends', label: 'Ends' },
-		...(canEdit ? [{ key: 'do', label: 'Actions' }] : [])
+		{ key: 'what', label: 'What it does', phone: 'detail' },
+		{ key: 'state', label: 'State', phone: 'state' },
+		{ key: 'ends', label: 'Ends', phone: 'row' },
+		...(canEdit ? [{ key: 'do', label: 'Actions', phone: 'actions' }] : [])
 	]);
 </script>
 
@@ -234,6 +237,12 @@
 {#if listed}
 	{#if guard.addresses_hidden}<p class="small">The addresses of the rules are not shown to you.</p>{/if}
 	<ResponsiveTable caption={service ? `Rules of ${service}` : 'Rules for all apps'} hideCaption {columns} rows={guard.rules} rowKey={(r: Rule) => r.id ?? r.name} rowLabel={(r: Rule) => r.name} empty="No rules.">
+		{#snippet phone(r: Rule)}
+			<Line about="rule {visible(r.name)}" menu={[{ label: 'Edit', onpick: () => edit(r) }, { label: 'Remove', danger: true, onpick: () => remove(r) }]} facts={[visible(ruleSummary(r, guard.addresses_hidden)), r.until ? `ends ${absolute(r.until)}` : 'no end']}>
+				{#snippet name()}{visible(r.name)}{/snippet}
+				{#snippet badge()}{#if r.state === 'off'}<Badge symbol="○" word="Off" tone="dashed" />{:else if r.state === 'watch'}<Badge symbol="◐" word="Watch (only counts)" />{:else}<Badge icon="ok" word="On" />{/if}{/snippet}
+			</Line>
+		{/snippet}
 		{#snippet cell(r: Rule, key: string)}
 			{#if key === 'name'}<span class="long">{visible(r.name)}</span>
 			{:else if key === 'what'}<span class="long">{visible(ruleSummary(r, guard.addresses_hidden))}</span>
@@ -243,8 +252,12 @@
 		{/snippet}
 	</ResponsiveTable>
 	{#if guard.rules.some((r) => r.match.countries?.length)}<p class="small">Country data by <a href={DBIP_URL} target="_blank" rel="noopener noreferrer">DB-IP.com</a> (opens db-ip.com).</p>{/if}
-	{#if canEdit}<p class="actions"><button type="button" onclick={() => openNew()}>Add a rule</button></p>{/if}
-	<p class="small">A new rule does not end a WebSocket or a download that is already running.</p>
+	{#if canEdit}
+		<ActionRow name="New rule">
+			It does not end a WebSocket or a download that is already running.
+			{#snippet action()}<button type="button" onclick={() => openNew()}>Add a rule</button>{/snippet}
+		</ActionRow>
+	{/if}
 {/if}
 
 {#snippet why(id: string)}{#if bad === id}<p id="{id}-error" class="error">{error}</p>{/if}{/snippet}

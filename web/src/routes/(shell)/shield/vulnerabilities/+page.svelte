@@ -1,4 +1,9 @@
 <script lang="ts">
+	import Icon from '../../../../lib/Icon.svelte';
+	import { screen } from '../../../../lib/screen.svelte';
+	import Line from '../../../../lib/Line.svelte';
+	import { reveal } from '../../../../lib/reveal';
+	import ActionRow from '../../../../lib/ActionRow.svelte';
 	// ShieldDock > Vulnerabilities (plan 0059): the known problems in this server's own packages.
 	// An old, missing or unreadable list reads "Unknown", never "no problems". No polling.
 	import { onDestroy, onMount, tick } from 'svelte';
@@ -127,14 +132,14 @@
 			<p class="note">{v.reason}</p>
 		{/if}
 		{#each v.source_errors ?? [] as line (line)}<p class="note" data-testid="source-error">{line}</p>{/each}
-		<Card id="vulns" title="Security problems on this server" subpage>
+		<Card id="vulns" title={screen.wide ? 'Security problems on this server' : 'Security problems'} subpage>
 			{#snippet actions()}
-				{#if v.pending && v.counts?.fixable}<a class="button primary" href="/servers/local/updates">See the {v.pending} waiting updates ({v.counts.fixable} {v.counts.fixable === 1 ? 'fixes' : 'fix'} a listed problem)</a>{/if}
-				<button type="button" aria-disabled={busy || v.checking} onclick={checkNow}>Check now</button>
+				{#if v.pending && v.counts?.fixable}<a class="button primary" href="/servers/local/updates">See {v.pending} waiting {v.pending === 1 ? 'update' : 'updates'}</a>{/if}
+				<button type="button" class={{ 'icon-only': !screen.wide }} title={screen.wide ? undefined : 'Check now'} aria-disabled={busy || v.checking} onclick={checkNow}>{#if screen.wide}Check now{:else}<Icon name="refresh" /><span class="sr">Check now</span>{/if}</button>
 			{/snippet}
-			<p class="note">{where}{#if v.checking}{' '}A check is running. Press Refresh in a minute.{/if}{#if !v.updates_known}{' '}Which fixes are waiting is not known: <a href="/servers/local/updates">check for updates</a>.{/if}{#if !v.used_known}{' '}Used in attacks: unknown.{/if}</p>
+			<p class="note">{where}{#if v.pending && v.counts?.fixable}{' '}{v.counts.fixable} of the waiting updates {v.counts.fixable === 1 ? 'fixes' : 'fix'} a listed problem.{/if}{#if v.checking}{' '}A check is running. Press Refresh in a minute.{/if}{#if !v.updates_known}{' '}Which fixes are waiting is not known: <a href="/servers/local/updates">check for updates</a>.{/if}{#if !v.used_known}{' '}Used in attacks: unknown.{/if}</p>
 			{#if items.length}
-				<ul class="chips" role="list" aria-label="Show">
+				<ul class="chips" role="list" aria-label="Show" {@attach reveal}>
 					{#each FILTERS as [id, label, test] (id)}
 						<li><button type="button" class="chip" aria-pressed={show === id} onclick={() => ((show = id), (limit = PAGE))}>{label} {#if notKnown(id)}<span class="n" aria-hidden="true">?</span><span class="sr">unknown</span>{:else}<span class="n">{items.filter(test).length}</span>{/if}</button></li>
 					{/each}
@@ -146,16 +151,25 @@
 				cardsWhenTight
 				columns={[
 					{ key: 'pkg', label: 'Package' },
-					{ key: 'what', label: 'Problem' },
-					{ key: 'installed', label: 'Installed' },
-					{ key: 'fix', label: 'Fix' },
-					{ key: 'act', label: 'Details' }
+					{ key: 'what', label: 'Problem', phone: 'row' },
+					{ key: 'installed', label: 'Installed', phone: 'row' },
+					{ key: 'fix', label: 'Fix', phone: 'row' },
+					{ key: 'act', label: 'Details', phone: 'action' }
 				]}
 				rows={rows.slice(0, limit)}
 				rowKey={(f) => `${f.id} ${f.source}`}
 				rowLabel={(f) => `${f.source} ${f.id}`}
 				empty={notKnown(show) ? 'This is not known, so none can be listed.' : v.state === 'ok' && show === 'all' ? `No known problems in ${v.packages} packages; ${v.not_checked_count ?? 0} not checked.` : v.state === 'ok' ? 'Nothing in the list matches.' : 'Nothing to show. That does not mean there are no problems.'}
 			>
+				{#snippet phone(f)}
+					<Line facts={[f.id, priorityWord(f.priority).toLowerCase(), f.installed]}>
+						{#snippet name()}<button type="button" onclick={() => details(f)}><code>{f.source}</code><span class="sr">: details of {f.id}</span></button>{/snippet}
+						{#snippet badge()}{#if f.used}<Badge icon="error" word="Used in attacks" tone="strong" />{:else if f.action === 'restart'}<Badge icon="warn" word="Needs a restart" />{:else if f.action === 'not_waiting'}<Badge symbol="○" word="No fix yet" tone="dashed" />{/if}{/snippet}
+						{#snippet note()}
+							{#if f.action === 'restart' || f.action === 'not_waiting'}{#if f.used}{f.action === 'restart' ? 'Needs a restart. ' : 'No fix yet. '}{/if}<a href={NEXT_STEP[f.action].href}>{NEXT_STEP[f.action].link}<span class="sr"> for {f.id} in {f.source}</span></a>{:else}{FIX_WORDS[f.action]}{/if}
+						{/snippet}
+					</Line>
+				{/snippet}
 				{#snippet cell(f, key)}
 					{#if key === 'pkg'}<code class="pkg">{f.source}</code>
 					{:else if key === 'what'}
@@ -173,12 +187,18 @@
 			{#if data?.more}<p class="note">{data.more} less urgent problems are not listed.</p>{/if}
 			{#if v.not_checked_count}<p class="note">Not checked: {v.not_checked_count} (from other repositories, or a kernel that is not your distribution's): {v.not_checked?.join(', ')}{v.not_checked_count > (v.not_checked?.length ?? 0) ? ', …' : ''}.</p>{/if}
 			{#if v.other_unknown}<p class="note">Packages from other repositories could not be told apart.</p>{/if}
+			<ActionRow name="Daily check">
+				Problems come from the distribution's security list and CISA's list of those used in attacks. {v.list_date ? `The list in use is from ${absolute(v.list_date)}.` : ''} Turning the check off deletes the lists and what was found.
+				{#snippet action()}<button type="button" aria-disabled={busy} onclick={turnOff}>Turn off the daily check</button>{/snippet}
+			</ActionRow>
 		</Card>
-		<p class="note foot">Problems come from the distribution's security list and CISA's list of those used in attacks. {v.list_date ? `The list in use is from ${absolute(v.list_date)}.` : ''} <button type="button" aria-disabled={busy} onclick={turnOff}>Turn off the daily check</button></p>
 	{/if}
 </GuardShell>
 
 <style>
+	.chips {
+		margin-bottom: 0.75rem;
+	}
 	/* Room for a usual name: "openssl" must not break before its last letter. */
 	.pkg {
 		display: inline-block;
@@ -191,9 +211,6 @@
 	:global(.cards) .id {
 		display: inline-block;
 		white-space: normal;
-	}
-	.foot {
-		margin-top: 1rem;
 	}
 	/* Large text on a narrow screen: "Check now" goes under the link. The width is in rem, so usual text keeps its row. */
 	:global(.panel:has(#vulns-title)) {

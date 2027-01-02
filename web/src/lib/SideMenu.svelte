@@ -1,5 +1,5 @@
 <script lang="ts">
-	// The pages of a section as a list beside the page; on a phone one row of pills that scrolls sideways.
+	// The pages of a section as a list beside the page; where there is no room beside it, one row of pills that scrolls sideways.
 	import Icon, { type NavIcon } from './Icon.svelte';
 	type Item = { href: string; label: string; icon: NavIcon };
 	let { label, items, current }: { label: string; items: Item[]; current: string } = $props();

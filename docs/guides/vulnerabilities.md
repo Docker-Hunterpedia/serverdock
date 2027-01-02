@@ -30,7 +30,7 @@ No package name, version or host name is sent. A day's download is up to 17 MB.
 
 ### 3. Press Refresh
 
-While the check runs, the card says **A check is running**. Wait a minute or two, then press **Refresh**.
+While the check runs, the card says **A check is running**. Wait a minute or two, then press **Refresh** (the button with two arrows).
 
 ![The page while a check runs, with the button Refresh highlighted.](images/vulnerabilities-refresh.webp)
 
@@ -38,7 +38,7 @@ While the check runs, the card says **A check is running**. Wait a minute or two
 
 Each row is one problem in one package: its number (`CVE-...`), its priority, the installed version and what fixes it.
 
-![The list of known problems of the server. Highlighted: See the waiting updates and Details of the first problem.](images/vulnerabilities-list.webp)
+![The list of known problems of the server. Highlighted: See the waiting updates, and Details of the first problem.](images/vulnerabilities-list.webp)
 
 | You see | What it means |
 |---|---|
@@ -67,7 +67,7 @@ Press **Details** on a row. The window says what the problem is, and **What to d
 
 ### 7. See the waiting updates
 
-Press the button that starts with **See the** and ends with **waiting updates**. It opens the Updates page of your server. It is there when a waiting update fixes a listed problem.
+Press **See 4 waiting updates** (the number is yours). It opens the Updates page of your server. The button is there when a waiting update fixes a listed problem, and the line under the heading says how many of them do.
 
 ![The card Security problems on this server with the button See the waiting updates highlighted.](images/vulnerabilities-update.webp)
 

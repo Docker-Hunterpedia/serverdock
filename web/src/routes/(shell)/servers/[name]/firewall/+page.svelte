@@ -299,7 +299,7 @@
 								<span class="who">{w.title}<span class="small">{[p.proto === 'udp' ? 'UDP' : '', w.detail, p.owner === 'ssh' && f.on && f.ssh === 'these' ? 'These addresses only' : '', p.one_address ? 'Listens on one address, let in on every address' : ''].filter(Boolean).join(' · ')}</span></span>
 								<Badge symbol={other ? '?' : (REACH[p.reach]?.[0] ?? '?')} word={other ? 'Unknown' : (REACH[p.reach]?.[1] ?? 'Unknown')} />
 								{#if !waiting && (p.app || p.owner === 'other')}
-									<div class="choices">
+									<div class={['choices', { brief: p.app || (p.kept && f.on) }]}>
 										{#if p.app}<button type="button" onclick={() => closeApp(p)}>Close<span class="sr"> port {number(p)}</span></button>
 										{:else if p.kept}<button type="button" onclick={() => keepOpen(p, false)}>{f.on ? 'Close' : 'Do not keep open'}<span class="sr"> port {number(p)}</span></button>
 										{:else}<button type="button" onclick={() => keepOpen(p, true)}>{f.on ? 'Keep open' : 'Keep open when on'}<span class="sr"> port {number(p)}</span></button>{/if}
@@ -430,5 +430,15 @@
 	}
 	form > button {
 		margin-top: 0.5rem;
+	}
+	/* A phone: "Close" stands in the row of its port, beside the word for who gets in. */
+	@media (max-width: 56.24rem) {
+		.ports li:has(.brief) {
+			grid-template-columns: 2.5rem minmax(0, 1fr) auto auto;
+			gap: 0.25rem 0.5rem;
+		}
+		.choices.brief {
+			grid-column: auto;
+		}
 	}
 </style>

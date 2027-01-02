@@ -1,4 +1,5 @@
 <script lang="ts">
+	import RefreshButton from './RefreshButton.svelte';
 	// The Previews tab of a project (plan 0045 F1, F2; plan 0051 D3): the previews of one project's pull requests, what can be done with each,
 	// and their settings. Loaded on navigation and by Refresh; nothing polls.
 	import { onDestroy, tick, untrack } from 'svelte';
@@ -346,7 +347,7 @@
 
 <Alerts bind:this={alerts} {status} {error} {links} />
 
-{#snippet refresh()}<button type="button" onclick={() => void load(true)}>Refresh</button>{/snippet}
+{#snippet refresh()}<RefreshButton onclick={() => void load(true)} />{/snippet}
 
 {#if !previews}
 	{#if loadFailed}<p>{@render refresh()}</p>{/if}
@@ -412,13 +413,13 @@
 						</div>
 						<div class="actions">
 							{#if p.state === 'active' && p.addresses.length === 1}
-								<a class="button" href="https://{p.addresses[0]}" target="_blank" rel="noopener noreferrer"><Icon name="external" /> Open preview<span class="sr"> of {name(p)} (opens in a new tab)</span></a>
+								<a class="button line-button" href="https://{p.addresses[0]}" target="_blank" rel="noopener noreferrer"><Icon name="external" /> Open preview<span class="sr"> of {name(p)} (opens in a new tab)</span></a>
 							{:else if p.state === 'active' && p.addresses.length > 1}
 								<MenuButton label="Open preview" about="of {name(p)}" icon="external" items={p.addresses.map((a) => ({ label: a, href: `https://${a}`, external: true }))} />
 							{/if}
-							{#if p.needs_approval && can('previews.approve') && isAdmin()}<button type="button" class="primary" onclick={() => void approve(p)}>Approve<span class="sr"> {name(p)}</span></button>{/if}
-							{#if can('previews.rebuild') && canRebuild(p)}<button type="button" onclick={() => void rebuild(p)}>Rebuild<span class="sr"> {name(p)}</span></button>{/if}
-							{#if isAdmin() && p.state !== 'closed'}<button type="button" onclick={() => void remove(p)}>Remove<span class="sr"> {name(p)}</span></button>{/if}
+							{#if p.needs_approval && can('previews.approve') && isAdmin()}<button type="button" class="primary line-button" onclick={() => void approve(p)}>Approve<span class="sr"> {name(p)}</span></button>{/if}
+							{#if can('previews.rebuild') && canRebuild(p)}<button type="button" class="line-button" onclick={() => void rebuild(p)}>Rebuild<span class="sr"> {name(p)}</span></button>{/if}
+							{#if isAdmin() && p.state !== 'closed'}<button type="button" class="line-button" onclick={() => void remove(p)}>Remove<span class="sr"> {name(p)}</span></button>{/if}
 						</div>
 						{#if rebuilt?.number === p.number}<p class="brk under" aria-hidden="true" data-testid="rebuilt">{#if rebuilt.refused}<StatusIcon name="warn" />{' '}{/if}{rebuilt.text}</p>{/if}
 						{#if composed && isOpen(p)}
@@ -540,5 +541,25 @@
 	}
 	.list + .hint {
 		margin: 1rem 0 0;
+	}
+	@media (max-width: 56.24rem) {
+		.list > li,
+		.list > li:first-child {
+			gap: 0.75rem;
+			padding: 1rem 0;
+		}
+		.list .actions {
+			gap: 0.75rem;
+		}
+	}
+	@media (max-width: 56.24rem) {
+		.list .actions:has(> :nth-child(3)) {
+			flex-direction: column;
+			align-items: stretch;
+		}
+		.list .actions > :global(*),
+		.list .actions :global(.button) {
+			justify-content: center;
+		}
 	}
 </style>

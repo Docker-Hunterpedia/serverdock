@@ -38,7 +38,7 @@ test.describe('Docker page', () => {
 	test('the four tabs, the managed-by words, the filters and the clean-up bar', async ({ page, server, admin }) => {
 		await open(page, server, admin);
 		await expect(page.getByRole('heading', { name: 'Docker', level: 1 })).toBeVisible();
-		await expect(page.getByRole('link', { name: 'Containers (4)' })).toHaveAttribute('aria-current', 'page');
+		await expect(page.getByRole('link', { name: 'Containers 4' })).toHaveAttribute('aria-current', 'page');
 		expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth), 'the page scrolls sideways').toBeLessThanOrEqual(0);
 		if (isPhone(page)) await page.getByRole('button', { name: 'Menu', exact: true }).click(); // the nav is closed behind Menu below 900 px
 		await expect(page.getByRole('navigation', { name: 'Main' }).getByRole('link', { name: 'Docker' })).toHaveAttribute('aria-current', 'true'); // the page open is one of Docker's lists
@@ -50,12 +50,15 @@ test.describe('Docker page', () => {
 		await page.getByLabel('Filter').fill('redis');
 		await expect(page.getByRole('status').filter({ hasText: 'matching' })).toHaveText('Showing 1 of 1 matching');
 		await page.getByLabel('Filter').fill('');
+		if (isPhone(page)) await page.getByRole('button', { name: /^Filters/ }).click();
 		await page.getByLabel('Show', { exact: true }).selectOption('sd');
 		await expect(row).toHaveCount(1);
 		await page.getByLabel('Show', { exact: true }).selectOption('all');
-		await expect(page.getByText('2 stopped containers are not ServerDock')).toBeVisible();
+		await page.getByRole('button', { name: 'Clean up' }).click();
+		await expect(page.getByRole('button', { name: /^Stopped containers \(2\)/ })).toBeVisible();
+		await page.keyboard.press('Escape');
 		await expectNoAxeViolations(page, 'Docker, containers');
-		for (const [tab, text] of [['Images (1)', 'node:20'], ['Volumes (1)', 'blog_uploads'], ['Networks (1)', 'test-net']] as const) {
+		for (const [tab, text] of [['Images 1', 'node:20'], ['Volumes 1', 'blog_uploads'], ['Networks 1', 'test-net']] as const) {
 			await page.getByRole('link', { name: tab }).click();
 			await expect(page.getByRole('link', { name: tab })).toHaveAttribute('aria-current', 'page');
 			await expect(page.locator('[data-row]:visible').first()).toContainText(text);
@@ -90,7 +93,8 @@ test.describe('Docker page', () => {
 			await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ audit: 'not_audited', data: { kind: 'containers', outcomes: [{ ref: hex(3), status: 'removed' }, { ref: hex(4), status: 'kept', reason: 'it is running now' }], removed: 1, kept: 1, not_tried: 0, summary: 'Done: 1 container removed (about 100 MB). 1 kept: it is running now.' } }) });
 		});
 		await open(page, server, admin);
-		await page.getByRole('button', { name: 'Review stopped containers (2)' }).click();
+		await page.getByRole('button', { name: 'Clean up', exact: true }).click();
+		await page.getByRole('button', { name: /^Stopped containers \(2\)/ }).click();
 		const d = page.getByRole('dialog', { name: 'Remove stopped containers' });
 		await expect(d.getByLabel(/redis-dev/)).toBeChecked();
 		await expect(d.getByText('2 of 2 selected')).toBeVisible();
@@ -116,7 +120,8 @@ test.describe('Docker page', () => {
 		await mockAction(page, 'docker.prune_preview', preview('volumes', [{ ref: 'blog_uploads', fingerprint: AT, label: 'blog_uploads', detail: 'local', preselect: false }]));
 		await open(page, server, admin);
 		await page.getByRole('link', { name: /Volumes/ }).click();
-		await page.getByRole('button', { name: 'Review unused volumes (1)' }).click();
+		await page.getByRole('button', { name: 'Clean up', exact: true }).click();
+		await page.getByRole('button', { name: /^Unused volumes \(1\)/ }).click();
 		const d = page.getByRole('dialog', { name: 'Delete unused volumes' });
 		await expect(d.getByText('This deletes data.')).toBeVisible();
 		await expect(d.getByRole('button', { name: 'Select all' })).toHaveCount(0);
@@ -135,14 +140,16 @@ test.describe('Docker page', () => {
 		await page.route('**/api/v1/actions/docker.prune', (r) => r.abort());
 		await open(page, server, admin);
 		await page.getByRole('link', { name: /Networks/ }).click();
-		const opener = page.getByRole('button', { name: 'Review unused networks (1)' });
+		const opener = page.getByRole('button', { name: 'Clean up', exact: true });
 		await opener.click();
+		await page.getByRole('button', { name: /^Unused networks \(1\)/ }).click();
 		const d = page.getByRole('dialog', { name: 'Remove unused networks' });
 		await d.getByLabel(/^Type prune 1 networks/).fill('prune 1 networks');
 		await d.getByRole('button', { name: 'Remove 1 network' }).click();
 		await expect(d.getByRole('alert')).toContainText('may or may not have happened');
 		await d.getByRole('button', { name: 'Close' }).click();
 		await opener.click();
+		await page.getByRole('button', { name: /^Unused networks \(1\)/ }).click();
 		await expect(d).toBeVisible();
 		await page.keyboard.press('Escape');
 		await expect(d).toBeHidden();

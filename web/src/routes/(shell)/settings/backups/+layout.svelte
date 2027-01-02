@@ -31,9 +31,9 @@
 	const items = $derived.by(() => {
 		const b = view.m?.backup;
 		return [
-			{ href: '/settings/backups', label: 'Overview', problem: b && !b.passphrase_set ? ('warn' as const) : undefined },
-			{ href: '/settings/backups/storage', label: 'Storage', problem: b?.remote?.last_error ? ('error' as const) : b?.remote && !b.remote.target_configured ? ('warn' as const) : undefined },
-			{ href: '/settings/backups/archives', label: 'Archives', count: b?.archives.length, problem: b?.stale ? ('warn' as const) : undefined }
+			{ href: '/settings/backups', icon: 'info' as const, label: 'Overview', problem: b && !b.passphrase_set ? ('warn' as const) : undefined },
+			{ href: '/settings/backups/storage', icon: 'disk' as const, label: 'Storage', problem: b?.remote?.last_error ? ('error' as const) : b?.remote && !b.remote.target_configured ? ('warn' as const) : undefined },
+			{ href: '/settings/backups/archives', icon: 'archive' as const, label: 'Archives', count: b?.archives.length, problem: b?.stale ? ('warn' as const) : undefined }
 		];
 	});
 </script>

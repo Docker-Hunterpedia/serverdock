@@ -143,7 +143,7 @@ Nothing in it is copied or stopped. To let it stand alone again, run the API act
    ![The question Delete the staging environment, with the field where the name shop-staging is typed highlighted.](images/environments-16-delete-confirm.webp)
 
 - The window lists the volumes, and if a service has others by then nothing is deleted and you are asked again. Databases are deleted last. Production is not deleted this way.
-- The delete is queued; services leave the page as each one finishes. Use **Refresh**.
+- The delete is queued; services leave the page as each one finishes. Use **Refresh** (the button with two arrows).
 - If it stops halfway, the message lists what was queued. Delete again for the rest; what is already being deleted is left alone.
 - The environment goes with its last service. A service created in that project name again makes a project that stands alone, with `SD_ENV=production`.
 - An alert channel that lists **only** the deleted project or its apps gets only the alerts about the server afterwards. The window names such channels.

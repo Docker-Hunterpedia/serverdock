@@ -1,4 +1,7 @@
 <script lang="ts">
+	import Line from './Line.svelte';
+	import ActionRow from './ActionRow.svelte';
+	import RefreshButton from './RefreshButton.svelte';
 	// "Kept versions" (plan 0019 D4, D5): the images a service keeps for rollback, with Delete per version and
 	// Delete all but live. Read once when the page opens (one services.versions call, no polling); Refresh asks
 	// again. A delete is destructive: a confirm dialog (or the typed reference), then the action. The
@@ -38,7 +41,7 @@
 	let loadError: string | null = $state(null);
 	let confirmDialog: ConfirmDialog | undefined = $state();
 	let formDialog: FormDialog | undefined = $state();
-	let refreshBtn: HTMLButtonElement | undefined = $state();
+	let refreshBox: HTMLElement | undefined = $state();
 	let ctrl: AbortController | undefined;
 
 	async function load(announce = false) {
@@ -73,11 +76,11 @@
 	const may = can('services.remove_versions');
 	const columns = [
 		{ key: 'version', label: 'Version' },
-		{ key: 'image', label: 'Image' },
-		{ key: 'size', label: 'Size' },
-		{ key: 'state', label: 'State' },
-		{ key: 'rollback', label: 'Rollback' },
-		...(may ? [{ key: 'actions', label: 'Actions' }] : [])
+		{ key: 'image', label: 'Image', phone: 'detail' },
+		{ key: 'size', label: 'Size', phone: 'row' },
+		{ key: 'state', label: 'State', phone: 'state' },
+		{ key: 'rollback', label: 'Rollback', phone: 'row' },
+		...(may ? [{ key: 'actions', label: 'Actions', phone: 'actions' }] : [])
 	];
 	const others = (v: Version) => v.deploys.slice(1).map((n) => `#${n}`).join(', ');
 	/** Why this row's Delete is off (a version that is not deletable always carries the server's reason). */
@@ -98,7 +101,7 @@
 			if (ctx.ref !== ref) return;
 			ctx.say(doneText(out));
 			await tick();
-			refreshBtn?.focus();
+			refreshBox?.querySelector('button')?.focus();
 		} catch (e) {
 			if (ctx.ref !== ref) return;
 			if (e instanceof ApiError && e.code === 'network') {
@@ -162,7 +165,7 @@
 
 <Card id="kept-versions" title="Kept versions" testid="kept-versions">
 	{#snippet actions()}
-		<button type="button" bind:this={refreshBtn} onclick={() => load(true)}>Refresh<span class="sr">{' '}kept versions</span></button>
+		<span class="refresh" bind:this={refreshBox}><RefreshButton label="Refresh kept versions" onclick={() => load(true)} /></span>
 	{/snippet}
 	{#if loadError}
 		<p class="note"><span aria-hidden="true">◌</span> Status unknown: the kept versions could not be read. {loadError}</p>
@@ -180,6 +183,15 @@
 			rowLabel={(v: Version) => `Version #${versionNumber(v)}`}
 			empty="No images of this service are on this server yet."
 		>
+			{#snippet phone(v: Version)}
+				{const w = $derived(stateWords(v))}
+				<Line about="for version #{versionNumber(v)}" facts={[sizeCell(v.size), builtHere(versionRef(v)) && `built here from ${ctx.service?.git ? 'git' : 'an upload'}`, v.deploys.length > 1 && `also ${others(v)}`, v.shared_with?.length ? `also used by ${v.shared_with.join(', ')}` : '', v.rollback && ifDeletedText(v)]}>
+					{#snippet name()}Version #{versionNumber(v)}{/snippet}
+					{#snippet badge()}<Badge symbol={w.symbol} icon={w.icon} word={w.word} tone={w.tone} />{/snippet}
+					{#snippet note()}<code>{versionRef(v)}</code>{#if !v.deletable && !isBusyReason(v.why_not)}<p id={whyId(v, 'cards')}>{whyOff(v)}</p>{/if}{/snippet}
+					{#snippet action()}{#if v.deletable || isBusyReason(v.why_not)}<button type="button" class="line-button" onclick={() => deleteOne(v)} aria-disabled={!v.deletable || ctx.busy ? 'true' : undefined}>Delete<span class="sr"> version #{versionNumber(v)}</span></button>{/if}{/snippet}
+				</Line>
+			{/snippet}
 			{#snippet cell(v: Version, key: string, view: 'table' | 'cards')}
 				{#if key === 'version'}
 					<b>#{versionNumber(v)}</b>{#if v.deploys.length > 1}{' '}<span class="small">also {others(v)}</span>{/if}
@@ -202,10 +214,10 @@
 			{/snippet}
 		</ResponsiveTable>
 		{#if !may}<p class="hint">Deleting a version needs an administrator.</p>{:else}
-		<div class="foot">
-			<p id="kv-all-d" class="hint">Keeps only the live version. You confirm by typing {ctx.ref}.</p>
-			<button type="button" class="danger-confirm" onclick={() => deleteAll()} aria-disabled={deletable.length === 0 || ctx.busy ? 'true' : undefined} aria-describedby={deletable.length === 0 ? (busyWhy ? 'kv-busy kv-all-d' : 'kv-none kv-all-d') : 'kv-all-d'}>Delete all but live{deletableSize !== undefined ? ` (${upTo(deletableSize)})` : ''}</button>
-		</div>
+		<ActionRow name="Free the space">
+			<span id="kv-all-d">Keeps only the live version. You confirm by typing {ctx.ref}.</span>
+			{#snippet action()}<button type="button" class="danger-confirm" onclick={() => deleteAll()} aria-disabled={deletable.length === 0 || ctx.busy ? 'true' : undefined} aria-describedby={deletable.length === 0 ? (busyWhy ? 'kv-busy kv-all-d' : 'kv-none kv-all-d') : 'kv-all-d'}>Delete all but live{deletableSize !== undefined ? ` (${upTo(deletableSize)})` : ''}</button>{/snippet}
+		</ActionRow>
 		{#if deletable.length === 0 && !busyWhy && versions.length > 0}<p id="kv-none" class="hint">Nothing else can be deleted now: only the live version and versions that are in use or kept by another service remain.</p>{/if}
 		{/if}
 		<p class="hint">{data.note}</p>
@@ -213,20 +225,8 @@
 </Card>
 
 <style>
-	.foot {
-		display: flex;
-		flex-wrap: wrap;
-		align-items: center;
-		justify-content: space-between;
-		gap: 0.75rem;
-		padding-top: 0.75rem;
-	}
-	.foot p {
-		margin: 0;
-		max-width: 38rem;
-	}
 	/* The Image cell's reference wraps at its slashes; a slightly smaller face keeps the table to one screen width. */
-	:global(td) > .ref {
+	.ref {
 		font-size: 0.8125rem;
 	}
 	:global(td) button {

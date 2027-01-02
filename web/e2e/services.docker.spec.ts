@@ -38,7 +38,7 @@ test('New service validates, keeps typed input and deploys the test app for real
 		await expect(row).toContainText('#1');
 		await expectNoAxeViolations(page, 'Services, a real running service');
 		await page.goto(`${server.baseURL}/`);
-		await expect(page.locator('[data-fact="services"]')).toContainText('1 running in 1 project');
+		await expect(page.locator('[data-fact="services"]')).toContainText('across 1 project');
 		await expect(attentionKind(page, 'service')).toHaveCount(0);
 		await expectNoAxeViolations(page, 'Projects, a real running service');
 		await page.goto(`${server.baseURL}/infrastructure`);

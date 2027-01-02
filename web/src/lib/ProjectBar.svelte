@@ -1,10 +1,12 @@
 <script lang="ts">
-	// The path of the project that is open, under the top bar: project, environment and app. The
+	// The path of the project that is open, one small line above the page's title: project, environment and app. The
 	// project's name opens the list of the others. The list is read when another project is opened; no polling.
+	import { page } from '$app/state';
 	import { untrack } from 'svelte';
 	import EnvironmentSwitcher from './EnvironmentSwitcher.svelte';
 	import Icon from './Icon.svelte';
 	import type { ProjectRef } from './environments';
+	import { domainPath, domainsPath } from './domains';
 	import { projectPath } from './nav';
 	import { previewNumber } from './previews';
 	import { listProjectRefs, servicePath } from './services';
@@ -28,6 +30,27 @@
 	const ref = $derived(refs?.find((r) => r.name === project));
 	const base = $derived(ref?.environment_of || project);
 	const others = $derived((refs ?? []).filter((r) => !r.environment_of));
+	/** What the open page adds after the app: this is the one path line, the pages have none of their own here. */
+	const further = $derived.by((): { label: string; href?: string }[] => {
+		const id = page.route.id ?? '';
+		const { number, domain } = page.params;
+		const service = `${project}/${app}`;
+		if (id.endsWith('/deploys/[number]')) return [{ label: `Deploy #${number}` }];
+		if (id.endsWith('/domains/new')) return [{ label: 'Domains', href: domainsPath(service) }, { label: 'Add domain' }];
+		if (id.includes('/domains/[domain]')) {
+			const certificate = id.endsWith('/certificate');
+			return [{ label: 'Domains', href: domainsPath(service) }, { label: domain ?? '', href: certificate ? domainPath(service, domain ?? '') : undefined }, ...(certificate ? [{ label: 'Certificate' }] : [])];
+		}
+		if (id.endsWith('/services/clone')) {
+			return page.url.searchParams.get('as') === 'environment'
+				? [{ label: 'Environments', href: `/services/environments?project=${encodeURIComponent(project)}` }, { label: 'Add an environment' }]
+				: [{ label: 'Clone a project' }];
+		}
+		if (id.endsWith('/compose')) return [{ label: 'Compose stack' }];
+		if (id.endsWith('/services/new')) return [{ label: 'New service' }];
+		if (id.endsWith('/databases/new')) return [{ label: 'New database' }];
+		return [];
+	});
 	function keydown(e: KeyboardEvent) {
 		if (e.key !== 'Escape' || !open) return;
 		e.preventDefault();
@@ -46,11 +69,11 @@
 
 <div class="pathrow">
 	<nav aria-label="Where you are"><ol class="path" role="list">
-		<li><a href="/">Projects</a></li>
+		<li><a href="/projects">Projects</a></li>
 		<li>
 			<!-- svelte-ignore a11y_no_static_element_interactions (Escape and focus leaving, of the button and links inside) -->
 			<div class="pick" bind:this={root} onkeydown={keydown} onfocusout={left}>
-				<button type="button" bind:this={button} aria-expanded={open} onclick={() => (open = !open)}><span class="sr">Project </span><b>{base}</b> <Icon name="chevron" /></button>
+				<button type="button" bind:this={button} aria-expanded={open} onclick={() => (open = !open)}><span class="sr">Project </span>{base} <Icon name="chevron" /></button>
 				{#if open}
 					<div class="pop">
 						<ul role="list">
@@ -58,7 +81,7 @@
 								<li><a href={projectPath(o.name)} aria-current={o.name === base ? 'true' : undefined} onclick={() => (open = false)}>{o.name}{#if o.name === base}<span aria-hidden="true">✓</span>{/if}</a></li>
 							{/each}
 						</ul>
-						<a class="all" href="/">All projects</a>
+						<a class="all" href="/projects">All projects</a>
 					</div>
 				{/if}
 			</div>
@@ -69,6 +92,9 @@
 			<li><span>{ref.environment}</span></li>
 		{/if}
 		{#if app}<li><a href={database ? `/databases/${encodeURIComponent(project)}/${encodeURIComponent(app)}` : servicePath({ project, name: app })}>{app}</a></li>{/if}
+		{#each further as part (part.label)}
+			<li>{#if part.href}<a href={part.href}>{part.label}</a>{:else}<span aria-current="page">{part.label}</span>{/if}</li>
+		{/each}
 	</ol></nav>
 </div>
 
@@ -98,15 +124,21 @@
 	.path > li + li::before {
 		content: '/';
 		content: '/' / '';
-		padding: 0 0.5rem;
+		padding: 0 0.375rem;
 		color: var(--faint);
+	}
+	.path [aria-current]:not(a) {
+		font-weight: 600;
 	}
 	.path a {
 		display: inline-flex;
 		align-items: center;
 		min-height: var(--target);
-		font-weight: 600;
+		font-weight: 500;
 		text-decoration: none;
+	}
+	.path a:hover {
+		text-decoration: underline;
 	}
 	/* In the path the environment is only its name; the word stays for screen readers. */
 	.path :global(.envswitch .label) {
@@ -118,17 +150,25 @@
 	}
 	.path :global(.envswitch .face) {
 		border: 0;
-		padding: 0.1875rem 0.375rem;
+		font-size: inherit;
+		padding: 0 0.375rem;
 		margin-left: -0.375rem;
 		background: none;
 	}
 	.path :global(.envswitch button:hover .face) {
 		background: var(--surface-2);
 	}
+	/* One small line: 28 px targets, not a row of buttons (the list that opens keeps full-size rows). */
+	.path > li > a,
+	.pick > button,
+	.path :global(.envswitch > button) {
+		min-height: 1.75rem;
+	}
 	.pick {
 		position: relative;
 	}
 	.pick > button {
+		font-weight: 500;
 		display: inline-flex;
 		align-items: center;
 		gap: 0.375rem;

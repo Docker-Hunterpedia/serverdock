@@ -14,13 +14,13 @@ This is the first choice.
 
 ### 1. See that something is waiting
 
-ServerDock tells you what is pending (**System updates** on **ShieldDock**), when a restart is needed (**Restart needed**), and whether your services came back after Docker or the server restarted. On the **Projects** page (1), a line under **Needs attention** has the button **Install updates** (2) or **Restart server**. It opens the **Updates** tab of the server, where you confirm. When the dashboard cannot do it, the warning says why and shows the command instead.
+ServerDock tells you what is pending (**System updates** on **ShieldDock**), when a restart is needed (**Restart needed**), and whether your services came back after Docker or the server restarted. On **Home** (1), a line under **Needs attention** has the button **Install updates** (2) or **Restart server**. It opens the **Updates** tab of the server, where you confirm. When the dashboard cannot do it, the warning says why and shows the command instead.
 
-![The page Your projects. Highlighted: 1, Projects in the menu; 2, Install updates.](images/safe-server-updates-1-warning.webp)
+![Home. Highlighted: 1, Home in the menu; 2, Install updates under Needs attention.](images/safe-server-updates-1-warning.webp)
 
 ### 2. Before you start
 
-Check that **Needs attention** on the Projects page is empty, or that you understand what is in it. Check that recent database backups exist (**Databases**) and that a state backup ran (**Settings › Backups**). To make one now, press **Back up now**.
+Check that **Needs attention** on **Home** is empty, or that you understand what is in it. Check that recent database backups exist (**Databases**) and that a state backup ran (**Settings › Backups**). To make one now, press **Back up now**.
 
 ![The Backups page with the button Back up now highlighted.](images/safe-server-updates-2-backup.webp)
 

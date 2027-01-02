@@ -1,4 +1,4 @@
-import { expect, expectNoAxeViolations, signIn, test } from './fixtures';
+import { expect, expectNoAxeViolations, signIn, test, rowButton } from './fixtures';
 import { mockAction, mockActionError } from './seed';
 
 // Plan 0031 (M10b, D12): Settings > Registries gets "Servers allowed to use these credentials". Answers are mocked.
@@ -25,10 +25,9 @@ test.describe('Settings > Registries: servers', () => {
 		});
 		await signIn(page, server, admin);
 		await page.goto(`${server.baseURL}/settings/registries`);
-		await expect(page.locator('tr[data-registry="ghcr.io"]')).toContainText('This server, web-2');
-		await expect(page.locator('tr[data-registry="quay.io"]')).toContainText('This server only');
-		const open = page.getByRole('button', { name: 'Servers for ghcr.io' });
-		await open.click();
+		await expect(page.locator('[data-registry="ghcr.io"]:visible')).toContainText(/[Tt]his server, web-2/);
+		await expect(page.locator('[data-registry="quay.io"]:visible')).toContainText(/[Tt]his server only/);
+		await rowButton(page, page.getByRole('button', { name: 'Servers for ghcr.io' }), 'ghcr.io', 'Servers').press();
 		const dlg = page.getByRole('dialog', { name: 'Servers allowed to use ghcr.io' });
 		const group = dlg.getByRole('group', { name: 'Servers allowed to use these credentials' });
 		const here = group.getByLabel('This server');
@@ -42,7 +41,7 @@ test.describe('Settings > Registries: servers', () => {
 		await dlg.getByRole('button', { name: 'Save servers' }).click();
 		await expect(page.getByRole('status').filter({ hasText: 'Saved. The credentials for ghcr.io may be sent to this server and web-2, web-3.' })).toBeVisible();
 		expect(bodies).toEqual([{ host: 'ghcr.io', servers: ['web-2', 'web-3'] }]);
-		await expect(page.locator('tr[data-registry="ghcr.io"]')).toContainText('This server, web-2, web-3');
+		await expect(page.locator('[data-registry="ghcr.io"]:visible')).toContainText(/[Tt]his server, web-2, web-3/);
 	});
 
 	test('a refusal is said and nothing is shown as saved; Escape leaves the list as it was', async ({ page, server, admin }) => {
@@ -51,16 +50,17 @@ test.describe('Settings > Registries: servers', () => {
 		await mockActionError(page, 'registries.set_servers', 409, 'conflict', 'server web-3 is not enrolled');
 		await signIn(page, server, admin);
 		await page.goto(`${server.baseURL}/settings/registries`);
-		await page.getByRole('button', { name: 'Servers for quay.io' }).click();
+		const quay = rowButton(page, page.getByRole('button', { name: 'Servers for quay.io' }), 'quay.io', 'Servers');
+		await quay.press();
 		const dlg = page.getByRole('dialog', { name: 'Servers allowed to use quay.io' });
 		await dlg.getByLabel('web-3').check();
 		await dlg.getByRole('button', { name: 'Save servers' }).click();
 		await expect(dlg.getByRole('alert')).toContainText('Not saved: server web-3 is not enrolled');
-		await expect(page.locator('tr[data-registry="quay.io"]')).toContainText('This server only');
+		await expect(page.locator('[data-registry="quay.io"]:visible')).toContainText(/[Tt]his server only/);
 		await page.keyboard.press('Escape');
 		await expect(dlg).toHaveCount(0);
-		await expect(page.getByRole('button', { name: 'Servers for quay.io' })).toBeFocused();
-		await expect(page.locator('tr[data-registry="quay.io"]')).toContainText('This server only');
+		await expect(quay.opener).toBeFocused();
+		await expect(page.locator('[data-registry="quay.io"]:visible')).toContainText(/[Tt]his server only/);
 	});
 
 	test('with no server enrolled the control is not shown', async ({ page, server, admin }) => {
@@ -68,7 +68,7 @@ test.describe('Settings > Registries: servers', () => {
 		await mockAction(page, 'registries.list', { registries: [registries.registries[1]] });
 		await signIn(page, server, admin);
 		await page.goto(`${server.baseURL}/settings/registries`);
-		await expect(page.locator('tr[data-registry="quay.io"]')).toContainText('This server only');
+		await expect(page.locator('[data-registry="quay.io"]:visible')).toContainText(/[Tt]his server only/);
 		await expect(page.getByRole('button', { name: /^Servers for/ })).toHaveCount(0);
 	});
 });

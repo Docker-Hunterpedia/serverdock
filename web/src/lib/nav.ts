@@ -4,7 +4,8 @@ import type { NavIcon } from './Icon.svelte';
 import { closed } from './me.svelte';
 import { GROUPS } from './settings';
 
-export type NavItem = { href: string; label: string; icon: NavIcon; also?: string[]; words?: string };
+/** `off`: not in the menu; the search and the page it hangs under still have it. */
+export type NavItem = { href: string; label: string; icon: NavIcon; also?: string[]; words?: string; off?: boolean };
 export type Area = { id: string; title: string; href: string; items: NavItem[] };
 
 const SETTINGS: NavItem[] = [
@@ -18,12 +19,13 @@ const AREAS: Area[] = [
 	{
 		id: 'projects',
 		title: 'Projects',
-		href: '/',
+		href: '/projects',
 		items: [
-			{ href: '/', label: 'Projects', icon: 'overview', also: ['/services', '/projects', '/compose'] },
+			{ href: '/', label: 'Home', icon: 'home', words: 'Figures, needs attention, recent deploys' },
+			{ href: '/projects', label: 'Projects', icon: 'overview', also: ['/services', '/compose'] },
 			{ href: '/databases', label: 'Databases', icon: 'databases' },
 			{ href: '/templates', label: 'Templates', icon: 'pkg' },
-			{ href: '/changes', label: 'Change requests', icon: 'key' }
+			{ href: '/changes', label: 'Change requests', icon: 'key', off: true }
 		]
 	},
 	{
@@ -31,15 +33,24 @@ const AREAS: Area[] = [
 		title: 'Infrastructure',
 		href: '/infrastructure',
 		items: [
-			{ href: '/infrastructure', label: 'Monitoring', icon: 'monitor', words: 'CPU, memory, disk, busiest services, recent activity' },
+			{ href: '/servers', label: 'Servers', icon: 'servers', also: ['/settings/servers', '/moves'] },
 			{ href: '/docker', label: 'Docker', icon: 'docker', also: ['/adopt'], words: 'Containers, images, volumes, networks' },
 			{ href: '/shield', label: 'ShieldDock', icon: 'shield', words: 'Host checks, app protection, bans' },
-			{ href: '/servers', label: 'Servers', icon: 'servers', also: ['/settings/servers'] },
-			{ href: '/moves', label: 'Moves', icon: 'refresh', words: 'Move an app to another server' }
+			{ href: '/infrastructure', label: 'Monitoring', icon: 'monitor', words: 'CPU, memory, disk, busiest services, recent activity' },
+			{ href: '/moves', label: 'Moves', icon: 'refresh', words: 'Move an app to another server', off: true }
 		]
 	},
 	{ id: 'settings', title: 'Settings', href: '/settings', items: SETTINGS }
 ];
+
+/** The Settings pages in the groups and order of the Settings home, without those the person may not open. */
+export const settingsGroups = () =>
+	GROUPS.map((g) => ({
+		id: g.id,
+		title: g.short,
+		icon: g.icon,
+		items: g.cards.filter((c) => c.href.startsWith('/settings/') && !closed(c.href)).map((c): NavItem => ({ href: c.href, label: c.title, icon: c.icon, also: c.key === 'backups' ? ['/settings/maintenance'] : undefined }))
+	})).filter((g) => g.items.length > 0);
 
 const under = (path: string, base: string) => path === base || path.startsWith(`${base}/`);
 const EXACT = ['/', '/settings'];
@@ -47,6 +58,9 @@ export const isCurrent = (it: NavItem, path: string) => (EXACT.includes(it.href)
 
 /** The areas without what the person who is signed in cannot use; an area with nothing left goes too. */
 export const areas = (): Area[] => AREAS.map((a) => ({ ...a, items: a.items.filter((it) => !closed(it.href)) })).filter((a) => a.items.length > 0);
+
+/** The areas as the menu shows them. */
+export const menuAreas = (): Area[] => areas().map((a) => ({ ...a, items: a.items.filter((it) => !it.off) }));
 
 /** The most exact page wins: Sessions, not Security, on /settings/security/sessions. */
 export function currentItem(items: NavItem[], path: string): NavItem | undefined {

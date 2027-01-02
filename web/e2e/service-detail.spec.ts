@@ -1,5 +1,5 @@
 import type { Page, Route } from '@playwright/test';
-import { countApiRequests, expect, expectNoAxeViolations, expireStepUp, isPhone, signIn, tab, test, target, expectDialogStart } from './fixtures';
+import { countApiRequests, expect, expectNoAxeViolations, expireStepUp, isPhone, signIn, tab, test, target, expectDialogStart, inAppMenu, appAction, narrow } from './fixtures';
 import { deployFixture, mockAction, mockActionError, mockServiceDetail, seedHistory, seedService, serviceFixture } from './seed';
 
 // Plan 0004 step 13: the service detail page, its Deploys and Settings sub-pages and
@@ -9,8 +9,7 @@ test.use({ storageState: { cookies: [], origins: [] } });
 
 const dialog = (page: Page, name: string | RegExp) => page.getByRole('dialog', { name });
 /** The tabs of a service, and the pages of those that have more than one (Settings lists its own beside the page). */
-const MAIN = ['General', 'Deploys', 'Logs', 'Monitoring', 'Environment'];
-const GROUPS = { Deploys: ['Deploys', 'Builds'] };
+const MAIN = ['General', 'Domains', 'Deploys', 'Builds', 'Logs', 'Monitoring', 'Environment', 'Protection', 'Jobs'];
 
 /** Opens a service's page; `sub` is "" (Deploys) or "/settings". */
 async function open(page: Page, baseURL: string, ref: string, sub = '') {
@@ -41,18 +40,17 @@ test.describe('Service detail: seeded history', () => {
 		await expect(page.getByRole('heading', { level: 1 })).toHaveCount(1);
 		// What runs, then what is set up (plan 0051 D4).
 		await expect(page.getByRole('heading', { level: 2 })).toContainText(['Live version', 'Who can reach this app', 'Traffic', 'Container', 'Image updates', 'Usage', 'Image repository', 'Domains', 'Public port', 'Service settings', 'Schedules', 'Danger zone']);
-		await expect(page.getByRole('navigation', { name: 'General pages' }).getByRole('link')).toHaveText(['General', 'Domains', 'Protection', 'Jobs']);
-		// The other sections are pages of their tab, or behind the "⋯" button: none is lost.
-		for (const [tab, pages] of Object.entries(GROUPS)) {
+		// Each tab is a page of its own, marked while it is open.
+		for (const tab of ['Deploys', 'Builds', 'Domains']) {
 			await nav.getByRole('link', { name: tab, exact: true }).click();
-			const sub = page.getByRole('navigation', { name: `${tab} pages` });
-			await expect(sub.getByRole('link')).toHaveText(pages);
-			await expect(sub.locator('[aria-current="page"]')).toHaveText(tab);
-			await expect(nav.getByRole('link', { name: tab, exact: true })).toHaveAttribute('aria-current', 'true');
+			await expect(nav.getByRole('link', { name: tab, exact: true })).toHaveAttribute('aria-current', 'page');
 		}
 		await nav.getByRole('link', { name: 'General', exact: true }).click();
 		await expect(page.getByRole('navigation', { name: 'Settings of api' }).getByRole('link')).toHaveText(['Source and updates', 'Networking', 'Deploy', 'Resources and copies', 'Volumes and backups', 'Schedules', 'Danger zone']);
+		// A phone has Terminal in the "⋯".
+		if (narrow(page)) await page.getByRole('button', { name: /^More for / }).click();
 		await expect(page.getByRole('link', { name: 'Terminal', exact: true })).toHaveAttribute('href', '/services/shop/api/terminal');
+		if (narrow(page)) await page.keyboard.press('Escape');
 		await page.getByRole('button', { name: 'More for shop/api' }).click();
 		for (const [name, href] of [['Jobs and commands', '/services/shop/api/jobs'], ['Move to another server', '/services/shop/api/move'], ['Delete service', '/services/shop/api#part-delete']]) await expect(page.locator('.more-menu').getByRole('link', { name })).toHaveAttribute('href', href);
 	});
@@ -62,9 +60,8 @@ test.describe('Service detail: seeded history', () => {
 		await signIn(page, server, admin);
 		await open(page, server.baseURL, 'shop/api', '/deploys');
 		const nav = page.getByRole('navigation', { name: 'Service sections' });
-		const pages = page.getByRole('navigation', { name: 'Deploys pages' });
-		for (const [strip, name] of [...MAIN.map((n) => [nav, n] as const), ...GROUPS.Deploys.map((n) => [pages, n] as const)]) {
-			const link = strip.getByRole('link', { name, exact: true });
+		for (const name of MAIN) {
+			const link = nav.getByRole('link', { name, exact: true });
 			// Focusing a tab brings it fully into the strip (WebKit on macOS does not tab to links, so focus() is used).
 			await link.focus();
 			await expect(link).toBeFocused();
@@ -97,13 +94,17 @@ test.describe('Service detail: seeded history', () => {
 		const h1 = page.getByRole('heading', { level: 1 });
 		await expect(h1).toContainText('api');
 		await expect(h1).toContainText('Unknown'); // no Docker socket: the state is unknown, said in words
-		for (const b of ['Deploy', 'Redeploy', 'Restart', 'Refresh']) await expect(page.getByRole('button', { name: b, exact: true })).toBeVisible();
+		for (const b of ['Deploy', 'Refresh']) await expect(page.getByRole('button', { name: b, exact: true })).toBeVisible();
+		await expect(await appAction(page, 'Restart')).toBeVisible();
+		if (narrow(page)) await page.keyboard.press('Escape');
+		await expect(await inAppMenu(page, 'Redeploy')).toBeVisible();
+		await page.keyboard.press('Escape');
 		await expect(page.getByTestId('card-running')).toContainText('#8');
 		await expect(page.getByTestId('card-traffic')).toContainText(':8081');
 		await expect(page.getByTestId('card-traffic')).toContainText('same address as the panel');
 		await expect(page.getByTestId('card-strategy')).toContainText('Blue-green');
 		const nav = page.getByRole('navigation', { name: 'Service sections' });
-		await expect(nav.getByRole('link', { name: 'General' })).toHaveAttribute('aria-current', 'true');
+		await expect(nav.getByRole('link', { name: 'General' })).toHaveAttribute('aria-current', 'page');
 		await expect(nav.getByRole('link', { name: 'Settings' })).toHaveCount(0);
 		await nav.getByRole('link', { name: 'Deploys' }).click();
 		const row = (n: number) => page.locator(`[data-row="${n}"]:visible`);
@@ -238,8 +239,8 @@ test.describe('Service detail: dialogs', () => {
 		seedHistory(server);
 		await signIn(page, server, admin);
 		await open(page, server.baseURL, 'shop/api');
-		const opener = page.getByRole('button', { name: 'Restart', exact: true });
-		await opener.click();
+		const opener = narrow(page) ? page.getByRole('button', { name: /^More for / }) : page.getByRole('button', { name: 'Restart', exact: true });
+		await (await appAction(page, 'Restart')).click();
 		const d = dialog(page, 'Restart shop/api?');
 		await expect(d).toContainText('down while its container restarts');
 		await expect(d.getByRole('button', { name: 'Cancel' })).toBeFocused();
@@ -262,7 +263,7 @@ test.describe('Service detail: dialogs', () => {
 		await expectNoAxeViolations(page, 'deploy dialog');
 		await dd.getByRole('button', { name: 'Cancel' }).click();
 		await expect(dd).toBeHidden();
-		await page.getByRole('button', { name: 'Redeploy', exact: true }).click();
+		await (await inAppMenu(page, 'Redeploy')).click();
 		const rd = dialog(page, 'Redeploy shop/api?');
 		await expect(rd).toContainText('live deploy #8');
 		await expectDialogStart(rd);
@@ -552,11 +553,11 @@ test.describe('Service detail: each screen state, with zero axe violations', () 
 
 test.describe('Service detail: every dialog', () => {
 	// Each row: where it is, how it opens, what its title and body must say, what the opener is.
-	type Case = { name: string; sub: string; seed?: 'history' | 'plain'; open: (p: Page) => ReturnType<Page['getByRole']>; title: string; says: RegExp[]; confirm: string };
+	type Case = { name: string; sub: string; menu?: boolean; seed?: 'history' | 'plain'; open: (p: Page) => ReturnType<Page['getByRole']>; title: string; says: RegExp[]; confirm: string };
 	const cases: Case[] = [
 		{ name: 'Deploy', sub: '', open: (p) => p.getByRole('button', { name: 'Deploy', exact: true }), title: 'Deploy shop/api', says: [/pulls the image below again/, /Blue-green|blue-green|brief|old version/i], confirm: 'Deploy' },
-		{ name: 'Redeploy', sub: '', open: (p) => p.getByRole('button', { name: 'Redeploy', exact: true }), title: 'Redeploy shop/api?', says: [/live deploy #8/, /Nothing is pulled again/], confirm: 'Redeploy' },
-		{ name: 'Restart', sub: '', open: (p) => p.getByRole('button', { name: 'Restart', exact: true }), title: 'Restart shop/api?', says: [/down while its container restarts/], confirm: 'Restart now' },
+		{ name: 'Redeploy', sub: '', menu: true, open: (p) => p.locator('.more-menu').getByRole('button', { name: 'Redeploy', exact: true }), title: 'Redeploy shop/api?', says: [/live deploy #8/, /Nothing is pulled again/], confirm: 'Redeploy' },
+		{ name: 'Restart', sub: '', open: (p) => p.getByRole('button', { name: 'Restart', exact: true }).or(p.locator('.more-menu').getByRole('button', { name: 'Restart', exact: true })), title: 'Restart shop/api?', says: [/down while its container restarts/], confirm: 'Restart now' },
 		{ name: 'Roll back', sub: '/deploys', open: (p) => p.locator('[data-row="7"]:visible').getByRole('button', { name: 'Roll back to #7' }), title: 'Roll back shop/api to #7?', says: [/deploy #7/, /registry\.example\.com\/shop\/api:2\.4\.1/, /once live/], confirm: 'Roll back to #7' },
 		{ name: 'Public port, change', sub: '/settings?part=network', open: (p) => p.getByRole('button', { name: 'Change public port' }), title: 'Change the public port of shop/api to 8090?', says: [/Applied now: exposes the app on the internet at http:\/\/127\.0\.0\.1:8090/, /no longer reachable at http:\/\/127\.0\.0\.1:8081/], confirm: 'Change to port 8090' },
 		{ name: 'Public port, expose', sub: '/settings?part=network', seed: 'plain', open: (p) => p.getByRole('button', { name: 'Expose on this port' }), title: 'Expose shop/api on port 8090?', says: [/Applied now: exposes the app on the internet at http:\/\/127\.0\.0\.1:8090\. ServerDock's firewall, when it is on/], confirm: 'Expose on port 8090' },
@@ -573,6 +574,7 @@ test.describe('Service detail: every dialog', () => {
 			const opener = c.open(page);
 			const d = dialog(page, c.title);
 			for (const how of ['Escape', 'Cancel'] as const) {
+				if (c.menu || (c.name === 'Restart' && narrow(page))) await page.getByRole('button', { name: 'More for shop/api' }).click();
 				await opener.click();
 				await expect(d).toBeVisible();
 				for (const re of c.says) await expect(d).toContainText(re);
@@ -589,7 +591,7 @@ test.describe('Service detail: every dialog', () => {
 					await page.keyboard.press('Escape');
 				} else await d.getByRole('button', { name: 'Cancel' }).click();
 				await expect(d).toBeHidden();
-				await expect(opener).toBeFocused();
+				await expect(c.menu || (c.name === 'Restart' && narrow(page)) ? page.getByRole('button', { name: 'More for shop/api' }) : opener).toBeFocused();
 			}
 		});
 	}
@@ -599,9 +601,9 @@ test.describe('Service detail: every dialog', () => {
 		await signIn(page, server, admin);
 		await open(page, server.baseURL, 'shop/api', '/deploys');
 		const reqs = countApiRequests(page);
-		await page.getByRole('button', { name: 'Restart', exact: true }).click();
+		await (await appAction(page, 'Restart')).click();
 		await page.keyboard.press('Escape');
-		await page.getByRole('button', { name: 'Redeploy', exact: true }).click();
+		await (await inAppMenu(page, 'Redeploy')).click();
 		await dialog(page, 'Redeploy shop/api?').getByRole('button', { name: 'Cancel' }).click();
 		await page.getByRole('button', { name: 'Deploy', exact: true }).click();
 		await dialog(page, 'Deploy shop/api').getByRole('button', { name: 'Cancel' }).click();
@@ -648,7 +650,7 @@ test.describe('Service detail: refusals and errors', () => {
 		seedHistory(server, 'shop', 'api', { needsAttention: 'versions_kept' });
 		await signIn(page, server, admin);
 		await open(page, server.baseURL, 'shop/api');
-		await page.getByRole('button', { name: 'Restart', exact: true }).click();
+		await (await appAction(page, 'Restart')).click();
 		await dialog(page, 'Restart shop/api?').getByRole('button', { name: 'Restart now' }).click();
 		const alert = page.getByRole('alert').filter({ hasText: 'two versions of this service may be running' });
 		await expect(alert).toBeVisible();
@@ -657,7 +659,7 @@ test.describe('Service detail: refusals and errors', () => {
 		await expect(page.getByRole('status').filter({ hasText: 'Restart queued' })).toHaveCount(0);
 		await expectNoAxeViolations(page, 'restart refused (versions_kept)');
 		// "Try again" really is another go: the next restart is asked for again.
-		await page.getByRole('button', { name: 'Restart', exact: true }).click();
+		await (await appAction(page, 'Restart')).click();
 		await expect(dialog(page, 'Restart shop/api?')).toBeVisible();
 	});
 
@@ -690,7 +692,7 @@ test.describe('Service detail: refusals and errors', () => {
 		await signIn(page, server, admin);
 		await open(page, server.baseURL, 'shop/api', '/deploys');
 		await expect(page.locator('[data-row="1"]:visible').getByRole('button', { name: /Roll back/ })).toHaveCount(0);
-		await page.getByRole('button', { name: 'Redeploy', exact: true }).click({ force: true });
+		await (await inAppMenu(page, 'Redeploy')).click({ force: true });
 		await expect(dialog(page, /Redeploy/)).toHaveCount(0); // no live deploy: no dialog, no job
 		expect(server.query(`SELECT 1 FROM jobs WHERE lock_key LIKE 'service:%'`).length).toBe(0);
 	});
@@ -706,9 +708,13 @@ test.describe('Service detail: keyboard only', () => {
 			return r.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ audit: 'audited', data: { status: 'queued' } }) });
 		});
 		await open(page, server.baseURL, 'shop/api');
-		const opener = page.getByRole('button', { name: 'Restart', exact: true });
+		const opener = narrow(page) ? page.getByRole('button', { name: /^More for / }) : page.getByRole('button', { name: 'Restart', exact: true });
 		await expect(opener).toBeEnabled(); // the service is loaded: before that a press does nothing
 		await opener.focus();
+		if (narrow(page)) {
+			await page.keyboard.press('Enter');
+			await page.locator('.more-menu').getByRole('button', { name: 'Restart', exact: true }).focus();
+		}
 		await page.keyboard.press('Enter');
 		const d = dialog(page, 'Restart shop/api?');
 		await expectDialogStart(d);
@@ -725,7 +731,7 @@ test.describe('Service detail: keyboard only', () => {
 		seedHistory(server);
 		await signIn(page, server, admin);
 		await open(page, server.baseURL, 'shop/api');
-		await page.getByRole('button', { name: 'Restart', exact: true }).click();
+		await (await appAction(page, 'Restart')).click();
 		const d = dialog(page, 'Restart shop/api?');
 		await expectDialogStart(d);
 		for (let i = 0; i < 6; i++) {
@@ -888,7 +894,7 @@ test.describe('Service detail: review fixes', () => {
 		await expect(d).not.toContainText('blue-green');
 		await page.keyboard.press('Escape');
 		// Redeploy uses the service's strategy (blue-green here).
-		await page.getByRole('button', { name: 'Redeploy', exact: true }).click();
+		await (await inAppMenu(page, 'Redeploy')).click();
 		await expect(dialog(page, 'Redeploy shop/api?')).toContainText('blue-green');
 	});
 
@@ -904,7 +910,7 @@ test.describe('Service detail: review fixes', () => {
 		await open(page, server.baseURL, 'shop/api');
 		await expect(page.getByTestId('card-strategy')).toContainText('Stop-first');
 		await expect(page.getByTestId('card-strategy')).not.toContainText('No downtime');
-		await page.getByRole('button', { name: 'Redeploy', exact: true }).click();
+		await (await inAppMenu(page, 'Redeploy')).click();
 		await expect(dialog(page, 'Redeploy shop/api?')).toContainText('stop-first: the app is briefly down');
 	});
 
@@ -960,7 +966,7 @@ test.describe('Service detail: review fixes', () => {
 		await page.goto(`${server.baseURL}/services`);
 		await page.locator('[data-row="shop/api"]:visible').getByRole('link', { name: 'api' }).click();
 		await expect(page.getByRole('heading', { level: 1 })).toContainText('api');
-		await page.getByRole('button', { name: 'Restart', exact: true }).click();
+		await (await appAction(page, 'Restart')).click();
 		await expect(dialog(page, 'Restart shop/api?')).toBeVisible();
 		await page.goBack();
 		await expect(page.getByRole('heading', { name: 'Services', level: 1 })).toBeVisible();
@@ -1046,10 +1052,10 @@ test.describe('Service detail: review fixes', () => {
 			await route.fulfill({ status: 409, contentType: 'application/json', body: JSON.stringify({ error: { code: 'conflict', message: 'not now' } }) });
 		});
 		await open(page, server.baseURL, 'shop/api');
-		await page.getByRole('button', { name: 'Redeploy', exact: true }).click();
+		await (await inAppMenu(page, 'Redeploy')).click();
 		await dialog(page, 'Redeploy shop/api?').getByRole('button', { name: 'Redeploy', exact: true }).click();
 		await expect(page.getByRole('status').filter({ hasText: 'Redeploying…' })).toBeVisible();
-		await page.getByRole('button', { name: 'Restart', exact: true }).click({ force: true });
+		await (await appAction(page, 'Restart')).click({ force: true });
 		await expect(page.getByRole('status').filter({ hasText: 'Another action is running. Try again when it finishes.' })).toBeVisible();
 		await expect(page.getByRole('dialog')).toHaveCount(0);
 	});
@@ -1068,7 +1074,7 @@ const RUNTIME = {
 test.describe('Service detail: Running now and Runtime, plan 0020', () => {
 	test.use({ storageState: { cookies: [], origins: [] } });
 
-	test('groups, uptime, restarts, CPU and memory with a decorative meter; the footer; no axe violations', async ({ page, server, admin }) => {
+	test('groups, uptime, restarts, CPU and memory with a decorative ring; the footer; no axe violations', async ({ page, server, admin }) => {
 		await mockServiceDetail(page, running(), runningHistory());
 		await mockAction(page, 'services.runtime', RUNTIME);
 		await signIn(page, server, admin);
@@ -1080,8 +1086,7 @@ test.describe('Service detail: Running now and Runtime, plan 0020', () => {
 		await expect(card).toContainText('212 MiB');
 		await expect(card).toContainText('of 512 MiB limit');
 		await expect(card).toContainText('Read 12:23 UTC');
-		await expect(card.locator('meter')).toHaveAttribute('aria-hidden', 'true');
-		await expect(card.locator('meter')).toHaveAttribute('max', String(512 * 1048576));
+		await expect(card.locator('.donut[aria-hidden="true"]')).toHaveCount(2); // CPU and memory, beside their numbers
 		await expectNoAxeViolations(page, 'service detail, Running now');
 	});
 
@@ -1094,7 +1099,7 @@ test.describe('Service detail: Running now and Runtime, plan 0020', () => {
 		await expect(card).toContainText('Unknown');
 		await expect(card).toContainText('no sample in the last minute');
 		await expect(card).toContainText('Limit 512 MiB');
-		await expect(card.locator('meter')).toHaveCount(0);
+		await expect(card.locator('.donut')).toHaveCount(0); // no reading: no ring
 		await expect(page.getByTestId('card-runtime')).toContainText('Name not confirmed');
 		await expect(page.getByTestId('card-runtime')).toContainText('could not be confirmed');
 		await expect(page.getByTestId('card-runtime')).toContainText('No running container to open a shell in.');
@@ -1293,7 +1298,7 @@ test.describe('Service detail: the page follows the work started on it', () => {
 		}, hidden);
 	async function redeploy(page: Page, at: Awaited<ReturnType<typeof fake>>) {
 		await mockAction(page, 'services.redeploy', { service: 'shop/api', deploy: 2, status: 'queued' });
-		await page.getByRole('button', { name: 'Redeploy', exact: true }).click();
+		await (await inAppMenu(page, 'Redeploy')).click();
 		at.deploys = [NEXT('running'), OLD];
 		await dialog(page, /Redeploy shop\/api/).getByRole('button', { name: 'Redeploy' }).click();
 		await expect(status(page)).toContainText('Redeploy queued as deploy #2. It runs in the background, and this page follows it.');
@@ -1321,7 +1326,7 @@ test.describe('Service detail: the page follows the work started on it', () => {
 		await signIn(page, server, admin);
 		await open(page, server.baseURL, 'shop/api', '/deploys');
 		await redeploy(page, at);
-		const refresh = page.getByRole('button', { name: 'Refresh', exact: true });
+		const refresh = narrow(page) ? page.getByRole('button', { name: /^More for / }) : page.getByRole('button', { name: 'Restart', exact: true });
 		await refresh.focus();
 		at.deploys = [NEXT('failed', { reason: 'the health check did not pass.', app_safe: 'yes' }), OLD];
 		await expect(page.locator('main .alerts [role="alert"]')).toContainText('Deploy #2 failed: the health check did not pass.', { timeout: 10_000 });
@@ -1334,7 +1339,7 @@ test.describe('Service detail: the page follows the work started on it', () => {
 		await open(page, server.baseURL, 'shop/api');
 		await mockAction(page, 'services.restart', { service: 'shop/api', job: 7, status: 'queued' });
 		const restart = async () => {
-			await page.getByRole('button', { name: 'Restart', exact: true }).click();
+			await (await appAction(page, 'Restart')).click();
 			await dialog(page, /Restart shop\/api/).getByRole('button', { name: 'Restart now' }).click();
 			await expect(status(page)).toContainText('Restart queued.');
 			await expect(status(page)).toContainText('this page follows it');

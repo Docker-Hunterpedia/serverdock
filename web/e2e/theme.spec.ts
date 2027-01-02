@@ -1,5 +1,5 @@
 import type { Page } from '@playwright/test';
-import { expect, expectNoAxeViolations, test, target } from './fixtures';
+import { expect, expectNoAxeViolations, isPhone, openAccount, test, target } from './fixtures';
 
 // Plan 0020 D3 and D4: the theme switch, its no-flash script under the CSP, and the /settings redirect.
 
@@ -7,8 +7,6 @@ const token = (page: Page, name: string) => page.evaluate((n) => getComputedStyl
 const LIGHT_BG = '#fff'; // the built CSS writes #ffffff and #000000 short
 const DARK_BG = '#000';
 
-/** The theme is in the account menu at the end of the top bar. */
-const openAccount = (page: Page) => page.getByRole('banner').getByRole('button', { name: 'Account menu' }).click();
 const group = (page: Page) => page.getByRole('group', { name: 'Theme' });
 
 test.describe('theme switch', () => {
@@ -99,7 +97,7 @@ test.describe('theme switch', () => {
 		expect(errors).toEqual([]);
 	});
 
-	test('keyboard: arrow keys move through the three choices; each is 44 px; the group is named', async ({ page }) => {
+	test('keyboard: arrow keys move through the three choices; each is 44 px by touch and 28 px with a mouse; the group is named', async ({ page }) => {
 		await page.goto('/');
 		await openAccount(page);
 		const radios = group(page).getByRole('radio');
@@ -110,10 +108,12 @@ test.describe('theme switch', () => {
 		await expect(page.locator('html')).toHaveAttribute('data-theme', 'light');
 		await page.keyboard.press('ArrowRight');
 		await expect(group(page).getByRole('radio', { name: 'Dark' })).toBeChecked();
+		// With a mouse the switch in the account menu is smaller (28 px, WCAG 2.5.8 asks for 24); by touch it is 44 px.
+		const least = isPhone(page) ? target(page) : 28;
 		for (const label of await group(page).locator('label').all()) {
 			const box = await label.boundingBox();
-			expect(box!.height).toBeGreaterThanOrEqual(target(page) - 0.5);
-			expect(box!.width).toBeGreaterThanOrEqual(target(page) - 0.5);
+			expect(box!.height).toBeGreaterThanOrEqual(least - 0.5);
+			expect(box!.width).toBeGreaterThanOrEqual(least - 0.5);
 		}
 	});
 
@@ -148,7 +148,7 @@ test.describe('CSP and the theme script', () => {
 				}
 			}, theme);
 			await page.goto('/');
-			await expect(page.getByRole('heading', { level: 1, name: 'Your projects' })).toBeVisible();
+			await expect(page.getByRole('heading', { level: 1, name: 'Home' })).toBeVisible();
 			expect(await page.evaluate(() => (window as unknown as { __csp: string[] }).__csp)).toEqual([]);
 			if (theme) await expect(page.locator('html')).toHaveAttribute('data-theme', theme);
 		}
@@ -158,13 +158,13 @@ test.describe('CSP and the theme script', () => {
 test.describe('/settings', () => {
 	test('opens the Settings home and Back does not loop', async ({ page }) => {
 		await page.goto('/');
-		await expect(page.getByRole('heading', { level: 1, name: 'Your projects' })).toBeVisible();
+		await expect(page.getByRole('heading', { level: 1, name: 'Home' })).toBeVisible();
 		await page.goto('/settings');
 		await expect(page).toHaveURL(/\/settings$/);
 		await expect(page.getByRole('heading', { level: 1, name: 'Settings' })).toBeVisible();
 		// (The root layout moves focus to the h1 on in-app navigation only, never on a first load.)
 		await page.goBack();
 		await expect(page).toHaveURL(/\/$/);
-		await expect(page.getByRole('heading', { level: 1, name: 'Your projects' })).toBeVisible();
+		await expect(page.getByRole('heading', { level: 1, name: 'Home' })).toBeVisible();
 	});
 });

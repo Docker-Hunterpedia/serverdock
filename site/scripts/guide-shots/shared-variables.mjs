@@ -51,7 +51,7 @@ const revealed = (button) => async (p) => {
 const environmentCard = (p) => panel('Environment variables: production')(p);
 
 export default [
-	['shared-variables-1-open', '/', null, win, 975, [menu, shop]],
+	['shared-variables-1-open', '/projects', null, win, 975, [menu, shop]],
 	['shared-variables-2-tab', '/projects/shop/variables', null, main, 900, [tab]],
 	['shared-variables-3-add', '/projects/shop/variables', null, main, 420, [button('Add variable')]],
 	['shared-variables-4-form', '/projects/shop/variables', add, dialog, undefined, [field('Where'), field('Name'), inDialog('Save variable')]],

@@ -28,12 +28,14 @@ export type SectionKey = keyof Summary;
 // read their own data (plans 0029, 0039 and 0047).
 export type CardKey = SectionKey | 'servers' | 'people' | 'dns' | 'devices';
 export type CardDef = { key: CardKey; title: string; href: string; blurb: string; icon: NavIcon };
-export type GroupDef = { id: string; title: string; cards: CardDef[] };
+export type GroupDef = { id: string; title: string; short: string; icon: NavIcon; cards: CardDef[] };
 
 export const GROUPS: GroupDef[] = [
 	{
 		id: 'account',
 		title: 'Account and security',
+		short: 'Account',
+		icon: 'lockshield',
 		cards: [
 			{ key: 'security', title: 'Security', href: '/settings/security', icon: 'lockshield', blurb: "Password, two-factor, passkeys and this server's certificate." },
 			{ key: 'sessions', title: 'Sessions', href: '/settings/security/sessions', icon: 'monitor', blurb: 'Where you are signed in. Sign out other devices.' },
@@ -45,6 +47,8 @@ export const GROUPS: GroupDef[] = [
 	{
 		id: 'server',
 		title: 'Server and network',
+		short: 'Server',
+		icon: 'servers',
 		cards: [
 			{ key: 'panel', title: 'Panel address', href: '/settings/panel', icon: 'globe', blurb: 'The domain of this panel, and whether the IP address still works.' },
 			{ key: 'dns', title: 'DNS', href: '/settings/dns', icon: 'globe', blurb: 'Cloudflare zones, so ServerDock can create the DNS records of your domains.' },
@@ -57,6 +61,8 @@ export const GROUPS: GroupDef[] = [
 	{
 		id: 'apps',
 		title: 'Apps and builds',
+		short: 'Apps and builds',
+		icon: 'pkg',
 		cards: [
 			{ key: 'registries', title: 'Registries', href: '/settings/registries', icon: 'pkg', blurb: 'Sign-ins for private image registries.' },
 			{ key: 'builds', title: 'Builds', href: '/settings/builds', icon: 'wrench', blurb: 'Build limits, the GitHub App and git tokens.' }
@@ -65,6 +71,8 @@ export const GROUPS: GroupDef[] = [
 	{
 		id: 'backups',
 		title: 'Backups and maintenance',
+		short: 'Maintenance',
+		icon: 'wrench',
 		cards: [
 			{ key: 'backups', title: 'Backups', href: '/settings/backups', icon: 'archive', blurb: "Backup targets, the panel's own backups and the passphrase." },
 			{ key: 'updates', title: 'Updates', href: '/settings/updates', icon: 'refresh', blurb: 'The version running, the daily check and the last update.' },

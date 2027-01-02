@@ -426,7 +426,7 @@
 			{:else}
 				<p class="res"><StatusIcon name="ok" /> <span>{last.kind === 'back' ? 'ServerDock is as it was before the restore.' : `ServerDock is as it was in the backup of ${when(last.backup_time)}.`}</span></p>
 			{/if}
-			{#if last.phase === 'done' && nothingOutside && !removedAny}<p>No app runs outside ServerDock. Look at <a href="/">your apps</a>: some may have to be started or deployed again.</p>{/if}
+			{#if last.phase === 'done' && nothingOutside && !removedAny}<p>No app runs outside ServerDock. Look at <a href="/projects">your apps</a>: some may have to be started or deployed again.</p>{/if}
 			{#if status.back}
 				<p class="note">How it was before is kept until {absolute(status.back.until)}.</p>
 				<button type="button" onclick={() => tryIt(status!.back!.name)} aria-disabled={busy ? 'true' : undefined}>Try going back (changes nothing)</button>

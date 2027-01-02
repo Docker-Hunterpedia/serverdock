@@ -1,4 +1,5 @@
 <script lang="ts">
+	import RefreshButton from './RefreshButton.svelte';
 	import StatusIcon from './StatusIcon.svelte';
 	// "Disk use" (plan 0019 D8, D9): what fills the disk that holds ServerDock's data, in three groups by what you can
 	// do: what ServerDock can free (with its two buttons), ServerDock's own data that is kept, and what is not
@@ -142,7 +143,7 @@
 <Card id="disk-use" title="Disk use" testid="disk-use" subpage>
 	{#snippet actions()}
 		{#if data}<span class="read">Read {absolute(data.sampled_at)}</span>{/if}
-		<button type="button" onclick={() => !loading && reload()} aria-disabled={loading ? 'true' : undefined}>Refresh<span class="sr">{' '}disk use</span></button>
+		<RefreshButton label="Refresh disk use" busy={loading} onclick={() => !loading && reload()} />
 	{/snippet}
 	<div role="status" class="sr">{said}</div>
 	{#if error && !data}

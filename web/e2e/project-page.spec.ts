@@ -1,5 +1,5 @@
 import type { Page } from '@playwright/test';
-import { expect, expectNoAxeViolations, signIn, test } from './fixtures';
+import { expect, expectNoAxeViolations, signIn, test, narrow } from './fixtures';
 import { mockAction, serviceFixture } from './seed';
 
 // Plan 0051: the project page. What the services are is answered here; the server under it has none.
@@ -152,6 +152,7 @@ test.describe('The page of a project', () => {
 		await expect(tabs.locator('[aria-current="page"]')).toHaveText('Grid');
 		const grid = page.getByTestId('project-grid');
 		await expect(grid.getByRole('listitem')).toHaveCount(3);
+		if (narrow(page)) await page.getByRole('button', { name: /^Filters/ }).click();
 		await page.getByRole('combobox', { name: 'Type' }).selectOption('data');
 		await expect(grid.getByRole('listitem')).toHaveCount(1);
 		await page.getByRole('searchbox', { name: 'Search services' }).fill('nothing');

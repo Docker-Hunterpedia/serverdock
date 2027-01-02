@@ -1,9 +1,14 @@
 <script lang="ts">
+	import Badge from '../../../../lib/Badge.svelte';
+	import Line from '../../../../lib/Line.svelte';
 	// ShieldDock > Bans (plan 0040, C and G): the active bans and slowed addresses of one server, with
 	// Unban, View requests and the suggestion to block a range. Read when opened and by Refresh.
 	import { visible } from '../../../../lib/labels';
 	import { goto } from '$app/navigation';
-	import { onDestroy, onMount, tick } from 'svelte';
+	import { page } from '$app/state';
+	import ServerSwitcher from '../../../../lib/ServerSwitcher.svelte';
+	import { screen } from '../../../../lib/screen.svelte';
+	import { onDestroy, tick, untrack } from 'svelte';
 	import { runAction, giveUpAfter } from '../../../../lib/api';
 	import type { components } from '../../../../lib/api-types';
 	import Card from '../../../../lib/Card.svelte';
@@ -22,8 +27,7 @@
 	let confirmDialog: ConfirmDialog | undefined = $state();
 	let rules: GuardRules | undefined = $state();
 	let blocking: { service: string; guard: Guard } | undefined = $state();
-	let servers: string[] = $state([]);
-	let server = $state('');
+	const server = $derived(page.url.searchParams.get('server') ?? '');
 	let out: Out | undefined = $state();
 	let bans: Ban[] = $state([]);
 	let failed = $state(false);
@@ -52,9 +56,12 @@
 			return false;
 		}
 	}
-	onMount(() => {
-		void load();
-		runAction<S['ServersListOutput']>('servers.list').then((s) => (servers = s.servers.filter((x) => x.kind !== 'local').map((x) => x.name)), () => {});
+	// Read when opened, and again when the switcher chooses another server.
+	let read = false;
+	$effect(() => {
+		void server;
+		untrack(() => void load(read));
+		read = true;
 	});
 	onDestroy(() => ctrl?.abort());
 
@@ -91,11 +98,11 @@
 
 	const columns = [
 		{ key: 'address', label: 'Address' },
-		{ key: 'app', label: 'App and scope' },
-		{ key: 'why', label: 'Reason' },
-		{ key: 'since', label: 'Since and until' },
-		{ key: 'still', label: 'Still trying' },
-		{ key: 'do', label: 'Actions' }
+		{ key: 'app', label: 'App and scope', phone: 'detail' },
+		{ key: 'why', label: 'Reason', phone: 'row' },
+		{ key: 'since', label: 'Since and until', phone: 'row' },
+		{ key: 'still', label: 'Still trying', phone: 'row' },
+		{ key: 'do', label: 'Actions', phone: 'actions' }
 	];
 </script>
 
@@ -105,21 +112,23 @@
 
 <GuardShell bind:this={shell} title="Bans" sub="Kept in each server's memory: a restart or an update forgets them." onrefresh={() => load(true)}>
 	<div class="stack">
-		{#if servers.length}
-			<div class="field">
-				<label for="ban-server">Server</label>
-				<select id="ban-server" bind:value={server} onchange={() => load(true)}>
-					<option value="">This server</option>
-					{#each servers as s (s)}<option value={s}>{s}</option>{/each}
-				</select>
-			</div>
-		{/if}
+		{#if !screen.wide}<ServerSwitcher />{/if}
 		<Card id="bans" title="Active bans" subpage testid="bans">
 			{#if !out}
 				<p class="note">{failed ? '◌ Unknown: the bans could not be read. Use Refresh to try again.' : 'Reading the bans…'}</p>
 			{:else}
 				{#if out.full}<p><strong>The ban table is full.</strong></p>{/if}
 				<ResponsiveTable caption="Active bans" hideCaption cardsWhenTight {columns} rows={bans} rowKey={(b: Ban) => `${b.service} ${b.domain ?? ''} ${b.address}`} rowLabel={(b: Ban) => b.address} empty="No address is banned or slowed.">
+					{#snippet phone(b: Ban)}
+						<Line
+							about="{b.address} of {b.service}"
+							menu={[{ label: 'Unban', onpick: () => unban(b) }, { label: 'View requests', onpick: () => view(b) }]}
+							facts={[`${b.service}, ${visible(scope(b))}`, banReason(b.reason), `${b.strikes} strikes`, b.per_min ? `slowed to ${b.per_min} a minute` : '', `${absolute(b.since)} to ${absolute(b.until)}`, b.hits ? `${b.hits} requests since` : 'no request since']}
+						>
+							{#snippet name()}<bdi>{visible(b.address)}</bdi>{/snippet}
+							{#snippet badge()}{#if b.per_min}<Badge symbol="◐" word="Slowed" />{:else}<Badge icon="error" word="Banned" />{/if}{/snippet}
+						</Line>
+					{/snippet}
 					{#snippet cell(b: Ban, key: string)}
 						{#if key === 'address'}<bdi class="long">{visible(b.address)}</bdi>
 						{:else if key === 'app'}<span class="long">{b.service}, {visible(scope(b))}</span>

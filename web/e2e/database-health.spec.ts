@@ -62,7 +62,7 @@ test('a reading: figures, what stands out, no text until it is asked for', async
 	await expect(main).toContainText('SELECT for 6 min 40 s');
 	await expect(main.getByText('Query 1 (text hidden)').filter({ visible: true })).toBeVisible();
 	expect(texts).toHaveLength(0);
-	await expect(page.getByRole('link', { name: /Guide/ })).toHaveAttribute('href', /\/docs\/guides\/database-health\/$/);
+	await expect(page.locator('#main').getByRole('link', { name: /Guide/ })).toHaveAttribute('href', /\/docs\/guides\/database-health\/$/);
 	await sound(page, 'the health of a database');
 
 	const show = page.getByRole('button', { name: 'Show query texts' });
@@ -180,7 +180,7 @@ test('a database that does not answer can still have slow queries turned off', a
 	await sound(page, 'an unread database that runs with the module');
 });
 
-test('on a phone the links Data and Health under the name are targets of their own', async ({ page, server, admin }) => {
+test('on a phone the tabs Data and Health under the name are targets of their own', async ({ page, server, admin }) => {
 	await page.setViewportSize({ width: 390, height: 844 });
 	await signIn(page, server, admin);
 	const at = '2026-12-29T10:00:00.000Z';
@@ -189,7 +189,7 @@ test('on a phone the links Data and Health under the name are targets of their o
 	await answers(page, 'loads.get', {});
 	await page.goto(`${server.baseURL}/databases/shop/db`);
 	for (const name of ['Data', 'Health']) {
-		const box = (await page.locator('main .sub').getByRole('link', { name, exact: true }).boundingBox())!;
+		const box = (await page.getByRole('navigation', { name: 'Database pages' }).getByRole('link', { name, exact: true }).boundingBox())!;
 		expect(Math.min(box.width, box.height), name).toBeGreaterThanOrEqual(44);
 	}
 });

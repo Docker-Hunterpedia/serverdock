@@ -49,7 +49,7 @@ The page says **This service is stopped** (1). Press **Start** (2). ServerDock s
 
 ![The page of a stopped service. Highlighted: 1, the line This service is stopped; 2, Start.](images/stop-and-start-6-stopped.webp)
 
-If the containers are gone, ServerDock deploys the live version again. On another server it does not: the page says **Failed to start** and asks you to use **Redeploy**; press it.
+If the containers are gone, ServerDock deploys the live version again. On another server it does not: the page says **Failed to start** and asks you to use **Redeploy**: press the **⋯** button at the top of the page, then **Redeploy**.
 
 ### 7. Or deploy it
 
@@ -77,9 +77,9 @@ A **Deploy**, **Redeploy** or rollback by a person also starts a stopped service
 
    ![The page Your projects with the List button highlighted.](images/stop-and-start-11-list.webp)
 
-3. Press the **⋯** button of the service's row, then **Stop** or **Start**. The menu of a card on a project's page has the same entries.
+3. Press **Stop** or **Start** at the end of the service's row. The **⋯** menu of a card on a project's page has the same two entries.
 
-   ![The list of services with the menu of web open and Stop highlighted.](images/stop-and-start-12-row.webp)
+   ![The list of services with the button Stop at the end of the row of web highlighted.](images/stop-and-start-12-row.webp)
 
 ## While it is stopped
 

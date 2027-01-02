@@ -1,4 +1,6 @@
 <script lang="ts">
+	import Line from '../../../lib/Line.svelte';
+	import RefreshButton from '../../../lib/RefreshButton.svelte';
 	import StatusIcon from '../../../lib/StatusIcon.svelte';
 	import Mark from '../../../lib/Mark.svelte';
 	// ShieldDock (plan 0015 P1-4): the host checks and the panel IP allowlist. The page loads on
@@ -302,8 +304,8 @@
 
 	const columns = [
 		{ key: 'cidr', label: 'Address range' },
-		{ key: 'label', label: 'Label' },
-		{ key: 'added', label: 'Added' }
+		{ key: 'label', label: 'Label', phone: 'detail' },
+		{ key: 'added', label: 'Added', phone: 'row' }
 	];
 </script>
 
@@ -314,12 +316,11 @@
 
 <div class="head">
 	<div>
-		<p class="eyebrow">Infrastructure</p>
 		<PageHeading>ShieldDock</PageHeading>
 		<p class="sub">Protects your apps, this panel and this server. Each part works on its own.</p>
 	</div>
 	<div class="actions">
-		<button type="button" onclick={() => load(true)}>Refresh</button>
+		<RefreshButton onclick={() => load(true)} />
 	</div>
 </div>
 
@@ -346,7 +347,7 @@
 					{:else if l.id === 'panel'}
 						{#if pending}<a class="primary" href="#access">Keep or undo it</a>
 						{:else if access.behind_cdn || access.unreadable}<a class="button" href="#access">See why</a>
-						{:else}<button type="button" class={{ primary: !enabled }} onclick={setUp}>{enabled ? 'Change the list' : 'Set up an allowlist'}</button>{/if}
+						{:else}<button type="button" onclick={setUp}>{enabled ? 'Change the list' : 'Set up an allowlist'}</button>{/if}
 					{:else}
 						<a class="button" href="#host">{wrong ? 'See what to fix' : 'See the checks'}</a>
 					{/if}
@@ -389,9 +390,9 @@
 								{#if fix?.note}<span class="small" data-testid="fix-note">{@render cmdText(fix.note, withCommands)}</span>{/if}
 								{#if c.source === 'doctor'}<span class="small">{sourceText(c)}.</span>{/if}
 								{#if bad(c.state)}
-									{#if fix?.button}<a class="button" href={fix.button.href}>{fix.button.label}</a>{/if}
-									{#if safeDocs(c.guide)}<a class={fix ? 'guide' : 'button'} href={safeDocs(c.guide)} target="_blank" rel="noopener noreferrer">{GUIDE_TEXT}<span class="sr">: {c.title}</span></a>
-									{:else if safeDocs(c.docs) && !fix}<a class="button" href={safeDocs(c.docs)} target="_blank" rel="noopener noreferrer"><span>How to fix it<span class="sr">: {c.title}</span> (opens GitHub)</span></a>{/if}
+									{#if fix?.button}<a class="button line-button" href={fix.button.href}>{fix.button.label}</a>{/if}
+									{#if safeDocs(c.guide)}<a class={fix ? 'guide' : 'button line-button'} href={safeDocs(c.guide)} target="_blank" rel="noopener noreferrer">{GUIDE_TEXT}<span class="sr">: {c.title}</span></a>
+									{:else if safeDocs(c.docs) && !fix}<a class="button line-button" href={safeDocs(c.docs)} target="_blank" rel="noopener noreferrer"><span>How to fix it<span class="sr">: {c.title}</span> (opens GitHub)</span></a>{/if}
 								{/if}
 							</div>
 						{/if}
@@ -503,6 +504,11 @@
 
 			{#if enabled && !editing}
 				<ResponsiveTable caption="Allowed address ranges" hideCaption {columns} rows={access.active} rowKey={(r: AccessEntry) => r.cidr} rowLabel={(r: AccessEntry) => r.cidr} empty="No address ranges.">
+					{#snippet phone(r: AccessEntry)}
+						<Line facts={[r.label, `added ${clock(r.created_at)}`]}>
+							{#snippet name()}<code>{r.cidr}</code>{/snippet}
+						</Line>
+					{/snippet}
 					{#snippet cell(r: AccessEntry, key: string)}
 						{#if key === 'cidr'}<code>{r.cidr}</code>{:else if key === 'label'}{r.label || '—'}{:else}{clock(r.created_at)}{/if}
 					{/snippet}
@@ -542,7 +548,7 @@
 				</p>
 			{:else if !access.behind_cdn && !access.unreadable}
 				<p class="acts">
-					<button type="button" class={{ primary: !enabled && !pending }} onclick={startEdit}>{enabled ? 'Change the list' : 'Set up an allowlist'}</button>
+					<button type="button" onclick={startEdit}>{enabled ? 'Change the list' : 'Set up an allowlist'}</button>
 					{#if enabled || pending}<button type="button" onclick={turnOff} aria-disabled={busy ? 'true' : undefined}>Turn off</button>{/if}
 				</p>
 			{/if}
@@ -727,5 +733,18 @@
 	}
 	.kv {
 		margin-bottom: 0.5rem;
+	}
+	@media (max-width: 56.24rem) {
+		.rows > li,
+		.rows > li:first-child,
+		.rows > li:last-child {
+			align-items: start;
+			padding: 1rem 0;
+			line-height: 1.4;
+		}
+		.rows .fix {
+			gap: 0.75rem;
+			margin-top: 0.75rem;
+		}
 	}
 </style>

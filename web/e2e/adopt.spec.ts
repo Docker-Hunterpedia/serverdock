@@ -55,7 +55,7 @@ test('a refused dry run says what blocks it, and offers no start', async ({ page
 	await mockAction(page, 'adopt.plan', plan({ ready: false, services: [service({ adopted: false, refused: [{ field: 'privileged', reason: 'a privileged container cannot be adopted' }] })] }));
 	await signIn(page, server, admin);
 	await page.goto(`${server.baseURL}/docker/containers`);
-	await page.getByRole('link', { name: 'Adopt running containers' }).click();
+	await page.getByRole('link', { name: /^Adopt (running )?containers$/ }).click();
 	await expect(page.getByRole('heading', { level: 1, name: 'Adopt running containers' })).toBeVisible();
 	await page.getByRole('button', { name: /^Check (again|what would happen)$/ }).click();
 	await expect(page.getByRole('alert')).toContainText('Choose what to adopt first.');

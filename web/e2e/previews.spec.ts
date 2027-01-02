@@ -1,6 +1,6 @@
 import type { Page } from '@playwright/test';
 import type { components } from '../src/lib/api-types';
-import { expect, expectNoAxeViolations, expireStepUp, signIn, test, isPhone } from './fixtures';
+import { expect, expectNoAxeViolations, expireStepUp, inAppMenu, signIn, test, isPhone } from './fixtures';
 import { dom, mockDomains, msg } from './domains-helpers';
 import { seedService } from './seed';
 import type { Admin, TestServer } from './server';
@@ -643,7 +643,7 @@ test('[mocked previews] the line at the top of a preview project', async ({ page
 	await expectNoAxeViolations(page, 'a preview project, the line');
 	// Reading the service again does not read the preview again.
 	const again = page.waitForResponse('**/api/v1/actions/services.get');
-	await page.getByRole('button', { name: 'Refresh' }).first().click();
+	await (await inAppMenu(page, 'Refresh')).click();
 	await again;
 	await expect(line).toBeVisible();
 	expect(reads).toBe(1);
@@ -695,8 +695,8 @@ async function twoProjects(page: Page, server: TestServer, admin: Admin) {
 			await page.locator('[data-project="shop"]').getByRole('link', { name: 'Previews' }).click();
 		}
 		await expect(page.getByTestId('card-previews')).toBeVisible();
-		// To the other project inside the app (history.go(-2) must come back here): the home page, then its card's menu.
-		if (name === 'beta') await toHome(page).click();
+		// To the other project inside the app (history.go(-2) must come back here): the Projects page, then its card's menu.
+		if (name === 'beta') await (isPhone(page) ? toHome(page) : page.getByRole('navigation', { name: 'Main' }).getByRole('link', { name: 'Projects', exact: true })).click();
 	}
 	return sent;
 }

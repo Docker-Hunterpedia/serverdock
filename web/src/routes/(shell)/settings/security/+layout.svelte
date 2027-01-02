@@ -34,12 +34,12 @@
 	const NAMES: Record<string, string> = { sessions: 'Sessions', tokens: 'API tokens', passkeys: 'Passkeys', 'sign-in': 'Password and 2FA', server: 'This server' };
 	const sub = $derived(NAMES[path.split('/')[3] ?? ''] as string | undefined);
 	const all = $derived([
-		{ href: '/settings/security', label: 'Overview', problem: view.checklist ? ('warn' as const) : undefined },
-		{ href: '/settings/security/sessions', label: 'Sessions', count: view.loaded ? view.sessions.length : undefined },
-		{ href: '/settings/security/tokens', label: 'API tokens', count: view.loaded ? view.activeTokens : undefined },
-		{ href: '/settings/security/passkeys', label: 'Passkeys' },
-		{ href: '/settings/security/sign-in', label: 'Password and 2FA' },
-		{ href: '/settings/security/server', label: 'This server', problem: view.cert && Date.parse(view.cert.not_after) - Date.now() < 60 * 864e5 ? ('warn' as const) : undefined }
+		{ href: '/settings/security', icon: 'info' as const, label: 'Overview', problem: view.checklist ? ('warn' as const) : undefined },
+		{ href: '/settings/security/sessions', icon: 'monitor' as const, label: 'Sessions', count: view.loaded ? view.sessions.length : undefined },
+		{ href: '/settings/security/tokens', icon: 'key' as const, label: 'API tokens', count: view.loaded ? view.activeTokens : undefined },
+		{ href: '/settings/security/passkeys', icon: 'unlock' as const, label: 'Passkeys' },
+		{ href: '/settings/security/sign-in', icon: 'lock' as const, label: 'Password and 2FA' },
+		{ href: '/settings/security/server', icon: 'servers' as const, label: 'This server', problem: view.cert && Date.parse(view.cert.not_after) - Date.now() < 60 * 864e5 ? ('warn' as const) : undefined }
 	]);
 	const items = $derived(all.filter((it) => !closed(it.href)));
 </script>

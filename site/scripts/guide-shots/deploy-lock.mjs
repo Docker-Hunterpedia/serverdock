@@ -29,13 +29,13 @@ const locked = (then) => async (p) => {
 };
 
 export default [
-	['deploy-lock-1-open', '/', null, win, 975, [menu, shop]],
+	['deploy-lock-1-open', '/projects', null, win, 975, [menu, shop]],
 	['deploy-lock-2-menu', '/services/shop/web', open, main, 420, [more, (p) => p.getByRole('button', { name: 'Lock deploys…' }).first()]],
 	['deploy-lock-3-dialog', '/services/shop/web', ask, dialog, undefined, [(p) => p.getByLabel('Reason'), inDialog('Lock deploys')]],
 	['deploy-lock-4-locked', '/services/shop/web', locked(), main, 420, [(p) => p.getByTestId('locked'), (p) => p.getByRole('button', { name: 'Deploy', exact: true })]],
 	['deploy-lock-5-push', '/services/shop/web', locked(), main, 560, [(p) => p.getByTestId('refused-push')]],
 	['deploy-lock-6-list', '/services', null, (p) => [p.locator('details[data-project="blog"]')], undefined, [(p) => p.getByTestId('svc-locked').filter({ visible: true })]],
 	['deploy-lock-general', '/services/shop/web?section=deploy', async (p) => p.getByTestId('lock-setting').scrollIntoViewIfNeeded(), (p) => [p.getByLabel('Versions kept for rollback'), p.getByTestId('lock-setting')], undefined, [(p) => p.getByRole('button', { name: 'Lock deploys…' }).filter({ visible: true }).first()]],
-	['deploy-lock-view', '/', null, main, 640, [link('List')]],
+	['deploy-lock-view', '/projects', null, main, 640, [link('List')]],
 	['deploy-lock-7-lift', '/services/shop/web', locked(press(/^Lift the lock$/)), dialog, undefined, [inDialog('Lift the lock')]]
 ];

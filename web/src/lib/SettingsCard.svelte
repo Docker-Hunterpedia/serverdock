@@ -19,6 +19,7 @@
 
 <style>
 	.scard {
+		position: relative;
 		display: grid;
 		grid-template-columns: 2.5rem minmax(0, 1fr) 1rem;
 		gap: 0.25rem 0.75rem;
@@ -79,6 +80,54 @@
 	.ic {
 		display: inline-flex;
 		margin-top: 0.15rem;
+	}
+	/* A phone: a row of a list, with the icon, the name and one grey line. */
+	@media (max-width: 56.24rem) {
+		.scard {
+			grid-template-columns: 2rem minmax(0, 1fr) 1rem;
+			gap: 0 0.75rem;
+			align-content: center;
+			min-height: 3.5rem;
+			padding: 0.625rem 0.875rem;
+			border: 0;
+			border-radius: 0;
+			background: none;
+		}
+		.sc-box {
+			grid-row: 1 / 3;
+			align-self: center;
+			width: 2rem;
+			height: 2rem;
+			border-radius: 0.5rem;
+		}
+		.sc-title {
+			align-self: end;
+		}
+		.sc-chev {
+			grid-row: 1 / 3;
+			align-self: center;
+			margin: 0;
+		}
+		.sc-desc,
+		.sc-status {
+			grid-column: 2;
+			margin: 0;
+			color: var(--muted);
+			font-weight: 400;
+			line-height: 1.4;
+		}
+		/* With a status the line is the status; what the page is for stays in the link's name. */
+		.scard:has(.sc-status) .sc-desc {
+			position: absolute;
+			width: 1px;
+			height: 1px;
+			overflow: hidden;
+			clip-path: inset(50%);
+			white-space: nowrap;
+		}
+		.scard:has(.sc-status) .sc-title {
+			align-self: end;
+		}
 	}
 	@media (forced-colors: active) {
 		.scard {

@@ -7,7 +7,7 @@ export function createPageReads({ SERVICES, DOMAINS, find, ago, ahead }) {
 	const GIB = 1024 ** 3;
 	const said = (code, heading, happened, todo) => ({ code, happened, heading, todo });
 	const pooler = (b) => ({ applied: false, present: false, service: b.service, direct_holders: ['shop/api'], pooled_holders: [], direct_url: 'postgres://shop:***@db:5432/shop', update_available: false });
-	const move = { id: 1, from: 'blog/site', from_server: 'local', from_was: 'running', to: 'blog/site', to_server: 'web1', to_was: 'none', mode: 'copy', state: 'succeeded', step: 'done', bytes: 420 * MIB, created_at: ago(9000), up_at: ago(8996) };
+	const move = { id: 1, from: 'blog/site', from_server: 'local', from_was: 'running', to: 'blog/site', to_server: 'web1', to_was: 'none', mode: 'copy', state: 'done', step: '', bytes: 420 * MIB, created_at: ago(9000), up_at: ago(8996) };
 	return {
 		'access.check': () => ({ reasons: [], warnings: [], weakens: false }),
 		'adopt.list': () => ({ adoptions: [] }),
@@ -37,7 +37,8 @@ export function createPageReads({ SERVICES, DOMAINS, find, ago, ahead }) {
 		'explorer.keys': () => ({ note: 'Sample keys of the demo.', keys: [{ id: 'cache:products', name: 'cache:products', type: 'string', ttl_ms: 300_000, binary: false }] }),
 		'explorer.key': () => ({ value: { type: 'string', ttl_ms: 300_000, bytes: 12, count: 1, items: [], value: { kind: 'text', size: 12, text: 'sample value' } } }),
 		'guard.bans': () => ({ bans: [], ranges: [] }),
-		'guard.overview': () => ({ apps: SERVICES.filter((s) => s.domains.length).map((s) => ({ service: s.service, status: { state: 'applied' } })), log_mb: 12, member_addresses: false, rules_status: { state: 'applied' }, rules_version: 1, servers_behind: [] }),
+		// One app of each kind, so that the list shows what it can say: on, watching, off, and one under attack.
+		'guard.overview': () => ({ apps: SERVICES.filter((s) => s.domains.length).map((s, i) => ({ service: s.service, status: { state: ['enforcing', 'watching', 'off', 'enforcing'][i % 4] }, ...(i % 4 === 3 ? { attack_until: new Date(Date.now() + 36e5).toISOString() } : {}) })), log_mb: 12, member_addresses: false, rules_status: { state: 'applied' }, rules_version: 1, servers_behind: [] }),
 		'image_hooks.get': (b) => ({ service: b.service, exists: false, registry_credential: true, repository: 'ghcr.io/example/shop-web' }),
 		'internal_ca.get': () => ({ cas: [] }),
 		'members.list': () => ({ invitations: [], people: [{ id: 1, username: 'admin', role: 'admin', joined: ago(90 * 1440), last_seen_at: ago(0), sessions: 2, tokens: 1, passkeys: 1, auto_updates: 1 }] }),
@@ -48,7 +49,7 @@ export function createPageReads({ SERVICES, DOMAINS, find, ago, ahead }) {
 			blocks: [], covered_names: [], domains: [], files: 0, secrets: 0, variables: 2, volumes: [], stays: [], ticks: []
 		}),
 		'moves.back_plan': () => ({ ready: false, blocks: ['This app was not moved.'], covered_names: [], domains: [], notes: [], ticks: [] }),
-		'netdata.status': () => ({ items: [{ kind: 'cloudflare-ranges', auto: true, present: true, entries: 22, list_date: '2026-12-01', source: { name: 'Cloudflare', url: 'https://www.cloudflare.com/ips/' }, servers: [{ server: 'local', state: 'current' }] }] }),
+		'netdata.status': () => ({ items: [{ kind: 'country', auto: true, present: true, fetched_at: 1796094000, entries: 412000, list_date: '2026-12', source: { name: 'DB-IP', url: 'https://db-ip.com/', licence: 'CC BY 4.0' }, servers: [{ server: 'local', state: 'current' }] }] }),
 		'ports.activity': () => ({ active: 0, counts: {}, dropped: 0, last: [] }),
 		'previews.compose_diff': (b) => ({ available: false, project: b.project, number: b.number, message: 'This preview was not made from a Compose file.' }),
 		'projects.variables_reveal': (b) => ({ project: b.project, scope: b.scope, version: 1, variables: [{ name: 'LOG_LEVEL', value: 'info' }] }),

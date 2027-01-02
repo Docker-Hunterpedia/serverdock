@@ -1,5 +1,5 @@
 import type { Page } from '@playwright/test';
-import { expect, expireStepUp, signIn, tabToElement, test } from './fixtures';
+import { expect, expireStepUp, signIn, tabToElement, test, rowButton } from './fixtures';
 import { mockAction, refusal } from './domains-helpers';
 import { atDoubleText, RECORD, sound, ZONE, zones } from './dns-helpers';
 import type { Admin, TestServer } from './server';
@@ -102,22 +102,23 @@ test('Remove a zone with records: it says they stay, and names them after', asyn
 		sent.push(r.request().postDataJSON());
 		return r.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ data: { zone: 'example.com', left: [RECORD] } }) });
 	});
-	const remove = page.getByRole('button', { name: 'Remove example.com' }).locator('visible=true');
-	await remove.click();
+	const zone = rowButton(page, page.getByRole('button', { name: 'Remove example.com' }).locator('visible=true'), 'example.com', 'Remove');
+	const remove = zone.opener;
+	await zone.press();
 	const dialog = page.getByRole('dialog', { name: 'Remove example.com?' });
 	await expect(dialog).toContainText('they stay at Cloudflare');
 	await dialog.getByRole('button', { name: 'Cancel' }).click();
 	await expect(remove).toBeFocused();
 	await expect(status(page)).toHaveText('Cancelled. example.com was not removed.');
 	expect(sent).toEqual([]);
-	await remove.click();
+	await zone.press();
 	await dialog.getByRole('button', { name: 'Remove and leave the records' }).click();
 	await expect(page.getByTestId('zone-left')).toContainText('A gone.example.com to 93.184.216.34');
 	expect(sent).toEqual([{ zone: 'example.com', forget_records: true }]);
 
 	await page.unroute('**/api/v1/actions/dns.zone_remove');
 	await mockAction(page, 'dns.zone_remove', refusal('conflict', 'example.com is used for DNS-01.'), 409);
-	await remove.click();
+	await zone.press();
 	await dialog.getByRole('button', { name: 'Remove and leave the records' }).click();
 	await expect(alert(page)).toContainText('used for DNS-01');
 });

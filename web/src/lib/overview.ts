@@ -126,7 +126,11 @@ export function attentionEntries(i: AttentionInput): Entry[] {
 	const out: Entry[] = [];
 	// A service on a server that is not connected has one entry for the server, not one per service (its state is not current).
 	const listed = new Set((i.servers ?? []).filter(needsAttention).map((x) => x.name));
-	for (const s of i.services ?? []) if (!s.server_status || s.server_status === 'connected' || !listed.has(s.server)) for (const it of attentionOf(s)) out.push({ key: `service:${s.service}:${it.text}`, kind: 'service', symbol: it.symbol, icon: it.icon, text: it.text, service: s, ...(it.link ? { href: it.link.href, hrefText: it.link.text } : {}) });
+	for (const s of i.services ?? []) if (!s.server_status || s.server_status === 'connected' || !listed.has(s.server)) for (const it of attentionOf(s)) {
+		// A failed deploy's row opens that deploy.
+		const link = it.link ?? (it.text.startsWith('Last deploy #') ? { href: `${servicePath(s)}/deploys/${s.last_deploy!.number}`, text: 'Open the deploy' } : undefined);
+		out.push({ key: `service:${s.service}:${it.text}`, kind: 'service', symbol: it.symbol, icon: it.icon, text: it.text, service: s, ...(link ? { href: link.href, hrefText: link.text } : {}) });
+	}
 	if (i.docker?.changed && i.docker.engine) {
 		out.push({ key: 'docker', kind: 'docker', symbol: '◆', text: `Docker changed from ${i.docker.acknowledged || 'an earlier version'} to ${i.docker.engine} since you last acknowledged it. Check that your services still run as expected.` });
 	}
@@ -325,14 +329,16 @@ export function subtitleOf(host: SystemHost | undefined): { lead: string; at?: {
 
 export type Top = Schemas['MetricsTopOutput'];
 export const getTop = (signal?: AbortSignal) => runAction<Top>('metrics.top', {}, signal);
-export type TopRow = { service: string; project: string; name: string; cpu: string; mem: string; state?: Service['state']; instances?: Service['instances'] };
+/** Every measured service and container, for the rings of the project cards and the Docker table. */
+export const getUsage = (signal?: AbortSignal) => runAction<Top>('metrics.top', { all: true }, signal);
+export type TopRow = { service: string; project: string; name: string; cpu: string; mem: string; cpuPct?: number; memPct?: number; state?: Service['state']; instances?: Service['instances'] };
 
 /** The rows of the card; an absent figure is "◌" and a hidden-text suffix says what the CPU share is of. */
 export function topRows(top: Top | undefined, services: Service[]): TopRow[] {
 	return (top?.items ?? []).slice(0, 5).map((t) => {
 		const [project = '', name = ''] = t.service.split('/');
 		const mem = num(t.mem_bytes) ? (num(t.mem_limit_bytes) && t.mem_limit_bytes > 0 ? `${formatBytes(t.mem_bytes)} of ${formatBytes(t.mem_limit_bytes)}` : formatBytes(t.mem_bytes)) : '◌';
-		return { service: t.service, project, name, cpu: num(t.cpu_pct) ? `${t.cpu_pct.toFixed(1)} %` : '◌', mem, state: services.find((s) => s.service === t.service)?.state, instances: services.find((s) => s.service === t.service)?.instances };
+		return { service: t.service, project, name, cpuPct: num(t.cpu_pct) ? t.cpu_pct : undefined, memPct: num(t.mem_bytes) && num(t.mem_limit_bytes) && t.mem_limit_bytes > 0 ? (t.mem_bytes / t.mem_limit_bytes) * 100 : undefined, cpu: num(t.cpu_pct) ? `${t.cpu_pct.toFixed(1)} %` : '◌', mem, state: services.find((s) => s.service === t.service)?.state, instances: services.find((s) => s.service === t.service)?.instances };
 	});
 }
 

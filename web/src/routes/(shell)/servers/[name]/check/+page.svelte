@@ -194,12 +194,12 @@
 	</div>
 	<div role="alert">{#if error}<p><StatusIcon name="error" /> {error}</p>{/if}</div>
 
-	<dl class="strip" data-testid="check-counts">
-		<div><dt>Problems</dt><dd><span class={['fig', { bad: lines.some((l) => l.state === 'problem') }]}>{count('problem')}</span></dd></div>
-		<div><dt>Warnings</dt><dd><span class="fig">{count('warning')}</span></dd></div>
-		<div><dt>Unknown</dt><dd><span class="fig">{count('unknown')}</span></dd></div>
-		<div><dt>OK</dt><dd><span class="fig">{count('ok')}</span></dd></div>
-	</dl>
+	<ul class="counts" role="list" data-testid="check-counts">
+		<li><span class={['dot', { bad: lines.some((l) => l.state === 'problem') }]} aria-hidden="true"></span><span>Problems</span> <b>{count('problem')}</b></li>
+		<li><span class="dot" aria-hidden="true"></span><span>Warnings</span> <b>{count('warning')}</b></li>
+		<li><span aria-hidden="true">◌</span><span>Unknown</span> <b>{count('unknown')}</b></li>
+		<li><span class={['dot', { ok: lines.some((l) => l.state === 'ok') }]} aria-hidden="true"></span><span>OK</span> <b>{count('ok')}</b></li>
+	</ul>
 
 	<!-- Columns, not a grid: the cards keep their order and none leaves a hole beside it. -->
 	<div class="columns" aria-busy={checking}>
@@ -216,8 +216,8 @@
 									<span class="text">{l.detail}{l.advice ? ` ${l.advice}` : ''}</span>
 									{#if l.command}<span class="text">On the server: <code>{l.command}</code></span>{/if}
 								</span>
-								{#if l.link}<a class="button" href={l.link.href}>{l.link.label}<span class="sr">, for {l.title}</span></a>
-								{:else if l.run}{const r = $derived(l.run)}<button type="button" onclick={() => run?.ask(r)}>Fix<span class="sr"> {l.title}</span></button>{/if}
+								{#if l.link}<a class="button line-button" href={l.link.href}>{l.link.label}<span class="sr">, for {l.title}</span></a>
+								{:else if l.run}{const r = $derived(l.run)}<button type="button" class="line-button" onclick={() => run?.ask(r)}>Fix<span class="sr"> {l.title}</span></button>{/if}
 							</li>
 						{/each}
 					</ul>
@@ -270,7 +270,7 @@
 		padding: 0;
 		list-style: none;
 	}
-	li {
+	.list li {
 		display: grid;
 		grid-template-columns: 1rem minmax(0, 1fr) auto;
 		align-items: center;
@@ -279,10 +279,10 @@
 		border-bottom: 1px solid var(--line);
 		overflow-wrap: anywhere;
 	}
-	li:first-child {
+	.list li:first-child {
 		padding-top: 0;
 	}
-	li:last-child {
+	.list li:last-child {
 		padding-bottom: 0;
 		border-bottom: 0;
 	}
@@ -310,5 +310,23 @@
 	}
 	.textrow .note b {
 		color: var(--text);
+	}
+	@media (max-width: 56.24rem) {
+		:global(.panel-body:has(> .list)) {
+			padding-block: 0;
+		}
+		.list li,
+		.list li:first-child,
+		.list li:last-child {
+			grid-template-columns: 1rem minmax(0, 1fr);
+			align-items: start;
+			gap: 0.75rem 0.625rem;
+			padding: 1rem 0;
+			line-height: 1.4;
+		}
+		.list li > :nth-child(3) {
+			grid-column: 2;
+			justify-self: start;
+		}
 	}
 </style>

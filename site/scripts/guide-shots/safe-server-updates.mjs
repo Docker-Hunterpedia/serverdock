@@ -51,7 +51,7 @@ const ask = (name) => async (p) => {
 };
 
 export default [
-	['safe-server-updates-1-warning', '/', noBar, win, 620, [link('Projects'), (p) => p.locator('main').getByText('Install updates').first()]],
+	['safe-server-updates-1-warning', '/', noBar, win, 620, [link('Home'), (p) => p.locator('main').getByText('Install updates').first()]],
 	['safe-server-updates-2-backup', '/settings/backups', noBar, win, 720, [button('Back up now')]],
 	['safe-server-updates-3-open', PAGE, noBar, win, 520, [link('Servers'), (p) => p.getByRole('navigation', { name: 'This server pages' }).getByRole('link', { name: 'Updates', exact: true })]],
 	['safe-server-updates-4-check', PAGE, updates(waiting), panel('Waiting updates'), undefined, [button('Check for updates')]],
@@ -62,7 +62,7 @@ export default [
 	['safe-server-updates-9-restart-confirm', PAGE, updates(() => {}, ask('Restart server')), dialog, undefined, [inDialog(/^Restart /)]],
 	['safe-server-updates-10-restarting', PAGE, updates(restarting, (p) => p.getByTestId('host-reconnect').waitFor()), main, 420, [(p) => p.getByTestId('host-reconnect')]],
 	['safe-server-updates-11-activity', '/infrastructure', noBar, panel('Recent activity')],
-	['safe-server-updates-12-services', '/', noBar, win, 975, [link('Projects'), (p) => p.getByRole('button', { name: /^Needs attention/ }).first()]],
+	['safe-server-updates-12-services', '/projects', noBar, win, 975, [link('Projects'), (p) => p.getByRole('button', { name: /^Needs attention/ }).first()]],
 	['safe-server-updates-13-interrupted', PAGE, updates((d) => { d.dpkg_interrupted = true; d.restart_needed = 'off'; }), main, 420, [button('Repair update')]],
 	['safe-server-updates-14-turn-on', PAGE, turnOn, panel('Waiting updates'), undefined, [button('Turn on system updates')]],
 ];

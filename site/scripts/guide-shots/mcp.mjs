@@ -71,13 +71,13 @@ const exact = async (p) => {
 const card = panel('Request 1: Deploy shop/web');
 
 export default [
-	['mcp-1-settings', '/settings', noBar, win, 700, [link('All settings'), (p) => p.locator('main').getByRole('link', { name: /API tokens/ }).first()]],
+	['mcp-1-settings', '/settings', noBar, win, 700, [link('Settings'), (p) => p.locator('main').getByRole('link', { name: /API tokens/ }).first()]],
 	['mcp-2-create', TOKENS, tokens, main, 560, [button(/Create a token/)]],
 	['mcp-3-form', TOKENS, form(), dialog, undefined, [inside('Name'), inside('Read'), inDialog(/^Create token/)]],
 	['mcp-4-token', TOKENS, form(create), dialog, undefined, [inDialog('Copy token'), inDialog('I have copied it')]],
 	['mcp-5-ask', TOKENS, form(ask), dialog, undefined, [(p) => p.getByRole('dialog').getByLabel('May ask for changes')]],
 	['mcp-6-logs', TOKENS, form(logs), (p) => [inside('Let this client read logs')(p).locator('xpath=ancestor::div[1]'), inside('I understand what is sent')(p).locator('xpath=ancestor::div[1]')], undefined, [inside('Let this client read logs'), (p) => p.locator('#token-log-projects'), inside('I understand what is sent')]],
-	['mcp-7-attention', '/', changes([waiting]), win, 620, [link('Change requests'), (p) => p.locator('main').getByRole('link', { name: /change request/i }).first()]],
+	['mcp-7-attention', '/', changes([waiting]), win, 620, [(p) => p.locator('main').getByRole('link', { name: /change request/i }).first()]],
 	['mcp-8-request', '/changes', request, card, undefined, [button(/^Approve/), button(/^Reject/)]],
 	['mcp-9-exact', '/changes', exact, card, undefined, [(p) => p.getByText('Exactly what would run')]],
 	['mcp-10-approve', '/changes', approve, dialog, undefined, [inDialog('Approve and run')]],

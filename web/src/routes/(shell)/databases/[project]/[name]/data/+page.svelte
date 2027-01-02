@@ -1,4 +1,5 @@
 <script lang="ts">
+	import ActionRow from '../../../../../../lib/ActionRow.svelte';
 	// Database › Data (plan 0047): the tables and rows of PostgreSQL and MySQL, the keys of Redis, read through an
 	// account that cannot change them. Rows, keys and values stay only while the page is open, and
 	// are shown as text only.
@@ -10,7 +11,7 @@
 	import ExplorerCell from '../../../../../../lib/ExplorerCell.svelte';
 	import Field from '../../../../../../lib/Field.svelte';
 	import NeedsAdmin from '../../../../../../lib/NeedsAdmin.svelte';
-	import PageHeading from '../../../../../../lib/PageHeading.svelte';
+	import DatabaseHead from '../../../../../../lib/DatabaseHead.svelte';
 	import StatusIcon from '../../../../../../lib/StatusIcon.svelte';
 	import { LAST_OFFSET, PAGE, bytes, ttl, type Key, type KeyOut, type Keys, type Rows, type Table, type Tables } from '../../../../../../lib/explorer';
 	import { isAdmin } from '../../../../../../lib/me.svelte';
@@ -227,8 +228,7 @@
 {#if !isAdmin()}
 	<NeedsAdmin />
 {:else}
-	<nav aria-label="Breadcrumb"><ol class="crumbs"><li><a href="/databases">Databases</a></li><li><a href="/databases/{ref}">{ref}</a></li><li aria-current="page">Data</li></ol></nav>
-	<PageHeading>Data of {ref}</PageHeading>
+	<DatabaseHead tab="data" />
 	<p class="sr" role="status">{status}</p>
 
 	{#if problem?.at === 'page'}<p class="banner" {@attach inSight}><StatusIcon name="warn" /> {problem.text}</p>{/if}
@@ -250,9 +250,13 @@
 		</Card>
 	{:else}
 		<h2 class="sr" tabindex="-1" bind:this={stateHeading}>The data explorer is on</h2>
-		<p>{PROMISE}</p>
-		<div class="actions"><button type="button" aria-disabled={off(busy || switching)} onclick={() => void turn(false)}>Turn off and remove the account</button></div>
-		{@render told('switch')}
+		<Card id="explorer-on" title="Read-only account" landmark={false}>
+			<ActionRow name="Data explorer">
+				{PROMISE}
+				{#snippet action()}<button type="button" aria-disabled={off(busy || switching)} onclick={() => void turn(false)}>Turn off and remove the account</button>{/snippet}
+			</ActionRow>
+			{@render told('switch')}
+		</Card>
 
 		{#if view.engine === 'redis'}
 			<Card id="keys" title="Keys">
