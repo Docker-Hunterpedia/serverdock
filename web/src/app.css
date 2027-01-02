@@ -2136,6 +2136,16 @@ button.chip[aria-pressed='true'] {
 		order: -1;
 		margin-left: 0;
 	}
+	/* In a dialog the bar is pinned over the fields: its buttons share one row, in their own order. */
+	dialog form > .actions,
+	dialog form > fieldset > .actions {
+		flex-direction: row;
+		align-items: center;
+	}
+	dialog form > .actions > .primary,
+	dialog form > fieldset > .actions > .primary {
+		order: 0;
+	}
 	.actions {
 		gap: 0.5rem;
 	}

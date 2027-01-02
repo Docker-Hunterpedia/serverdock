@@ -1,5 +1,5 @@
 import type { Page } from '@playwright/test';
-import { callAction, expect, expectNoAxeViolations, expireStepUp, signIn, test, appAction } from './fixtures';
+import { callAction, expect, expectNoAxeViolations, expireStepUp, signIn, test, appAction, refreshApp } from './fixtures';
 import { deployFixture, mockAction, mockActionError, mockActivity, mockServiceDetail, mockServices, seedService, serviceFixture } from './seed';
 import type { TestServer } from './server';
 
@@ -101,11 +101,11 @@ test('A restart of several containers: the estimate, the progress on Refresh, an
 
 	const status = page.locator('main .alerts [role="status"]').first();
 	await mockAction(page, 'services.get', several(all, { restart: { container: 2, of: 3 } }));
-	await page.getByRole('button', { name: 'Refresh' }).click();
+	await refreshApp(page);
 	await expect(status).toHaveText('Updated. Restart: container 2 of 3.');
 	await expect(page.getByTestId('restart-progress')).toContainText('container 2 of 3');
 	await mockAction(page, 'services.get', several([all[0], all[1], at('worker.1', 'exited')]));
-	await page.getByRole('button', { name: 'Refresh' }).click();
+	await refreshApp(page);
 	// Nothing is recorded about how it ended: running containers must not read as success.
 	await expect(status).toHaveText('Updated. The restart is no longer running. 2 of 3 containers run. Not running: worker.1. This page does not know whether every one was restarted; see Recent activity.');
 	await expect(page.getByTestId('restart-progress')).toHaveCount(0);
@@ -115,10 +115,10 @@ test('A restart of several containers: the estimate, the progress on Refresh, an
 		[{ state: 'succeeded' }, 'Updated. The restart is over and succeeded. 3 of 3 containers run.']
 	] as const) {
 		await mockAction(page, 'services.get', several(all, { restart: { container: 2, of: 3 } }));
-		await page.getByRole('button', { name: 'Refresh' }).click();
+		await refreshApp(page);
 		await expect(status).toHaveText('Updated. Restart: container 2 of 3.');
 		await mockAction(page, 'services.get', several(all, { last_restart: last }));
-		await page.getByRole('button', { name: 'Refresh' }).click();
+		await refreshApp(page);
 		await expect(status).toHaveText(said);
 	}
 });
@@ -272,7 +272,7 @@ test('A member sees the containers and the saved set, and is offered no change',
 	await open(page, server);
 	await expect(page.getByTestId('running-count')).toHaveText('3 of 3 running');
 	await expect(page.getByTestId('shape-saved')).toHaveText('Set up: web × 2, worker × 1. Saved, runs from the next deploy.');
-	await expect(page.getByRole('link', { name: 'Settings', exact: true })).toHaveCount(0);
+	await expect(page.getByRole('main').getByRole('link', { name: 'Settings', exact: true })).toHaveCount(0);
 	await expect(page.getByRole('link', { name: 'Change copies and workers' })).toHaveCount(0);
 });
 
@@ -319,7 +319,7 @@ test('A restart that failed stays said on the overview, and one queued here is t
 	await (await appAction(page, 'Restart')).click();
 	await page.getByRole('dialog').getByRole('button', { name: 'Restart now' }).click();
 	await expect(page.getByTestId('restart-failed')).toContainText('The last restart failed: the app is not healthy.');
-	await page.getByRole('button', { name: 'Refresh' }).click();
+	await refreshApp(page);
 	await expect(page.locator('main .alerts [role="status"]').first()).toHaveText('Updated. The restart failed: the app is not healthy. 2 of 2 containers run.');
 	await sound(page, 'a failed restart');
 });

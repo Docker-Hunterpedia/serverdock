@@ -29,6 +29,20 @@ export async function inAppMenu(page: Page, name: 'Redeploy' | 'Refresh' | 'Rest
 	return page.locator('.more-menu').getByRole('button', { name, exact: true });
 }
 
+/** Refresh of an app's page: behind the "⋯", and beside it while something on the page could not be read. */
+export async function refreshApp(page: Page) {
+	await expect(page.getByRole('button', { name: /^More for / })).toBeVisible();
+	const beside = page.getByRole('button', { name: 'Refresh', exact: true });
+	await ((await beside.isVisible()) ? beside : await inAppMenu(page, 'Refresh')).click();
+}
+
+/** One of the settings listed beside an app's General page; a phone has them behind one button above it. */
+export async function openPart(page: Page, service: string, part: string) {
+	if (narrow(page)) await page.getByRole('button', { name: 'Jump to a setting' }).click();
+	const list = narrow(page) ? page.getByRole('list', { name: 'Jump to a setting' }) : page.getByRole('navigation', { name: `Settings of ${service}` });
+	await list.getByRole('link', { name: part, exact: true }).click();
+}
+
 /** A phone and a narrow window: the areas, and the account with them, are behind "Menu". */
 export const narrow = (page: Page) => (page.viewportSize()?.width ?? 1280) < 900;
 

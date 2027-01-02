@@ -61,7 +61,7 @@ test('Config file, one-off command, change request and the CLI on a running app'
 		await page.getByRole('button', { name: 'Run command' }).click();
 		await expect(status).toContainText('The command was started.');
 		await expect(status).toContainText('Succeeded', { timeout: 40_000 }); // its end is announced
-		await page.getByRole('button', { name: /^Show output of/ }).first().click();
+		await page.getByRole('button', { name: /[Ss]how output of/ }).first().click();
 		const out = page.getByTestId('run-output');
 		await expect(out).toContainText('greeting: hello');
 		await expect(out).toContainText('key=');

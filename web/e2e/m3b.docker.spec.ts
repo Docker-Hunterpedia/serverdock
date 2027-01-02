@@ -1,6 +1,6 @@
 import { spawnSync } from 'node:child_process';
 import type { Page } from '@playwright/test';
-import { callAction, expect, expectNoAxeViolations, expireStepUp, letTheAccountAge, signIn, test, waitForDeploy, envBox, secretLock } from './fixtures';
+import { callAction, expect, expectNoAxeViolations, expireStepUp, letTheAccountAge, signIn, test, waitForDeploy, envBox, secretLock, openPart } from './fixtures';
 import { DOCKER_SOCKET, TEST_APP_IMAGE, startServer, uniqueProject, type TestServer } from './server';
 
 // Plan 0005 steps 13 and 14 with real containers: a saved variable reaches the app, a memory limit and a volume
@@ -103,7 +103,7 @@ test.describe('Variables, limits and storage with real Docker', () => {
 			// Deploy now is offered beside what was saved.
 			await page.getByRole('button', { name: 'Deploy now' }).click();
 			await waitForDeploy(server, ref, 3);
-			await page.getByRole('navigation', { name: 'Settings of web' }).getByRole('link', { name: 'Deploy' }).click();
+			await openPart(page, 'web', 'Deploy');
 			await expect(page.getByRole('radio', { name: 'Blue-green' })).toHaveAttribute('aria-disabled', 'true');
 			await page.goto(`${server.baseURL}/services/${ref}/deploys/3`);
 			await expect(page.getByTestId('this-deploy')).toContainText('Stop-first (forced by a writable mount)');
@@ -116,7 +116,7 @@ test.describe('Variables, limits and storage with real Docker', () => {
 
 			// Delete with the box unticked keeps the volume, and the Services list says so.
 			expireStepUp(server);
-			await page.getByRole('navigation', { name: 'Settings of web' }).getByRole('link', { name: 'Danger zone' }).click();
+			await openPart(page, 'web', 'Danger zone');
 			await page.getByRole('button', { name: 'Delete service' }).click();
 			const d = dialog(page, `Delete ${ref}?`);
 			await expect(d).toContainText('data, at /data');

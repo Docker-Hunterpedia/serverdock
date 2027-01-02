@@ -23,6 +23,7 @@
 		action?: Snippet;
 	};
 	let { name, badge, menu = [], about = '', facts = [], more, note, action }: Props = $props();
+	const uid = $props.id();
 	const sentence = $derived(facts.filter(Boolean).join(' · '));
 	const only = $derived.by(() => {
 		const entries = menu.filter((e) => e !== 'separator');
@@ -50,10 +51,12 @@
 							class={['line-button', { danger: only.danger }]}
 							aria-disabled={only.disabled ? 'true' : undefined}
 							title={only.disabled ? only.why : undefined}
+							aria-describedby={only.disabled && only.why ? `${uid}-why` : undefined}
 							onclick={(e) => {
 								e.currentTarget.focus();
 								if (!only.disabled) only.onpick?.();
 							}}>{only.label}{#if about}<span class="sr">{' '}{about}</span>{/if}</button>
+						{#if only.disabled && only.why}<span class="sr" id="{uid}-why">{only.why}</span>{/if}
 					{/if}
 				</div>
 			{/if}
@@ -73,6 +76,8 @@
 	}
 	.top {
 		display: flex;
+		/* Large text on the narrowest phone: the state goes under the name, and the page stays its width. */
+		flex-wrap: wrap;
 		align-items: center;
 		gap: 0.5rem;
 		min-width: 0;

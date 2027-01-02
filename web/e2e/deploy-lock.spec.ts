@@ -107,7 +107,8 @@ test("A member reads why an administrator's lock is not theirs to lift, and cann
 	const banner = page.getByTestId('locked');
 	await expect(banner).toContainText('An administrator locked this service; ask one to lift it.');
 	await expect(page.getByRole('button', { name: 'Lift the lock' })).toHaveCount(0);
-	await expect(await inAppMenu(page, 'Redeploy')).toHaveAccessibleDescription(/ask one to lift it/);
+	// Here Redeploy is all there is for the "⋯", so it stands as itself, named for the app.
+	await expect(page.getByRole('button', { name: /^Redeploy ?: shop\/api$/ })).toHaveAccessibleDescription(/ask one to lift it/);
 	await sound(page, "an administrator's lock, as a member");
 	await page.goto(`${server.baseURL}/services/shop/api/deploys`);
 	await expect(page.getByRole('button', { name: 'Roll back to #1' })).toHaveCount(0);

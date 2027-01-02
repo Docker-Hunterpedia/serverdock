@@ -695,8 +695,8 @@ async function twoProjects(page: Page, server: TestServer, admin: Admin) {
 			await page.locator('[data-project="shop"]').getByRole('link', { name: 'Previews' }).click();
 		}
 		await expect(page.getByTestId('card-previews')).toBeVisible();
-		// To the other project inside the app (history.go(-2) must come back here): the home page, then its card's menu.
-		if (name === 'beta') await toHome(page).click();
+		// To the other project inside the app (history.go(-2) must come back here): the Projects page, then its card's menu.
+		if (name === 'beta') await (isPhone(page) ? toHome(page) : page.getByRole('navigation', { name: 'Main' }).getByRole('link', { name: 'Projects', exact: true })).click();
 	}
 	return sent;
 }

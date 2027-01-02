@@ -377,8 +377,9 @@
 									</p>
 									{#each rowMenu(r) as a (typeof a === 'string' ? a : a.label)}
 										{#if typeof a !== 'string'}
-											<button type="button" class="line-button" onclick={() => !a.disabled && a.onpick?.()} aria-disabled={a.disabled ? 'true' : undefined}><Icon name={a.label === 'Start' ? 'play' : 'stop'} />{a.label}<span class="sr">{' '}{r.service}</span></button>
-											{#if a.why}<p class="why">{a.why}</p>{/if}
+											{const why = $derived(`why-phone-${r.service.replace('/', '-')}`)}
+											<button type="button" class="line-button" onclick={() => !a.disabled && a.onpick?.()} aria-disabled={a.disabled ? 'true' : undefined} aria-describedby={a.why ? why : undefined}><Icon name={a.label === 'Start' ? 'play' : 'stop'} />{a.label}<span class="sr">{' '}{r.service}</span></button>
+											{#if a.why}<p class="why" id={why}>{a.why}</p>{/if}
 										{/if}
 									{/each}
 								</div>
@@ -743,7 +744,7 @@
 	}
 	.last > p:first-child {
 		flex: 1;
-		min-width: 10rem;
+		min-width: min(10rem, 100%);
 	}
 	.why {
 		flex-basis: 100%;

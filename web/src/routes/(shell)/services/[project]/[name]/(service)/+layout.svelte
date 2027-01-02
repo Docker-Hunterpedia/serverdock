@@ -692,6 +692,10 @@
 	.jump {
 		margin: 0 0 0.75rem;
 	}
+	/* Large text on the narrowest phone: the button's words go onto a second line. */
+	.jump :global(.trigger) {
+		white-space: normal;
+	}
 	/* A phone: the name with its state, one short line of facts with the environment, and one row of two buttons. */
 	@media (max-width: 56.24rem) {
 		.app-head > .who {
