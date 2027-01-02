@@ -13,7 +13,7 @@ test.use({ storageState: { cookies: [], origins: [] } });
 const inGroup = (group: string) => Object.entries(routes).filter(([, r]) => r.group === group);
 
 /** The pages that send the browser on, on this server: what is looked at is where they lead. */
-const REDIRECTS: Record<string, Record<string, string>> = { settings: { '(shell)/settings/maintenance': '/settings/backups', '(shell)/settings/servers': '/servers' } };
+const REDIRECTS: Record<string, Record<string, string>> = { apps: { '(shell)/services/[project]/[name]/(service)/settings': '/services/shop/api' }, settings: { '(shell)/settings/maintenance': '/settings/backups', '(shell)/settings/servers': '/servers' } };
 
 /** Opens each page and collects what axe finds, so that one run names every page that has something. */
 async function sweep(page: Page, server: TestServer, group: string) {
