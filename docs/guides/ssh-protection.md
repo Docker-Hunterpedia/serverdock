@@ -85,6 +85,6 @@ sudo rm /etc/ssh/sshd_config.d/00-serverdock.conf && sudo systemctl try-reload-o
 
 ## Good to know
 
-One file, `/etc/ssh/sshd_config.d/00-serverdock.conf`. Uninstalling ServerDock removes it. `sudo serverdock host-jobs disable` stops the buttons and leaves SSH as it is. While a change waits, every other server button (the firewall too), updates of the server and of ServerDock, a restore, upgrade and uninstall are refused.
+One file, `/etc/ssh/sshd_config.d/00-serverdock.conf`. Uninstalling ServerDock removes it. Before going back to v0.3.0, run `sudo serverdock ssh reset`, because v0.3.0's uninstall does not know the files of SSH protection. `sudo serverdock host-jobs disable` stops the buttons and leaves SSH as it is. While a change waits, every other server button (the firewall too), updates of the server and of ServerDock, a restore, upgrade and uninstall are refused.
 
 ServerDock does not block addresses that keep failing (no fail2ban or CrowdSec).

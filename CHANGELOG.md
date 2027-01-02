@@ -32,6 +32,7 @@ None that we know of.
 ### Before you upgrade
 - Make a backup with **Back up now**. This version changes the database of ServerDock, and the copy that the update makes for itself is deleted once the new version works: to go back to v0.3.0 later you need a backup of your own. [Guide](https://serverdock.oday-bakkour.com/docs/guides/update-serverdock/).
 - If **ShieldDock › Vulnerabilities** says that the service file is old, press **Repair ServerDock** once. [Guide](https://serverdock.oday-bakkour.com/docs/guides/vulnerabilities/).
+- Before going back to v0.3.0, run `sudo serverdock ssh reset`, because v0.3.0's uninstall does not know the files of SSH protection. [Guide](https://serverdock.oday-bakkour.com/docs/guides/ssh-protection/#good-to-know).
 
 ## v0.3.0 — 2027-01-01
 
