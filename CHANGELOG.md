@@ -12,10 +12,12 @@ This release helps you look after what already runs: why a database is slow, dat
 - Check the server and your apps for known security problems, and see when software stops getting fixes.
 - Make SSH sign-in stricter, with a change that goes back by itself.
 - Lock the deploys of an app, so that the version that runs stays.
+- A push that arrived while ServerDock was down is deployed by itself after the start.
 - Visitors see a readable page that comes back by itself while an app is away.
 
 ### New
 - **Lock deploys.** Keep the version that runs: a locked service refuses new ones from people, pushes, CI jobs and automatic updates until somebody lifts the lock. Restart, Stop and Start still work, and an administrator can still roll back. [Guide](https://serverdock.oday-bakkour.com/docs/guides/deploy-lock/).
+- **Missed pushes catch up.** Two to three minutes after a start, ServerDock builds and deploys the newest commit that arrived while it was down. It does so only where a push has already been shown to deploy the app, and not after more than a day away. A stopped or locked app, or a version you chose yourself, is never replaced. Everything else is shown with a **Deploy** button, as before. [Guide](https://serverdock.oday-bakkour.com/docs/guides/missed-pushes/).
 - A database has a **Health** page: connections, size, cache hits, long and slow queries, and a plain sentence for what stands out. It is read when you open it, never in the background. [Guide](https://serverdock.oday-bakkour.com/docs/guides/database-health/).
 - For PostgreSQL, **Turn on slow queries** adds `pg_stat_statements` to what the database already loads and deploys it again; a database that does not start with it is started as before. [Guide](https://serverdock.oday-bakkour.com/docs/guides/database-health/).
 - Query texts are hidden until an administrator asks, with comments and quoted values removed as far as ServerDock can tell. [Guide](https://serverdock.oday-bakkour.com/docs/guides/database-health/).
@@ -43,6 +45,7 @@ This release helps you look after what already runs: why a database is slow, dat
 None that we know of.
 
 ### Before you upgrade
+- An app with automatic builds can now deploy by itself after a restart of ServerDock. Nothing does right after this update: a push has to reach the app first. To prevent it for an app, clear **Build automatically** in **Edit source**, which also stops deploys on push. [Guide](https://serverdock.oday-bakkour.com/docs/guides/missed-pushes/).
 - Make a backup with **Back up now**. This version changes the database of ServerDock, and the copy that the update makes for itself is deleted once the new version works: to go back to v0.3.0 later you need a backup of your own. [Guide](https://serverdock.oday-bakkour.com/docs/guides/update-serverdock/).
 - Going back to an older version: it refuses the new database. After restoring the backup from before the update there is no deploy lock, and pushes deploy again. [Guide](https://serverdock.oday-bakkour.com/docs/guides/deploy-lock/#good-to-know).
 - If **ShieldDock › Vulnerabilities** says that the service file is old, press **Repair ServerDock** once. [Guide](https://serverdock.oday-bakkour.com/docs/guides/vulnerabilities/).
