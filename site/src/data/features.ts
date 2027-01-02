@@ -69,6 +69,8 @@ export const GROUPS: Group[] = [
 			{ title: 'More engines and targets', text: 'MongoDB, ClickHouse, volume backups, and backups over SFTP or to a folder.' },
 			{ title: 'Restore tests', text: 'A backup is restored into a throwaway container and read back, on a schedule.' },
 			{ title: 'Upgrades and access', text: 'Major version upgrades with a way back, a Postgres pooler, access from outside over TLS and a read-only data browser.' },
+			{ title: 'Database health', text: 'Connections, size, cache hits, long and slow queries, and a plain sentence for what stands out. Read when you open the page, never in the background.', next: true, note: 'Not yet tried with a stopped database on a real server.' },
+			{ title: 'Load your data', text: 'Bring a PostgreSQL, MySQL, MongoDB or Redis dump into a database, or a .tar of files into a new volume. A database that holds data is backed up first.', next: true, note: 'Not yet tried in Firefox or Safari.' },
 		],
 	},
 	{
@@ -112,6 +114,10 @@ export const GROUPS: Group[] = [
 			{ title: 'Panel allowlist', text: 'Only your addresses can open the panel. A new list is on trial for 5 minutes and reverts by itself.' },
 			{ title: 'App protection', text: 'Rate limits, rules by address, country or path, timed bans and security headers for each app.', note: 'Its browser check stops only simple scripts.' },
 			{ title: 'Request log', text: 'Off by default. It leaves out query strings and can follow one request into your containers.' },
+			{ title: 'Known vulnerabilities', text: 'The server’s packages compared with Ubuntu’s or Debian’s security list and CISA’s list of problems used in attacks. Off until you switch it on; only public files are downloaded.', next: true, note: 'Not yet compared with other scanners or run over some days with the real lists.' },
+			{ title: 'End of support', text: 'Until when the system, Docker, databases and apps get security fixes.', next: true },
+			{ title: 'App dependencies', text: 'An app’s lock file checked against OSV.dev. Off for every app until an administrator switches it on, because package names and versions are sent.', next: true, note: 'Not yet tried with a real request to OSV.dev.' },
+			{ title: 'SSH protection', text: 'Turn password sign-in over SSH off, limit root and see failed sign-ins. A stricter change goes back by itself unless you keep it.', next: true, note: 'Not yet tried on a real server through a restart.' },
 		],
 	},
 	{
@@ -158,7 +164,7 @@ export const GROUPS: Group[] = [
 
 /** From docs/roadmap.md and docs/features.md: none of this is built. */
 export const PLANNED: { phase: string; items: string }[] = [
-	{ phase: 'v0.4.0', items: 'Database health, loading your data, known vulnerabilities and end of support, SSH protection, missed pushes that catch up by themselves and a deploy lock.' },
+	{ phase: 'v0.4.0', items: 'Missed pushes that catch up by themselves and a deploy lock.' },
 	{ phase: 'v0.5.0 or later', items: 'Import from Dokploy and Coolify with a check first and a way back, uptime checks and status pages, updates a few servers at a time, and staging with real data.' },
 	{ phase: 'Phase 4: daily comfort and teams', items: 'Idle apps that sleep, Postgres recovery to a point in time, a file browser for volumes, roles per project, single sign-on and audit export.' },
 	{ phase: 'Phase 5: company and scale', items: 'An optional Postgres backend for high availability and a private network between servers.' },
