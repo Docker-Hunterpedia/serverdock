@@ -16,6 +16,7 @@ import (
 
 	"github.com/Docker-Hunterpedia/serverdock/internal/actions"
 	"github.com/Docker-Hunterpedia/serverdock/internal/checks"
+	"github.com/Docker-Hunterpedia/serverdock/internal/child"
 	"github.com/Docker-Hunterpedia/serverdock/internal/fetch"
 	"github.com/Docker-Hunterpedia/serverdock/internal/jobs"
 	"github.com/Docker-Hunterpedia/serverdock/internal/shield"
@@ -340,6 +341,24 @@ func TestNoSecondTryAfterAKill(t *testing.T) {
 	r.d.MemAvailable = func() (uint64, bool) { return 100 << 20, true }
 	if err := r.d.MayRead(); err != ErrLowMemory {
 		t.Fatal(err)
+	}
+}
+
+// A reading that ran out of time is not tried a second time in the same run, and the limits
+// of one run fit the job's.
+func TestNoSecondReadingAfterOneRanOutOfTime(t *testing.T) {
+	if sum, job := 3*downloadTime+readTime, time.Duration(jobs.SecurityTimeoutS)*time.Second; sum > job {
+		t.Fatalf("the limits of a run are %s, the job has %s", sum, job)
+	}
+	r := newRig(t)
+	r.on(t)
+	r.run(t, true)
+	reads := 0
+	r.d.Read = func(context.Context, vuln.Task) (vuln.Answer, error) { reads++; return vuln.Answer{}, child.ErrTime }
+	r.modified = "Wed, 30 Dec 2026 00:00:00 GMT" // a new list
+	r.run(t, true)
+	if reads != 1 {
+		t.Fatalf("%d readings", reads)
 	}
 }
 

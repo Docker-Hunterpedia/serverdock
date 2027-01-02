@@ -12,6 +12,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/Docker-Hunterpedia/serverdock/internal/child"
 	"github.com/Docker-Hunterpedia/serverdock/internal/eol"
 	"github.com/Docker-Hunterpedia/serverdock/internal/fetch"
 	"github.com/Docker-Hunterpedia/serverdock/internal/jobs"
@@ -159,7 +160,11 @@ func (d *Deps) Run(ctx context.Context, j jobs.Job) error {
 	}
 	fetch.RemoveTemps(d.dir())
 	sys := d.system()
-	fresh := false
+	// The job has jobs.SecurityTimeoutS. Three downloads and one reading at their limits fit
+	// it, so a reading that ran out of time is not tried a second time. Two readings do not
+	// fit: the second comes only after a first that ended in time (a new list that was
+	// refused), and the job's own limit bounds it; the next daily run reads again.
+	done := false // nothing is to be read again
 	if p.Download {
 		if err := d.setMeta(ctx, metaReadMemory, ""); err != nil {
 			return err
@@ -172,12 +177,12 @@ func (d *Deps) Run(ctx context.Context, j jobs.Job) error {
 		}
 		if sys.supported {
 			var err error
-			if fresh, err = d.fetchList(ctx, sys); err != nil {
+			if done, err = d.fetchList(ctx, sys); err != nil {
 				return err
 			}
 		}
 	}
-	if !fresh && sys.supported {
+	if !done && sys.supported {
 		if err := d.reread(ctx, sys); err != nil {
 			return err
 		}
@@ -282,8 +287,8 @@ func (d *Deps) get(ctx context.Context, s source, url, file string, max int64) (
 }
 
 // fetchList downloads the distribution's file. It is read before it replaces the old one;
-// fresh is true when a new result was written.
-func (d *Deps) fetchList(ctx context.Context, sys system) (fresh bool, err error) {
+// done is true when a new result was written, or the reading ran out of time.
+func (d *Deps) fetchList(ctx context.Context, sys system) (done bool, err error) {
 	s, err := d.source(ctx, sourceList)
 	if err != nil {
 		return false, err
@@ -316,7 +321,7 @@ func (d *Deps) fetchList(ctx context.Context, sys system) (fresh bool, err error
 	a, rerr := d.reader(ctx, sys, tmp)
 	if rerr != nil {
 		s.lastTry, s.err = now, "the new list was not read: "+rerr.Error()
-		return false, d.save(ctx, s)
+		return errors.Is(rerr, child.ErrTime), d.save(ctx, s)
 	}
 	// Debian's file has no date of its own.
 	content := a.ListDate
