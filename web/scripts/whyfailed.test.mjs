@@ -216,8 +216,11 @@ test('5: a preview has no button unless the failed deploy was a redeploy', () =>
 		const w = whyFailed(plain(code, { service: service_ }));
 		assert.equal(w.fix, undefined, code);
 		assert.match(w.note, /This is a preview/);
-		assert.deepEqual(w.links.map((l) => l.href), ['/services/previews']);
+		assert.deepEqual(w.links.map((l) => l.href), ['/projects/shop/previews']);
 	}
+	// A preview's page may stand under a name of its own: its previews are those of the project it copies.
+	const copy = whyFailed(plain('timeout', { project: 'shop-pr-12', service: { ...service_, environment_of: 'shop' } }));
+	assert.deepEqual(copy.links.map((l) => l.href), ['/projects/shop/previews']);
 	assert.equal(againCall(plain('timeout', { service: service_, deploy: { number: 18, kind: 'redeploy' } })), 'redeploy');
 });
 

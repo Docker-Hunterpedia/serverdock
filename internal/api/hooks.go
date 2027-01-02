@@ -113,7 +113,9 @@ func (s *Server) hookHandler(github bool) http.Handler {
 			if err != nil && !errors.Is(err, audit.ErrAuditOutcome) { // that one ran; only its audit row is missing
 				hr.Error = webhookErrorText(err)
 				// A pull request's call is aimed at a project: there is no app to note it on.
-				if s.cfg.RefusedPush != nil && c.Action != webhook.PullAction {
+				// Only a refusal is noted (plan 0066 E2): what failed on our side is not
+				// "handled", and the next start may catch it up.
+				if s.cfg.RefusedPush != nil && c.Action != webhook.PullAction && refused(err) {
 					var in struct {
 						Commit string `json:"commit"`
 					}

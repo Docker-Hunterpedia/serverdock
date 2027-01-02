@@ -16,6 +16,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/Docker-Hunterpedia/serverdock/internal/jobs"
 )
 
 // GitLab, Gitea (and Forgejo) and Bitbucket Cloud deliveries (plan 0038 D). A webhook
@@ -271,15 +273,8 @@ func (r *Resolver) provider(ctx context.Context, publicID, provider string, secr
 		return nil, nil
 	}
 	p, ok, err := readPush(provider, branch, h, body)
-	if err == nil && ok && p.id != "" && p.repo != "" && p.repo == repoKey(repoURL) {
-		// Plan 0066: a verified push of this repository names its fixed id, also one that
-		// starts nothing. It is written only while the app still has that address.
-		if werr := r.DB.WriteTx(ctx, func(tx *sql.Tx) error {
-			_, e := tx.ExecContext(ctx, `UPDATE git_sources SET repo_id = ?1, repo_warning = NULL, repo_warning_at = NULL
-				WHERE service_id = (SELECT service_id FROM webhooks WHERE public_id = ?2) AND repo_url = ?3 AND (repo_id IS NOT ?1 OR repo_warning IS NOT NULL)`,
-				p.id, publicID, repoURL)
-			return e
-		}); werr != nil {
+	if err == nil && ok && p.repo != "" && p.repo == repoKey(repoURL) {
+		if werr := r.learn(ctx, publicID, repoURL, branch, p, now); werr != nil {
 			return nil, werr
 		}
 	}
@@ -298,4 +293,26 @@ func (r *Resolver) provider(ctx context.Context, publicID, provider string, secr
 	call := buildCall(publicID, project, service, p.commit)
 	call.Forget = refusedDelivery(r.Cache, source, ids, now)
 	return []Call{call}, nil
+}
+
+// learn writes what a verified push of this repository says (plan 0066), also one that
+// starts nothing: the repository's fixed id, and for a commit of the branch that pushes
+// reach the app (E1). A commit that asks for no build is handled: no later start builds
+// it. Written only while the app still has that address and branch.
+func (r *Resolver) learn(ctx context.Context, publicID, repoURL, branch string, p pushed, now time.Time) error {
+	return r.DB.WriteTx(ctx, func(tx *sql.Tx) error {
+		const app = ` WHERE service_id = (SELECT service_id FROM webhooks WHERE public_id = ?1) AND repo_url = ?2`
+		if p.id != "" {
+			if _, err := tx.ExecContext(ctx, `UPDATE git_sources SET repo_id = ?3, repo_warning = NULL, repo_warning_at = NULL`+app+
+				` AND (repo_id IS NOT ?3 OR repo_warning IS NOT NULL)`, publicID, repoURL, p.id); err != nil {
+				return err
+			}
+		}
+		if p.other || p.commit == "" {
+			return nil
+		}
+		_, err := tx.ExecContext(ctx, `UPDATE git_sources SET push_proven_at = ?3, seen_sha = CASE WHEN ?4 THEN ?5 ELSE seen_sha END`+app+` AND branch = ?6`,
+			publicID, repoURL, jobs.FormatTime(now), SkipsBuild(p.message), p.commit, branch)
+		return err
+	})
 }

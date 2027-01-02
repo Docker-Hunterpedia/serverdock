@@ -93,6 +93,13 @@ func TestARestoreIsRefused(t *testing.T) {
 			exec(g.t, g.st, `INSERT INTO jobs(id, kind, lock_key, state, actor_kind, actor_id, actor_blob, enqueued_at, payload_json, run_after, timeout_s, created_at)
 				VALUES (3, 'database_load', 'service:1', 'queued', 'system', 'system', '{}', 'x', '{}', 'x', 1, 'x')`)
 		}},
+		// Its job is over and ServerDock is still putting the database right.
+		"a load being settled": {"a load of data is under way", func(g *webRig, _ *RestoreIn) {
+			exec(g.t, g.st, `INSERT INTO projects(id, name, created_at) VALUES (90, 'lp', 'x')`)
+			exec(g.t, g.st, `INSERT INTO services(id, project_id, name, image_ref, health_kind, health_timeout_s, health_passes, strategy, drain_s, stop_grace_s, created_at, updated_at)
+				VALUES (90, 90, 'db', 'postgres:17', 'tcp', 60, 3, 'blue_green', 10, 10, 'x', 'x')`)
+			exec(g.t, g.st, `INSERT INTO loads(id, service_id, kind, state, name, bytes, created_by, session_id, created_at) VALUES ('a', 90, 'database', 'running', 'f', 1, '1', 's', 'x')`)
+		}},
 		"an update on trial": {"an update of ServerDock has not ended", func(g *webRig, _ *RestoreIn) {
 			if err := update.Write(g.data, &update.State{Format: 1, From: "0.1.0", To: "0.2.0", Phase: update.PhaseTrial, Snapshot: "x.db", StartedAt: time.Now()}); err != nil {
 				g.t.Fatal(err)

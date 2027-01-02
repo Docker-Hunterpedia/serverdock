@@ -38,7 +38,7 @@ const (
 	StepChecking   = "checking"
 	StepRestarting = "restarting"
 	StepWorking    = "working"
-	// The firewall's.
+	// The firewall's and SSH protection's.
 	StepSaving    = "saving"
 	StepApplying  = "applying"
 	StepVerifying = "verifying"
@@ -133,6 +133,28 @@ const (
 	ReasonPackagesBroken = "packages_broken"
 	ReasonNoCompare      = "not_compared"
 
+	// SSH protection (plan 0060 D2).
+	ReasonSSHUnsure     = "ssh_unsure"
+	ReasonSSHUnloaded   = "ssh_unloaded"
+	ReasonSSHNoAnswer   = "ssh_no_answer"
+	ReasonSSHNoInclude  = "ssh_no_include"
+	ReasonSSHNoKey      = "ssh_no_key"
+	ReasonSSHRootOnly   = "ssh_root_only"
+	ReasonSSHMethods    = "ssh_methods"
+	ReasonSSHLoosens    = "ssh_loosens"
+	ReasonSSHChanged    = "ssh_changed"
+	ReasonSSHConsole    = "ssh_console_off"
+	ReasonChangeWaiting = "change_waiting"
+	// ReasonSSHDied: SSH did not answer after the reload, so the old settings went back.
+	ReasonSSHDied = "ssh_died"
+	// ReasonSSHGone: the change to keep or take back is not there any more.
+	ReasonSSHGone    = "ssh_gone"
+	ReasonSSHSession = "ssh_session"
+	// What is true after a way back that did not work, and a Go back that came after Keep.
+	ReasonSSHBackFailed  = "ssh_back_failed"
+	ReasonSSHNotRestored = "ssh_not_restored"
+	ReasonSSHWasKept     = "ssh_was_kept"
+
 	// DetailNoDocker goes with ReasonDockerRoot: there is no docker command on root's PATH.
 	DetailNoDocker = "docker-command-missing"
 )
@@ -148,6 +170,9 @@ var reasons = []string{"", ReasonBadRequest, ReasonTooLarge, ReasonTimeout, Reas
 	ReasonShellLeft, ReasonFolderPath, ReasonFolderTaken, ReasonFolderOwner, ReasonFolderFull, ReasonNoFolder,
 	ReasonDockerRoot, ReasonRestart, ReasonRestartLeft,
 	ReasonDownload, ReasonUnfinished, ReasonStillDiffers, ReasonPackagesBroken, ReasonNoCompare,
+	ReasonSSHUnsure, ReasonSSHUnloaded, ReasonSSHNoAnswer, ReasonSSHNoInclude, ReasonSSHNoKey, ReasonSSHRootOnly, ReasonSSHMethods,
+	ReasonSSHLoosens, ReasonSSHChanged, ReasonSSHConsole, ReasonChangeWaiting, ReasonSSHDied, ReasonSSHGone, ReasonSSHSession,
+	ReasonSSHBackFailed, ReasonSSHNotRestored, ReasonSSHWasKept,
 	hostfw.ReasonConsoleOff, hostfw.ReasonOther, hostfw.ReasonPending, hostfw.ReasonIface, hostfw.ReasonGone, hostfw.ReasonNft,
 	hostfw.ReasonUFWChanged, hostfw.ReasonUFWDocker, hostfw.ReasonUFWUnread, hostfw.ReasonUFWStillOn, hostfw.ReasonUFWForward, hostfw.ReasonScan, hostfw.ReasonSession}
 

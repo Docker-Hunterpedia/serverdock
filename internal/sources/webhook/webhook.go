@@ -45,8 +45,9 @@ const (
 	GenericReplayTTL = 2 * Window
 	// GitHubReplayTTL is how long a GitHub delivery id is remembered (plan 0007 D9).
 	GitHubReplayTTL = 72 * time.Hour
-	// GitHubQuota and HookQuota bound the remembered ids per source.
-	GitHubQuota = 20000
+	// GitHubQuota and HookQuota bound the remembered ids per source. A GitHub delivery
+	// takes two (its number and the hash of its body), so 20,000 are remembered.
+	GitHubQuota = 40000
 	HookQuota   = 2000
 )
 

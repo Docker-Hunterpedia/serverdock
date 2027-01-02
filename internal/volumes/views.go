@@ -52,7 +52,7 @@ type BackupOut struct {
 type SpareOut struct {
 	ID     int64  `json:"id" doc:"what volumes.switch and volumes.remove_kept take"`
 	State  string `json:"state" doc:"filling, ready, kept, failed or found"`
-	Reason string `json:"reason" doc:"restore, upgrade, undo or found"`
+	Reason string `json:"reason" doc:"restore, load, upgrade, undo or found"`
 	Backup int64  `json:"backup,omitempty" doc:"the copy it was restored from"`
 	Since  string `json:"since"`
 	// The size is what a copy measured, never a walk over the files.

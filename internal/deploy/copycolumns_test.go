@@ -32,6 +32,8 @@ var copyColumns = map[string]map[string]string{
 		"run_json": copied,
 		// Plan 0046: only a state restore holds an app, and a push refused was refused on the original.
 		"restore_hold": reset, "refused_push_stopped": reset,
+		// Plan 0074: a copy is not locked.
+		"locked_at": reset, "lock_reason": reset, "locked_by": reset, "locked_by_admin": reset, "refused_push_locked": reset,
 		// Plan 0052: a copy was never stopped.
 		"stopped_at": reset, "stop_job_id": reset, "stopped_by_kind": reset, "stopped_by_id": reset, "stopped_by_admin": reset,
 		"refused_push_at": reset, "refused_push_commit": reset, "refused_push_reason": reset,
@@ -44,6 +46,7 @@ var copyColumns = map[string]map[string]string{
 		"method": copied, "pinned_ref": reset,
 		// Plan 0066: learned about this app's source; the copy learns its own.
 		"repo_id": reset, "check_at": reset, "check_commit": reset, "check_result": reset, "repo_warning": reset, "repo_warning_at": reset,
+		"push_proven_at": reset, "seen_sha": reset,
 	},
 	"databases": {
 		"service_id": reset, "engine": copied, "db_name": copied, "db_user": copied, "schedule_cron": noted, "schedule_tz": reset,
@@ -80,6 +83,7 @@ var copyTables = map[string]string{
 	// Plan 0042. The copies, spare volumes and switches belong to the original's data. Still to
 	// come in clone.go: the note "backups are off in a copy" for volume_schedules (step 0b).
 	// db_poolers is copied by the pooler's clone hook (databases.Pooler.Cloned).
+	"dependency_checks": reset, "dependency_findings": reset, // sending names out is decided per app
 	"volume_schedules": reset, "volume_backups": reset, "spare_volumes": reset, "volume_switches": reset, "db_poolers": copied,
 	// Plan 0044: what builds read, and the records of an adoption, belong to the original.
 	"service_config_files": reset, "adoption_containers": reset,
@@ -89,6 +93,8 @@ var copyTables = map[string]string{
 	// Plan 0053: own networks are copied by name; shared ones never, and the answer says so.
 	"network_members":   copied,
 	"terminal_sessions": reset, "database_readers": reset,
+	// Plan 0057: a load was of the original's database or volume; nothing of it is the copy's.
+	"loads":             reset,
 	"service_positions": reset, // plan 0051: the copy's cards are placed afresh
 }
 

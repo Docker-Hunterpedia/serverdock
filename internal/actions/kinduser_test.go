@@ -37,6 +37,7 @@ func TestEveryKindUserComparisonIsKnown(t *testing.T) {
 		"internal/api/uploads.go":              1, // the state backup upload: asks the admin role too
 		"internal/auth/authactions.go":         1, // own-account actions act on the person's own rows
 		"internal/deploy/accessgate.go":        1, // while a database is open: asks Admin too
+		"internal/deps/actions.go":             1, // shown: asks Admin and a session too
 		"internal/deploy/deployactions.go":     1, // cancel of a data deploy: asks Admin too
 		"internal/deploy/delete.go":            1, // a person says which volumes they saw; not about admin
 		"internal/deploy/promote.go":           1, // a person says which live deploy they saw; not about admin
@@ -46,6 +47,7 @@ func TestEveryKindUserComparisonIsKnown(t *testing.T) {
 		"internal/deploy/domainactions.go":     2, // uploadGate and wildcardGate: their actions are not in the member list
 		"internal/deploy/guardactions.go":      1, // the rules for all apps: asks Admin too
 		"internal/deploy/mayrun.go":            1, // RestoreRefusal: a held app asks Admin too (a token or MCP is never enough)
+		"internal/deploy/deploylock.go":        1, // nameLocker: who set a lock is said to a signed-in person only
 		"internal/deploy/deployreads.go":       2, // names only for a signed-in session, a member\'s too
 		"internal/deploy/portactions.go":       1, // ports.set: a notice when a token opens a port; the action is admin-only
 		"internal/deploy/requests.go":          1, // visitor addresses: asks for the admin role too

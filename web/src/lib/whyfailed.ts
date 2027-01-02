@@ -36,6 +36,7 @@ export type ServiceFacts = {
 	git?: { branch: string } | null;
 	image_ref?: string;
 	environment?: string;
+	environment_of?: string;
 	env_lost?: boolean;
 	files_lost?: boolean;
 	needs_attention?: string;
@@ -192,7 +193,7 @@ export function again(i: DeployInput): Plan {
 	if (d.kind === 'redeploy') return s.active_deploy ? run('redeploy') : none();
 	if (d.kind === 'rollback' || d.kind === 'auto_update') return none('ServerDock cannot run this kind of deploy again from here.', toApp);
 	if (d.kind !== 'deploy') return none();
-	if (/^pr-[1-9][0-9]*$/.test(s.environment ?? '')) return none('This is a preview. Rebuild it on the Previews page.', ['/services/previews', 'Open Previews'], true);
+	if (/^pr-[1-9][0-9]*$/.test(s.environment ?? '')) return none('This is a preview. Rebuild it on the Previews page.', [`/projects/${encodeURIComponent(s.environment_of || i.project)}/previews`, 'Open Previews'], true);
 	if (i.folder) return none('This app uses a folder of the server: only an administrator can deploy it.', toApp, true);
 	if (s.git) {
 		if (!i.builds) return none();

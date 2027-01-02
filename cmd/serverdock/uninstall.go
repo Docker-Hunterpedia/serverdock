@@ -120,6 +120,7 @@ type uninstallPlan struct {
 	Swap      bool     // our swap file or its unit
 	Folders   bool     // the list and the drop-in of the backup folders
 	Firewall  bool     // the firewall's table, units, files or marker (plan 0050 D8)
+	SSH       bool     // SSH protection's file, units or marker (plan 0060 D7)
 	DropIns   bool     // left alone, only named
 	Bin       []string // names in DATA/bin to remove
 	Wrapper   bool
@@ -133,7 +134,7 @@ type uninstallPlan struct {
 }
 
 func (p uninstallPlan) empty() bool {
-	return !p.Unit && !p.HostUnits && !p.HostShell && !p.HostJobs && !p.Firewall && len(p.Bin) == 0 && !p.Wrapper && !p.AppArmor && !p.Cache && len(p.KeyFiles) == 0 && !p.Data && !p.Etc && !p.User && len(p.Tunnel) == 0
+	return !p.Unit && !p.HostUnits && !p.HostShell && !p.HostJobs && !p.Firewall && !p.SSH && len(p.Bin) == 0 && !p.Wrapper && !p.AppArmor && !p.Cache && len(p.KeyFiles) == 0 && !p.Data && !p.Etc && !p.User && len(p.Tunnel) == 0
 }
 
 var (
@@ -226,6 +227,7 @@ func (e *installEnv) planUninstall(st hostState, o uninstallOpts) uninstallPlan 
 			p.Firewall = true
 		}
 	}
+	p.SSH = e.sshLeft()
 	p.Wrapper = e.ourWrapper()
 	p.AppArmor = e.ourAppArmorProfile()
 	ck, _, _ := lstatKind(e.p(instCLI))
@@ -268,6 +270,9 @@ func (e *installEnv) printUninstallPlan(p uninstallPlan, o uninstallOpts) {
 		if e.firewall().UFWOff(context.Background()) {
 			e.say("    " + textUFWOffToo)
 		}
+	}
+	if p.SSH {
+		e.say("  - ServerDock's SSH settings: password and root sign-in follow the server's own settings again")
 	}
 	if p.HostJobs {
 		e.say("  - the server buttons (serverdock-host-read and serverdock-host-job): their sockets are stopped, the four unit files, the user %s and the \"turned off\" markers in %s are removed", checks.JournalUser, instEtc)
@@ -431,8 +436,12 @@ func runUninstall(ctx context.Context, e *installEnv, o uninstallOpts) int {
 		}
 		defer unlock()
 	}
-	if !o.DryRun && e.firewallWaits(ctx) {
-		e.say("serverdock uninstall: %s", textFirewallWaits)
+	waits := ""
+	if !o.DryRun {
+		_, waits = e.waitingChange(ctx, e.sshGuard())
+	}
+	if waits != "" {
+		e.say("serverdock uninstall: %s", waits)
 		return 1
 	}
 	st, err := e.gather(ctx, installOpts{})
@@ -717,6 +726,9 @@ func (e *installEnv) uninstallSteps(ctx context.Context, st hostState, p uninsta
 	}
 	if p.Firewall {
 		steps = append(steps, step{name: "firewall", fn: func() error { return e.firewall().Remove(ctx) }})
+	}
+	if p.SSH {
+		steps = append(steps, step{name: "ssh-protection", fn: func() error { return e.removeSSH(ctx) }})
 	}
 	if p.HostJobs {
 		steps = append(steps, step{name: "host-jobs", fn: func() error { return e.removeHostJobs(ctx) }})

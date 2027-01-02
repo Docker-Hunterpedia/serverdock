@@ -396,3 +396,25 @@ func TestNoRestoreWhileTheFirewallWaits(t *testing.T) {
 		t.Fatal(err, g.run.closed, g.projects())
 	}
 }
+
+// Nor while a change of SSH waits (plan 0060 D3), and it says which.
+func TestNoRestoreWhileAnSSHChangeWaits(t *testing.T) {
+	g := newWebRig(t)
+	waits := true
+	g.web.cfg.SSHWaits = func() bool { return waits }
+	view := g.tried("s1", TryIn{Source: SourceServer, Name: g.archive, Passphrase: pass})
+	in := RestoreIn{Try: view.ID, Name: "panel.example.com", Code: "123456", Passphrase: pass}
+	if _, err := g.web.Restore(context.Background(), "s1", "1", in, false); err == nil || !strings.Contains(err.Error(), "SSH change is waiting for Keep") {
+		t.Fatal(err)
+	}
+	waits = false
+	job, err := g.web.Restore(context.Background(), "s1", "1", in, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	waits = true
+	err = g.web.Run(limited(t), jobs.Job{ID: job})
+	if err == nil || !strings.Contains(err.Error(), "SSH change is waiting for Keep") || g.run.closed != 0 || g.projects() != "blog shop" {
+		t.Fatal(err, g.run.closed, g.projects())
+	}
+}

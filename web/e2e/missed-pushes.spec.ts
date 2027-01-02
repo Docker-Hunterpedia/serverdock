@@ -109,3 +109,12 @@ test('"Deploy N services" of the shared variables says that a repository carries
 	await page.getByRole('button', { name: 'Deploy 1 service' }).click();
 	await expect(page.getByRole('dialog')).toContainText('api: The repository at this address is not the one that pushed before.');
 });
+
+test('a build that ServerDock started after a restart says so', async ({ page, server, admin }) => {
+	await mockServiceDetail(page, api({}), live);
+	await mockAction(page, 'builds.list', { builds: [{ number: 5, source: 'git', status: 'succeeded', stage: 'done', ref: 'main', commit: found.commit, trigger: 'webhook', triggered_by: 'webhook', caught_up: true, deploy: 1, created_at: found.checked_at }] });
+	await signIn(page, server, admin);
+	await page.goto(`${server.baseURL}/services/shop/api/builds`);
+	await expect(page.getByTestId('card-builds').getByText('Caught up after a restart: no delivery was received').filter({ visible: true })).toBeVisible();
+	await expectNoAxeViolations(page, 'a caught-up build');
+});

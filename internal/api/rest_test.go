@@ -33,7 +33,9 @@ import (
 	"github.com/Docker-Hunterpedia/serverdock/internal/checks"
 	"github.com/Docker-Hunterpedia/serverdock/internal/compose"
 	"github.com/Docker-Hunterpedia/serverdock/internal/databases"
+	"github.com/Docker-Hunterpedia/serverdock/internal/dbhealth"
 	"github.com/Docker-Hunterpedia/serverdock/internal/deploy"
+	"github.com/Docker-Hunterpedia/serverdock/internal/deps"
 	"github.com/Docker-Hunterpedia/serverdock/internal/dockerview"
 	"github.com/Docker-Hunterpedia/serverdock/internal/explorer"
 	"github.com/Docker-Hunterpedia/serverdock/internal/hostpanel"
@@ -41,11 +43,13 @@ import (
 	"github.com/Docker-Hunterpedia/serverdock/internal/housekeeping"
 	"github.com/Docker-Hunterpedia/serverdock/internal/hub"
 	"github.com/Docker-Hunterpedia/serverdock/internal/jobs"
+	"github.com/Docker-Hunterpedia/serverdock/internal/loads"
 	"github.com/Docker-Hunterpedia/serverdock/internal/notify"
 	"github.com/Docker-Hunterpedia/serverdock/internal/previews"
 	"github.com/Docker-Hunterpedia/serverdock/internal/push"
 	"github.com/Docker-Hunterpedia/serverdock/internal/restore"
 	"github.com/Docker-Hunterpedia/serverdock/internal/secretbox"
+	"github.com/Docker-Hunterpedia/serverdock/internal/security"
 	"github.com/Docker-Hunterpedia/serverdock/internal/servers"
 	"github.com/Docker-Hunterpedia/serverdock/internal/shield"
 	"github.com/Docker-Hunterpedia/serverdock/internal/sources/github"
@@ -199,6 +203,8 @@ func registerServiceActions(reg *actions.Registry, st *store.Store, now func() t
 		Access: shield.NewAccess(context.Background(), shield.AccessDeps{Store: st, Now: now}), Surge: &shield.Surge{}, Now: now})
 	hostupdate.Register(reg, &hostupdate.Deps{FS: checks.OSFS{Root: os.TempDir()}, GID: 1, Hostname: "testhost"})
 	hostpanel.Register(reg, &hostpanel.Deps{FS: checks.OSFS{Root: os.TempDir()}, GID: 1})
+	security.Register(reg, &security.Deps{DB: st, Data: os.TempDir(), Now: now})
+	deps.Register(reg, &deps.Deps{DB: st, Data: os.TempDir(), Now: now})
 	box, err := secretbox.New(bytes.Repeat([]byte{7}, 32))
 	if err != nil {
 		panic(err)
@@ -226,6 +232,10 @@ func registerServiceActions(reg *actions.Registry, st *store.Store, now func() t
 			return 0, "", actions.NotFound("no such service")
 		},
 		Lock: func(context.Context, int64) (func(), error) { return func() {}, nil }}))
+	dbhealth.RegisterActions(reg, dbhealth.New(dbhealth.Config{DB: st, Box: box, Log: slogDiscard(), Registry: reg,
+		Target: func(context.Context, string) (int64, string, error) {
+			return 0, "", actions.NotFound("no such service")
+		}}))
 	compose.Register(reg, compose.Deps{Registry: reg, DB: st, Box: box})
 	push.RegisterActions(reg, &push.Notifier{DB: st, Box: box, Keys: &push.Keys{DB: st, Box: box}, Sender: &push.Sender{}, Now: now})
 	databases.Register(reg, databases.Deps{DB: st, Registry: reg, Now: now})
@@ -244,6 +254,7 @@ func registerServiceActions(reg *actions.Registry, st *store.Store, now func() t
 	st.W.Exec(`INSERT OR IGNORE INTO databases(service_id, engine, db_name, db_user, created_at) VALUES (1, 'postgres', 'app', 'app', 'x')`)
 	backup.Register(reg, &backup.Deps{DB: st, Box: box, Jobs: bq, Now: now})
 	volumes.Register(reg, &volumes.Deps{DB: st, Now: now})
+	loads.New(loads.Config{DB: st, Dir: os.TempDir()}).Register(reg, func(context.Context, int64, string) error { return nil })
 	adopt.Register(reg, adopt.Deps{DB: st, Ops: noDocker{}})
 	adopt.RegisterStart(reg, adopt.Deps{DB: st})
 }
@@ -406,7 +417,9 @@ func validInput(name string) string {
 		return `{"service":"p/x","backup":1}`
 	case "volumes.accept_copy":
 		return `{"service":"p/x","backup":1}`
-	case "explorer.enable", "explorer.disable", "explorer.tables", "explorer.keys":
+	case "databases.slow_queries_set":
+		return `{"service":"p/x","on":true}`
+	case "explorer.enable", "explorer.disable", "explorer.tables", "explorer.keys", "databases.health", "databases.health_texts", "databases.health_reset":
 		return `{"service":"p/x"}`
 	case "explorer.rows":
 		return `{"service":"p/x","schema":"public","table":"t"}`
@@ -458,6 +471,12 @@ func validInput(name string) string {
 		return `{"account":"deploy","fingerprint":"SHA256:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"}`
 	case "host.terminal_on":
 		return `{"account":"deploy","code":"123456"}`
+	case "host.ssh_set":
+		return `{"password":"off","root":"keys","seen":"0123456789abcdef0123456789abcdef"}`
+	case "host.ssh_keep":
+		return `{"id":"0123456789abcdef0123456789abcdef","proof":"tick"}`
+	case "host.ssh_back":
+		return `{"id":"0123456789abcdef0123456789abcdef"}`
 	case "host.folder_allow", "host.folder_remove":
 		return `{"path":"/srv/backups"}`
 	case "host.updates_set":
@@ -487,8 +506,14 @@ func validInput(name string) string {
 	case "auth.passkey_register":
 		return `{"name":"laptop","response":{"credential_id":"AA","client_data_json":"AA","authenticator_data":"AA","public_key":"AA","algorithm":-7}}`
 	// The service actions: bodies that validate, against the fixture's service p/x.
-	case "services.get", "services.runtime", "services.retry_port", "services.deploy", "services.redeploy", "services.restart", "services.stop", "services.start", "services.delete", "services.env_get", "services.files_get", "services.auto_update_off":
+	case "services.lock_deploys":
+		return `{"service":"p/x","reason":"No deploys before the fair"}`
+	case "services.get", "services.unlock_deploys", "services.runtime", "services.retry_port", "services.deploy", "services.redeploy", "services.restart", "services.stop", "services.start", "services.delete", "services.env_get", "services.files_get", "services.auto_update_off":
 		return `{"service":"p/x"}`
+	case "dependencies.findings", "dependencies.check":
+		return `{"service":"p/x"}`
+	case "dependencies.set":
+		return `{"service":"p/x","on":true}`
 	case "projects.links", "projects.variables":
 		return `{"project":"p"}`
 	case "projects.about_set", "projects.delete":
@@ -815,7 +840,7 @@ func TestRESTActionPolicyMatrix(t *testing.T) {
 						want = 404 // the fixture has no preview
 					case "terminal.open", "terminal.end":
 						want = 404 // the fixture's target finds no container, and there is no such terminal
-					case "explorer.enable", "explorer.disable":
+					case "explorer.enable", "explorer.disable", "databases.health", "databases.health_texts":
 						want = 404 // the fixture's target finds no container
 					case "explorer.rows", "explorer.keys", "explorer.key":
 						want = 409 // the explorer is off for the fixture's database, which has no keys
@@ -833,7 +858,7 @@ func TestRESTActionPolicyMatrix(t *testing.T) {
 						want = 409 // the fixture's service is a database: no CI job deploys it
 					case "moves.get":
 						want = 404 // the fixture has no move
-					case "host.services", "host.logs", "host.server_settings", "host.ssh_keys", "host.firewall":
+					case "host.services", "host.logs", "host.server_settings", "host.ssh_keys", "host.ssh_signins", "host.firewall":
 						want = 409 // the server buttons are not on in the fixture
 					case "host.logs_follow":
 						want = 409 // the fixture's token is not of an opening

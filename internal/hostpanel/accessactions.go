@@ -144,6 +144,13 @@ func (d *Deps) sshKeys(ctx context.Context) (SSHData, error) {
 	if err := d.askRoot(ctx, RootReadKeys, &out); err != nil {
 		return SSHData{}, err
 	}
+	d.judgeNotice(out.Protection)
+	// The helper answers with reason codes; a person reads words.
+	for _, s := range []*string{&out.Protection.Refusals.PasswordOff, &out.Protection.Refusals.RootKeys, &out.Protection.Refusals.RootOff} {
+		if *s != "" {
+			*s = reasonText(JobSSHSet, *s)
+		}
+	}
 	// Without an answer the time is "not known", which is what an empty field says.
 	var uses KeyUses
 	if d.ask(ctx, ReadKeyUses, nil, &uses) == nil {
@@ -283,6 +290,10 @@ func registerAccess(r *actions.Registry, d *Deps) {
 // Recorded are a job's values as the activity log and the status hold them: a key to add is
 // named by its fingerprint, never by its text or its name. The helper's journal holds the same.
 func Recorded(job string, values map[string]string) map[string]string {
+	if job == JobSSHSet {
+		// The session and the digest of what was seen say nothing to a reader.
+		return map[string]string{"password": values["password"], "root": values["root"]}
+	}
 	if job != JobKeyAdd {
 		return values
 	}
@@ -295,6 +306,9 @@ func Recorded(job string, values map[string]string) map[string]string {
 
 // validRecorded says values are what Recorded gives for the job.
 func validRecorded(job string, values map[string]string) bool {
+	if job == JobSSHSet {
+		return len(values) == 2 && (SSHSettings{Password: values["password"], Root: values["root"]}).Valid()
+	}
 	if job == JobKeyAdd {
 		job = JobKeyRemove // the same two values
 	}
@@ -349,6 +363,11 @@ func (d *Deps) alert(job int64, p Payload, state string) {
 		title, detail = AlertFirewall, firewallAlertText(v)
 	case p.Job == JobFolderAdd:
 		title, detail = AlertFolder, "Folder "+v["path"]+"."
+	case p.Job == JobSSHSet:
+		title, detail = AlertSSHChanged, "Password sign-in: "+v["password"]+", root sign-in: "+v["root"]+" (own: the server's own setting). A stricter setting goes back by itself unless it is kept within 3 minutes."
+		if p.Weakens {
+			title = AlertSSHWeakened
+		}
 	default:
 		return
 	}

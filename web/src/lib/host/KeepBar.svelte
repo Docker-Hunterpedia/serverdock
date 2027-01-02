@@ -18,6 +18,8 @@
 		change?: string;
 		/** Why Keep is not possible yet, "" when it is. */
 		blocked?: string;
+		/** Why there is no Keep at all (canKeep is false), when it is not that another session made the change. */
+		backOnly?: string;
 		busy: boolean;
 		/** The id of the heading that takes the focus when the bar goes. */
 		returnTo: string;
@@ -27,7 +29,7 @@
 		onkeep: (stillWaiting: () => boolean) => void;
 		onback: () => void;
 	};
-	let { state: answer, read, error = '', change = '', blocked = '', busy, returnTo, children, onkeep, onback }: Props = $props();
+	let { state: answer, read, error = '', change = '', blocked = '', backOnly = '', busy, returnTo, children, onkeep, onback }: Props = $props();
 
 	const waiting = $derived(!!answer?.waiting);
 	let left = $state(0);
@@ -39,6 +41,28 @@
 	let reading = false;
 	let shown = false;
 	onDestroy(() => clearInterval(timer));
+
+	// A bar that stays in view must not hide what has the focus (WCAG 2.4.11): while it does, the page scrolls a focused
+	// control to below it.
+	let box: HTMLDivElement | undefined = $state();
+	let height = $state(0);
+	$effect(() => {
+		const el = box;
+		const h = height;
+		if (!el || !h) return;
+		const root = document.documentElement;
+		const pad = () => {
+			const room = getComputedStyle(el).position === 'sticky' ? `calc(var(--bar-height) + 1rem + ${h}px)` : '';
+			root.style.scrollPaddingTop = room;
+			el.style.setProperty('--room', room || '0px');
+		};
+		pad();
+		window.addEventListener('resize', pad);
+		return () => {
+			window.removeEventListener('resize', pad);
+			root.style.scrollPaddingTop = '';
+		};
+	});
 
 	/** To the Keep button, once the bar is there. */
 	export async function focus() {
@@ -84,7 +108,7 @@
 			if (!shown) {
 				shown = true;
 				left = a.seconds;
-				announce = a.canKeep ? `Keep this change? It goes back by itself in ${a.seconds} seconds.` : `A change waits. Only the session that made it can keep it. It goes back by itself in ${a.seconds} seconds.`;
+				announce = a.canKeep ? `Keep this change? It goes back by itself in ${a.seconds} seconds.` : `A change waits. ${backOnly || 'Only the session that made it can keep it.'} It goes back by itself in ${a.seconds} seconds.`;
 			} else count(a.seconds);
 			lost = false;
 			let n = 0;
@@ -100,7 +124,7 @@
 <svelte:document onvisibilitychange={() => document.visibilityState === 'visible' && waiting && void again()} />
 
 {#if waiting && answer}
-	<div class="keep" role="group" aria-label="Keep this change" data-testid="keep-bar">
+	<div class="keep" role="group" aria-label="Keep this change" data-testid="keep-bar" bind:this={box} bind:offsetHeight={height}>
 		<p>
 			<StatusIcon name="warn" /> <b>Keep this change?</b>
 			{#if change}<span>{change}</span>{/if}
@@ -110,7 +134,7 @@
 			{#if answer.canKeep}<button type="button" class="primary" bind:this={keepButton} onclick={() => !busy && !blocked && !over && onkeep(() => left > 0)} aria-disabled={busy || blocked || over ? 'true' : undefined} aria-describedby={blocked ? 'keep-blocked' : undefined}>Keep</button>{/if}
 			<button type="button" onclick={() => !busy && onback()} aria-disabled={busy ? 'true' : undefined}>Go back</button>
 		</div>
-		{#if !answer.canKeep}<p class="full">Another session made this change. Only it can keep it. You can press Go back.</p>{/if}
+		{#if !answer.canKeep}<p class="full">{backOnly || 'Another session made this change. Only it can keep it. You can press Go back.'}</p>{/if}
 		{#if blocked}<p class="full" id="keep-blocked">{blocked}</p>{/if}
 		{#if children && answer.canKeep}<div class="full">{@render children()}</div>{/if}
 		<div class="full" role="alert">
@@ -142,8 +166,15 @@
 	.keep p {
 		margin: 0;
 	}
+	/* What is in the bar is in view already: the room made for the rest of the page does not move the page for it. */
+	.keep :global(:is(a, button, input)) {
+		scroll-margin-top: calc(-1 * var(--room, 0px));
+	}
+	/* A long word breaks rather than making the bar wider than a small phone with large text. */
 	.full {
 		flex-basis: 100%;
+		min-width: 0;
+		overflow-wrap: anywhere;
 	}
 	.clock {
 		font-weight: 700;
@@ -151,7 +182,12 @@
 	}
 	.btns {
 		display: flex;
+		flex-wrap: wrap;
 		gap: 0.5rem;
+	}
+	/* With the steps of a test in it the bar is hundreds of pixels high and would hide what has the focus (WCAG 2.4.11). */
+	.keep:has(:global(ol)) {
+		position: static;
 	}
 	/* On a small screen or at high zoom a bar that stays in view would cover the page. */
 	@media (max-width: 40rem), (max-height: 40rem) {

@@ -15,6 +15,12 @@ test('a running service offers Stop, a stopped one Start', () => {
 	assert.deepEqual(labels(svc({ state: 'start_failed', stop: { reason: 'r' } }), true), ['Start', 'Stop']);
 });
 
+test('a service that is stopping offers neither, until it has stopped', () => {
+	const stopping = svc({ state: 'stopping', stop: { at: '2026-01-01T00:00:00Z' } });
+	assert.deepEqual(labels(stopping, true), []);
+	assert.equal(canStart(stopping, true), false);
+});
+
 test('nothing for a service never deployed, moved away or a preview, or a database of a member', () => {
 	for (const s of [svc({ active_deploy: undefined }), svc({ state: 'moved' }), svc({ move_left: 'left' }), svc({ environment: 'pr-4' })]) assert.deepEqual(labels(s, true), []);
 	assert.equal(canStop(svc({ database: true }), false), false);

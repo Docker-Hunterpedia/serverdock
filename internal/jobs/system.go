@@ -80,7 +80,7 @@ const AutoUpdateTimeoutS = 5*BackupJobTimeoutS + 3600
 // IsSystemKind reports whether kind is a system job kind.
 func IsSystemKind(kind string) bool {
 	switch kind {
-	case KindDomainsPause, KindDomainsResume, KindHousekeeping, KindUpdate, KindAutoUpdate, KindRestartCheck, KindHostUpdate, KindHostJob, KindServerOffline, KindNetdataRefresh, KindStateRestore, KindMissedPushes:
+	case KindDomainsPause, KindDomainsResume, KindHousekeeping, KindUpdate, KindAutoUpdate, KindRestartCheck, KindHostUpdate, KindHostJob, KindServerOffline, KindNetdataRefresh, KindStateRestore, KindMissedPushes, KindSecurityCheck, KindDepsCheck:
 		return true
 	}
 	return false
@@ -171,6 +171,23 @@ func (s *Store) QueueAt(ctx context.Context, kind string, runAfter time.Time) er
 		_, _, err = EnqueueSystemTx(ctx, tx, kind, runAfter, s.now())
 		return err
 	})
+}
+
+// QueueApart is QueueAt, but at the earliest gap after the newest finished job of the
+// kind: a crash loop moves the run, it never skips it. A finish time in the future (the
+// clock went back) moves it by twice gap at most.
+func (s *Store) QueueApart(ctx context.Context, kind string, runAfter time.Time, gap time.Duration) error {
+	var last sql.NullString
+	if err := s.st.R.QueryRowContext(ctx, `SELECT MAX(finished_at) FROM jobs WHERE kind = ?`, kind).Scan(&last); err != nil {
+		return err
+	}
+	if t, err := ParseTime(last.String); last.Valid && err == nil && t.Add(gap).After(runAfter) {
+		runAfter = t.Add(gap)
+		if latest := s.now().Add(2 * gap); runAfter.After(latest) {
+			runAfter = latest
+		}
+	}
+	return s.QueueAt(ctx, kind, runAfter)
 }
 
 // EnsureRecurring queues one job of a system kind at runAfter only when no row of

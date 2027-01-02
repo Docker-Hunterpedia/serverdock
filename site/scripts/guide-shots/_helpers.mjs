@@ -67,3 +67,18 @@ export const button = (name) => (p) => p.getByRole('button', { name }).first();
 export const inDialog = (name) => (p) => p.getByRole('dialog').getByRole('button', { name });
 // The whole window, with the menu: for "where is this page".
 export const win = (p) => [p.locator('body')];
+
+export const link = (name) => (p) => p.getByRole('link', { name, exact: true }).first();
+
+// An answer changed for one picture only: the demo's own is shared by all pictures.
+export const answered = (action, change, then) => async (p) => {
+	await p.route(`**/api/v1/actions/${action}`, async (r) => {
+		const res = await r.fetch();
+		const body = await res.json();
+		change(body.data);
+		await r.fulfill({ response: res, json: body });
+	});
+	await p.reload();
+	await p.locator('h1').first().waitFor();
+	await then?.(p);
+};

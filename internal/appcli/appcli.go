@@ -2,6 +2,7 @@ package appcli
 
 import (
 	"bufio"
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -26,6 +27,7 @@ import (
 	"github.com/Docker-Hunterpedia/serverdock/internal/actions"
 	"github.com/Docker-Hunterpedia/serverdock/internal/agent"
 	"github.com/Docker-Hunterpedia/serverdock/internal/deploy"
+	"github.com/Docker-Hunterpedia/serverdock/internal/jobs"
 	"github.com/Docker-Hunterpedia/serverdock/internal/pki"
 )
 
@@ -198,12 +200,28 @@ func plain(err error) string {
 		if ae.Code == "unauthenticated" || ae.Code == "token_expired" {
 			return "the panel did not accept the token (" + ae.Message + "): sign in again with a new one"
 		}
+		if ae.Code == jobs.LockedCode {
+			return lockedText(ae)
+		}
 		return ae.Message
 	case errors.As(err, &ue):
 		return "the panel could not be reached: " + agent.CleanText(ue.Err.Error(), 300)
 	}
 	return agent.CleanText(err.Error(), 600)
 }
+
+// lockedText is the refusal of a locked app. In a CI job, whose log may be public, it leaves
+// out the reason and who locked it (plan 0074).
+func lockedText(e *apiError) string {
+	text := e.Message
+	if inCI() {
+		text = e.Service + ": " + strings.TrimSuffix(e.Public, ".") + "."
+	}
+	return text + " Lift it in the dashboard."
+}
+
+// inCI is whether this runs in a CI job: CI services set CI.
+func inCI() bool { return os.Getenv("CI") != "" }
 
 // parse reads flags that stand before, between and after the arguments.
 func (c *cli) parse(name string, args []string, want int, def func(*flag.FlagSet)) ([]string, error) {
@@ -263,8 +281,45 @@ func (c *cli) ask(ctx context.Context, action string, in, out any) (printed bool
 	return false, nil
 }
 
-// printJSON prints an answer without changing it: what could steer a terminal is escaped.
+// withoutLockWords leaves the reason and the name out of every deploy lock in an answer: a CI
+// log may be public, and lockedText and info leave them out there too (plan 0074).
+func withoutLockWords(raw json.RawMessage) (json.RawMessage, error) {
+	dec := json.NewDecoder(bytes.NewReader(raw))
+	dec.UseNumber()
+	var v any
+	if err := dec.Decode(&v); err != nil {
+		return nil, err
+	}
+	var walk func(any)
+	walk = func(v any) {
+		switch v := v.(type) {
+		case []any:
+			for _, x := range v {
+				walk(x)
+			}
+		case m:
+			if lock, ok := v["lock"].(m); ok {
+				delete(lock, "reason")
+				delete(lock, "by")
+			}
+			for _, x := range v {
+				walk(x)
+			}
+		}
+	}
+	walk(v)
+	return json.Marshal(v)
+}
+
+// printJSON prints an answer without changing it: what could steer a terminal is escaped. In a
+// CI job the words of a deploy lock are left out.
 func (c *cli) printJSON(raw json.RawMessage) error {
+	if inCI() {
+		var err error
+		if raw, err = withoutLockWords(raw); err != nil {
+			return errAnswer
+		}
+	}
 	var v strings.Builder
 	enc := json.NewEncoder(&v)
 	enc.SetIndent("", "  ")
@@ -473,6 +528,9 @@ func (c *cli) info(ctx context.Context, args []string) error {
 		return err
 	}
 	rows := [][]string{{"App", s.Service}, {"State", state(s)}, {"Live version", version(s)}, {"Server", s.Server}}
+	if l := s.Lock; l != nil {
+		rows = append(rows, []string{"Deploys", lockRow(*l)})
+	}
 	if s.Git != nil {
 		rows = append(rows, []string{"Source", s.Git.RepoURL + " (" + s.Git.Branch + ")"})
 	} else {
@@ -492,6 +550,21 @@ func (c *cli) info(ctx context.Context, args []string) error {
 	}
 	c.table(rows)
 	return nil
+}
+
+// lockRow says that an app's deploys are locked; outside CI also since when and why.
+func lockRow(l deploy.LockOut) string {
+	if inCI() {
+		return "locked"
+	}
+	text := "locked"
+	if l.By != "" {
+		text += " by " + l.By
+	}
+	if at, err := time.Parse(time.RFC3339, l.At); err == nil {
+		text += " since " + at.UTC().Format("2 January")
+	}
+	return text + ": '" + agent.CleanText(l.Reason, 800) + "'"
 }
 
 func (c *cli) jobs(ctx context.Context, args []string) error {

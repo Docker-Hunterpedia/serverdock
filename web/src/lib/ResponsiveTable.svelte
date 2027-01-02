@@ -223,6 +223,8 @@
 		margin: 0 0 1rem;
 		padding: 0;
 		gap: 0.75rem;
+		/* A long value wraps inside its card instead of making every card wider than the page (large text). */
+		grid-template-columns: minmax(0, 1fr);
 	}
 	.cards li {
 		border: 1px solid var(--line);

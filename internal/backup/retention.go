@@ -20,7 +20,8 @@ const (
 // prune applies retention after a successful backup (plan 0008 D18): the newest
 // `keep` verified scheduled or manual backups stay; pre-restore and pre-update backups
 // stay 7 days (pre-restore ones also while the database is flagged restore_interrupted), except the newest pre-update backup of the database, which always stays
-// (plan 0021 D6).
+// (plan 0021 D6). Beside a database a load left incomplete, only copies taken after it are
+// pruned.
 // A pre-upgrade backup does not count in keep; the newest one of the database stays while the
 // volume of the upgrade (or of its undo) is still kept (plan 0042).
 // An object that cannot be deleted keeps its row as it is, to be tried next time.
@@ -28,6 +29,16 @@ func (r *Runner) prune(ctx context.Context, service int64) {
 	d := r.d
 	info, err := databases.Lookup(ctx, d.DB.R, service)
 	if err != nil {
+		return
+	}
+	// While a load left the database incomplete, the copies taken before it ended are the way
+	// back and all stay: whatever was taken later holds the half database, so it pushes out
+	// none of them and only the later ones are pruned. No job runs on the database during a
+	// load but its own backup. (The pre_restore copies stay with the mark, below.)
+	var before string
+	if err := d.DB.R.QueryRowContext(ctx, `SELECT COALESCE(max(COALESCE(l.finished_at, '9')), '') FROM services s
+		JOIN loads l ON l.service_id = s.id AND l.state = 'incomplete' WHERE s.id = ? AND s.needs_attention = ?`,
+		service, deploy.AttentionRestoreInterrupted).Scan(&before); err != nil {
 		return
 	}
 	cutoff := d.Now().Add(-PreRestoreKeep).UTC().Format(timeLayout)
@@ -42,8 +53,9 @@ func (r *Runner) prune(ctx context.Context, service int64) {
 		OR (kind = 'pre_update' AND started_at < ? AND id NOT IN (SELECT max(id) FROM backups WHERE `+reachable+` AND kind = 'pre_update' GROUP BY target_id))
 		OR (kind = 'pre_upgrade' AND started_at < ? AND NOT (id IN (SELECT max(id) FROM backups WHERE `+reachable+` AND kind = 'pre_upgrade')
 			AND EXISTS (SELECT 1 FROM spare_volumes WHERE service_id = ? AND reason IN ('upgrade', 'undo')))))
+		AND started_at > ?
 		AND id NOT IN (SELECT backup_id FROM restores WHERE state = 'running')
-		AND id NOT IN (SELECT backup_id FROM restore_tests WHERE state = 'running' AND backup_id IS NOT NULL)`, service, service, info.Keep, cutoff, service, deploy.AttentionRestoreInterrupted, cutoff, service, cutoff, service, service)
+		AND id NOT IN (SELECT backup_id FROM restore_tests WHERE state = 'running' AND backup_id IS NOT NULL)`, service, service, info.Keep, cutoff, service, deploy.AttentionRestoreInterrupted, cutoff, service, cutoff, service, service, before)
 	if err != nil {
 		return
 	}

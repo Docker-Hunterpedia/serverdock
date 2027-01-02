@@ -1,6 +1,6 @@
 # Plan 0066 — Missed pushes: show them, later catch up (Phase 3A: A16, and v0.4.0)
 
-**Status:** Part 1 approved by security and systems (v0.3.0; the changes of their second look are worked in). Part 2 (v0.4.0): design with both reviews worked in; **both reviews again before any code**. **Author:** AI · **Date:** 2026-12-30
+**Status:** Part 1 approved by security and systems (v0.3.0; the changes of their second look are worked in). Part 2 (v0.4.0): systems looked again on 2027-01-02 and its changes are in the [last section](#part-2-changes-of-the-systems-review-2027-01-02), which wins over older text; security looked again the same day ([its changes](#part-2-security-review-2027-01-02)). **APPROVED.** **Author:** AI · **Date:** 2026-12-30
 **Parent:** [plan 0048](0048-phase-3.md), A16. **Builds on:** plans 0007, 0038 D, 0045, 0046, [0052](0052-stop-and-start.md), [0054](0054-restore-serverdock-and-update-button.md).
 
 The maintainer decided: *in v0.3.0, after a start, show "a newer commit is there" with a Deploy button and deploy nothing by itself. Check the repository's fixed id wherever it can be read, and say so when it cannot. Automatic catching up moves to v0.4.0.*
@@ -166,7 +166,7 @@ P0, P1 and P2 can start now; the job of P2 is finished with P1's package. The "s
 
 - repository, branch or the automatic-builds switch is changed, the webhook is made anew or deleted, the app is copied or moved, or ServerDock is restored (`prepareRestored`);
 - a caught-up build is queued: a webhook deleted at the host then causes one surprise at most;
-- ServerDock was away for more than **24 hours**, or its last sign of life is over 10 minutes in the future. That is the newest time in `metrics_10m`, `jobs` and the audit log, read before the boot pass writes. One update then clears every proof, so a second quick restart cannot get around it.
+- ServerDock was away for more than **24 hours**, or its last sign of life is over 10 minutes in the future. That is the newest time in `metrics_10m` and of a job queued or started, read before the boot pass writes. (Changed after the security review: the audit log and the end of a job do not count, because console commands on a stopped server write them.) One update then clears every proof, so a second quick restart cannot get around it.
 
 ### E2. What "handled" means
 
@@ -251,3 +251,34 @@ At most 50 open previews a run, one GET of the pull request each: the GitHub App
 | Sec should: write condition of `repo_id`, Bitbucket's API, no commit with a warning, self-hosted servers | D3, D2 |
 | Sys P1-2 running build; P1-3 only this start | D4 |
 | Sys should: limit stays 20, one line for a refused push, not both Deploy and sending again | D7, D4, threats |
+
+## Part 2: changes of the systems review (2027-01-02)
+
+**This section wins over the text of Part 2 above.**
+
+1. **E3, new row above "Else":** the id check did not answer "same", or a `repo_warning` stands: **Shown**. Nothing is deployed from a repository whose id is not known to be the right one.
+2. **E2.** `seen_sha` of a refused push is written by `NoteRefusedPush` in its own transaction. It matches exactly held, moved, stopped and locked. `api/hooks.go` and the judge both call it, only for a refusal by `refused(err)`, never for "unavailable". Without that, an app that was stopped at the time would be deployed at a later start.
+3. **E5 is cut.** A delivery sent again is a person's act, and Part 1's advice stays: use Deploy **or** send the delivery again, not both. The guide says that an old delivery sent again can put the older commit live.
+4. **E1, E2 for GitHub.** A skipped push returns before any app is read. One UPDATE beside `learnRepo`, by repository, branch and installation, sets `push_proven_at`, and `seen_sha` for a skipped message.
+5. **E4.** An ordinary build of the branch means: the deploy's `image_ref` is the `image_tag` of a build of this service with `source` git, `ref` the branch and `commit_named` 0; and the newest build is such a build. It is asked when the build is queued and once more in `queueBuilt`'s transaction, not at the build's start. A refusal there ends the build as failed: "You chose another version meanwhile."
+6. **Declarations.** `missed_pushes.run` may now deploy. C2 corrects `MissedPushesReason`, the action's summary, `deploy/held.go` and `docs/security-unattended.md`.
+7. **Low priority** is `NewBuild.Low`, stored with `builds.caught_up` and carried to the deploy that `queueBuilt` queues, also after a restart.
+8. **E3.** "Locked" ([plan 0074](0074-deploy-lock.md)) stands beside stopped, held and moved.
+9. **C3.** The limit stays at 20 apps of one repository and branch; what was left out is already said.
+10. **`fetch` with `tree:0`** is proven on the four hosts before the parser is written. A host that refuses it means "shown".
+11. **E6.** `preview_settings.repo_id` does not exist yet; C4 adds it. C4 is built last and merged apart.
+
+## Part 2: security review (2027-01-02)
+
+**This section wins over the text of Part 2 above.**
+
+1. **E1, the proof ends.** It counts only while `push_proven_at` is less than **30 days** old. The judge asks this, and the queuing transaction again. An older proof means Shown. Otherwise somebody who takes over the expired domain of a self-hosted Git server could, without the webhook's secret, have a commit built with the app's secrets at the next start.
+2. **E3, queuing.** Also in that transaction: `repo_id` is unchanged and `repo_warning` is empty.
+3. **E1, 24 hours.** The last sign of life is read and the proofs are cleared in **one transaction, before this start writes anything else**. No readable time, or a failed read, counts as away.
+4. **E6, previews.** A poll starts or updates a build only if all hold: ServerDock was not away for more than 24 hours (judged once, at the start); `preview_settings.repo_id` is known and equals the id of the answer; the last verified delivery of these preview settings is less than 30 days old (C4 stores that time, for GitHub too). Otherwise nothing changes. A close needs only the id. The shared fork function treats bot authors as forks.
+5. **E2.** `NoteRefusedPush` writes `seen_sha` only for 40 lowercase hex characters: a call without a commit must not empty it.
+6. **E4.** Builds of a push and caught-up builds store `commit_named` = 0. NULL is not 0.
+7. **E3.** The fetch of the commit follows the request rules of D2, and the 64 KiB limit holds while unpacking.
+8. **Found on the way:** `sources/github` remembers a delivery only by `X-GitHub-Delivery`, which the signature does not cover. It remembers the hash of the body too, as `sources/webhook` does. Built with C1.
+
+Tests must also prove: a proof of 31 days deploys nothing; an unknown or other id, or a warning, deploys nothing, also when it changes between judging and queuing; a start killed right after a long absence still ends without proofs; a restore and a snapshot older than a day start no build and no preview; a lying host's answer about a preview changes nothing; the token reaches no other host and no redirect.

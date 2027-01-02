@@ -11,6 +11,9 @@ const UNSURE = check({ commit: 'a1b2c3d4e5f6a7b8c9d0e1f2a3b4c5d6e7f8a9b0', ident
 const OTHER = check({ warning: 'other', warning_at: '2026-12-26T10:02:00Z' });
 const NO_ANSWER = check({ problem: 'no_answer' });
 
+const LABEL = 'Caught up after a restart: no delivery was received';
+const CAUGHT = { number: 5, source: 'git', status: 'succeeded', stage: 'done', ref: 'main', commit: 'a1b2c3d4e5f6a7b8c9d0e1f2a3b4c5d6e7f8a9b0', trigger: 'webhook', triggered_by: 'webhook', caught_up: true, deploy: 18, created_at: '2026-12-26T10:02:00Z', started_at: '2026-12-26T10:02:00Z', finished_at: '2026-12-26T10:05:00Z' };
+
 // A push missed while ServerDock was down: the demo has none, and its apps run from an image. Each answer is changed
 // for one picture.
 const answers = (routes, ready, then) => async (p) => {
@@ -45,4 +48,5 @@ export default [
 	['missed-pushes-6-warning', '/services/shop/web', app(OTHER, 'repo-warning'), main, 400, [banner('repo-warning')]],
 	['missed-pushes-7-not-asked', '/services/shop/web', app(NO_ANSWER, 'push-check-failed'), main, 400, [banner('push-check-failed')]],
 	['missed-pushes-8-source', '/services/shop/web/builds', answers({ 'services.get': (d) => Object.assign(d, { git }) }, banner('git-repo')), (p) => [p.getByRole('navigation', { name: 'Service sections' }), ...panel('Source')(p)], undefined, [(p) => p.getByRole('navigation', { name: 'Service sections' }).getByRole('link', { name: 'Deploys' }), subTab('Builds'), button('Edit source')]],
+	['missed-pushes-9-caught-up', '/services/shop/web/builds', answers({ 'services.get': (d) => Object.assign(d, { git }), 'builds.list': (d) => d.builds.push(CAUGHT) }, (p) => p.getByText(LABEL)), (p) => [p.getByRole('navigation', { name: 'Service sections' }), ...panel('Builds')(p)], undefined, [(p) => p.getByRole('navigation', { name: 'Service sections' }).getByRole('link', { name: 'Deploys' }), subTab('Builds'), (p) => p.getByText(LABEL).filter({ visible: true }).first()]],
 ];

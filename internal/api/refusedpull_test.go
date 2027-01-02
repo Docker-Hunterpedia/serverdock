@@ -13,6 +13,12 @@ import (
 	"github.com/Docker-Hunterpedia/serverdock/internal/store"
 )
 
+type refusingIn struct {
+	Service string `json:"service"`
+}
+
+func (refusingIn) Validate() error { return nil }
+
 type pullHooks struct{ calls []webhook.Call }
 
 func (h pullHooks) Generic(context.Context, string, http.Header, []byte) ([]webhook.Call, error) {
@@ -36,8 +42,16 @@ func TestARefusedPullRequestIsNotNotedAsAPush(t *testing.T) {
 		t.Fatal(err)
 	}
 	var noted []string
-	srv := httptest.NewServer(New(Config{Actions: actions.New(al, slogDiscard()),
-		Hooks: pullHooks{[]webhook.Call{{Target: "shop", Action: webhook.PullAction}, {Target: "shop/web", Action: "builds.start"}}},
+	reg := actions.New(al, slogDiscard())
+	actions.Register(reg, actions.Def[refusingIn, actions.None]{
+		Name: "builds.start", Summary: "refuses.", Risk: actions.RiskMutate, Scope: actions.ScopeWrite, WebhookAllowed: true,
+		Target: func(refusingIn) string { return "shop/web" },
+		Execute: func(context.Context, actions.Call, refusingIn) (actions.None, error) {
+			return actions.None{}, actions.Conflict("the service is stopped")
+		},
+	})
+	srv := httptest.NewServer(New(Config{Actions: reg,
+		Hooks: pullHooks{[]webhook.Call{{Target: "shop", Action: webhook.PullAction}, {Target: "shop/web", Action: "builds.start", ActorID: "hook:1", Input: []byte(`{"service":"shop/web"}`)}}},
 		RefusedPush: func(_ context.Context, service, _ string) error {
 			noted = append(noted, service)
 			return nil
@@ -48,7 +62,7 @@ func TestARefusedPullRequestIsNotNotedAsAPush(t *testing.T) {
 		t.Fatal(err)
 	}
 	_ = resp.Body.Close()
-	// No action is registered here, so the calls fail through no refusal: the pull request's
+	// No action is registered for the pull request, so its call fails through no refusal: its
 	// event was not recorded, and the Git host is told to show it as lost (plan 0045).
 	if resp.StatusCode != http.StatusServiceUnavailable || len(noted) != 1 || noted[0] != "shop/web" {
 		t.Fatalf("%d %v", resp.StatusCode, noted)

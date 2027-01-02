@@ -153,22 +153,22 @@ Set by the maintainer on 2026-12-28, in four parts: [plan 0048](plans/0048-phase
 ### 3B — Moving in
 
 - [ ] **Import from Dokploy, then Coolify** (moved from Phase 5), to a new server or on the same one ([ADR 0055](decisions/0055-moving-in-beside-the-old-panel.md)): a check step first that says what was found and what can move, then copy and test, switch app by app with a way back, and the ports last. CapRover only if people ask
-- [ ] Load a database dump, and files into a volume
-- [ ] Free space for the upload and for the unpacked data checked before a load, with both numbers ([plan 0057](plans/0057-load-data.md))
+- [x] **Load a database dump, and files into a volume** ([plan 0057](plans/0057-load-data.md), [guide](guides/loading-data.md))
+- [x] Free space for the upload and for the unpacked data checked before a load, with both numbers ([plan 0057](plans/0057-load-data.md))
 - [ ] **Deploy on a Git tag**, with name patterns for each service, and **a preview of any branch** without a pull request ([plan 0070](plans/0070-deploy-on-a-tag-and-branch-previews.md))
-- [ ] **Missed pushes are caught up by themselves**, also for open previews ([plan 0066](plans/0066-missed-pushes.md), part 2)
-- [ ] **Deploy lock** for a service, with a reason and who set it ([plan 0074](plans/0074-deploy-lock.md))
-- [ ] **The page for an app that is not available** or in maintenance reloads by itself, spread out ([plan 0075](plans/0075-unavailable-page-reloads.md))
+- [ ] **Missed pushes are caught up by themselves** ([plan 0066](plans/0066-missed-pushes.md), part 2, [guide](guides/missed-pushes.md)) *(built for apps; open: previews of pull requests)*
+- [x] **Deploy lock** for a service, with a reason and who set it ([plan 0074](plans/0074-deploy-lock.md), [guide](guides/deploy-lock.md))
+- [x] **The page for an app that is not available** or in maintenance reloads by itself, spread out ([plan 0075](plans/0075-unavailable-page-reloads.md))
 - [ ] Project export/import between ServerDock installs
 
 **Exit:** a real Dokploy moved on the same server and to another one, with every domain answering, and one app moved back.
 
 ### 3C — ShieldDock security
 
-- [ ] **Known vulnerabilities:** the CVEs in the server's packages, with the ones used in attacks first, and which of them a waiting update fixes
-- [ ] **End of support:** a warning before the system, a database or a runtime stops getting security fixes
-- [ ] **Vulnerable app dependencies:** read an app's lock files when it is built from Git (opt-in), beside image vulnerability scanning (opt-in, on the builder)
-- [ ] SSH hardening and alerts for failed SSH sign-ins; fail2ban and CrowdSec add-ons ([plan 0015](plans/0015-abuse-and-host-protection.md) P3-0 to P3-8; its firewall is in 3A)
+- [x] **Known vulnerabilities:** the CVEs in the server's packages, with the ones used in attacks first, and which of them a waiting update fixes ([plan 0059](plans/0059-vulnerabilities-and-end-of-support.md), [guide](guides/vulnerabilities.md))
+- [x] **End of support:** a warning before the system, a database or a runtime stops getting security fixes ([guide](guides/end-of-support.md))
+- [ ] **Vulnerable app dependencies:** read an app's lock files when it is built from Git (opt-in; built, [plan 0061](plans/0061-app-dependencies.md), [guide](guides/app-dependencies.md)); open: image vulnerability scanning (opt-in, on the builder)
+- [ ] SSH hardening and alerts for failed SSH sign-ins (built, [plan 0060](plans/0060-ssh-protection.md), [guide](guides/ssh-protection.md)); open: fail2ban and CrowdSec add-ons ([plan 0015](plans/0015-abuse-and-host-protection.md) P3-0 to P3-8; its firewall is in 3A)
 - [ ] MCP with real AI clients, and a prompt-injection review
 - [ ] **"Is this blocked, and why?"** in ShieldDock: an address, a range or a URL, the ban or rule that applies, and a button to lift the ban ([plan 0068](plans/0068-is-this-blocked.md))
 - [ ] **MCP sign-in with OAuth** beside tokens, approved by the person and revoked at once ([plan 0071](plans/0071-mcp-sign-in-with-oauth.md))
@@ -182,7 +182,7 @@ Built earlier: the server security checks (pending updates, restart needed, SSH 
 - [ ] **System updates of connected servers:** the host checks and the update page for every server, and a rollout to a few servers at a time that stops at the first failure. Today both cover the panel's own server only ([plan 0030](plans/0030-host-updates-from-the-panel.md))
 - [ ] **Uptime checks & status pages** (moved from Phase 5), run from another connected server. A page is private until it is published
 - [ ] Copy a project to staging with its real data
-- [ ] Database health: connections, slow queries and latency
+- [x] **Database health:** connections, size, cache hits, long and slow queries ([plan 0064](plans/0064-staging-with-data-and-database-health.md) A, [guide](guides/database-health.md))
 - [ ] **Find what already runs:** list system services that are not in Docker (read only), and adopt containers on connected servers. Adopting on the panel's own server is built ([plan 0044](plans/0044-config-file-adopt-up-and-templates.md) D)
 
 **Exit:** three servers updated in a rollout; one that fails stops it, and the others are left as they were.

@@ -82,6 +82,32 @@ test.describe('The firewall of the server', () => {
 		expect(bodies(s, 'host.firewall_set')).toEqual([{ on: true, ssh: 'everybody', addresses: [], keep: [] }]);
 	});
 
+	test('the bar that stays in view never hides what has the focus', async ({ page, server, admin }) => {
+		await fake(page, { 'host.firewall': () => waiting() });
+		await page.setViewportSize({ width: 1456, height: 660 });
+		await signIn(page, server, admin);
+		await page.goto(`${server.baseURL}/servers/local/firewall`);
+		const bar = page.getByTestId('keep-bar');
+		await expect(bar).toHaveCSS('position', 'sticky');
+		await page.locator('main').getByRole('button', { name: 'Save' }).focus();
+		for (let i = 0; i < 12; i++) {
+			await page.keyboard.press('Shift+Tab');
+			await page.waitForTimeout(500);
+			const hidden = await page.evaluate(() => {
+				const e = document.activeElement!, k = document.querySelector('[data-testid="keep-bar"]')!;
+				const a = e.getBoundingClientRect(), b = k.getBoundingClientRect();
+				return !!e.closest('main') && !k.contains(e) && a.top < b.bottom && a.bottom > b.top ? e.outerHTML.slice(0, 80) : '';
+			});
+			expect(hidden, `step ${i}`).toBe('');
+		}
+		// A button of the bar is in view: focusing it does not move the page.
+		await page.evaluate(() => window.scrollTo({ top: 300, behavior: 'instant' }));
+		const at = await page.evaluate(() => scrollY);
+		await bar.getByRole('button', { name: 'Go back' }).focus();
+		await page.waitForTimeout(500);
+		expect(await page.evaluate(() => scrollY)).toBe(at);
+	});
+
 	test('Go back, and another session is offered no Keep', async ({ page, server, admin }) => {
 		let state: Record<string, unknown> = waiting({ can_keep: false });
 		const s = await fake(page, {

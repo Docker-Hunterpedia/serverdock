@@ -85,6 +85,8 @@ export function createPlays(data, reads) {
 		'services.restart': (b) => `Restarts ${b.service}.`,
 		'services.stop': (b) => `Stops ${b.service}.`,
 		'services.start': (b) => `Starts ${b.service}.`,
+		'services.lock_deploys': (b) => `Locks the deploys of ${b.service}.`,
+		'services.unlock_deploys': (b) => `Lifts the lock of ${b.service}.`,
 		'host.service_control': (b) => `Runs ${b.op} on ${b.unit}.`,
 		'host.service_control_important': (b) => `Runs ${b.op} on ${b.unit}.`,
 		'host.updates_upgrade': () => 'Installs the waiting updates.',
@@ -112,6 +114,16 @@ export function createPlays(data, reads) {
 		},
 		'services.stop': (b) => power(find(b.service), 'stopping', 'stopped', 'service_stopped'),
 		'services.start': (b) => power(find(b.service), 'starting', 'running', 'service_started'),
+		'services.lock_deploys': (b) => {
+			const out = reads['services.lock_deploys'](b);
+			record('deploys_locked', b.service);
+			return ok(out);
+		},
+		'services.unlock_deploys': (b) => {
+			const out = reads['services.unlock_deploys'](b);
+			record('deploys_unlocked', b.service);
+			return ok(out);
+		},
 		'host.service_control': (b) => control(b),
 		'host.service_control_important': (b) => control(b),
 		'host.updates_upgrade': () => {
@@ -148,6 +160,7 @@ export function createPlays(data, reads) {
 
 	function queueDeploy(b) {
 		const s = find(b.service);
+		if (s.lock) return busy('the service is locked');
 		if (s.last_deploy?.status === 'running') return busy(`Deploy #${s.last_deploy.number} is still running.`);
 		const d = deploy(s, (s.last_deploy?.number ?? 0) + 1);
 		return ok({ service: s.service, deploy: d.number, job: ++nextJob, status: 'queued' });

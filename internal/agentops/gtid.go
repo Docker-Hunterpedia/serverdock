@@ -46,6 +46,7 @@ type gtidFilter struct {
 	held    []byte // the statement so far, not yet given or left out
 	line    int    // where the statement's unfinished line begins in held
 	body    bool   // the head is over: everything passes
+	dropped int    // lines left out so far
 }
 
 func (f *gtidFilter) Read(p []byte) (int, error) {
@@ -117,6 +118,7 @@ func (f *gtidFilter) endLine() {
 	case !form.Match(line):
 		f.pass()
 	case bytes.HasSuffix(bytes.TrimRight(line, "\r\n"), []byte("';")):
+		f.dropped += bytes.Count(f.held, []byte("\n"))
 		f.held = nil
 	default:
 		f.line = len(f.held)

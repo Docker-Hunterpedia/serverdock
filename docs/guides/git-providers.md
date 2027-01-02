@@ -80,7 +80,9 @@ Push a commit to the branch. The build appears under **Builds** on the same page
 - `[skip ci]`, `[ci skip]`, `[no ci]` or `[skip deploy]` in the newest commit's message skips the build.
 - The same delivery sent again within 72 hours starts nothing, unless the first one could not queue a build (that works 20 times an hour for one app). If a build is missing, start it by hand on the app's page. (GitLab: a branch moved back to an older commit and then forward again within that time can look like a repeat.)
 
-For a push that arrives while ServerDock is down, ServerDock [shows it after the next start](missed-pushes.md).
+For a push that arrives while ServerDock is down, ServerDock [catches it up or shows it after the next start](missed-pushes.md).
+
+A [locked](deploy-lock.md) app builds nothing and deploys nothing on a push. The push is noted on the app's page. Your provider's webhook log shows how ServerDock answered.
 
 ## Previews and private repositories
 
@@ -95,6 +97,7 @@ A commit status is the small result mark that your git host shows beside a commi
 - The status is sent only to the repository's own host (for Bitbucket, its API).
 - Bitbucket needs a link, so a panel domain must be set.
 - A git server on a private address gets no status.
+- A git server of your own needs a certificate from a public authority, such as Let's Encrypt. With one from your own certificate authority the build fails with "unable to get local issuer certificate".
 
 ## If something goes wrong
 

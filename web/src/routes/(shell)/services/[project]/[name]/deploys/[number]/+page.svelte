@@ -58,6 +58,7 @@
 	} from '../../../../../../../lib/services';
 	import type { QueuedDeploy } from '../../../../../../../lib/services';
 	import { rollbackSpec } from '../../../../../../../lib/rollback';
+	import { LOCKED_REFUSAL } from '../../../../../../../lib/lock';
 	import { runMark, took } from '../../../../../../../lib/tasks';
 	import { absolute } from '../../../../../../../lib/time';
 
@@ -117,13 +118,15 @@
 	let folder = $state(false);
 	let noStart = $state(false);
 	let stopped = $state(false);
+	let locked = $state(false);
 	$effect(() => {
 		const of = ref;
-		folder = noStart = stopped = false;
+		folder = noStart = stopped = locked = false;
 		getService(of).then((s) => {
 			if (of !== ref) return;
 			folder = !isAdmin() && usesServerFolder(s);
 			noStart = cannotStart(s, isAdmin());
+			locked = !!s.lock;
 			stopped = !!s.stop && s.state !== 'stop_failed'; // a Stop that failed: it still runs
 		}, () => {});
 	});
@@ -197,6 +200,7 @@
 
 	async function redeploy(why?: string) {
 		if (!d || busy || stale) return;
+		if (locked) return void say(LOCKED_REFUSAL);
 		const forRef = ref;
 		const forNumber = number;
 		// Redeploy always reuses the service's live deploy: ask again first, so the dialog names the one that is live now.
@@ -241,6 +245,7 @@
 
 	async function rollBack() {
 		if (!d || busy || stale) return;
+		if (locked && !isAdmin()) return void say(LOCKED_REFUSAL);
 		const forRef = ref;
 		const cur = d;
 		const spec = await rollbackSpec(forRef, cur, 'blue_green');
@@ -467,14 +472,15 @@
 		{:else if !noStart && (d.active || (canRollBackTo(d) && !folder))}
 			<div class="toolbar" data-vanishes>
 				{#if d.active}
-					<button type="button" data-testid="redeploy" onclick={() => redeploy()} aria-disabled={busy || stale ? 'true' : undefined} aria-describedby={stale ? 'act-stale' : undefined}>Redeploy</button>
+					<button type="button" data-testid="redeploy" onclick={() => redeploy()} aria-disabled={busy || stale || locked ? 'true' : undefined} aria-describedby={stale ? 'act-stale' : locked ? 'act-locked' : undefined}>Redeploy</button>
 				{/if}
 				{#if canRollBackTo(d) && !folder}
-					<button type="button" data-testid="rollback" onclick={rollBack} aria-disabled={busy || stale ? 'true' : undefined} aria-describedby={stale ? 'act-stale' : undefined}>Roll back to #{d.number}</button>
+					<button type="button" data-testid="rollback" onclick={rollBack} aria-disabled={busy || stale || (locked && !isAdmin()) ? 'true' : undefined} aria-describedby={stale ? 'act-stale' : locked && !isAdmin() ? 'act-locked' : undefined}>Roll back to #{d.number}</button>
 				{/if}
 			</div>
 			{#if folder && !noStart && canRollBackTo(d)}<p class="hint">{FOLDER_REASON}</p>{/if}
 			{#if stale}<p id="act-stale" class="hint">{staleWhy}</p>{/if}
+			{#if locked && (d.active || !isAdmin())}<p id="act-locked" class="hint" data-testid="act-locked">{LOCKED_REFUSAL}</p>{/if}
 		{/if}
 
 		{#if watch.data.commands?.length}

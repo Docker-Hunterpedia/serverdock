@@ -53,6 +53,8 @@ After an update from an older version, the pages may say that the server buttons
    sudo serverdock host-jobs enable
    ```
 
+3. If this server was installed with ServerDock 0.2.1 or older, then press [**Repair ServerDock**](#repair-serverdock) once. The buttons come first, because Repair is one of them.
+
 **What they can do is a fixed list.** The dashboard cannot send a command of its own. Each job is checked again by a small helper that runs as root (the all-powerful user of Linux), takes one job, and ends; it uses no memory while you do not use it. To turn all of it off, run `sudo serverdock host-jobs disable` on the server. Then only the server turns it on again.
 
 **When a code is asked.** A change that can cut you off, or that gives access, asks for the 6-digit code of your authenticator app. A code you gave a few minutes ago counts, so you are not asked twice in a row. Two changes always ask for a new one: adding an SSH key and turning the terminal on.

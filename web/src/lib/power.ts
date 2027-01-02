@@ -77,7 +77,8 @@ const offers = (s: PowerService) => !!s.active_deploy && s.state !== 'moved' && 
 
 export const canStop = (s: PowerService, admin: boolean) => offers(s) && (!wantedStopped(s) || s.state === 'stop_failed') && (admin || !s.database);
 
-export const canStart = (s: PowerService, admin: boolean) => offers(s) && !!s.stop && (admin || !s.database);
+// Not while it stops: Start is offered again once the server says how the Stop ended.
+export const canStart = (s: PowerService, admin: boolean) => offers(s) && !!s.stop && s.state !== 'stopping' && (admin || !s.database);
 
 export const stopWord = (s: Pick<PowerService, 'state'>) => (s.state === 'stop_failed' ? 'Retry stop' : 'Stop');
 

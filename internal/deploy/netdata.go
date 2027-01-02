@@ -22,6 +22,7 @@ import (
 	"github.com/Docker-Hunterpedia/serverdock/internal/actions"
 	"github.com/Docker-Hunterpedia/serverdock/internal/agent"
 	"github.com/Docker-Hunterpedia/serverdock/internal/agentops"
+	"github.com/Docker-Hunterpedia/serverdock/internal/fetch"
 	"github.com/Docker-Hunterpedia/serverdock/internal/jobs"
 	"github.com/Docker-Hunterpedia/serverdock/internal/netdata"
 )
@@ -107,9 +108,7 @@ func newNetdataHub(g *GuardDeps) *netdataHub {
 	h := &netdataHub{g: g, torURL: torListURL, countryURL: countryListURL,
 		minTor: netdata.MinTorEntries, minCountry: netdata.MinCountryRows, hosting: hostingSources(), now: time.Now, sendFor: sendBudget}
 	h.client = func(ctx context.Context, timeout time.Duration) *http.Client {
-		c := g.Outbound(ctx).HTTPClient(timeout)
-		c.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
-		return c
+		return fetch.Client(g.Outbound(ctx), timeout)
 	}
 	return h
 }
@@ -534,49 +533,18 @@ const errNotPublished = netdataError("the source has no list of this name")
 // unfinished is stored while a download runs; every end of it replaces the words.
 const unfinished = "the download did not finish"
 
-// fetch gets one address: status 200 only, no redirect, at most max bytes are handed out.
 func (h *netdataHub) fetch(ctx context.Context, url string, timeout time.Duration, max int64, use func(io.Reader) error) error {
 	c := h.client(ctx, timeout)
 	defer c.CloseIdleConnections()
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
-	if err != nil {
-		return netdataError("the request could not be built")
-	}
-	req.Header.Set("User-Agent", "ServerDock")
-	req.Header.Set("Accept-Encoding", "identity") // the cap counts what is read
-	resp, err := c.Do(req)
-	if err != nil {
-		return netdataError("the source could not be reached")
-	}
-	defer resp.Body.Close()
+	_, err := fetch.Get(ctx, c, fetch.Request{URL: url, Max: max}, use)
+	var fixed fetch.Error
 	switch {
-	case resp.StatusCode == http.StatusNotFound:
+	case errors.Is(err, fetch.ErrNotFound):
 		return errNotPublished
-	case resp.StatusCode >= 300 && resp.StatusCode < 400:
-		return netdataError("refused: the source answered with a redirect")
-	case resp.StatusCode != http.StatusOK:
-		return netdataError(fmt.Sprintf("the source answered %d", resp.StatusCode))
-	}
-	body := &brokenReader{r: io.LimitReader(resp.Body, max)}
-	err = use(body)
-	if body.broke {
-		return netdataError("the download broke off")
+	case errors.As(err, &fixed):
+		return netdataError(string(fixed))
 	}
 	return err
-}
-
-// brokenReader notes a transport error, whose text names addresses and is never stored.
-type brokenReader struct {
-	r     io.Reader
-	broke bool
-}
-
-func (b *brokenReader) Read(p []byte) (int, error) {
-	n, err := b.r.Read(p)
-	if err != nil && err != io.EOF {
-		b.broke = true
-	}
-	return n, err
 }
 
 // temp is a new file beside the data, 0600.

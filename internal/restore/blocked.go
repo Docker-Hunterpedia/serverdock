@@ -59,7 +59,9 @@ func (w *Web) blocked(ctx context.Context) error {
 		// database would not know of it: nobody would finish it or bring the old app back.
 		{"an adoption is under way", `SELECT EXISTS (SELECT 1 FROM adoptions WHERE state IN ` + jobs.WorkingAdoptionSQL + `)`},
 		{"a move of an app is under way", `SELECT EXISTS (SELECT 1 FROM app_moves WHERE state IN ('preparing', 'running', 'returning'))`},
-		{"a load of data is under way", `SELECT EXISTS (SELECT 1 FROM jobs WHERE kind IN ('database_load', 'volume_load') AND state IN ('queued', 'running'))`},
+		// A load is settled after its job ended, too: then only its own row says so.
+		{"a load of data is under way", `SELECT EXISTS (SELECT 1 FROM jobs WHERE kind IN ('database_load', 'volume_load') AND state IN ('queued', 'running'))
+			OR EXISTS (SELECT 1 FROM loads WHERE state = 'running')`},
 	} {
 		var yes bool
 		if err := w.cfg.DB.R.QueryRowContext(ctx, c.query).Scan(&yes); err != nil {
@@ -87,6 +89,9 @@ func (w *Web) blocked(ctx context.Context) error {
 	}
 	if w.cfg.FirewallWaits != nil && w.cfg.FirewallWaits() {
 		return errors.New("a firewall change is waiting for Keep; keep it or go back first")
+	}
+	if w.cfg.SSHWaits != nil && w.cfg.SSHWaits() {
+		return errors.New("an SSH change is waiting for Keep; keep it or go back first")
 	}
 	return TooSoon(w.cfg.Data, w.cfg.Now())
 }

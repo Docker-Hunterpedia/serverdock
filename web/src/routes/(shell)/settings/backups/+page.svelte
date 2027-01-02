@@ -180,7 +180,7 @@
 			<p class="txt">A notice you dismissed on the Projects page stays hidden in every browser, and so does the Getting started checklist.</p>
 			<div class="acts"><button type="button" onclick={showAgain} aria-disabled={view.busy ? 'true' : undefined}>Show dismissed notices</button></div>
 		</Card>
-		<p class="txt">Database backups and their schedules are on each database's Backups tab. <a href="/databases">Go to Databases</a></p>
+		<p class="txt">Database backups and their schedules are on each database's page, in the cards Backup schedule and Backups. <a href="/databases">Go to Databases</a></p>
 	</div>
 {/if}
 

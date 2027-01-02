@@ -45,8 +45,13 @@ export async function expectNoAxeViolations(page: Page, what: string) {
 	// every rule still runs on the whole page.
 	// In a dialog on a phone the pinned button bar can cover a part of a field in the same way, so a dialog is audited from
 	// its end, where the bar lies in its own place.
-	await page.evaluate(() => {
-		window.scrollTo(0, 0);
+	// What just opened (a terminal, say) can still scroll itself into view: go to the top until the page stays there.
+	await page.evaluate(async () => {
+		for (let i = 0; i < 10; i++) {
+			window.scrollTo(0, 0);
+			await new Promise((r) => setTimeout(r, 50));
+			if (window.scrollY === 0) break;
+		}
 		for (const d of document.querySelectorAll('dialog[open]')) d.scrollTo(0, d.scrollHeight);
 	});
 	const { violations } = await new AxeBuilder({ page }).withTags(AXE_TAGS).analyze();

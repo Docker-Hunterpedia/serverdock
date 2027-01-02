@@ -832,6 +832,8 @@ func syncTree(dir string) error {
 // restoreCancelReason is what a job cancelled by a restore says about itself.
 const restoreCancelReason = "cancelled by a state restore"
 
+const loadCancelReason = "This load was under way when the state backup was made. ServerDock was restored from it and does not take the load up again: nothing of the database or volume was changed for it now."
+
 // prepareRestored changes the database file at path, a private copy, before it goes
 // into service (plan 0039 F). The archive's schema may be older than this binary's,
 // so what it does not have is skipped. The copy is closed with no -wal left, because
@@ -877,6 +879,9 @@ func prepareRestored(ctx context.Context, path string, now, created time.Time, m
 	ended.CloudflareHold = held
 	if err := KeepVolumesTx(ctx, tx, now); err != nil {
 		return ended, nil, fmt.Errorf("keeping the volumes: %w", err)
+	}
+	if err := endPushProofs(ctx, tx); err != nil {
+		return ended, nil, fmt.Errorf("ending the proofs of missed pushes: %w", err)
 	}
 	if err := markRestored(ctx, tx, now); err != nil {
 		return ended, nil, fmt.Errorf("marking the copy as restored: %w", err)
@@ -944,6 +949,17 @@ func holdTemplateApps(ctx context.Context, tx *sql.Tx) (closed, unclaimed int64,
 	}
 	unclaimed, err = res.RowsAffected()
 	return closed, unclaimed, err
+}
+
+// endPushProofs makes a restored state catch up no missed push by itself (plan 0066 E1):
+// what it proved and had seen is from another time.
+func endPushProofs(ctx context.Context, tx *sql.Tx) error {
+	var there bool
+	if err := tx.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM pragma_table_info('git_sources') WHERE name = 'push_proven_at')`).Scan(&there); err != nil || !there {
+		return err // an archive from before it
+	}
+	_, err := tx.ExecContext(ctx, `UPDATE git_sources SET push_proven_at = NULL, seen_sha = NULL`)
+	return err
 }
 
 // VolumesRestoredKey is the meta row that says when a state archive was last put back.
@@ -1156,6 +1172,10 @@ func endOldAccess(ctx context.Context, tx *sql.Tx, now time.Time) (ended Ended, 
 		// waits for a person.
 		{"adoptions", `UPDATE adoptions SET state = 'attention', step_job_id = NULL, reason_code = 'restored', reason = ?, finished_at = ?
 			WHERE state IN ` + jobs.WorkingAdoptionSQL, []any{restoreCancelReason, ts}, nil},
+		// Plan 0057: a load that was under way when the archive was made ended long ago. Settling
+		// it now would empty a database, or a Redis, on the archive's word.
+		{"loads", `UPDATE loads SET state = 'failed', error = ?, finished_at = ? WHERE state IN ('waiting', 'arriving', 'ready', 'running')`,
+			[]any{loadCancelReason, ts}, nil},
 		// What happened after the archive is not in it: no volume is removed on its word.
 		{"adoptions", `UPDATE adoptions SET reason_code = 'restored' WHERE state = 'attention'`, nil, nil},
 	} {

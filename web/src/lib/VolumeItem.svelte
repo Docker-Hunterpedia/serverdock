@@ -1,18 +1,22 @@
 <script lang="ts">
 	// One volume: its schedule, its copies and the volumes kept beside it (plan 0042, B). Every change is the server's answer:
 	// a restore or a switch is said as queued, never as done.
-	import { tick } from 'svelte';
+	import { tick, untrack } from 'svelte';
 	import { giveUpAfter, runAction, type ActionInput } from './api';
 	import type { components } from './api-types';
 	import ConfirmDialog from './ConfirmDialog.svelte';
 	import Field from './Field.svelte';
 	import FormDialog from './FormDialog.svelte';
+	import LoadDialog from './LoadDialog.svelte';
+	import LoadStatus from './LoadStatus.svelte';
+	import { lastLoad, loadLine, type Load } from './loads';
+	import { isAdmin } from './me.svelte';
 	import StatusIcon from './StatusIcon.svelte';
 	import type { Targets } from './targets';
 	import { noteLines } from './upgrades';
 	import TargetSelect from './TargetSelect.svelte';
 	import { absolute } from './time';
-	import { LIVE_SAYS, MODE_WORDS, SPARE_STATE, STOP_SAYS, changedWords, copyWords, howLong, restoreWords, sizeWords, spareKind, spareWhy, type Copy, type Spare, type Volume } from './volumes';
+	import { LIVE_SAYS, MODE_WORDS, STOP_SAYS, changedWords, copyWords, howLong, restoreWords, sizeWords, spareKind, spareState, spareWhy, type Copy, type Spare, type Volume } from './volumes';
 
 	type Props = {
 		service: string;
@@ -35,6 +39,29 @@
 		notes = [];
 		return run(label, work);
 	};
+
+	/** The newest "Load files" of this volume (plan 0057), read again with the volume. A database's volume takes a dump instead. */
+	let loaded: Load | undefined = $state();
+	let loader: LoadDialog | undefined = $state();
+	const may = isAdmin();
+	const loadable = $derived(may && !preview && !server && !v.database);
+	// an unread load keeps what was shown
+	const readLoad = (signal?: AbortSignal) =>
+		lastLoad(service, v.name, signal).then(
+			(l) => {
+				// a load that ran when it was last read and is over now is said
+				if (l && loaded?.state === 'running' && l.state !== 'running') say(`Updated. ${loadLine(l)}`);
+				loaded = l;
+			},
+			() => {}
+		);
+	$effect(() => {
+		void v;
+		if (!loadable) return;
+		const c = new AbortController();
+		untrack(() => void readLoad(c.signal));
+		return () => c.abort();
+	});
 
 	const uid = $derived(`vol-${v.name}`);
 	const found = $derived((v.spares ?? []).some((s) => s.state === 'found'));
@@ -246,8 +273,10 @@
 			<button type="button" aria-expanded={panel === 'copies'} onclick={() => show('copies')}>Copies<span class="sr"> of {v.name}</span></button>
 		</div>
 		{#if !v.database}<p class="hint">Keeping it running: {LIVE_SAYS}</p>{/if}
-
-		
+	{/if}
+	{#if loadable}
+		<div class="actions"><button type="button" onclick={() => loaded?.state !== 'running' && loader?.open()} aria-disabled={loaded?.state === 'running' ? 'true' : undefined} aria-describedby={loaded?.state === 'running' ? `${uid}-load` : undefined}>Load files<span class="sr"> into {v.name}</span></button></div>
+		{#if loaded}<LoadStatus load={loaded} id="{uid}-load" />{/if}
 	{/if}
 
 	{#if panel === 'schedule'}
@@ -299,7 +328,7 @@
 		<ul role="list">
 			{#each v.spares as s (s.id)}
 				<li data-testid="spare">
-					<p><strong>{SPARE_STATE[s.state] ?? s.state}</strong>, since {absolute(s.since)}. {spareWhy(s)}{#if ['ready', 'kept', 'found'].includes(s.state)}{' '}{sizeWords(s)}{/if}</p>
+					<p><strong>{spareState(s)}</strong>, since {absolute(s.since)}. {spareWhy(s)}{#if ['ready', 'kept', 'found'].includes(s.state)}{' '}{sizeWords(s)}{/if}</p>
 					{#if s.early_writes}<p><StatusIcon name="warn" /> <bdi>{s.early_writes}</bdi></p>{/if}
 					{#if otherVersion(s)}<p class="hint">It holds the other version of the database: to use it, go to that version on <a href="/databases/{service}">the database’s page</a>.</p>{/if}
 					<div class="actions">
@@ -320,6 +349,7 @@
 
 <ConfirmDialog bind:this={confirm} />
 <FormDialog bind:this={typed} />
+{#if loadable}<LoadDialog bind:this={loader} {service} volume={v.name} onqueued={(m) => (say(m), void readLoad())} oncancelled={say} />{/if}
 
 <style>
 	/* volume names, paths and server texts may have nowhere to break */

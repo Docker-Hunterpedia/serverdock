@@ -47,6 +47,8 @@ test('the samples and what plays fit the API', () => {
 		['services.restart', { service: 'blog/site' }],
 		['services.stop', { service: 'shop/worker' }],
 		['services.start', { service: 'internal/admin' }],
+		['services.lock_deploys', { service: 'shop/worker', reason: 'No deploys before the fair' }],
+		['services.unlock_deploys', { service: 'shop/worker' }],
 		['host.service_control', { unit: 'cron.service', op: 'restart' }],
 		['cleanup.run', {}],
 		['docker.prune', { kind: 'containers', items: [{ ref: 'demo', fingerprint: 'demo' }] }],

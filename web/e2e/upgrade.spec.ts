@@ -105,7 +105,8 @@ test('nothing is ticked, the try comes first, and the confirmation says what hap
 	const size = page.viewportSize()!;
 	await page.setViewportSize({ width: 320, height: 800 });
 	await page.evaluate(() => (document.documentElement.style.fontSize = '200%'));
-	expect(await page.evaluate(() => document.documentElement.scrollWidth), '320 px with 200 % text').toBeLessThanOrEqual(320);
+	// A table gives way to its cards a frame after the width changed.
+	await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth), { message: '320 px with 200 % text' }).toBeLessThanOrEqual(320);
 	await go.click();
 	const ask = page.getByRole('dialog', { name: 'Upgrade shop/db to version 18?' });
 	for (const f of FACTS) await expect(ask).toContainText(f);

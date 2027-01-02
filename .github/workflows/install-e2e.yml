@@ -13,8 +13,8 @@
 #
 # When: on pushes to release branches, by hand, and on pull requests labelled `ci:full` (not every pull request).
 # Adding the label `ci:full` starts it; adding any other label starts nothing. While the label stays on, EVERY push
-# to the pull request (event `synchronize`) starts it again and cancels the run before. A run is 9 jobs (the build
-# job and 8 scenario jobs). Take the label off to stop that. The step 16 release gate is this workflow green on the
+# to the pull request (event `synchronize`) starts it again and cancels the run before. A run is 10 jobs (the build
+# job and 9 scenario jobs). Take the label off to stop that. The step 16 release gate is this workflow green on the
 # released commit.
 #
 # No secret, no pull_request_target, no write permission. Logs and journals are kept 7 days, the release directory 1 day.
@@ -111,6 +111,7 @@ jobs:
           - TestE2ERestoreForm1ThenDowngrade
           - TestE2EUninstall
           - TestE2EHostJobs
+          - TestE2EHostSSH
           - TestE2EHostFirewall
     runs-on: ubuntu-24.04
     timeout-minutes: 55
@@ -198,7 +199,13 @@ jobs:
           # An exact name: only this scenario runs. The summary lines the scenario writes (idle RSS, the wrapper's
           # cache, outage times) are reported, not gated. The shell has pipefail, so a failing test fails this step
           # even though tee succeeds.
-          bundle/e2e.test -test.run "^${SCENARIO}\$" -test.v -test.timeout 50m 2>&1 | tee "$SERVERDOCK_E2E_LOGS/go-test.txt"
+          # SSH protection waits 3 minutes for its timer, more than once: only its short parts run here, the rest by
+          # hand on a server (CONTRIBUTING.md, "What no automatic run covers").
+          pattern="^${SCENARIO}\$"
+          if [ "$SCENARIO" = TestE2EHostSSH ]; then
+            pattern="$pattern/^(service-change-go-back-and-keep|socket-change-go-back-and-keep|refused-before-anything-changes|the-units|uninstall)\$"
+          fi
+          bundle/e2e.test -test.run "$pattern" -test.v -test.timeout 50m 2>&1 | tee "$SERVERDOCK_E2E_LOGS/go-test.txt"
           # The test program can also exit 0 having run nothing ("no tests to run") or having skipped: require the
           # scenario's own PASS line (its subtests are indented, so only the scenario matches), and no SKIP at all.
           if ! grep -Eq "^--- PASS: ${SCENARIO} \(" "$SERVERDOCK_E2E_LOGS/go-test.txt"; then

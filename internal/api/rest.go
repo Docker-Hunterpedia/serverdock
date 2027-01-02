@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/Docker-Hunterpedia/serverdock/internal/actions"
 	"github.com/Docker-Hunterpedia/serverdock/internal/audit"
@@ -15,6 +16,7 @@ import (
 	"github.com/Docker-Hunterpedia/serverdock/internal/connproof"
 	"github.com/Docker-Hunterpedia/serverdock/internal/domains"
 	"github.com/Docker-Hunterpedia/serverdock/internal/hub"
+	"github.com/Docker-Hunterpedia/serverdock/internal/jobs"
 	"github.com/Docker-Hunterpedia/serverdock/internal/limits"
 )
 
@@ -280,6 +282,12 @@ func (s *Server) actionError(w http.ResponseWriter, reqID string, err error) {
 			if ue != nil && len(ue.Names) > 0 {
 				extra = map[string]any{"names": ue.Names}
 			}
+			// Plan 0074, D6: this is the only place that adds the reason and the name to a
+			// refusal by a deploy lock, for the signed-in person or the token that asked.
+			var locked *jobs.LockedError
+			if errors.As(err, &locked) {
+				msg, extra = lockedText(locked), map[string]any{"service": locked.Service, "public": locked.Error()}
+			}
 			send(http.StatusConflict, code, msg, extra)
 		default:
 			w.Header().Set("Retry-After", "5")
@@ -355,4 +363,20 @@ func (s *Server) actionError(w http.ResponseWriter, reqID string, err error) {
 		s.log.Error("action failed", "request_id", reqID, "err", err.Error())
 		send(http.StatusInternalServerError, "action_failed", "the action failed; see the server log (request id "+reqID+")", nil)
 	}
+}
+
+// lockedText is the refusal of a locked service with who locked it, since when and why.
+func lockedText(e *jobs.LockedError) string {
+	s := e.Service + " is locked"
+	if e.By != "" {
+		s += " by " + e.By
+	}
+	if at, err := time.Parse(time.RFC3339, e.At); err == nil {
+		s += " since " + at.UTC().Format("2 January")
+	}
+	s += ": '" + e.Reason + "'."
+	if e.Rollback {
+		s = jobs.LockedRollbackMessage + " " + s
+	}
+	return s
 }

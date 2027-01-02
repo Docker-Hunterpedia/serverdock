@@ -299,8 +299,8 @@ func runUpgrade(ctx context.Context, e *installEnv, o upgradeOpts) int {
 	if refusedInHostShell(e.Out, e.p("/proc"), "upgrade") {
 		return 1
 	}
-	if e.firewallWaits(ctx) {
-		e.say("serverdock upgrade: %s", textFirewallWaits)
+	if _, text := e.waitingChange(ctx, e.sshGuard()); text != "" {
+		e.say("serverdock upgrade: %s", text)
 		return 1
 	}
 	if refuseUnfinishedRestore("upgrade", e.p(instData), e.Out) {

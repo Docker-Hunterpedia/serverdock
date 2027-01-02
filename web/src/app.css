@@ -1136,6 +1136,16 @@ h2[tabindex='-1']:focus {
 	color: var(--text);
 	font-weight: 600;
 }
+/* A link that a finger has to hit, alone or in a line of words: the 44 px target on a phone. */
+@media (max-width: 56.24rem) {
+	a.tap {
+		display: inline-flex;
+		align-items: center;
+		justify-content: center;
+		min-height: var(--target);
+		min-width: var(--target);
+	}
+}
 /* A page of cards in two columns where there is room for them. */
 .duo {
 	display: grid;

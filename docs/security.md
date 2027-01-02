@@ -378,6 +378,20 @@ Tried by hand as the account on PostgreSQL 17 and 18, outside a read-only transa
 - Turning off never raises rights: nothing the reader owns is given to another role. If it owns something it is shut (no login, no password, no memberships in either direction, no role attributes) and keeps it.
 - Redis has no transactions, limits or connection limit for one user: the account's command list holds no write command.
 
+## Load data (plan 0057)
+
+An uploaded dump is a program. It can run commands in the database's container, and the dialog says so. Signed-in admins only; no token and no AI client; a fresh two-factor code unless the database is empty.
+
+- **Every dump runs with all rights of the database**, custom format too: the account that loads it is a superuser of that database server (Postgres and MongoDB) or `root` of MySQL. A dump from a stranger can make accounts and databases and can run programs in the database's container. The programs run as the database's system user there, never as root, and no dump text reaches a shell of the server. Loading as a lesser role was looked at and not done: ordinary dumps with extensions such as `pg_stat_statements` then fail.
+- The file is read before anything changes. SQL text that runs a shell command, switches or creates a database, or (Postgres) is not from a `pg_dump` with `\restrict` is refused. This catches honest mistakes, not attacks: hostile text can be written so that the reading does not see it.
+- An archive of files brings no setuid or setgid bit, no file capability and no other extended attribute into a volume.
+- What ServerDock itself asks a Postgres database runs with the search path `pg_catalog`. The one session that reads the dump has `public`, in a new, empty database that takes no connections but a superuser's while it is filled (an owner set by hand who is no superuser can lift that limit), and it logs none of its errors: they quote rows, and the database's log is shown to members and given to AI clients. A hostile dump can switch that log on again. MongoDB's log can hold one value of a row when a unique index cannot be built because of duplicates.
+- A database is not opened to the outside while a load of it runs. A state backup made during a load, restored later, ends that load without touching the database.
+- After the load ServerDock asks the database again that it refuses a wrong password, and says when it could not ask.
+- A backup is taken first. Access from outside is turned off and is not turned on by ServerDock again. New and changed accounts and new databases are listed; a dump that ran with all rights can hide from this list.
+- What the database program says is not passed on, because it can quote rows. The page gets a fixed sentence.
+- The upload lies on the server's disk unencrypted until the load ends, or for an hour without use. If its app is deleted, the file goes when the upload or the load that has it ends, and at the latest after that hour or with the next upload.
+- A load says "done" only when the database holds something from a file that had something in it, or says that it cannot tell. Once a load is written down as complete, no restart empties the database.
 ## Server firewall (plan 0050)
 
 The dashboard changes the firewall through the root helper ([ADR 0059](decisions/0059-server-firewall-from-the-dashboard.md)). Only typed values reach root; it finds the SSH ports and ServerDock's own ports itself. The actions are for a signed-in administrator, not for API tokens or AI clients; changing the rules asks for a recent code. A token or AI client with admin scope that may set an app's public port or a port forward still opens that port, because the firewall follows ServerDock's own ports. Accepted risks:
@@ -387,6 +401,16 @@ The dashboard changes the firewall through the root helper ([ADR 0059](decisions
 - Containers and members of your VPN reach every port of the server.
 - Connections that are already open stay open, also an SSH session you did not want.
 - If the old rules cannot be loaded, the server is left open, not locked.
+
+## Security lists and app dependencies (plans 0059 and 0061)
+
+Both are off until an administrator switches them on, in a signed-in session; no token or AI can.
+
+- **What leaves the server.** The vulnerability check only downloads public files (the hosts are named in the dialog); nothing about what is installed is sent. The dependency check sends ecosystem, package name and version of one app to OSV.dev and nothing else ([ADR 0061](decisions/0061-dependency-names-to-osv.md)). A package the file shows to come from elsewhere, or that is not understood, is left out and counted. A `requirements.txt` with anything outside a small strict form (plain line ends, unquoted known options, one requirement or option to a line) sends nothing, because pip could read it in a way ServerDock does not. Private names are sent when the file does not show where they come from (pnpm, Yarn 2 and later, Poetry, requirements.txt, go.mod), and with a lock file at the root of the repository also those of other apps in it. An administrator can name beginnings of names that never leave: they are taken out before the list is stored and counted as not checked, and only a signed-in administrator is told them again.
+- **Downloaded lists and lock files are untrusted.** They are parsed only in a short-lived child process with a memory and time limit, never by a TOML library, so a file made to eat memory costs one failed check. Text from them is cleaned and shown as text.
+- **A lock file is written by whoever can push.** Names and versions pass one strict check before they are sent, stored or shown; a version that holds an address (with a password) is counted and dropped. A file that names another package source sends nothing. The builder copies fixed file names only and refuses a link that leads out of the repository.
+- **A decision is about one repository.** When the app's repository changes, or the state is restored, the check waits for an administrator.
+- **Unknown is not "none".** An old, incomplete, missing or unreadable answer is never shown as "no known problems".
 
 ## Rules (non-negotiable)
 
@@ -427,6 +451,15 @@ On the risks page: [Open items from the Phase 0 review](security-risks.md#open-i
 ### Server updates from the panel (plan 0030, ADR 0028)
 
 On the evidence page: [Server updates from the panel](security-evidence.md#server-updates-from-the-panel-plan-0030-adr-0028).
+
+### SSH protection from the panel (plan 0060, ADR 0060)
+
+A signed-in administrator, with a code from the last 5 minutes, can turn password sign-in off and limit root's sign-in. No API token, AI client or webhook can.
+
+- **T1, a lock-out.** Refused unless an account that can act as root has a key that is sure to work. A stricter setting goes back by itself after 3 minutes (a transient timer, and a unit at boot) unless it is kept. `sudo serverdock ssh reset` is the way out from the console. ServerDock cannot prove that SSH still works from outside the server: Keep asks for a sign-in it saw, or for a tick that says it was not tested. A sign-in from loopback, from an address of the server or from a network of its containers is none. Going back is judged from the files and from whether SSH answers, never from a stored flag, and a way back that failed raises an alert.
+- **T2, a stolen session.** It can make SSH stricter or return it to the server's own setting, which may be weaker. Every change is in the activity log and raises an alert. It cannot write any other line to sshd's settings: root's helper renders the file from two fixed words.
+- **T4, what is told.** The address and account of a guessed password are shown to signed-in administrators only; in `alerts.recent` a token of any scope, and so an AI client, gets a fixed sentence.
+- **Late alerts.** Failed sign-ins are looked at once a day and when the page is opened, so an alert about a guessed password can come up to a day late.
 
 ## Unattended destructive actions
 

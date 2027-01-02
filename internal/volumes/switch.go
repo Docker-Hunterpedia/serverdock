@@ -94,7 +94,7 @@ func (d *Deps) queueSwitch(ctx context.Context, c actions.Call, in SwitchIn) (Sw
 		return SwitchOut{}, err
 	}
 	why := deploy.SwitchUndo
-	if state == "ready" && reason == deploy.SwitchRestore {
+	if state == "ready" && (reason == deploy.SwitchRestore || reason == spareLoad) {
 		why = deploy.SwitchRestore
 	}
 	raw, live, err := deploy.SwitchSnapshot(ctx, d.DB, d.Box, id, deploy.DataSwitch{Reason: why, Volume: in.Volume, FromPart: v.part, ToPart: part})

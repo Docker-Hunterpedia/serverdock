@@ -22,6 +22,7 @@ type OSRelease struct {
 	ID        string // lower case: "ubuntu"
 	IDLike    string // lower case ID_LIKE: "ubuntu debian"
 	VersionID string // "24.04"
+	Codename  string
 	Pretty    string // PRETTY_NAME, for display only
 	Name      string // NAME, the fallback for display when there is no PRETTY_NAME
 }
@@ -54,6 +55,8 @@ func ParseOSRelease(b []byte) OSRelease {
 			r.IDLike = strings.ToLower(v)
 		case "VERSION_ID":
 			r.VersionID = v
+		case "VERSION_CODENAME":
+			r.Codename = strings.ToLower(v)
 		case "PRETTY_NAME":
 			r.Pretty = v
 		case "NAME":

@@ -86,7 +86,7 @@ Several jobs waiting for one app become one. Going back to an earlier deploy cou
 
 **One check for all formats**, after the reader and again in the OSV client: a strict pattern and length for each ecosystem's names, and for versions letters, digits and `. + - _ ~ !`, at most 128 (no `/`, `:`, `@` or space). What does not pass is counted as "not checked" and is never sent, stored, logged or shown. "Fixed in" versions from OSV pass the same check; ids match `^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$` **before** they go into a request path.
 
-**Another package source.** `requirements.txt` with `--index-url`, `-i`, `--extra-index-url` or `--find-links` other than PyPI's: **nothing** is sent, and the page says "This file uses another package source". The address is never shown or stored. In `go.mod` the file's own module, modules under the same host and owner as the app's repository, and replaced modules are not sent; the dialog of a Go app says that names of private modules are sent.
+**Another package source.** `requirements.txt` with `--index-url`, `-i`, `--extra-index-url` or `--find-links` other than PyPI's: **nothing** is sent, and the page says "This file uses another package source". The address is never shown or stored. Since the third security review the file is read only in a strict form (lines ending in `\n` or `\r\n` and no other control character, valid UTF-8, no other encoding named; a comment, one requirement, or known options without quotes, backslashes or `$`; a line is continued only for the `--hash` lines of `pip-compile`). Anything else: nothing is sent, and the page says "cannot read this file safely". In `go.mod` the file's own module, modules under the same host and owner as the app's repository, and replaced modules are not sent; the dialog of a Go app says that names of private modules are sent.
 
 Small readers of our own in `internal/lockfile`, no new dependency, run in the child. At most 5,000 packages; more is "too large", not a part of the list.
 
@@ -115,7 +115,7 @@ Small readers of our own in `internal/lockfile`, no new dependency, run in the c
 | Off | "Not checked", never "No problems" |
 | No lock file | "No lock file in <folder>. Commit one to use this" |
 | File not readable or of an unknown version | "Could not be read", with the file's name and no content |
-| Git refuses | "The repository could not be read", with the time of the last good check |
+| Git refuses | "The repository could not be read, or its server did not answer", with the time of the last good check |
 | OSV not reachable | Last findings, "Last asked 2 days ago" |
 | Last good answer over 3 days old | "Unknown", old findings marked old |
 | A newer deploy is not checked yet | "These results are for deploy 41. Deploy 42 is being checked" |
@@ -164,7 +164,7 @@ Texts from OSV are cleaned, shown as text and marked untrusted in MCP answers. L
 |---|---|---|---|
 | T1 | Names of private packages become known | Off by default, D1's text, other registries left out, name and version checks | Files that do not name the registry, and private npm packages on `registry.npmjs.org` itself |
 | T2 | Google learns what an app runs, with its known holes, and the server's address | The same; nothing else is sent | This is the price of the check, said in the dialog |
-| T3 | A lock file built to eat memory (whoever can push writes it) | Parsed only in the child; no TOML library; caps, depth, package and time limits | One failed check |
+| T3 | A lock file built to eat memory (whoever can push writes it) | Parsed only in the child; no TOML library; caps, depth, package and time limits; at most 5,000 problems in one check | One failed or incomplete check |
 | T4 | A link in the repository to a secret of the builder | The refusal of `readconfig.go`, tested for each name | — |
 | T5 | False or hostile text from OSV | Cleaned, text only, untrusted mark | A misleading sentence |
 | T6 | Forks | Previews are never checked | — |
@@ -254,3 +254,40 @@ Plan 0059 S2 (shared `fetch`) and S3 (child, limits, unit check) come first. CIS
 | 6: one text threw the answer away | findings and `asked_at` are written first, each text as it arrives, one that fails is skipped, reading stops 30 s before the job's limit, the alert is looked at after; `deps.TestTextsStopBeforeTheJobsLimit`, `TestOneTextThatCannotBeReadHidesNothing` |
 | 7: priority | `low_priority = 1` |
 | 9: alert tests | `deps.TestSwitchingOffClosesTheAlert` and the alert assertions beside it |
+
+## Second review (security, 2026-12-30)
+
+| Point | Where solved |
+|---|---|
+| 1: `requirements.txt` leaked with a BOM, a last line ending in `\`, a comment ending in `\` | `lockfile/lines.go`: the BOM is cut, the held line is read at the end, a comment is never continued, and every line is also looked at by itself; `TestReaders` |
+| 2: a saved folder counted as what runs | the folder of the build that made the running image (`builds.source_dir`), else the saved one; `deps.TestAFolderThatIsNotDeployedDoesNotCount` |
+| 3: two tests proved nothing | `security.TestTheAlertNeedsNoUpdateCheck` (nothing on CISA's list, and a Pro fix); `deps.TestNothingCheckedIsNeverNoProblems` looks on three days |
+| 4: Ubuntu's list could change form silently | the parts must point at each other, and one vulnerability with a CVE must lead to a test of the file; `vuln.TestAListOfAnotherFormIsRefused`. The five releases' real lists were accepted |
+| dialog | one sentence more, Poetry named |
+| recommended: names that are never sent | `dependencies.set` takes `never_send` (at most 20 beginnings), stored in `dependency_checks`, applied before the list is stored, counted as not checked, kept through a restore and a new repository; `deps.TestNamesThatStayHereAreNeverSent` |
+| should | an app that no longer builds from Git closes its alert (since the third review: only once a deploy no longer runs what was built from Git) and can be switched off; tests for the disk reserve, old `read-*` folders, an unread file, unfinished dpkg states and `CISARead`; a pnpm proof ends with its entry |
+
+## Third review (security, 2026-12-31)
+
+| Point | Where solved |
+|---|---|
+| required 1: `requirements.txt` could name an index unseen (other line ends, quoted or split options) | the strict form (`lockfile/lines.go`): anything outside it sends nothing, "cannot read this file safely"; `lockfile.TestARequirementsFileOutsideTheStrictFormSendsNothing`, `TestARandomlyHiddenIndexIsNeverMissedSilently`. Also checked once against pip 24.0's parser with 300,000 random files: none that it read named an index to pip |
+| required 2: removing the Git source closed the alert of the running build | the alert stays until a deploy no longer runs a Git build, and the page says so; `deps.TestTheAlertStaysWhileTheGitBuildStillRuns` |
+| required 3 | plan 0059 |
+| 1: `never_send` shown to every reader | only a signed-in administrator; `deps.TestOnlyASignedInAdministratorIsToldWhatIsNeverSent` |
+| 2: PyPI runs of `-_.` in a beginning | joined; `deps.TestNamesThatStayHereAreNeverSent` |
+| 3: `replace(` in `go.mod` | read; `TestReaders` |
+| 4: `-r` | named in the guide |
+| 5: a slow long continuation | lines are no longer joined |
+| 6: an OSV answer with another word for problems | a result with an unknown field is no answer; `deps.TestAnAnswerWithAnotherWordForProblemsIsNotAnAnswer` |
+| 7: folder of a build row that was removed | open: after more than 50 newer builds the saved folder is used. It needs the folder in the deploy snapshot |
+
+## Fourth review (security, 2026-12-31) and systems review of the code
+
+| Point | Where solved |
+|---|---|
+| security should 1: `--trusted-host` with a private host | counts as another source; `lockfile.TestReaders` |
+| security should 3: an escaped path in a `replace` of `go.mod` | read as Go reads it; `TestReaders` |
+| systems 6: no total limit on findings | 5,000 in one check, then incomplete and nothing more is asked; `deps.TestTheProblemsOfOneCheckHaveALimit` |
+| systems optional: clock, words | an answer stamped ahead of the clock is old (`deps.TestAnAnswerFromAheadOfTheClockIsOld`); "or its server did not answer" |
+| security minor 7: folder after more than 50 newer builds | **open**: the fix is the folder in the deploy snapshot |

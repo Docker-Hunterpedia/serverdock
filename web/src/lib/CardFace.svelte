@@ -68,6 +68,7 @@
 	{#if quiet}<span class="sr" id="{uid}-uses">Uses {uses.map((u) => u.to).join(' and ')}</span>
 	{:else}<p class="uses">Uses {#each uses as u, i (u.to)}{i ? ', ' : ''}<b title={u.names.join(', ')}>{u.to}</b>{/each}</p>{/if}
 {/if}
+{#if s.lock}<p class="lockmark"><Icon name="lock" /> Locked</p>{/if}
 {#if problem}<p class="why"><StatusIcon name="warn" /> {problem}</p>{/if}
 <p class="last">
 	{#if l}
@@ -150,6 +151,15 @@
 		margin: 0;
 		font-size: 0.8125rem;
 		overflow-wrap: anywhere;
+	}
+	.lockmark {
+		display: flex;
+		align-items: center;
+		gap: 0.375rem;
+	}
+	.lockmark :global(.icon) {
+		width: 1rem;
+		height: 1rem;
 	}
 	.addr {
 		display: flex;

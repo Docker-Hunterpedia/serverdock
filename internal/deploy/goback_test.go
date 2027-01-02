@@ -235,6 +235,11 @@ func TestGoBackPlanNamesWhatDiffers(t *testing.T) {
 		}
 		return res.(GoBackPlanOut)
 	}
+	// What pushes proved and showed (plan 0066) differs after a move, and nobody changed it.
+	for id, proof := range map[int64]any{m.old: "x", newID: nil} {
+		mustExec(t, m.st, `INSERT INTO git_sources(service_id, kind, repo_url, branch, auto_deploy, created_at, updated_at, push_proven_at, seen_sha)
+			VALUES (?, 'git', 'https://git.example.com/acme/app', 'main', 1, 'x', 'x', ?, ?)`, id, proof, proof)
+	}
 	if out := plan(); !out.Ready || len(out.Ticks) != 0 || len(out.Notes) != 1 || out.Service != "p/web" || out.Moved != "p-2/web" {
 		t.Fatalf("right after the move: %+v", out)
 	}

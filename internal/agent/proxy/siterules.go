@@ -4,7 +4,6 @@ import (
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/binary"
-	"html"
 	"maps"
 	"net/http"
 	"net/netip"
@@ -70,7 +69,9 @@ func (e *siteRules) answer(w http.ResponseWriter, r *http.Request, visit Visit) 
 		return false
 	}
 	if e.maintenance {
-		writeMaintenance(w, r, e.message)
+		msg := e.maintenanceText()
+		w.Header().Set("X-Content-Type-Options", "nosniff")
+		writeUnavailable(w, r, awayMaintenance, http.StatusServiceUnavailable, msg+"\n", "300")
 		return true
 	}
 	if len(e.logins) > 0 {
@@ -90,6 +91,14 @@ func (e *siteRules) answer(w http.ResponseWriter, r *http.Request, visit Visit) 
 	return false
 }
 
+// maintenanceText is the owner's message, or ServerDock's own words.
+func (e *siteRules) maintenanceText() string {
+	if e.message == "" {
+		return defaultMaintenance
+	}
+	return e.message
+}
+
 func trimPath(p string) string {
 	if t := strings.TrimRight(p, "/"); t != "" {
 		return t
@@ -106,27 +115,6 @@ func redirectCode(permanent bool) int {
 }
 
 const defaultMaintenance = "We're doing some maintenance and will be back soon."
-
-func writeMaintenance(w http.ResponseWriter, r *http.Request, msg string) {
-	if msg == "" {
-		msg = defaultMaintenance
-	}
-	h := w.Header()
-	h.Set("Cache-Control", "no-store")
-	h.Set("Retry-After", "300")
-	h.Set("X-Content-Type-Options", "nosniff")
-	if !strings.Contains(r.Header.Get("Accept"), "text/html") {
-		h.Set("Content-Type", "text/plain; charset=utf-8")
-		w.WriteHeader(http.StatusServiceUnavailable)
-		_, _ = w.Write([]byte(msg + "\n"))
-		return
-	}
-	h.Set("Content-Type", "text/html; charset=utf-8")
-	h.Set("Content-Security-Policy", "default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'none'")
-	w.WriteHeader(http.StatusServiceUnavailable)
-	_, _ = w.Write([]byte(`<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex"><title>Down for maintenance</title><style>:root{color-scheme:light dark}body{margin:0;min-height:100vh;display:grid;place-items:center;font:1.125rem/1.6 system-ui,sans-serif}main{max-width:34rem;padding:2rem}h1{font-size:1.5rem;margin:0 0 .5rem}p{margin:0;white-space:pre-line}</style></head><body><main><h1>Down for maintenance</h1><p dir="auto">` +
-		html.EscapeString(msg) + `</p></main></body></html>`))
-}
 
 // ---- logins (HTTP Basic) ----
 

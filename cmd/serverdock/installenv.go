@@ -125,6 +125,10 @@ type installEnv struct {
 	Hook      func(step string) error
 	AfterCopy func(tmpPath string)
 	Log       func(string)
+	// SSHBanner asks an address for SSH's banner and Mono is CLOCK_MONOTONIC; both nil on a
+	// server, set by tests (plan 0060).
+	SSHBanner func(ctx context.Context, address string) bool
+	Mono      func() int64
 }
 
 func (e *installEnv) p(abs string) string { return filepath.Join(e.Root, abs) }

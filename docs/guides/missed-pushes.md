@@ -1,12 +1,43 @@
 # Pushes missed while ServerDock was down
 
-A push that arrives while ServerDock is down, for example during its own update, is lost unless the Git host (GitHub, GitLab or the like) sends it again. After each start ServerDock looks once for what it may have missed and tells you. **It builds and deploys nothing by itself.** You find the notice on **Projects** in the menu, and on the app's page.
+A push that arrives while ServerDock is down, for example during its own update, is lost unless the Git host (GitHub, GitLab or the like) sends it again. Two to three minutes after each start, ServerDock asks each Git host for the newest commit of the branches it watches. A commit is one saved change in Git.
 
-Two to three minutes after a start, ServerDock asks each Git host for the newest commit of the branches it watches. A commit is one saved change in Git.
+Where pushes were already shown to deploy an app, ServerDock **builds and deploys the newest commit by itself**. Otherwise it only tells you, on **Projects** in the menu and on the app's page, and you press **Deploy**.
 
 **You need:** an app built from git with automatic builds on, and an administrator to see the notice on **Projects**.
 
 **It takes** a minute for each app.
+
+## What is caught up by itself
+
+All of these must be true. If one is not, the commit is only shown.
+
+- Automatic builds are on.
+- A push of this repository and branch reached the app less than 30 days ago, through the GitHub App or the app's webhook. One push to the GitHub App proves at most 20 apps of a repository and branch, the ones it builds.
+- Since that push the repository, the branch, the automatic builds switch and the webhook have not been changed, the GitHub App was not disconnected, the app was not copied or moved, ServerDock was not restored, and it was not away for more than 24 hours.
+- The Git host confirmed that it is still the same repository.
+- What runs and what was built last are ordinary builds of the branch. A version you rolled back to, an image, a promoted version, a sent folder or a commit you named is never replaced.
+- The app is not stopped, locked, held after a restore or part of a move.
+
+A commit message can ask for no build (`[skip ci]`). ServerDock then builds nothing. Where all of the above is true, it notes the commit and does not show it.
+
+Each commit is tried once. A failed build is not repeated.
+
+A catch-up uses up that proof. ServerDock catches the app up again only after another push has arrived.
+
+When a build or a deploy is running, or the app's server or the Git host does not answer, ServerDock looks once more five minutes later. After a restart that follows within ten minutes of the last look, the next look waits until those ten minutes have passed.
+
+## See what was caught up
+
+In the menu, press **Projects**, open the services and press the app's name. Press the **Deploys** tab (1), then **Builds** (2). In **Started by**, the build says **Caught up after a restart: no delivery was received** (3). It waits behind builds you or a push start.
+
+![The Builds page of web. Highlighted: 1, the Deploys tab; 2, Builds; 3, the text Caught up after a restart: no delivery was received.](images/missed-pushes-9-caught-up.webp)
+
+If you roll back or choose another version while it builds, it is not deployed and the build fails with **You chose another version meanwhile.**
+
+To stop automatic deploys, clear **Build automatically** in **Edit source**. This also stops the deploys that a push starts. There is no switch for catching up alone. Removing the webhook only at the Git host does not tell ServerDock, which may then catch up once more.
+
+A restore of a snapshot of the whole server that is less than a day old cannot be told from a restart, so ServerDock may catch up after it.
 
 ## See and deploy what was missed, step by step
 
@@ -42,7 +73,7 @@ Use **Deploy**, or send the delivery again from the webhook's page at the Git ho
 
 ## Is it still the same repository?
 
-A repository's name can pass to somebody else. ServerDock therefore keeps the repository's fixed ID, which it learns from a push that your webhook's secret or the GitHub App has verified, and compares it where the host shows it.
+A repository's name can pass to somebody else. ServerDock therefore keeps the repository's fixed ID, which it learns from a push that your webhook's secret or the GitHub App has verified, and compares it where the host shows it. The ID is what your Git host says: whoever takes control of a self-hosted Git server can answer any ID.
 
 ### When it could not check
 
@@ -75,7 +106,7 @@ The page says that the host could not be asked, and why: no answer, the host is 
 
 ![A line on the page of web, highlighted: ServerDock could not ask git.example.com about new commits, no answer.](images/missed-pushes-7-not-asked.webp)
 
-ServerDock does not try again by itself until its next start. The repositories are asked one after another, for at most four minutes in all; what was not reached is asked first the next time.
+After the one further look five minutes later, ServerDock does not try again until its next start. The repositories are asked one after another, for at most four minutes in all; what was not reached is asked first the next time.
 
 | What you see | What to do |
 |---|---|

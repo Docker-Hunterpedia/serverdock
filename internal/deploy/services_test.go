@@ -972,9 +972,11 @@ func TestServiceActionRiskAndScopeTable(t *testing.T) {
 		"internal_ca.get": {actions.RiskRead, actions.ScopeAdmin}, "internal_ca.create": {actions.RiskMutate, actions.ScopeAdmin},
 		"internal_ca.replace": {actions.RiskMutate, actions.ScopeAdmin}, "internal_ca.remove": {actions.RiskDestructive, actions.ScopeAdmin},
 		"internal_ca.confirm": {actions.RiskMutate, actions.ScopeAdmin}, "internal_ca.confirm_server": {actions.RiskMutate, actions.ScopeAdmin},
+		// Plan 0074: setting and lifting a deploy lock are a signed-in person's.
+		"services.lock_deploys": {actions.RiskMutate, actions.ScopeWrite}, "services.unlock_deploys": {actions.RiskMutate, actions.ScopeWrite},
 	}
 	sensitive := map[string]bool{"services.set_volumes": true, "services.auto_update_set": true, "services.auto_update_resume": true, "services.file_reveal": true, "projects.clone": true, "environments.create": true, "databases.open_access": true, "services.confirm_restored": true, "internal_ca.create": true, "internal_ca.replace": true, "internal_ca.remove": true, "internal_ca.confirm": true, "internal_ca.confirm_server": true, "moves.copy": true}
-	sessionOnly := map[string]bool{"databases.open_access": true, "services.confirm_restored": true, "internal_ca.create": true, "internal_ca.replace": true, "internal_ca.remove": true, "internal_ca.confirm": true, "internal_ca.confirm_server": true, "moves.move": true, "moves.go_back": true, "moves.copy": true, "projects.delete": true}
+	sessionOnly := map[string]bool{"databases.open_access": true, "services.confirm_restored": true, "internal_ca.create": true, "internal_ca.replace": true, "internal_ca.remove": true, "internal_ca.confirm": true, "internal_ca.confirm_server": true, "moves.move": true, "moves.go_back": true, "moves.copy": true, "projects.delete": true, "services.lock_deploys": true, "services.unlock_deploys": true}
 	for name, w := range want {
 		info, ok := g.reg.Lookup(name)
 		if !ok || info.Risk != w.risk || info.Scope != w.scope || info.Sensitive != sensitive[name] || info.SessionOnly != sessionOnly[name] || info.System != "" {

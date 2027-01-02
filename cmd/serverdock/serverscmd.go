@@ -24,7 +24,7 @@ import (
 // serversMain implements `serverdock servers list | add NAME | revoke NAME` (plan
 // 0028 D8). list reads the database read-only, so it works beside a running
 // server. add and revoke write it, so they need the server stopped (it holds the
-// data-directory lock): with the server running, the panel's Settings › Servers
+// data-directory lock): with the server running, the panel's Servers
 // page does the same. Exit codes: 0 done, 1 refused or failed, 2 usage.
 func serversMain(args []string, stdout, stderr io.Writer) int {
 	const use = "usage: serverdock servers list [--data DIR] | add NAME [--expires 1h] [--reenroll] [--server URL] [--data DIR] | revoke NAME [--data DIR] | install --ssh USER@HOST --server URL --ca-fingerprint FP --enroll-token-file FILE [--host-key SHA256:...] [--proxy]"
@@ -111,7 +111,7 @@ func serversMain(args []string, stdout, stderr io.Writer) int {
 	stor, err := store.Open(ctx, *data)
 	if err != nil {
 		if errors.Is(err, store.ErrLocked) {
-			fmt.Fprintf(stderr, "serverdock servers %s: ServerDock is running; use Settings > Servers in the panel, or stop the server first\n", cmd)
+			fmt.Fprintf(stderr, "serverdock servers %s: ServerDock is running; use the Servers page in the panel, or stop the server first\n", cmd)
 		} else {
 			fmt.Fprintln(stderr, "serverdock servers:", err)
 		}
@@ -199,7 +199,7 @@ func readCAFingerprint(data string) (string, error) {
 
 func printServers(w io.Writer, rows []servers.Server) {
 	if len(rows) == 0 {
-		fmt.Fprintln(w, "No servers. Add one with: serverdock servers add NAME (or Settings > Servers in the panel).")
+		fmt.Fprintln(w, "No servers. Add one with: serverdock servers add NAME (or use the Servers page in the panel).")
 		return
 	}
 	tw := tabwriter.NewWriter(w, 0, 4, 2, ' ', 0)

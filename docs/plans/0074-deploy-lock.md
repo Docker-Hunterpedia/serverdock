@@ -1,6 +1,6 @@
 # Plan 0074 — Deploy lock for a service (Phase 3B: B13)
 
-**Status:** DRAFT, for review. Planned now, built in v0.4.0; nothing of it goes into v0.3.0. **Author:** AI · **Date:** 2026-12-30
+**Status:** systems review worked in on 2027-01-02 ([last section](#changes-of-the-systems-review-2027-01-02), which wins over older text); security review worked in the same day. **APPROVED.** Built in v0.4.0. **Author:** AI · **Date:** 2026-12-30
 **Parent:** [plan 0048](0048-phase-3.md), B13. **Builds on:** [plan 0052](0052-stop-and-start.md) (merged), plans 0021, 0038, 0044, 0046. **Touches:** [0066](0066-missed-pushes.md) part 2 and [0070](0070-deploy-on-a-tag-and-branch-previews.md).
 
 The maintainer: *"Deploy lock per service, with a reason and who set it. While it is on, pushes, webhooks, image updates and deploys by hand are refused or held with that reason. Restart, stop, and a rollback by an administrator still work. Show it on the service page and in MCP."*
@@ -157,3 +157,25 @@ New `docs/guides/deploy-lock.md` with its entry in `site/src/data/guides.ts` and
 **Risks:** Go back after a move is refused while locked, also in an emergency: an administrator lifts the lock first. People may expect the refused push to go live after lifting: the question says first that nothing is deployed.
 
 **Question for the maintainer:** **May members lock, and lift what a member locked?** Recommended, and planned: yes, as with Stop. The other choice is administrators only; it is one line in `member.go` and one in the guide.
+
+## Changes of the systems review (2027-01-02)
+
+**This section wins over the text above.** Decided by the maintainer on 2027-01-02: members may lock, and lift what a member locked; only administrators lift an administrator's lock.
+
+1. **D5.** `lock_deploys` by a member on a service an administrator locked is refused, checked in the write transaction; nothing of the lock changes. So a member can never turn an administrator's lock into their own. The model is `jobs/stop.go`.
+2. **D3.** `jobs.LockedError` also satisfies `errors.As` for `*actions.UserError` with the fixed text, so hooks, `queueBuilt` and `queueFrom` need no case of their own. `deploy/autoupdate_run.go` maps it to `errAutoUpdateSkip`, or an update would count a failure.
+3. **D4, running build.** Its deploy is refused as it is queued. The build ends failed: "the image was built but its deploy could not be queued: the service is locked". A later Deploy builds again. No image is kept for reuse.
+4. **D4, running deploy.** A retry of a deploy that was running when the lock was set is part of that deploy and runs. All other queued work is cancelled.
+5. **Refused push.** `refused_push_locked` is set and cleared in `deploy/refusedpush.go` (the `CASE` and the `WHERE`, which matches only held, stopped and moved today), in `clearRefusedPush` and in both statements of `deploy/moverun.go`; it is read in `services.go`; `copycolumns_test.go` names it. `refused_push_reason` stays NULL for a lock.
+6. **Compose, template update, sign-up, pooler.** They leave a service alone before they queue, through `deploy.IsStopped`. It becomes `KeptBack(ref)`, which answers stopped or locked, and these four use it. The check in the transaction still decides.
+7. **Migration.** After `0043`; the number is taken at the merge.
+8. **Cut:** refusing a change request when it is asked for (the approval already refuses). The dialog has one fixed sentence instead of a list; the result of `lock_deploys` says what was cancelled and what still runs.
+9. **`serverdock up`** is refused before the folder is received, and again when it is queued.
+
+### Security review (2027-01-02, approved with these)
+
+1. **D6.** `LockedError.Error()` and its `UserError` message never hold the reason or the name. Only the REST error writer (`api/rest.go`) adds them, by `errors.As` on `*jobs.LockedError`. No code chooses by the kind of actor. MCP, hooks, jobs and the log use `Error()`.
+2. **D6.** The length is at most 200 characters, and `CleanText(reason, 800)` returns it unchanged: that function counts bytes, and an Arabic reason needs more of them.
+3. **D7.** The command line leaves out the reason and the name when `CI` is set: a job's log may be public.
+
+Tests must also prove: a marker used as the reason is absent from every MCP error, also for a token with write scope, and from hook answers, job errors, deploy rows, alerts and commit statuses; a token, an admin-scope token and an OAuth client cannot set, change or lift a lock; a member cannot lock again or lift when an administrator locked between the page load and the click; a member's rollback and a forgotten `ByAdmin` are refused.

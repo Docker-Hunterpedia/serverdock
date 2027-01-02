@@ -94,7 +94,14 @@ The window says **ServerDock is updated** only when the new version answers and 
 
 While the disk is full, your sites can be unreachable. If it stays full for more than about 10 minutes during an update, ServerDock can go back to the version you had, even though the new one was fine; update again afterwards.
 
-A server installed with 0.2.1 or older gives up sooner until you have run **Check everything > Repair ServerDock**, or `sudo serverdock upgrade --reinstall`, after the update.
+### A server installed with 0.2.1 or older
+
+Such a server gives up sooner until ServerDock's own files are renewed. Do this once after the update, in this order:
+
+1. Turn on the server buttons. Where the page **Check everything** shows a command and no button, run `sudo serverdock host-jobs enable` on the server.
+2. Press **Repair ServerDock** in the **Server** menu of **This server**.
+
+Without the buttons, run `sudo serverdock upgrade --reinstall` on the server instead.
 
 ## If the window says this install cannot update itself
 

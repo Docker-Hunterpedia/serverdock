@@ -1402,7 +1402,7 @@ func (e *Engine) Notice(a Alert) { e.Raise(a) }
 
 // AlertOut is one alert row.
 type AlertOut struct {
-	Kind        string   `json:"kind" doc:"deploy_failed, service_unhealthy, high_memory, high_cpu, disk_low, cert_expiring, cleanup_failed, update_available, backup_failed, restore_test_failed, task_failed, shield, host_restart, host_update, server_offline, server_instance_changed, server_cert_expiring, server_session_takeover, server_old_cert_in_use, person_joined, admin_added, auto_update, auto_update_policy, dns_token_failed, dns_revoked_server, dns01_refused, tunnel_down, server_certs_unchecked, internal_ca_ending, internal_ca_confirm, dns_restore_hold, server_access or networks_not_applied (host_restart: the check after a Docker or server restart; host_update: a server update from the panel failed)"`
+	Kind        string   `json:"kind" doc:"deploy_failed, service_unhealthy, high_memory, high_cpu, disk_low, cert_expiring, cleanup_failed, update_available, backup_failed, restore_test_failed, task_failed, shield, host_restart, host_update, server_offline, server_instance_changed, server_cert_expiring, server_session_takeover, server_old_cert_in_use, person_joined, admin_added, auto_update, auto_update_policy, dns_token_failed, dns_revoked_server, dns01_refused, tunnel_down, server_certs_unchecked, internal_ca_ending, internal_ca_confirm, dns_restore_hold, server_access, networks_not_applied, ssh_guessed or ssh_failed (host_restart: the check after a Docker or server restart; host_update: a server update from the panel failed)"`
 	Service     string   `json:"service,omitempty" doc:"<project>/<service>, when the alert is about one service"`
 	Title       string   `json:"title"`
 	Detail      string   `json:"detail,omitempty"`
@@ -1459,6 +1459,11 @@ func Register(r *actions.Registry, db *store.Store) {
 				}
 				if a.Kind == KindAdoption && !full {
 					a.Detail = "Open Docker, then Adopt running containers, in the panel."
+				}
+				// Who signed in from where with a guessed password is the administrator's (plan 0060).
+				// No token gets it, whatever its scope: an AI client may hold it.
+				if a.Kind == KindSSHGuessed && (!full || c.Actor.Kind() == actions.KindToken) {
+					a.Detail = "Open ShieldDock, then SSH protection, in the panel."
 				}
 				a.Handled = a.SendState == SendDigest
 				a.NeedsAction = quiet == 0 && !a.Handled

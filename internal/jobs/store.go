@@ -64,7 +64,7 @@ func (n NewJob) validate() error {
 		if n.LockKey != AdoptLockKey {
 			return invalid("the lock key of an adoption must be " + AdoptLockKey)
 		}
-	case KindDeploy, KindRestart, KindServiceDelete, KindServiceStop, KindServiceStart, KindBuild, KindBackup, KindRestore, KindVolumeBackup, KindVolumeRestore:
+	case KindDeploy, KindRestart, KindServiceDelete, KindServiceStop, KindServiceStart, KindBuild, KindBackup, KindRestore, KindVolumeBackup, KindVolumeRestore, KindDatabaseLoad, KindVolumeLoad:
 		if !lockKeyRe().MatchString(n.LockKey) {
 			return invalid("lock key must be service:<id>")
 		}
@@ -234,7 +234,7 @@ func (s *Store) Enqueue(ctx context.Context, n NewJob) (int64, error) {
 			return err
 		}
 		// Plan 0052: a restore needs the service running.
-		if n.Kind == KindRestore || n.Kind == KindVolumeRestore {
+		if n.Kind == KindRestore || n.Kind == KindVolumeRestore || n.Kind == KindDatabaseLoad || n.Kind == KindVolumeLoad {
 			if err := refuseStoppedLock(ctx, tx, n.LockKey); err != nil {
 				return err
 			}
@@ -258,6 +258,9 @@ type NewDeploy struct {
 	Settings       Settings // timeout_s is derived from these
 	Actor          Actor
 	Confirm        string
+	// ByAdmin is Actor.Admin() of who asks. It only lets a rollback past a deploy lock; left
+	// out, a locked service refuses (plan 0074).
+	ByAdmin bool
 	// InTx, if set, runs inside the enqueue's write transaction before anything
 	// is inserted; an error from it rolls everything back. services.deploy uses it
 	// to record the new image reference in the same transaction as the deploy.
@@ -268,6 +271,9 @@ type NewDeploy struct {
 	// in process only and is in the input of no action.
 	After []int64
 	// preview marks a deploy of the preview path (preview.go).
+	// Low puts the job after what a person or a push asked for (a caught-up build's deploy,
+	// plan 0066).
+	Low     bool
 	preview *PreviewStep
 }
 
@@ -351,6 +357,10 @@ func (s *Store) enqueueDeployTx(ctx context.Context, tx *sql.Tx, n NewDeploy) (E
 			return out, err
 		}
 	}
+	// After InTx, so that a service that is stopped and locked says first that it is stopped.
+	if err := RefuseLocked(ctx, tx, n.ServiceID, n.Kind, n.ByAdmin); err != nil {
+		return out, err
+	}
 	if err := pruneFinished(ctx, tx, now); err != nil {
 		return out, err
 	}
@@ -381,7 +391,7 @@ func (s *Store) enqueueDeployTx(ctx context.Context, tx *sql.Tx, n NewDeploy) (E
 	}
 	out.JobID, err = insertJob(ctx, tx, NewJob{
 		Kind: KindDeploy, LockKey: lock, Actor: n.Actor, Confirm: n.Confirm, Payload: payload, adoption: n.Adoption,
-		MaxAttempts: attempts, TimeoutS: timeoutS, low: n.preview != nil,
+		MaxAttempts: attempts, TimeoutS: timeoutS, low: n.preview != nil || n.Low,
 	}, now)
 	if err != nil {
 		return out, err

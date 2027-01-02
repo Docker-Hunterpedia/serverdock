@@ -34,6 +34,7 @@ import (
 
 	"github.com/Docker-Hunterpedia/serverdock/internal/agent"
 	"github.com/Docker-Hunterpedia/serverdock/internal/build"
+	"github.com/Docker-Hunterpedia/serverdock/internal/jobs"
 	"github.com/Docker-Hunterpedia/serverdock/internal/netpolicy"
 	"github.com/Docker-Hunterpedia/serverdock/internal/secretbox"
 	"github.com/Docker-Hunterpedia/serverdock/internal/sources/gitrefs"
@@ -530,10 +531,14 @@ func (a *App) Status(ctx context.Context) (Status, error) {
 }
 
 // Disconnect forgets the app (its keys). The app itself stays on GitHub until the
-// owner deletes it there.
+// owner deletes it there. No push can arrive through it any more, so what its pushes
+// proved and showed ends with it (plan 0066 E1).
 func (a *App) Disconnect(ctx context.Context) error {
 	return a.DB.WriteTx(ctx, func(tx *sql.Tx) error {
-		_, err := tx.ExecContext(ctx, `DELETE FROM github_app WHERE id = 1`)
+		if _, err := tx.ExecContext(ctx, `DELETE FROM github_app WHERE id = 1`); err != nil {
+			return err
+		}
+		_, err := tx.ExecContext(ctx, `UPDATE git_sources SET push_proven_at = NULL, seen_sha = NULL WHERE kind = 'github'`)
 		return err
 	})
 }
@@ -567,7 +572,8 @@ func (a *App) Push(ctx context.Context, h http.Header, body []byte) ([]webhook.C
 	if h.Get("X-GitHub-Event") == "pull_request" {
 		return a.pull(ctx, "github:"+strconv.FormatInt(c.appID, 10), delivery, body)
 	}
-	if err := a.Cache.Add(ctx, "github", delivery, webhook.GitHubReplayTTL, webhook.GitHubQuota, a.now()); err != nil {
+	// The signature does not cover the delivery id, so the body is remembered too.
+	if err := a.Cache.AddAll(ctx, "github", webhook.DeliveryIDs(delivery, body), webhook.GitHubReplayTTL, webhook.GitHubQuota, a.now()); err != nil {
 		return nil, err
 	}
 	if h.Get("X-GitHub-Event") != "push" {
@@ -601,12 +607,17 @@ func (a *App) Push(ctx context.Context, h http.Header, body []byte) ([]webhook.C
 	if !ok || p.Deleted || p.After == zeroSHA || build.ValidBranch(branch) != nil || build.ValidCommit(p.After) != nil {
 		return nil, nil // a tag, a deleted branch, or an odd name: nothing to build
 	}
-	if webhook.SkipsBuild(p.Head.Message) {
-		return nil, nil // the commit asks for no build
-	}
 	repo, err := build.ValidGitHubRepo(p.Repo.FullName)
 	if err != nil {
 		return nil, nil
+	}
+	skip := webhook.SkipsBuild(p.Head.Message)
+	// Plan 0066 E1: pushes of this branch reach these apps, also one that starts nothing.
+	if err := a.provePushes(ctx, repo, branch, p.Installation.ID, p.After, skip); err != nil {
+		return nil, err
+	}
+	if skip {
+		return nil, nil // the commit asks for no build
 	}
 	rows, err := a.DB.R.QueryContext(ctx, `SELECT pr.name, s.name FROM git_sources g JOIN services s ON s.id = g.service_id JOIN projects pr ON pr.id = s.project_id
 		WHERE g.kind = 'github' AND g.github_repo = ? AND g.branch = ? AND g.auto_deploy = 1 AND g.github_installation = ? ORDER BY s.id`,
@@ -647,6 +658,20 @@ func (a *App) learnRepo(ctx context.Context, repo string, installation int64, id
 	return a.DB.WriteTx(ctx, func(tx *sql.Tx) error {
 		_, err := tx.ExecContext(ctx, `UPDATE git_sources SET repo_id = ?1, repo_warning = NULL, repo_warning_at = NULL
 			WHERE kind = 'github' AND github_repo = ?2 AND github_installation = ?3 AND (repo_id IS NOT ?1 OR repo_warning IS NOT NULL)`, id, repo, installation)
+		return err
+	})
+}
+
+// provePushes writes that a verified push of the branch arrived, for the apps that a push
+// builds: the first maxAppsPerPush with automatic builds on, in Push's order. A commit that
+// asks for no build is also handled, for every app of the branch: no later start builds it.
+func (a *App) provePushes(ctx context.Context, repo, branch string, installation int64, commit string, skipped bool) error {
+	return a.DB.WriteTx(ctx, func(tx *sql.Tx) error {
+		_, err := tx.ExecContext(ctx, `UPDATE git_sources SET seen_sha = CASE WHEN ?2 THEN ?3 ELSE seen_sha END,
+			push_proven_at = CASE WHEN service_id IN (SELECT service_id FROM git_sources
+				WHERE kind = 'github' AND github_repo = ?4 AND branch = ?5 AND auto_deploy = 1 AND github_installation = ?6 ORDER BY service_id LIMIT ?7) THEN ?1 END
+			WHERE kind = 'github' AND github_repo = ?4 AND branch = ?5 AND github_installation = ?6`,
+			jobs.FormatTime(a.now()), skipped, commit, repo, branch, installation, maxAppsPerPush)
 		return err
 	})
 }

@@ -20,7 +20,8 @@ import (
 // by the service's group only. See hostupdates.go.)
 const (
 	HostStateDir = "/var/lib/serverdock-host"
-	// HostFirewallChange is there while a firewall change waits for Keep.
+	// HostSSHChange and HostFirewallChange are there while a change waits for Keep.
+	HostSSHChange      = HostStateDir + "/ssh/pending/change.json"
 	HostFirewallChange = HostStateDir + "/firewall/pending/change.json"
 	HostStatusPath     = HostStateDir + "/status.json"
 	MaxHostStatus      = 8 << 10

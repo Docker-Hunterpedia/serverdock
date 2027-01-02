@@ -119,6 +119,8 @@ type buildRow struct {
 	server Server
 	// The build runs on a builder server: what it says of a failure stays in the panel.
 	remoteBuilder bool
+	// ServerDock started it after a restart (plan 0066).
+	caughtUp bool
 }
 
 func (e *BuildEngine) runBuild(ctx context.Context, c actions.Call, in RunBuildIn) (RunBuildOut, error) {
@@ -130,9 +132,9 @@ func (e *BuildEngine) runBuild(ctx context.Context, c actions.Call, in RunBuildI
 	var inst sql.NullInt64
 	var server sql.NullString
 	err := e.DB.R.QueryRowContext(ctx, `SELECT b.id, b.service_id, b.number, b.status, b.ref, b.commit_sha, b.status_repo, b.status_installation, b.status_provider, pr.name, s.name,
-		b.source, ifnull(b.upload_id, ''), ifnull(b.upload_sha256, ''), ifnull(b.upload_bytes, 0), pr.server_name
+		b.source, ifnull(b.upload_id, ''), ifnull(b.upload_sha256, ''), ifnull(b.upload_bytes, 0), pr.server_name, b.caught_up
 		FROM builds b JOIN services s ON s.id = b.service_id JOIN projects pr ON pr.id = s.project_id WHERE b.job_id = ?`, in.Job).
-		Scan(&b.id, &b.service, &b.number, &b.status, &b.ref, &commit, &repo, &inst, &provider, &b.project, &b.name, &b.source, &b.uploadID, &b.uploadSum, &b.uploadSize, &server)
+		Scan(&b.id, &b.service, &b.number, &b.status, &b.ref, &commit, &repo, &inst, &provider, &b.project, &b.name, &b.source, &b.uploadID, &b.uploadSum, &b.uploadSize, &server, &b.caughtUp)
 	if err != nil {
 		return RunBuildOut{}, errors.New("the build could not be read")
 	}
@@ -303,6 +305,9 @@ func (e *BuildEngine) runBuild(ctx context.Context, c actions.Call, in RunBuildI
 	log = build.NewLogBuffer(req.Secrets())
 	e.live.Store(b.id, log)
 	defer e.live.Delete(b.id)
+	if b.caughtUp {
+		log.Line("== " + CaughtUpLabel)
+	}
 	if req.Config == nil {
 		e.notePort(ctx, b, 0)
 	}
@@ -422,16 +427,25 @@ func (e *BuildEngine) runBuild(ctx context.Context, c actions.Call, in RunBuildI
 		return RunBuildOut{Build: b.number, Status: "succeeded"}, nil
 	}
 	log.Line("== queuing the deploy of " + res.Tag)
-	dep, depID, err := e.svc.queueBuilt(ctx, c, b.service, res.Tag, res.ImageID, b.commit, builtFrom{config: b.configID, upload: b.source == "upload", folder: b.folder, preview: in.preview, job: in.Job})
+	from := builtFrom{config: b.configID, upload: b.source == "upload", folder: b.folder, preview: in.preview, job: in.Job}
+	if b.caughtUp {
+		from.caughtUp = b.ref
+	}
+	dep, depID, err := e.svc.queueBuilt(ctx, c, b.service, res.Tag, res.ImageID, b.commit, from)
 	if err != nil {
 		msg := "the image was built but its deploy could not be queued"
 		var ue *actions.UserError
 		var de *actions.DeniedError
 		switch {
+		case errors.Is(err, errChosenAnother):
+			msg = chosenAnother
 		case errors.As(err, &ue):
 			msg += ": " + ue.Msg
 		case errors.As(err, &de):
 			msg += ": " + de.Reason
+		}
+		if le := (*jobs.LockedError)(nil); errors.As(err, &le) && c.Actor.Kind() == actions.KindWebhook {
+			e.noteLockedBuild(ctx, b, in.Service)
 		}
 		return fail(build.CodeDeployNotQueued, msg)
 	}
@@ -441,6 +455,19 @@ func (e *BuildEngine) runBuild(ctx context.Context, c actions.Call, in RunBuildI
 		e.report(b, commitstatus.Running, fmt.Sprintf("Built; deploying (#%d)", dep.Deploy))
 	}
 	return RunBuildOut{Build: b.number, Status: "succeeded", Deploy: dep.Deploy}, nil
+}
+
+// noteLockedBuild notes the commit of a push whose build ran when the service was locked, so
+// that the page names it and not an older one. A push that came after it keeps its note.
+func (e *BuildEngine) noteLockedBuild(ctx context.Context, b buildRow, service string) {
+	var newer bool
+	err := e.DB.R.QueryRowContext(ctx, `SELECT COALESCE(s.refused_push_at >= b.created_at, 0) FROM builds b JOIN services s ON s.id = b.service_id WHERE b.id = ?`, b.id).Scan(&newer)
+	if err == nil && !newer {
+		err = NoteRefusedPush(ctx, e.DB, service, b.commit, e.now())
+	}
+	if err != nil {
+		e.Log.Warn("the push that a lock refused could not be noted", "build", b.id, "err", agent.CleanText(err.Error(), 200))
+	}
 }
 
 // sweepUploads removes the files of uploads that no queued or running build names.
@@ -926,6 +953,8 @@ type builtFrom struct {
 	preview *jobs.PreviewStep
 	// job is the build's job: one queued before a Stop queues no deploy (plan 0052).
 	job int64
+	// caughtUp is the branch of a build that ServerDock started after a restart, else "".
+	caughtUp string
 }
 
 // previewQueue is the scheduler's preview deploy: *jobs.Scheduler.
@@ -987,6 +1016,14 @@ func (d *svcDeps) queueBuilt(ctx context.Context, c actions.Call, service int64,
 		if err := d.queueCheck(ctx, tx, r.id, snap, c.Actor); err != nil {
 			return err
 		}
+		// Asked again here: hours may have passed since the look (plan 0066 E4).
+		if from.caughtUp != "" {
+			if usual, err := ordinary(ctx, tx, r.id, from.caughtUp); err != nil {
+				return err
+			} else if !usual {
+				return errChosenAnother
+			}
+		}
 		if _, err := checkFrozen(ctx, tx, r.id, f, true); err != nil {
 			return err
 		}
@@ -1003,7 +1040,7 @@ func (d *svcDeps) queueBuilt(ctx context.Context, c actions.Call, service int64,
 		_, err := tx.ExecContext(ctx, `UPDATE services SET image_ref = ?, updated_at = ? WHERE id = ?`, tag, d.stamp(), r.id)
 		return err
 	}
-	next := jobs.NewDeploy{ServiceID: r.id, Kind: "deploy", Snapshot: raw, Settings: snap.Settings(), Actor: jobs.ActorOf(c.Actor), InTx: inTx}
+	next := jobs.NewDeploy{ServiceID: r.id, Kind: "deploy", Snapshot: raw, Settings: snap.Settings(), Actor: jobs.ActorOf(c.Actor), InTx: inTx, Low: from.caughtUp != ""}
 	var out jobs.Enqueued
 	if from.preview == nil {
 		out, err = d.Jobs.EnqueueDeploy(ctx, next)

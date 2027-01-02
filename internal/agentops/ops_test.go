@@ -90,8 +90,8 @@ func TestEveryLocalOpHasAHandlerAndNoRemoteOpDoes(t *testing.T) {
 			if has {
 				t.Errorf("%s has a handler here", sp.Name)
 			}
-		case sp.Name == agent.OpExecTTY || sp.Name == agent.OpExecEnd || sp.Name == agent.OpExplorerRead || sp.Name == agent.OpExplorerAccount:
-			// Plan 0047: internal/localops serves them, which only the server links.
+		case sp.Name == agent.OpExecTTY || sp.Name == agent.OpExecEnd || sp.Name == agent.OpExplorerRead || sp.Name == agent.OpExplorerAccount || sp.Name == agent.OpDBHealth || sp.Name == agent.OpDBSlowQueries:
+			// Plans 0047 and 0064: internal/localops serves them, which only the server links.
 			if has {
 				t.Errorf("%s has a handler here", sp.Name)
 			}
