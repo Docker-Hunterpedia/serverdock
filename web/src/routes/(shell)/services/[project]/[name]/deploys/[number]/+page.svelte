@@ -480,7 +480,7 @@
 			</div>
 			{#if folder && !noStart && canRollBackTo(d)}<p class="hint">{FOLDER_REASON}</p>{/if}
 			{#if stale}<p id="act-stale" class="hint">{staleWhy}</p>{/if}
-			{#if locked}<p id="act-locked" class="hint" data-testid="act-locked">{LOCKED_REFUSAL}</p>{/if}
+			{#if locked && (d.active || !isAdmin())}<p id="act-locked" class="hint" data-testid="act-locked">{LOCKED_REFUSAL}</p>{/if}
 		{/if}
 
 		{#if watch.data.commands?.length}

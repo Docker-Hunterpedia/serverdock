@@ -83,7 +83,7 @@ test('A locked service says who, since when and why, and Deploy is read with tha
 	}
 	await page.getByRole('button', { name: 'Deploy', exact: true }).focus();
 	await page.keyboard.press('Enter');
-	await expect(page.getByRole('alert').filter({ hasText: 'This service is locked. Lift the lock first.' })).toBeVisible();
+	await expect(page.getByRole('alert').filter({ hasText: 'This service is locked. The lock has to be lifted first.' })).toBeVisible();
 	await expect(page.getByRole('dialog')).toHaveCount(0);
 	await expect(page.getByTestId('refused-push')).toContainText('a1b2c3d');
 	await expect(page.getByTestId('refused-push')).toContainText('because the service is locked.');

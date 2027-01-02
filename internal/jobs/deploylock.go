@@ -129,10 +129,11 @@ func (s *Store) lockDeploys(ctx context.Context, n NewLock) (Locked, error) {
 		} else if pending {
 			return actions.Conflict("the service is being deleted")
 		}
+		// An adoption has one lock of its own, not the service's: its guard (deploy/held.go) refuses
+		// the action before it gets here.
 		var busy bool
 		if err := tx.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM jobs WHERE lock_key = ?1 AND kind = 'data_deploy' AND state IN ('queued', 'running'))
-			OR EXISTS (SELECT 1 FROM app_moves WHERE state IN ('preparing', 'running', 'returning') AND (mode = 'move' AND from_service_id = ?2 OR to_service_id = ?2))
-			OR EXISTS (SELECT 1 FROM jobs WHERE lock_key = ?1 AND kind IN ('adopt', 'adopt_return') AND state IN ('queued', 'running'))`, lock, n.ServiceID).Scan(&busy); err != nil {
+			OR EXISTS (SELECT 1 FROM app_moves WHERE state IN ('preparing', 'running', 'returning') AND (mode = 'move' AND from_service_id = ?2 OR to_service_id = ?2))`, lock, n.ServiceID).Scan(&busy); err != nil {
 			return err
 		}
 		if busy {

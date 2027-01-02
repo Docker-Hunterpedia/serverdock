@@ -2,6 +2,7 @@ package appcli
 
 import (
 	"bufio"
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -280,8 +281,45 @@ func (c *cli) ask(ctx context.Context, action string, in, out any) (printed bool
 	return false, nil
 }
 
-// printJSON prints an answer without changing it: what could steer a terminal is escaped.
+// withoutLockWords leaves the reason and the name out of every deploy lock in an answer: a CI
+// log may be public, and lockedText and info leave them out there too (plan 0074).
+func withoutLockWords(raw json.RawMessage) (json.RawMessage, error) {
+	dec := json.NewDecoder(bytes.NewReader(raw))
+	dec.UseNumber()
+	var v any
+	if err := dec.Decode(&v); err != nil {
+		return nil, err
+	}
+	var walk func(any)
+	walk = func(v any) {
+		switch v := v.(type) {
+		case []any:
+			for _, x := range v {
+				walk(x)
+			}
+		case m:
+			if lock, ok := v["lock"].(m); ok {
+				delete(lock, "reason")
+				delete(lock, "by")
+			}
+			for _, x := range v {
+				walk(x)
+			}
+		}
+	}
+	walk(v)
+	return json.Marshal(v)
+}
+
+// printJSON prints an answer without changing it: what could steer a terminal is escaped. In a
+// CI job the words of a deploy lock are left out.
 func (c *cli) printJSON(raw json.RawMessage) error {
+	if inCI() {
+		var err error
+		if raw, err = withoutLockWords(raw); err != nil {
+			return errAnswer
+		}
+	}
 	var v strings.Builder
 	enc := json.NewEncoder(&v)
 	enc.SetIndent("", "  ")

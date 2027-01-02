@@ -6,7 +6,7 @@ export type Lock = { at?: string; by?: string; by_admin?: boolean; reason?: stri
 /** Said to a member where an administrator's lock is to be lifted. */
 export const ADMIN_LOCKED = 'An administrator locked this service; ask one to lift it.';
 /** Said where a deploy is asked for while the service is locked. */
-export const LOCKED_REFUSAL = 'This service is locked. Lift the lock first.';
+export const LOCKED_REFUSAL = 'This service is locked. The lock has to be lifted first.';
 /** Under the field of the reason. */
 export const REASON_HINT = 'Everybody who can see this app reads this, and so do AI clients you connected. No passwords.';
 /** What the question of an administrator's rollback adds. */

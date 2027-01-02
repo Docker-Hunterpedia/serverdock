@@ -50,3 +50,25 @@ func TestInfoSaysThatAnAppIsLocked(t *testing.T) {
 		}
 	}
 }
+
+// --json in a CI job leaves the reason and the name out as well, in a list too, and keeps the rest.
+func TestJSONInACIJobKeepsNoWordsOfALock(t *testing.T) {
+	for _, ci := range []string{"", "1"} {
+		t.Setenv("CI", ci)
+		lock := m{"at": "2026-12-23T10:00:00Z", "by": "Anna", "by_admin": true, "reason": "No deploys before the fair"}
+		p := newPanel(t).on("services.get", m{"service": "shop/web", "size": 9007199254740993, "lock": lock, "others": []m{{"lock": lock}}})
+		r := signedIn(t, p)
+		if code := r.run([]string{"info", "shop/web", "--json"}); code != 0 {
+			t.Fatal(code, r.stderr.String())
+		}
+		out := r.stdout.String()
+		for _, word := range []string{"fair", "Anna"} {
+			if strings.Contains(out, word) != (ci == "") {
+				t.Errorf("CI=%q, %s: %s", ci, word, out)
+			}
+		}
+		if !strings.Contains(out, "2026-12-23T10:00:00Z") || !strings.Contains(out, "by_admin") || !strings.Contains(out, "9007199254740993") {
+			t.Errorf("CI=%q: %s", ci, out)
+		}
+	}
+}

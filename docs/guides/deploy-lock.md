@@ -44,11 +44,12 @@ A banner under the heading says since when the service is locked, by whom and wh
 |---|---|
 | Restart, Stop, Start, a restart of the server | Work. A Start after its containers were lost would have to deploy: lift the lock first. |
 | A rollback by an administrator | Works. The new version goes live and the lock stays on. |
-| A rollback by a member or a token | Refused. |
+| A rollback by a member, or by a token without the admin scope | Refused. |
 | Deploy, Redeploy, Build now | Refused. |
 | A push, a webhook, a CI job, an upload with `serverdock up` | Refused, and noted on the service's page. |
 | An automatic update | Skipped. It goes on in its next window after you lift the lock. |
-| A promotion to this service, a move to another server, an upgrade of the database | Refused. |
+| A promotion to this service, a move to another server, an upgrade of the database, a switch to other data | Refused. |
+| A restore of a backup in place | Works: the version stays the same. |
 | Saving settings, variables or files | Saved. They run from the next deploy. |
 | A Compose file or a template that deploys several services | Saves the settings and leaves this one as it is, and says so. |
 

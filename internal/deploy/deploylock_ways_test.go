@@ -217,7 +217,7 @@ func TestABuildThatRunsIsNotDeployedAfterALock(t *testing.T) {
 	if runErr == nil || strings.Contains(runErr.Error(), marker) {
 		t.Errorf("job error: %v", runErr)
 	}
-	sent := statuses.wait(t, 2)
+	sent := statuses.wait(t, 3) // queued, building, and how it ended
 	if last := sent[len(sent)-1]; !strings.Contains(last.Description, jobs.LockedMessage) {
 		t.Errorf("the last status: %q", last.Description)
 	}
