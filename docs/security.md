@@ -458,7 +458,7 @@ A signed-in administrator, with a code from the last 5 minutes, can turn passwor
 
 - **T1, a lock-out.** Refused unless an account that can act as root has a key that is sure to work. A stricter setting goes back by itself after 3 minutes (a transient timer, and a unit at boot) unless it is kept. `sudo serverdock ssh reset` is the way out from the console. ServerDock cannot prove that SSH still works from outside the server: Keep asks for a sign-in it saw, or for a tick that says it was not tested. A sign-in from loopback, from an address of the server or from a network of its containers is none. Going back is judged from the files and from whether SSH answers, never from a stored flag, and a way back that failed raises an alert.
 - **T2, a stolen session.** It can make SSH stricter or return it to the server's own setting, which may be weaker. Every change is in the activity log and raises an alert. It cannot write any other line to sshd's settings: root's helper renders the file from two fixed words.
-- **T4, what is told.** The address and account of a guessed password are shown to administrators only; in `alerts.recent` a read token or an AI client gets a fixed sentence.
+- **T4, what is told.** The address and account of a guessed password are shown to signed-in administrators only; in `alerts.recent` a token of any scope, and so an AI client, gets a fixed sentence.
 - **Late alerts.** Failed sign-ins are looked at once a day and when the page is opened, so an alert about a guessed password can come up to a day late.
 
 ## Unattended destructive actions

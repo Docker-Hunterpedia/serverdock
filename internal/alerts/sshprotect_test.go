@@ -79,9 +79,9 @@ func TestSSHEpisodes(t *testing.T) {
 	none.SSHWayFine()
 }
 
-// Who signed in from where with a guessed password is for administrators only. (A member
+// Who signed in from where with a guessed password is for signed-in administrators only. (A member
 // may not call alerts.recent at all.)
-func TestSSHGuessedIsNeutralForReadTokens(t *testing.T) {
+func TestSSHGuessedIsNeutralForTokens(t *testing.T) {
 	e, _, _, st := rig(t)
 	e.SSHGuessed("198.51.100.7", "deploy")
 	e.Wait()
@@ -97,6 +97,7 @@ func TestSSHGuessedIsNeutralForReadTokens(t *testing.T) {
 	}{
 		{actions.UserActor("1", actions.RoleAdmin, actions.ScopeAdmin, time.Time{}), true},
 		{actions.TokenActor("1", actions.RoleAdmin, actions.ScopeRead), false},
+		{actions.TokenActor("1", actions.RoleAdmin, actions.ScopeAdmin), false},
 		{actions.MCPActor("1", actions.RoleAdmin), false},
 	} {
 		res, err := reg.Invoke(context.Background(), c.who, "alerts.recent", []byte(`{}`), actions.Options{})

@@ -1461,7 +1461,8 @@ func Register(r *actions.Registry, db *store.Store) {
 					a.Detail = "Open Docker, then Adopt running containers, in the panel."
 				}
 				// Who signed in from where with a guessed password is the administrator's (plan 0060).
-				if a.Kind == KindSSHGuessed && !full {
+				// No token gets it, whatever its scope: an AI client may hold it.
+				if a.Kind == KindSSHGuessed && (!full || c.Actor.Kind() == actions.KindToken) {
 					a.Detail = "Open ShieldDock, then SSH protection, in the panel."
 				}
 				a.Handled = a.SendState == SendDigest
