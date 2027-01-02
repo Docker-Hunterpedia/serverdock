@@ -121,7 +121,7 @@ func writeUnavailable(w http.ResponseWriter, r *http.Request, a away, status int
 		page.Reload, page.Stop = a.delay(), returnTo(r)
 		page.Note = "This page reloads by itself in about a minute."
 		if a == awayDeploying {
-			page.Note = "This page reloads by itself in a few seconds."
+			page.Note = "This page reloads by itself in about half a minute."
 		}
 		// Every delay is shorter than the proxy keeps an idle connection: without this an
 		// open tab would never let go of its own.

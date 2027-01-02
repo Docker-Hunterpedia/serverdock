@@ -95,7 +95,9 @@ test('turning on asks first, then for a code, and says so only when it is done',
 	await page.getByRole('button', { name: 'Turn on slow queries…' }).click();
 	const dialog = page.getByRole('dialog');
 	await expect(dialog).toContainText('its apps lose their connection');
-	await expect(dialog.getByRole('button', { name: 'Cancel' })).toBeFocused();
+	// A question taller than the screen (320 px) is read from its heading; elsewhere Cancel has the focus.
+	const tall = await dialog.evaluate((d) => d.scrollHeight > d.clientHeight);
+	await expect(tall ? dialog.getByRole('heading') : dialog.getByRole('button', { name: 'Cancel' })).toBeFocused();
 	await dialog.getByRole('button', { name: 'Turn on' }).click();
 	await expect(page.getByTestId('changing')).toContainText('Leaving this page does not stop it.');
 	await expect(page.locator('main')).not.toContainText('recorded from now on');

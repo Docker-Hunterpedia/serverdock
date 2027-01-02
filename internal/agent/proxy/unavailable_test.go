@@ -157,7 +157,7 @@ func TestWhatEachCaseAnswers(t *testing.T) {
 		}
 		words := "in about a minute."
 		if c.min == 20 {
-			words = "in a few seconds."
+			words = "in about half a minute."
 		}
 		for _, s := range []string{`<html lang="en">`, "<title>" + c.title + "</title>", "<h1>" + c.title + "</h1>", c.words, "This page reloads by itself " + words,
 			`<a href="/.well-known/serverdock/wait?to=%2fsome%2fpage%3fq%3d1">Stop reloading</a>`} {
