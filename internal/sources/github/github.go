@@ -531,10 +531,14 @@ func (a *App) Status(ctx context.Context) (Status, error) {
 }
 
 // Disconnect forgets the app (its keys). The app itself stays on GitHub until the
-// owner deletes it there.
+// owner deletes it there. No push can arrive through it any more, so what its pushes
+// proved and showed ends with it (plan 0066 E1).
 func (a *App) Disconnect(ctx context.Context) error {
 	return a.DB.WriteTx(ctx, func(tx *sql.Tx) error {
-		_, err := tx.ExecContext(ctx, `DELETE FROM github_app WHERE id = 1`)
+		if _, err := tx.ExecContext(ctx, `DELETE FROM github_app WHERE id = 1`); err != nil {
+			return err
+		}
+		_, err := tx.ExecContext(ctx, `UPDATE git_sources SET push_proven_at = NULL, seen_sha = NULL WHERE kind = 'github'`)
 		return err
 	})
 }
@@ -658,12 +662,16 @@ func (a *App) learnRepo(ctx context.Context, repo string, installation int64, id
 	})
 }
 
-// provePushes writes that a verified push of the branch arrived. A commit that asks for no
-// build is also handled: no later start builds it.
+// provePushes writes that a verified push of the branch arrived, for the apps that a push
+// builds: the first maxAppsPerPush with automatic builds on, in Push's order. A commit that
+// asks for no build is also handled, for every app of the branch: no later start builds it.
 func (a *App) provePushes(ctx context.Context, repo, branch string, installation int64, commit string, skipped bool) error {
 	return a.DB.WriteTx(ctx, func(tx *sql.Tx) error {
-		_, err := tx.ExecContext(ctx, `UPDATE git_sources SET push_proven_at = ?1, seen_sha = CASE WHEN ?2 THEN ?3 ELSE seen_sha END
-			WHERE kind = 'github' AND github_repo = ?4 AND branch = ?5 AND github_installation = ?6`, jobs.FormatTime(a.now()), skipped, commit, repo, branch, installation)
+		_, err := tx.ExecContext(ctx, `UPDATE git_sources SET seen_sha = CASE WHEN ?2 THEN ?3 ELSE seen_sha END,
+			push_proven_at = CASE WHEN service_id IN (SELECT service_id FROM git_sources
+				WHERE kind = 'github' AND github_repo = ?4 AND branch = ?5 AND auto_deploy = 1 AND github_installation = ?6 ORDER BY service_id LIMIT ?7) THEN ?1 END
+			WHERE kind = 'github' AND github_repo = ?4 AND branch = ?5 AND github_installation = ?6`,
+			jobs.FormatTime(a.now()), skipped, commit, repo, branch, installation, maxAppsPerPush)
 		return err
 	})
 }

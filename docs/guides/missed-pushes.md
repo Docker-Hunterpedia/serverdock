@@ -13,12 +13,15 @@ Where pushes were already shown to deploy an app, ServerDock **builds and deploy
 All of these must be true. If one is not, the commit is only shown.
 
 - Automatic builds are on.
-- A push of this repository and branch reached the app less than 30 days ago, through the GitHub App or the app's webhook.
-- Since that push the repository, the branch, the automatic builds switch and the webhook have not been changed, the app was not copied or moved, ServerDock was not restored, and it was not away for more than 24 hours.
+- A push of this repository and branch reached the app less than 30 days ago, through the GitHub App or the app's webhook. One push to the GitHub App proves at most 20 apps of a repository and branch, the ones it builds.
+- Since that push the repository, the branch, the automatic builds switch and the webhook have not been changed, the GitHub App was not disconnected, the app was not copied or moved, ServerDock was not restored, and it was not away for more than 24 hours.
 - The Git host confirmed that it is still the same repository.
 - What runs and what was built last are ordinary builds of the branch. A version you rolled back to, an image, a promoted version, a sent folder or a commit you named is never replaced.
 - The app is not stopped, locked, held after a restore or part of a move.
-- The commit message does not ask for no build (`[skip ci]`).
+
+A commit message can ask for no build (`[skip ci]`). ServerDock then builds nothing. Where all of the above is true, it notes the commit and does not show it.
+
+Each commit is tried once. A failed build is not repeated.
 
 A catch-up uses up that proof. ServerDock catches the app up again only after another push has arrived.
 
@@ -32,7 +35,7 @@ In the menu, press **Projects**, open the services and press the app's name. Pre
 
 If you roll back or choose another version while it builds, it is not deployed and the build fails with **You chose another version meanwhile.**
 
-To stop automatic deploys, clear **Build automatically** in **Edit source**. Removing the webhook only at the Git host does not tell ServerDock, which may then catch up once more.
+To stop automatic deploys, clear **Build automatically** in **Edit source**. This also stops the deploys that a push starts. There is no switch for catching up alone. Removing the webhook only at the Git host does not tell ServerDock, which may then catch up once more.
 
 A restore of a snapshot of the whole server that is less than a day old cannot be told from a restart, so ServerDock may catch up after it.
 

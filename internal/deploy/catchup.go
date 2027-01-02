@@ -139,11 +139,17 @@ func (e *BuildEngine) hookActor(ctx context.Context, a watchedApp) (actions.Acto
 
 // catchUp judges one app whose branch is at a commit that was not built here, of a
 // repository whose id is the known one, and builds it when the first fitting line of E3
-// says so. queued says that it did; again that a second round should look once more.
+// says so. queued says that it did; again that a second round should look once more, also
+// when the round's time ran out before this app could be judged: that is no failure.
 func (e *BuildEngine) catchUp(ctx context.Context, hc *http.Client, repo build.Repo, a watchedApp, ans repoAnswer, commit, requestID string) (queued, again bool, err error) {
 	if e.Inv == nil || e.NoCatchUp || !proofCounts(a.provenAt, e.now()) {
 		return false, false, nil
 	}
+	defer func() {
+		if !queued && ctx.Err() != nil {
+			again, err = true, nil
+		}
+	}()
 	if usual, err := ordinary(ctx, e.DB.R, a.service, a.branch); err != nil || !usual {
 		return false, false, err
 	}

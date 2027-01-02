@@ -199,6 +199,22 @@ func TestWorkUnderWayIsNotStopped(t *testing.T) {
 	}
 }
 
+// The round's time running out while an app is judged is no failure of the run: the app is
+// looked at again in the second round.
+func TestTheEndOfTheRoundsTimeAsksAgain(t *testing.T) {
+	r, sha := caughtRig(t)
+	apps, err := r.e.watchedApps(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	over, cancel := context.WithCancel(context.Background())
+	cancel()
+	queued, again, err := r.e.catchUp(over, r.e.GitHTTP, mustRepo(t, acme), apps[0], repoAnswer{}, sha, "t")
+	if queued || !again || err != nil || r.caughtUp() != 0 {
+		t.Fatalf("%v %v %v", queued, again, err)
+	}
+}
+
 // What changes between judging and queuing is asked again with the write: nothing is queued
 // and nothing written.
 func TestWhatChangesBeforeTheQueuingStopsIt(t *testing.T) {

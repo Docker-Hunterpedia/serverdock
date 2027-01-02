@@ -458,6 +458,10 @@ func (s *Store) AdminReset(ctx context.Context, forgetApp bool) (ResetResult, er
 				return err
 			}
 			res.GitHubAppDeleted, _ = r.RowsAffected()
+			// Plan 0066 E1: its pushes prove nothing any more (a webhook's go with the row).
+			if _, err = tx.ExecContext(ctx, `UPDATE git_sources SET push_proven_at = NULL, seen_sha = NULL WHERE kind = 'github'`); err != nil {
+				return err
+			}
 			// Backups (plan 0008): the target's secret key column is NOT NULL, so the row
 			// goes; the backup history stays (its objects need the data keys, which the
 			// lost master key protected too). Schedules stay and fail until a target is set.

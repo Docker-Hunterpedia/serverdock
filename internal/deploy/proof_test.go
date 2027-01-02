@@ -75,7 +75,8 @@ func TestALongAbsenceEndsTheProofs(t *testing.T) {
 		r := newMissedRig(t)
 		r.app("web", acme)
 		r.proven()
-		if err := EndStaleProofs(ctx, r.st, time.Now().Add(c.after)); err != nil {
+		r.running()
+		if err := EndStaleProofs(ctx, r.st, t.TempDir(), time.Now().Add(c.after)); err != nil {
 			t.Fatal(err)
 		}
 		if got := r.left("web"); got != c.want {
@@ -87,8 +88,9 @@ func TestALongAbsenceEndsTheProofs(t *testing.T) {
 	r := newMissedRig(t)
 	r.app("web", acme)
 	r.proven()
+	r.running()
 	for range 2 {
-		if err := EndStaleProofs(ctx, r.st, time.Now().Add(48*time.Hour)); err != nil {
+		if err := EndStaleProofs(ctx, r.st, t.TempDir(), time.Now().Add(48*time.Hour)); err != nil {
 			t.Fatal(err)
 		}
 		if got := r.left("web"); got != "0 1" {
@@ -104,11 +106,72 @@ func TestALongAbsenceEndsTheProofs(t *testing.T) {
 		t.Fatal(err)
 	}
 	r.sql(`UPDATE jobs SET enqueued_at = 'zzz' WHERE kind = 'missed_pushes'`)
-	if err := EndStaleProofs(ctx, r.st, time.Now()); err != nil {
+	if err := EndStaleProofs(ctx, r.st, t.TempDir(), time.Now()); err != nil {
 		t.Fatal(err)
 	}
 	if got := r.left("web"); got != "0 1" {
 		t.Errorf("unreadable: %s", got)
+	}
+}
+
+// running writes a sign of life of the running server.
+func (r *missedRig) running() {
+	r.t.Helper()
+	if err := jobs.NewStore(r.st, nil).QueueAt(context.Background(), jobs.KindMissedPushes, time.Now()); err != nil {
+		r.t.Fatal(err)
+	}
+}
+
+// A console command on a stopped server writes the audit log and ends jobs: neither says
+// that the server was there.
+func TestAConsoleCommandIsNoSignOfLife(t *testing.T) {
+	r := newMissedRig(t)
+	r.app("web", acme)
+	r.proven()
+	r.running()
+	r.sql(`UPDATE jobs SET enqueued_at = ?`, jobs.FormatTime(time.Now().Add(-7*24*time.Hour)))
+	now := jobs.FormatTime(time.Now())
+	// As reset-login leaves them: audit rows of now (the rig's own actions wrote some) and a
+	// job cancelled now.
+	r.sql(`UPDATE jobs SET state = 'cancelled', started_at = NULL, finished_at = ?`, now)
+	if r.num(`SELECT COUNT(*) FROM audit_log WHERE ts >= '`+time.Now().UTC().Add(-time.Hour).Format("2006-01-02T15")+`'`) == 0 {
+		t.Fatal("no console audit row")
+	}
+	if err := EndStaleProofs(context.Background(), r.st, t.TempDir(), time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	if got := r.left("web"); got != "0 1" {
+		t.Errorf("%s", got)
+	}
+}
+
+// A start that could not end the proofs goes on to write fresh signs of life, so the next
+// one that can ends them whatever the signs say, once.
+func TestProofsThatCouldNotBeEndedAreEndedLater(t *testing.T) {
+	r := newMissedRig(t)
+	r.app("web", acme)
+	r.proven()
+	r.running()
+	data := t.TempDir()
+	cut, cancel := context.WithCancel(context.Background())
+	cancel()
+	if err := EndStaleProofs(cut, r.st, data, time.Now()); err == nil {
+		t.Fatal("the write did not fail")
+	}
+	if got := r.left("web"); got != "1 1" {
+		t.Fatalf("%s", got)
+	}
+	for i, want := range []string{"0 1", "1 1"} {
+		if err := EndStaleProofs(context.Background(), r.st, data, time.Now()); err != nil {
+			t.Fatal(err)
+		}
+		if got := r.left("web"); got != want {
+			t.Errorf("start %d: %s, want %s", i+2, got, want)
+		}
+		r.proven()
+		if err := EndStaleProofs(context.Background(), r.st, data, time.Now()); err != nil || r.left("web") != "1 1" {
+			t.Errorf("start %d: the mark stayed (%v)", i+2, err)
+		}
 	}
 }
 
