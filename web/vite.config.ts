@@ -17,7 +17,12 @@ import { xtermWithoutInlineStyle } from './vite-xterm-csp.ts';
 // timestamp, which would make two builds of one commit differ; the release build sets SD_WEB_VERSION
 // to the commit id (build/release-inner.sh), and any other build gets the fixed word 'dev'.
 // pollInterval stays at SvelteKit's default.
+//
+// cssHash: the class that scopes a component's styles is in every element it styles, and random
+// letters do not compress. Five characters instead of Svelte's 'svelte-' and up to seven save about
+// 2 KB of the budget.
 const config = {
+	compilerOptions: { cssHash: ({ hash, css }: { hash: (s: string) => string; css: string }) => 's' + hash(css).slice(0, 5) },
 	version: { name: process.env.SD_WEB_VERSION ?? 'dev' },
 	adapter: adapter({ pages: 'build', assets: 'build', fallback: 'index.html', precompress: false, strict: true })
 };

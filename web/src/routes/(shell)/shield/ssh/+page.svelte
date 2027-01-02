@@ -115,7 +115,16 @@
 			await loadWait();
 			if (wait?.change && Date.now() - signInsAt >= 5000) await loadSignIns();
 		}
-		if (!gone) timer = setTimeout(poll, wait?.change || Date.now() < expectUntil ? 2000 : 10_000);
+		const waits = !!wait?.change || Date.now() < expectUntil;
+		// A tab nobody looks at asks nothing, except while a change waits: the person is in a terminal then.
+		paused = document.hidden && !waits;
+		if (!gone && !paused) timer = setTimeout(poll, waits ? 2000 : 10_000);
+	}
+	let paused = false;
+	function visible() {
+		if (document.hidden || !paused) return;
+		paused = false;
+		void poll();
 	}
 	const on = $derived(srv.jobs?.state === 'on');
 	let first = true;
@@ -238,6 +247,7 @@
 	const whyNotKeep = $derived(!signIns?.proof && !ticked ? 'Keep works after a new sign-in is seen, or after you tick the box.' : '');
 </script>
 
+<svelte:document onvisibilitychange={visible} />
 <svelte:head><title>SSH protection · ShieldDock · ServerDock</title></svelte:head>
 
 <div class="head">
