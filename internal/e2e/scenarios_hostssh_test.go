@@ -662,11 +662,16 @@ func TestE2EHostSSH(t *testing.T) {
 
 	// Changes right after one another, each a restart in socket mode: systemd's start limit
 	// (five starts within ten seconds) would fail ssh.socket with the service and leave port
-	// 22 closed. Six accepted changes and ways back have to fit in those ten seconds, so what
-	// is asked after each is short.
+	// 22 closed. A slow machine does not make six changes and ways back in ten seconds, so the
+	// limit counts over two minutes here: five starts reach it wherever this runs.
 	for _, mode := range []string{"service", "socket"} {
 		h.sub(mode+"-changes-in-a-row", func() {
 			r.startAs(mode)
+			r.sh("for u in ssh.service ssh.socket; do mkdir -p /etc/systemd/system/$u.d && printf '[Unit]\\nStartLimitIntervalSec=120\\nStartLimitBurst=5\\n' > /etc/systemd/system/$u.d/zz-sd-e2e-limit.conf; done; systemctl daemon-reload", "a longer count of starts")
+			defer r.h.rootSh("rm -f /etc/systemd/system/ssh.service.d/zz-sd-e2e-limit.conf /etc/systemd/system/ssh.socket.d/zz-sd-e2e-limit.conf; systemctl daemon-reload")
+			if out := h.rootSh("systemctl show -p StartLimitIntervalUSec --value ssh.service").Out; out != "2min\n" {
+				h.t.Fatalf("the longer count is not in force: %q", out)
+			}
 			r.open("before") // in socket mode the first connection starts the service
 			check := func(what string, closed bool) {
 				h.t.Helper()
@@ -695,7 +700,7 @@ func TestE2EHostSSH(t *testing.T) {
 				}
 			}
 			h.logf("six changes and ways back took %s, eight %s", six, time.Since(start))
-			if six > 10*time.Second {
+			if six > 2*time.Minute {
 				h.t.Errorf("six changes and ways back took %s: too far apart to reach the start limit, so this run says nothing about it", six)
 			}
 			r.open("after changes in a row")
