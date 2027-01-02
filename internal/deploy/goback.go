@@ -352,6 +352,11 @@ func (d *svcDeps) goBack(ctx context.Context, c actions.Call, in GoBackIn) (GoBa
 		if again.id != m.id {
 			return actions.Conflict("the move changed while this was being queued; try again")
 		}
+		// Going back deploys, and the row it makes is the old app's, so the new app is asked
+		// here (plan 0074).
+		if err := jobs.RefuseLocked(ctx, tx, again.to, "deploy", false); err != nil {
+			return err
+		}
 		planned, err := d.backPlan(ctx, tx, again, unreachable, nil)
 		if err != nil {
 			return err

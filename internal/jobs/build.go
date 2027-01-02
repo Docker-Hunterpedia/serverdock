@@ -178,6 +178,9 @@ func (s *Store) enqueueBuildTx(ctx context.Context, tx *sql.Tx, n NewBuild) (Bui
 			return out, err
 		}
 	}
+	if err := RefuseLocked(ctx, tx, n.ServiceID, KindBuild, false); err != nil {
+		return out, err
+	}
 	if err := pruneFinished(ctx, tx, now); err != nil {
 		return out, err
 	}

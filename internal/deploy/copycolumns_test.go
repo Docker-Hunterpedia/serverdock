@@ -32,6 +32,8 @@ var copyColumns = map[string]map[string]string{
 		"run_json": copied,
 		// Plan 0046: only a state restore holds an app, and a push refused was refused on the original.
 		"restore_hold": reset, "refused_push_stopped": reset,
+		// Plan 0074: a copy is not locked.
+		"locked_at": reset, "lock_reason": reset, "locked_by": reset, "locked_by_admin": reset, "refused_push_locked": reset,
 		// Plan 0052: a copy was never stopped.
 		"stopped_at": reset, "stop_job_id": reset, "stopped_by_kind": reset, "stopped_by_id": reset, "stopped_by_admin": reset,
 		"refused_push_at": reset, "refused_push_commit": reset, "refused_push_reason": reset,

@@ -70,6 +70,9 @@ func EnqueueAutoUpdateDeployTx(ctx context.Context, s *Store, tx *sql.Tx, n NewA
 			return out, err
 		}
 	}
+	if err := RefuseLocked(ctx, tx, n.ServiceID, KindAutoUpdateDeploy, false); err != nil {
+		return out, err
+	}
 	if err := pruneFinished(ctx, tx, now); err != nil {
 		return out, err
 	}

@@ -133,7 +133,7 @@ func TestReadOnlyNeverCreatesAMissingDatabase(t *testing.T) {
 func TestReadOnlyRefusesANewerSchema(t *testing.T) {
 	dir := t.TempDir()
 	s, _ := openWithT(t, dir, Options{})
-	s.W.Exec(`INSERT INTO schema_migrations VALUES (44, '0044_future', 'x', 'now')`)
+	s.W.Exec(`INSERT INTO schema_migrations VALUES (45, '0045_future', 'x', 'now')`)
 	s.Close()
 	if _, err := OpenReadOnly(dir, ReadOnlyOptions{Immutable: true}); err == nil || !strings.Contains(err.Error(), "newer") {
 		t.Fatalf("newer schema: %v", err)

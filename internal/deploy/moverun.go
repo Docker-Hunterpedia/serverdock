@@ -167,6 +167,13 @@ func (d *svcDeps) queueMove(ctx context.Context, tx *sql.Tx, c actions.Call, que
 	if err := policy.CheckServiceCount(apps); err != nil {
 		return actions.Conflict("%v", err)
 	}
+	// A move deploys, and the row it makes is the new app's, so the old app is asked here
+	// (plan 0074). A copy only reads it.
+	if s.mode == modeMove {
+		if err := jobs.RefuseLocked(ctx, tx, s.app, "deploy", false); err != nil {
+			return err
+		}
+	}
 	id, err := d.copyApp(ctx, tx, c, s, project, now)
 	if err != nil {
 		return err

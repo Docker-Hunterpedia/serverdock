@@ -391,7 +391,7 @@ func (d *svcDeps) queueFrom(ctx context.Context, c actions.Call, r svcRow, kind 
 	seam("enqueue")
 	out, err := d.Jobs.EnqueueDeploy(ctx, jobs.NewDeploy{
 		ServiceID: r.id, Kind: kind, SourceDeployID: source, Snapshot: raw, Settings: snap.Settings(),
-		Actor: jobs.ActorOf(c.Actor), InTx: func(ctx context.Context, tx *sql.Tx) error {
+		Actor: jobs.ActorOf(c.Actor), ByAdmin: c.Actor.Admin(), InTx: func(ctx context.Context, tx *sql.Tx) error {
 			if err := d.queueCheck(ctx, tx, r.id, snap, c.Actor); err != nil {
 				return err
 			}
