@@ -66,10 +66,14 @@ export function sizeWords(s: Spare): string {
 
 export const SPARE_STATE: Record<string, string> = { filling: 'Being filled', ready: 'Restored and ready', kept: 'Kept', failed: 'Failed', found: 'Found' };
 
+// `reason` is why the row was made. On a kept volume it is the switch that set it aside: a kept one with 'restore' was
+// in use before a restored copy took its place, and 'undo' is any switch back, not only of an upgrade.
 function origin(s: Spare): string {
+	if (s.state === 'kept' && s.reason === 'restore') return 'In use until a restored or loaded copy was switched in';
+	if (s.state === 'kept' && s.reason === 'undo') return 'In use until another volume was switched in';
 	if (s.reason === 'load') return 'Loaded from a file';
 	if (s.reason === 'restore') return s.backup ? `Restored from copy ${s.backup}` : 'Restored from a copy';
-	return s.reason === 'upgrade' ? 'From an upgrade' : s.reason === 'undo' ? 'From an undone upgrade' : 'Found earlier';
+	return s.reason === 'upgrade' ? 'From an upgrade' : 'Found earlier';
 }
 
 /** State and origin, to tell one volume from another before it is deleted: "Kept. Restored from copy 3." */

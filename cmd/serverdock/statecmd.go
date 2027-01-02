@@ -358,7 +358,7 @@ func printCertCheck(res statebackup.Restored, w io.Writer) {
 		return strings.Join(out, "\n")
 	}
 	if len(res.Revoked) > 0 {
-		_, _ = fmt.Fprintf(w, "Revoked by this restore:\n%s\nThe database that was replaced did not have the certificate the archive has for them: they were revoked, removed, enrolled again or renewed since. Their old certificates are refused. A machine that is still yours has to be enrolled again (Settings > Servers); its apps keep running meanwhile.\n", lines(res.Revoked))
+		_, _ = fmt.Fprintf(w, "Revoked by this restore:\n%s\nThe database that was replaced did not have the certificate the archive has for them: they were revoked, removed, enrolled again or renewed since. Their old certificates are refused. A machine that is still yours has to be enrolled again (on the Servers page); its apps keep running meanwhile.\n", lines(res.Revoked))
 	}
 	if len(res.Unchecked) > 0 {
 		_, _ = fmt.Fprintf(w, "Which server certificates are current could not be checked:\n%s\nA server removed, revoked or enrolled again since this archive is accepted with its old certificate.\n", lines(res.Unchecked))

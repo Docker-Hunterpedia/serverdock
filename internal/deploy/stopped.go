@@ -134,18 +134,32 @@ func refuseStopped(ctx context.Context, q rowQuerier, service int64) error {
 	return stoppedCheck(ctx, q, service, 0, startsNow)
 }
 
-// IsStopped reports whether the service "<project>/<service>" is wanted stopped. Work that
-// deploys as part of something else (a Compose file, a template, a pooler) asks it, leaves a
-// stopped service stopped and says so.
-func IsStopped(ctx context.Context, q rowQuerier, ref string) (bool, error) {
+// Why KeptBack keeps a service back.
+const (
+	KeptStopped = "stopped"
+	KeptLocked  = "locked"
+)
+
+// KeptBack says why work that deploys as part of something else (a Compose file, a template, a
+// pooler) leaves the service "<project>/<service>" alone and says so: it is wanted stopped
+// (plan 0052) or its deploys are locked (plan 0074); "" for neither. The queuing transaction
+// still decides.
+func KeptBack(ctx context.Context, q rowQuerier, ref string) (string, error) {
 	project, name, err := splitRef(ref)
 	if err != nil {
-		return false, err
+		return "", err
 	}
-	var stopped bool
-	err = q.QueryRowContext(ctx, `SELECT s.stopped_at IS NOT NULL FROM services s JOIN projects p ON p.id = s.project_id WHERE p.name = ? AND s.name = ?`, project, name).Scan(&stopped)
-	if errors.Is(err, sql.ErrNoRows) {
-		return false, nil
+	var stopped, locked bool
+	err = q.QueryRowContext(ctx, `SELECT s.stopped_at IS NOT NULL, s.locked_at IS NOT NULL FROM services s JOIN projects p ON p.id = s.project_id WHERE p.name = ? AND s.name = ?`, project, name).Scan(&stopped, &locked)
+	switch {
+	case errors.Is(err, sql.ErrNoRows):
+		return "", nil
+	case err != nil:
+		return "", err
+	case stopped:
+		return KeptStopped, nil
+	case locked:
+		return KeptLocked, nil
 	}
-	return stopped, err
+	return "", nil
 }

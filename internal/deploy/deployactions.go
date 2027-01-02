@@ -391,7 +391,7 @@ func (d *svcDeps) queueFrom(ctx context.Context, c actions.Call, r svcRow, kind 
 	seam("enqueue")
 	out, err := d.Jobs.EnqueueDeploy(ctx, jobs.NewDeploy{
 		ServiceID: r.id, Kind: kind, SourceDeployID: source, Snapshot: raw, Settings: snap.Settings(),
-		Actor: jobs.ActorOf(c.Actor), InTx: func(ctx context.Context, tx *sql.Tx) error {
+		Actor: jobs.ActorOf(c.Actor), ByAdmin: c.Actor.Admin(), InTx: func(ctx context.Context, tx *sql.Tx) error {
 			if err := d.queueCheck(ctx, tx, r.id, snap, c.Actor); err != nil {
 				return err
 			}
@@ -770,6 +770,7 @@ func registerDeployActions(r *actions.Registry, d *svcDeps) {
 		},
 	})
 	refTarget := func(in ServiceRefIn) string { return in.Service }
+	registerLockActions(r, d)
 	actions.Register(r, actions.Def[RedeployIn, DeployOut]{
 		Name: "services.redeploy", Summary: "Run the live version's image again without rebuilding: a new deploy with a new address and the service's strategy. It also recreates a container that went missing.",
 		Risk: actions.RiskMutate, Scope: actions.ScopeWrite, Target: func(in RedeployIn) string { return in.Service },

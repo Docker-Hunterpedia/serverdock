@@ -1,4 +1,5 @@
 import { createHash } from 'node:crypto';
+import { readFileSync } from 'node:fs';
 import type { Plugin } from 'vite';
 
 // xterm.js 6.0.0 styles itself in two ways that the panel's CSP (style-src 'self', internal/api/spa.go) blocks
@@ -68,6 +69,13 @@ export function xtermWithoutInlineStyle() {
 		enforce: 'pre',
 		// The dev server would bundle the package beforehand, past this plugin.
 		config: () => ({ optimizeDeps: { exclude: ['@xterm/xterm'] } }),
+		// The dev server reads a file with its source map comment blanked out, so the text is not the file that the hash
+		// is of. There the file is handed on as it is on disk; the check below is the same for both. The build is untouched.
+		load(this: { environment?: { mode: string } } | void, id: string) {
+			const path = id.replaceAll('\\', '/').split('?')[0];
+			if (this?.environment?.mode !== 'dev' || !path.endsWith('/@xterm/xterm/lib/xterm.mjs')) return;
+			return readFileSync(path, 'utf8');
+		},
 		transform(code: string, id: string) {
 			const path = id.replaceAll('\\', '/').split('?')[0];
 			if (!/\/@xterm\/xterm\/.*\.[cm]?js$/.test(path)) return;

@@ -167,6 +167,13 @@ func (d *svcDeps) queueMove(ctx context.Context, tx *sql.Tx, c actions.Call, que
 	if err := policy.CheckServiceCount(apps); err != nil {
 		return actions.Conflict("%v", err)
 	}
+	// A move deploys, and the row it makes is the new app's, so the old app is asked here
+	// (plan 0074). A copy only reads it.
+	if s.mode == modeMove {
+		if err := jobs.RefuseLocked(ctx, tx, s.app, "deploy", false); err != nil {
+			return err
+		}
+	}
 	id, err := d.copyApp(ctx, tx, c, s, project, now)
 	if err != nil {
 		return err
@@ -1154,10 +1161,10 @@ func handOver(ctx context.Context, tx *sql.Tx, from, to int64) error {
 		{`UPDATE webhooks SET service_id = ? WHERE service_id = ?`, []any{to, from}},
 		{`UPDATE image_hooks SET service_id = ? WHERE service_id = ?`, []any{to, from}},
 		// The note of a push that was refused meanwhile: it is missed by the app that runs now.
-		{`UPDATE services SET (refused_push_at, refused_push_commit, refused_push_reason, refused_push_stopped) =
-			(SELECT o.refused_push_at, o.refused_push_commit, o.refused_push_reason, o.refused_push_stopped FROM services o WHERE o.id = ?1)
+		{`UPDATE services SET (refused_push_at, refused_push_commit, refused_push_reason, refused_push_stopped, refused_push_locked) =
+			(SELECT o.refused_push_at, o.refused_push_commit, o.refused_push_reason, o.refused_push_stopped, o.refused_push_locked FROM services o WHERE o.id = ?1)
 			WHERE id = ?2 AND EXISTS (SELECT 1 FROM services o WHERE o.id = ?1 AND o.refused_push_at IS NOT NULL)`, []any{from, to}},
-		{`UPDATE services SET refused_push_at = NULL, refused_push_commit = NULL, refused_push_reason = NULL, refused_push_stopped = 0 WHERE id = ?`, []any{from}},
+		{`UPDATE services SET refused_push_at = NULL, refused_push_commit = NULL, refused_push_reason = NULL, refused_push_stopped = 0, refused_push_locked = 0 WHERE id = ?`, []any{from}},
 		{`UPDATE OR IGNORE volume_schedules SET service_id = ? WHERE service_id = ? AND schedule_cron IS NOT NULL`, []any{to, from}},
 	} {
 		if _, err := tx.ExecContext(ctx, q.sql, q.args...); err != nil {

@@ -34,6 +34,16 @@ test('the plugin patches lib/xterm.mjs only and refuses any other script of the 
 	assert.equal(transform('x', '/a/src/lib/api.ts'), undefined);
 });
 
+test('under the dev server the file is read as it is on disk, so that the same check holds; a build reads it itself', () => {
+	const { load, transform } = xtermWithoutInlineStyle();
+	const file = join(web, 'node_modules/@xterm/xterm/lib/xterm.mjs');
+	const dev = { environment: { mode: 'dev' } };
+	assert.equal(load.call(dev, `${file}?v=abc`), lib);
+	assert.ok(transform(load.call(dev, file), file).code.startsWith(STYLE_HELPER));
+	assert.equal(load.call({ environment: { mode: 'build' } }, file), undefined);
+	assert.equal(load.call(dev, join(web, 'src/lib/api.ts')), undefined);
+});
+
 test('the style stand-in adopts one constructed sheet and takes it out on remove()', () => {
 	class Sheet {
 		replaceSync(text) {

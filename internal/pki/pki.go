@@ -50,6 +50,10 @@ const (
 	leafFile  = "hub.pem" // leaf key and chain in one file, replaced atomically
 )
 
+// PublicFiles are the files of DATA/pki that hold no secret, as paths below DATA. They are
+// written 0644 inside the 0700 folder; a restore of ServerDock writes them 0600.
+func PublicFiles() []string { return []string{"pki/" + caCrtFile, "pki/" + fpFile} }
+
 // Options configures Open.
 type Options struct {
 	// Dir is DATA/pki; it is created 0700.

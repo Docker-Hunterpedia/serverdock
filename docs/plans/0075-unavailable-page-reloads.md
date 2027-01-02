@@ -1,6 +1,6 @@
 # Plan 0075 — The "not available" page reloads by itself (Phase 3B: B14)
 
-**Status:** DRAFT, for review. Planned now, built in v0.4.0; nothing of it goes into v0.3.0. **Author:** AI · **Date:** 2026-12-30
+**Status:** systems review worked in on 2027-01-02 ([last section](#changes-of-the-systems-review-2027-01-02), which wins over older text); security review worked in the same day. **APPROVED.** Built in v0.4.0. **Author:** AI · **Date:** 2026-12-30
 **Parent:** [plan 0048](0048-phase-3.md), B14. **Builds on:** plans 0004, 0037, 0040, [0052](0052-stop-and-start.md).
 
 The maintainer: *"The page visitors see while an app is not available or in maintenance reloads by itself, spread out so that many visitors do not come back in the same second. No reload for API clients or when the request was not a page view."*
@@ -87,3 +87,35 @@ New `docs/guides/when-an-app-is-not-available.md`, with its entry in `site/src/d
 **Reviews required:** `reviewer`, `accessibility` (D5, D6, U2), `security` (D1, the wait page, D8), `systems` (D3, D8, U4), `footprint` (U4).
 
 **Risks:** the page reloads for as long as a tab is open; browsers slow hidden tabs down, but how much is not checked. An owner's "back on Monday" also reloads, which is cheap. **Questions for the maintainer:** none.
+
+## Changes of the systems review (2027-01-02)
+
+**This section wins over the text above.**
+
+1. **D3.** An answer that reloads sends `Connection: close`. The proxy keeps an idle connection for 2 minutes and every delay is shorter, so open tabs would never let go of theirs, and memory is what a small server lacks. U4 proves that it also ends HTTP/2 connections, and records open connections and memory.
+2. **D8.** For a request whose `Accept` holds `text/html`, an error 502 or 504 of our own reverse proxy gets the page with the same status. It reloads only under D1. So a form that was sent, and plain HTTP, get a readable page too.
+3. **D8.** The handler writes the page, logs the error once and returns nil; returning the error would make Caddy write the header a second time. The request log takes the status from the recorder. U3's open point is settled: Caddy 2.11.9 reports such an error before any header is written.
+4. **D5.** The waiting page is answered in `answerHost` and `answerPort`, before `e.rules.answer`, so maintenance does not swallow it and it works for apps without the guard. It honours `to` only when `ownNavigation(r)` holds, as the browser check's page does.
+5. **U4** is one run.
+6. The guide says plainly: an app on a public port without HTTPS never reloads by itself.
+
+### Security review (2027-01-02, approved with these)
+
+1. The waiting page answers only `GET` and `HEAD` (else 405), on the exact path. `to` is escaped for the query, then for HTML, and the page is rendered with `html/template`.
+2. The page for 502 and 504 has the same frame as the one for 503 (`no-store`, `nosniff`, `noindex`, CSP) and takes no text from the error.
+3. The new log line holds the status and the app, no query and no request headers.
+
+Tests must also prove: a hostile `to` ends at `/`, and so does a link from another site; the 502 page names no host, container address or error; an error after the headers were sent adds nothing to the answer; an app behind a sign-in or maintenance never receives the waiting path.
+
+## U4: numbers of the first load run (2027-01-02)
+
+Only a rough figure: a local proxy and a fake backend in one test process on an Apple M5 Pro (15 cores), not the 1 vCPU, 1 GB server asked for above. **That run is still to be made.** 85 new TLS connections a second for 60 seconds, each one request for a page over HTTP/2 (5,100 requests, none failed), with the internal CA's certificate and full handshakes (no session resumption). The load program never closes a connection by itself.
+
+| | Page that reloads (`Connection: close`) | Same page, no reload |
+|---|---|---|
+| Open connections after 60 s | 0 at every sample | 5,100 |
+| Resident memory of the process | 44 MB at the start, 45 to 48 MB under load | 34 MB at the start, up to 240 MB |
+| CPU time of the process in the 60 s | 3.3 s (about 5.5 % of one core) | 3.4 s |
+
+`Connection: close` therefore ends HTTP/2 connections too. On this processor the quarter of a core is not reached, so the delays stay at 30 to 90 seconds; a slower virtual core could use several times this share.
+

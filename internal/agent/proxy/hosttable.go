@@ -190,19 +190,19 @@ func answerHost(w http.ResponseWriter, r *http.Request, next caddyhttp.Handler, 
 		redirectTo(w, r, e.redirect.Host, askedPort(r.Host), redirectCode(e.redirect.Permanent))
 		return nil
 	}
-	if e.rules.answer(w, r, visit) {
+	if serveWait(w, r) || e.rules.answer(w, r, visit) {
 		return nil
 	}
 	if e.site != nil {
 		return serveSite(w, r, *e.site, visit)
 	}
 	if e.upstream == "" {
-		writePage(w, e.status, e.body, e.retryAfter)
+		writeNoApp(w, r, e.status, e.body, e.retryAfter)
 		return nil
 	}
 	caddyhttp.SetVar(r.Context(), upstreamVar, e.pool.next(e.upstream))
 	StripForged(r, visit)
-	return next.ServeHTTP(w, r)
+	return serveUpstream(w, r, next, e.guard)
 }
 
 // askedPort is ":<port>" when the visitor's address names a port (HTTPS is not on 443), so a

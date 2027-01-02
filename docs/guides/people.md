@@ -79,6 +79,8 @@ Everything else needs an administrator: settings of the server and of services, 
 
 **When a code is asked.** Every sign-in needs a second factor, and it counts for the whole session (up to 7 days, or 12 hours without use). A code is asked again to change how you sign in (password, authenticator, passkeys, recovery codes), to make a person an administrator or a member, to set or clear the panel's domain, to set the backup passphrase, and to open a [shell on the server](server-shell.md). For 5 minutes after signing in, that sign-in counts as the code (the shell always takes its own). So sign out on shared computers.
 
+A member also [locks deploys](deploy-lock.md) and lifts a lock that a member set. What an administrator locked, only an administrator lifts, and only an administrator rolls a locked service back.
+
 ### A member can reach more than the buttons suggest
 
 Give the role only to people you would trust with the app itself.

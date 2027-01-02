@@ -63,6 +63,15 @@ test('A stopped service says so, offers Start, and a redeploy says that it start
 	await expect(page.getByRole('status').filter({ hasText: 'Start queued for shop/api.' })).toBeVisible();
 });
 
+test('While a service is stopping, neither Start nor Stop is offered', async ({ page, server, admin }) => {
+	await signIn(page, server, admin);
+	await mockServiceDetail(page, serviceFixture({ project: 'shop', name: 'api', state: 'stopping', stop: { at: '2026-11-20T14:02:00.000Z' } }), live);
+	await page.goto(`${server.baseURL}/services/shop/api`);
+	await expect(page.getByTestId('stopping')).toBeVisible();
+	await expect(page.getByRole('button', { name: 'Start', exact: true })).toHaveCount(0);
+	await expect(page.getByRole('button', { name: 'Stop', exact: true })).toHaveCount(0);
+});
+
 test('A Stop that failed gives the reason and can be retried', async ({ page, server, admin }) => {
 	await signIn(page, server, admin);
 	await mockServiceDetail(page, serviceFixture({ project: 'shop', name: 'api', state: 'stop_failed', stop: { at: '2026-11-20T14:02:00.000Z', reason: 'a container could not be stopped' } }), live);

@@ -258,6 +258,9 @@ type NewDeploy struct {
 	Settings       Settings // timeout_s is derived from these
 	Actor          Actor
 	Confirm        string
+	// ByAdmin is Actor.Admin() of who asks. It only lets a rollback past a deploy lock; left
+	// out, a locked service refuses (plan 0074).
+	ByAdmin bool
 	// InTx, if set, runs inside the enqueue's write transaction before anything
 	// is inserted; an error from it rolls everything back. services.deploy uses it
 	// to record the new image reference in the same transaction as the deploy.
@@ -350,6 +353,10 @@ func (s *Store) enqueueDeployTx(ctx context.Context, tx *sql.Tx, n NewDeploy) (E
 		if err := n.InTx(ctx, tx); err != nil {
 			return out, err
 		}
+	}
+	// After InTx, so that a service that is stopped and locked says first that it is stopped.
+	if err := RefuseLocked(ctx, tx, n.ServiceID, n.Kind, n.ByAdmin); err != nil {
+		return out, err
 	}
 	if err := pruneFinished(ctx, tx, now); err != nil {
 		return out, err

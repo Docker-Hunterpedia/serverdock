@@ -24,6 +24,8 @@ const list: [title: string, guides: [slug: string, label: string, text: string][
 		['project-settings', 'Project settings and environments', 'Give a project a title, add environments, or delete it.'],
 		['shared-variables', 'Share variables between services', 'Set a value once and use it in many services.'],
 		['stop-and-start', 'Stop and start a service', 'Stop a service for a while without deleting it, and know what may start it again.'],
+		['deploy-lock', 'Lock deploys', 'Keep the running version: refuse new ones until you lift the lock.'],
+		['when-an-app-is-not-available', 'When an app is not available', 'What visitors see during maintenance or a deploy, and when the page reloads by itself.'],
 		['environments', 'Add staging and other environments', 'Try a version in one environment, then promote the same image to the next.'],
 		['missed-pushes', 'Pushes missed while ServerDock was down', 'After a start, see which branches have a newer commit and deploy it with one button.'],
 		['previews', 'Preview pull requests', 'Run a copy of your project for each pull request, at its own address.'],

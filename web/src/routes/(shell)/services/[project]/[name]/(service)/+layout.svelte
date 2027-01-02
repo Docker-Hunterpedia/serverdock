@@ -12,6 +12,8 @@
 	import GuideLink from '../../../../../../lib/GuideLink.svelte';
 	import { docUrl } from '../../../../../../lib/site';
 	import PowerDialog from '../../../../../../lib/PowerDialog.svelte';
+	import { askLift, askLock } from '../../../../../../lib/lockask';
+	import { ADMIN_LOCKED, LOCKED_REFUSAL, lockedSentence } from '../../../../../../lib/lock';
 	import { ADMIN_STOPPED, alsoStarts, bare, canStart, canStop, powerEnd, stopWord, wantedStopped, stoppingText } from '../../../../../../lib/power';
 	import ConfirmDialog from '../../../../../../lib/ConfirmDialog.svelte';
 	import { screen } from '../../../../../../lib/screen.svelte';
@@ -34,7 +36,7 @@
 	import { memoryWarnings, DATABASE_OPEN, DATABASE_UNCHECKED, SEC6_DOCS_URL, breakable, isKept, appAddress, healthText, mutationMessage, notDone, pendingText, repositoryOf, servicePath, stateInfo, sharesPanelText, strategyConsequence, strategyWord, type QueuedDeploy, type Service, deployStatusInfo } from '../../../../../../lib/services';
 	import { absolute, relative } from '../../../../../../lib/time';
 	import { METRICS_TEXT, getServer, refusalText, serverPath } from '../../../../../../lib/servers';
-	import { FOLDER_REASON, isAdmin, usesServerFolder } from '../../../../../../lib/me.svelte';
+	import { FOLDER_REASON, can, isAdmin, usesServerFolder } from '../../../../../../lib/me.svelte';
 	import { COMPOSE_APPLIED_URL } from '../../../../../../lib/databases';
 	import { cpu, execCommand, mem, psCommand, roleWord, safeName, uptime } from '../../../../../../lib/runtime';
 
@@ -51,6 +53,23 @@
 	let power: PowerDialog | undefined = $state();
 	ctx.stop = () => void (svc && power?.stop(svc));
 	ctx.start = () => void (svc && power?.start(svc));
+	ctx.askLock = () => void locking();
+	async function locking() {
+		const ref = ctx.ref;
+		if (!svc) return;
+		try {
+			const said = await (svc.lock ? askLift(confirmDialog, svc) : askLock(formDialog, svc));
+			if (said === undefined || ctx.ref !== ref) return;
+			await ctx.load(false);
+			if (ctx.ref !== ref) return;
+			ctx.say(said);
+			// The button that was used is gone or has moved: focus goes to what says the outcome.
+			await tick();
+			if (ctx.ref === ref) alerts?.focusStatus();
+		} catch (e) {
+			if (ctx.ref === ref) await ctx.fail(e);
+		}
+	}
 	async function powerQueued(message: string, ref: string) {
 		if (ctx.ref !== ref) return;
 		const before = ctx.service?.state;
@@ -173,12 +192,15 @@
 	const tabs = $derived(TABS.map((t) => sections.filter(([k]) => t.includes(k))).filter((t) => t.length > 0));
 	// What is done less often, behind the "⋯" button: each has a page of its own.
 	const more = $derived.by(() => {
-		if (!svc || !isAdmin()) return [];
+		if (!svc) return [];
+		const lockEntry: MoreItem[] = !kept && !svc.lock && can('services.lock_deploys') ? [{ label: 'Lock deploys…', icon: 'lock', onpick: () => ctx.askLock?.() }] : [];
+		if (!isAdmin()) return lockEntry;
 		const has = (k: string) => sections.some(([key]) => key === k);
 		const out: MoreItem[] = [];
 		if (svc.database) out.push({ href: `/databases/${ctx.ref}`, label: 'Database page', icon: 'databases' });
 		if (has('jobs')) out.push({ href: sectionHref('jobs'), label: 'Jobs and commands', icon: 'list' });
 		if (!kept && !svc.database) out.push({ href: sectionHref('move'), label: 'Move to another server', icon: 'refresh' });
+		out.push(...lockEntry);
 		out.push({ href: `${sectionHref('')}#part-delete`, label: 'Delete service', icon: 'archive', danger: true });
 		return out;
 	});
@@ -203,6 +225,10 @@
 	const JOB_WORDS: Record<string, string> = { backup_scheduled: 'the backup', backup: 'the backup', volume_backup: 'the backup', volume_backup_scheduled: 'the backup', deploy: 'the deploy', build: 'the build', restart: 'the restart' };
 	const jobWords = (kind: string) => JOB_WORDS[kind] ?? 'other work of this service';
 	const noLive = 'The service has no live version yet. Deploy it first.';
+	// A locked service (plan 0074): Deploy and Redeploy stay where they are, unavailable, with the banner read as their reason.
+	const locked = $derived(kept ? undefined : (svc?.lock ?? undefined));
+	// A member lifts a member's lock only.
+	const mayLift = $derived(isAdmin() || !locked?.by_admin);
 	// A service on another server: while its server is not connected, deploys and changes are refused. The reason is visible text.
 	const remote = $derived(!!svc && !!svc.server && svc.server !== 'local');
 	const refusal = $derived(remote && svc ? refusalText(svc.server, svc.server_status) : '');
@@ -243,6 +269,7 @@
 	/** A git service has no image to name: Deploy builds the branch's newest commit (builds.start) and deploys it when it succeeds. */
 	async function buildAndDeploy() {
 		if (!svc?.git || !ctx.idle()) return;
+		if (svc.lock) return ctx.alert(LOCKED_REFUSAL);
 		const ref = ctx.ref;
 		// Read again when the question opens: what was last found about the branch stands in it.
 		const read = ctx.begin('Reading the service…');
@@ -311,6 +338,7 @@
 	}
 
 	async function deploy() {
+		if (svc?.lock) return ctx.alert(LOCKED_REFUSAL);
 		if (svc?.git) return buildAndDeploy();
 		if (builtHere(svc?.image_ref)) return deployUpload();
 		if (!svc || !ctx.idle()) return;
@@ -366,6 +394,7 @@
 
 	async function redeploy(why?: string) {
 		if (!svc || !live || !ctx.idle()) return;
+		if (svc.lock) return ctx.alert(LOCKED_REFUSAL);
 		const ref = ctx.ref;
 		const cur = svc;
 		const l = live;
@@ -481,10 +510,10 @@
 				<button type="button" onclick={() => (refusal ? ctx.alert(refusal) : !live ? ctx.alert(noLive) : restart())} aria-disabled={!svc || ctx.busy || !live || refusal ? 'true' : undefined} aria-describedby={refusal ? 'server-refusal-text' : svc && !live ? 'no-live' : undefined}>Restart</button>
 			{/if}
 			{#if !ctx.noStart}
-				<button type="button" onclick={() => (refusal ? ctx.alert(refusal) : !live ? ctx.alert(noLive) : redeploy())} aria-disabled={!svc || ctx.busy || !live || refusal ? 'true' : undefined} aria-describedby={refusal ? 'server-refusal-text' : svc && !live ? 'no-live' : undefined}>Redeploy</button>
+				<button type="button" onclick={() => (refusal ? ctx.alert(refusal) : !live ? ctx.alert(noLive) : redeploy())} aria-disabled={!svc || ctx.busy || !live || refusal || locked ? 'true' : undefined} aria-describedby={refusal ? 'server-refusal-text' : locked ? 'lock-text' : svc && !live ? 'no-live' : undefined}>Redeploy</button>
 			{/if}
 			{#if !folder && !ctx.noStart}
-				<button type="button" class="primary" onclick={() => (refusal ? ctx.alert(refusal) : deploy())} aria-disabled={!svc || ctx.busy || refusal ? 'true' : undefined} aria-describedby={refusal ? 'server-refusal-text' : undefined}>Deploy</button>
+				<button type="button" class="primary" onclick={() => (refusal ? ctx.alert(refusal) : deploy())} aria-disabled={!svc || ctx.busy || refusal || locked ? 'true' : undefined} aria-describedby={refusal ? 'server-refusal-text' : locked ? 'lock-text' : undefined}>Deploy</button>
 			{/if}
 			{#if isAdmin() && svc && !svc.static && !kept}
 				<a class="button" href={sectionHref('terminal')}>Terminal</a>
@@ -498,6 +527,16 @@
 	{#if svc && refusal}
 		<div class="banner" data-testid="server-banner">
 			<p id="server-refusal"><StatusIcon name={svc.server_status === 'instance_changed' ? 'error' : 'warn'} /> <span id="server-refusal-text">{refusal}</span> The state shown below is what ServerDock last knew{lastSeen ? `: ${svc.server} was last seen ${absolute(lastSeen)}` : ''}, not what is running now.{#if isAdmin()}{' '}<a href={serverPath(svc.server)}>See {svc.server}</a>{/if}</p>
+		</div>
+	{/if}
+	{#if locked}
+		<div class="banner locked" data-testid="locked">
+			<p><Icon name="lock" /> <span id="lock-text"><strong>Locked</strong>{lockedSentence(locked)}{#if !mayLift}{' '}{ADMIN_LOCKED}{/if}</span>
+			</p>
+			<div class="actions">
+				{#if mayLift && can('services.unlock_deploys')}<button type="button" onclick={() => ctx.askLock?.()} aria-disabled={ctx.busy ? 'true' : undefined}>Lift the lock</button>{/if}
+				<GuideLink href={docUrl('guides/deploy-lock/')} about="the deploy lock" />
+			</div>
 		</div>
 	{/if}
 	{#if folder}<p class="hint" data-testid="folder-reason">{FOLDER_REASON}</p>{/if}
@@ -540,10 +579,10 @@
 			<div class="banner" data-testid="database-unchecked"><p><StatusIcon name="warn" /> {DATABASE_UNCHECKED}</p></div>
 		{/if}
 		{#if svc.refused_push}
-			<div class="banner" data-testid="refused-push"><p><StatusIcon name="warn" /> A push from {absolute(svc.refused_push.at)} was not deployed{#if svc.refused_push.commit}{' '}(commit <code>{svc.refused_push.commit.slice(0, 7)}</code>){/if}{#if svc.refused_push.reason === 'held'}{' '}because the app was waiting after a restore of the server{:else if svc.refused_push.reason === 'stopped'}{' '}because the service was stopped{:else if svc.refused_push.reason === 'moved'}{' '}because the app was being moved{/if}.{#if String(svc.state) !== 'moved'}{#if !svc.git}{' '}{svc.refused_push.reason === 'stopped' && wantedStopped(svc) ? 'Start the service, then run the CI job again to deploy it.' : svc.refused_push.reason === 'held' ? 'Redeploy the app first if it still waits, then run the CI job again to deploy it.' : 'Run the CI job again to deploy it.'}{:else if !folder}{' '}<button type="button" onclick={() => (refusal ? ctx.alert(refusal) : deploy())} aria-disabled={ctx.busy || refusal ? 'true' : undefined}>Deploy<span class="sr"> what was pushed</span></button>{/if}{/if}</p></div>
+			<div class="banner" data-testid="refused-push"><p><StatusIcon name="warn" /> A push from {absolute(svc.refused_push.at)} was not deployed{#if svc.refused_push.commit}{' '}(commit <code>{svc.refused_push.commit.slice(0, 7)}</code>){/if}{#if svc.refused_push.reason === 'held'}{' '}because the app was waiting after a restore of the server{:else if svc.refused_push.reason === 'stopped'}{' '}because the service was stopped{:else if svc.refused_push.reason === 'moved'}{' '}because the app was being moved{:else if svc.refused_push.reason === 'locked'}{' '}because the service {locked ? 'is' : 'was'} locked{/if}.{#if String(svc.state) !== 'moved'}{#if !svc.git}{' '}{locked ? 'Lift the lock, then run the CI job again to deploy it.' : svc.refused_push.reason === 'stopped' && wantedStopped(svc) ? 'Start the service, then run the CI job again to deploy it.' : svc.refused_push.reason === 'held' ? 'Redeploy the app first if it still waits, then run the CI job again to deploy it.' : 'Run the CI job again to deploy it.'}{:else if !folder}{' '}<button type="button" onclick={() => (refusal ? ctx.alert(refusal) : deploy())} aria-disabled={ctx.busy || refusal || locked ? 'true' : undefined} aria-describedby={locked ? 'lock-text' : undefined}>Deploy<span class="sr"> what was pushed</span></button>{/if}{/if}</p></div>
 		{/if}
 		{#if svc.push_check && String(svc.state) !== 'moved'}
-			<NewerCommit check={svc.push_check} busy={ctx.busy} deploy={folder || ctx.noStart ? undefined : () => (refusal ? ctx.alert(refusal) : deploy())} />
+			<NewerCommit check={svc.push_check} busy={ctx.busy} blocked={locked ? 'lock-text' : undefined} deploy={folder || ctx.noStart ? undefined : () => (refusal ? ctx.alert(refusal) : deploy())} />
 		{/if}
 		{#if svc.needs_attention === 'site_files_missing'}
 			<div class="banner" data-testid="needs-attention"><p><StatusIcon name="error" /> The site’s files are missing. ServerDock tries to publish them again by itself. {#if !ctx.noStart}<button type="button" onclick={() => ctx.redeploy?.()} aria-disabled={ctx.busy ? 'true' : undefined}>Redeploy the site</button>{/if}</p></div>
@@ -593,6 +632,23 @@
 {/if}
 
 <style>
+	.locked .actions,
+	.locked p {
+		margin: 0;
+	}
+	.locked .actions {
+		margin-top: 0.75rem;
+	}
+	.locked p :global(.icon) {
+		display: inline;
+		width: 1rem;
+		height: 1rem;
+		vertical-align: -0.15em;
+	}
+	/* The reason is somebody's words, up to 200 characters with or without a space. */
+	.locked span {
+		overflow-wrap: anywhere;
+	}
 	.pagebody {
 		min-width: 0;
 	}

@@ -238,6 +238,8 @@ type ServiceOut struct {
 	State string `json:"state" doc:"not_deployed, moved (the app runs on another server now and its old version is kept for going back), running, restarting, exited, missing, stopping, stopped, stop_failed, starting, start_failed or unknown (the events stream is down or the first resync has not finished); a static site shows published, or missing while its files are gone"`
 	// Stop is set while the service is wanted stopped, and while its last Start failed.
 	Stop *StopOut `json:"stop,omitempty" doc:"set while the service is wanted stopped (services.stop), and after a Start that failed"`
+	// Lock is set while the service's deploys are locked (plan 0074).
+	Lock *LockOut `json:"lock,omitempty" doc:"set while the deploys of the service are locked (services.lock_deploys): no new version goes live until it is lifted"`
 	// Static is set for a static site: it has no container.
 	Static         *StaticSpec    `json:"static,omitempty" doc:"set for a static site: the folder it publishes and whether unknown paths get index.html"`
 	ActiveDeploy   *int           `json:"active_deploy" doc:"the number of the live deploy, if any"`
@@ -811,17 +813,26 @@ func RegisterServiceActions(r *actions.Registry, deps ServiceDeps) CreateEnviron
 	actions.Register(r, actions.Def[actions.None, ServicesOut]{
 		Name: "services.list", Summary: "List the services with their state, live deploy, route problems and warnings.",
 		Risk: actions.RiskRead, Scope: actions.ScopeRead,
-		Execute: func(ctx context.Context, _ actions.Call, _ actions.None) (ServicesOut, error) { return d.list(ctx) },
+		Execute: func(ctx context.Context, c actions.Call, _ actions.None) (ServicesOut, error) {
+			out, err := d.list(ctx)
+			for i := range out.Services {
+				d.nameLocker(ctx, c.Actor, &out.Services[i])
+			}
+			return out, err
+		},
 	})
 	actions.Register(r, actions.Def[ServiceRefIn, ServiceOut]{
 		Name: "services.get", Summary: "One service: settings, state, live deploy, route problems and warnings.",
 		Risk: actions.RiskRead, Scope: actions.ScopeRead,
-		Execute: func(ctx context.Context, _ actions.Call, in ServiceRefIn) (ServiceOut, error) {
+		Execute: func(ctx context.Context, c actions.Call, in ServiceRefIn) (ServiceOut, error) {
 			row, err := d.load(ctx, d.DB.R, in.Service)
 			if err != nil {
 				return ServiceOut{}, err
 			}
 			o, err := d.out(ctx, row)
+			if err == nil {
+				d.nameLocker(ctx, c.Actor, &o)
+			}
 			if err != nil || o.Restart != nil {
 				return o, err
 			}
@@ -931,6 +942,7 @@ const serviceCols = `s.id, p.name, s.name, s.image_ref, s.container_port, s.publ
 	(SELECT m.id FROM app_moves m WHERE m.from_service_id = s.id AND (m.state = 'switched' AND m.mode = 'move' OR m.state = 'failed' AND m.reason_code = 'restored')
 		OR m.to_service_id = s.id AND m.state = 'failed' ORDER BY m.id DESC LIMIT 1),
 	s.stopped_at, s.stopped_by_admin, s.refused_push_stopped, ` + restoredStop + `,
+	s.locked_at, COALESCE(s.lock_reason, ''), COALESCE(s.locked_by, ''), s.locked_by_admin, s.refused_push_locked,
 	(SELECT j.kind || char(31) || j.state || char(31) || EXISTS(SELECT 1 FROM jobs k WHERE k.lock_key = j.lock_key AND k.id > j.id
 		AND k.state = 'succeeded' AND k.kind IN ('deploy', 'restart', 'data_deploy')) || char(31) || COALESCE(j.error, '') FROM jobs j WHERE j.lock_key = 'service:' || s.id
 		AND j.kind IN ('service_stop', 'service_start') ORDER BY j.id DESC LIMIT 1),
@@ -1009,6 +1021,10 @@ type svcRow struct {
 	stoppedAt, power, runningJob               sql.NullString
 	stoppedByAdmin, refusedStopped, startingUp bool
 	restoredStop                               bool
+	// Plan 0074: the deploy lock, and whether it is why a push started nothing.
+	lockedAt                     sql.NullString
+	lockReason, lockedBy         string
+	lockedByAdmin, refusedLocked bool
 }
 
 // lastRow is the newest deploy of a service (every field null when there is none).
@@ -1029,7 +1045,8 @@ func scanService(s rowScanner) (svcRow, error) {
 		&r.activeSnap, &lost, &r.memoryMB, &r.cpusMilli, &nnp, &r.envID, &r.envNumber, &r.lastOOM, &r.lastOK, &r.oomDeploy, &r.oomNumber, &r.oomSnap, &r.command, &r.keepVersions, &r.server,
 		&maint, &r.maintenanceMsg, &r.beforeDeploy, &r.afterDeploy, &r.logins, &r.fileID, &r.filesLost, &r.engine,
 		&r.environment, &r.environmentOf, &r.replicas, &r.processes, &r.static, &r.databaseOpen, &r.unchecked, &r.run, &r.instances, &r.moved, &r.restoreHeld, &r.leftOn, &r.refusedAt, &r.refusedCommit, &r.refusedReason, &r.moveID,
-		&r.stoppedAt, &r.stoppedByAdmin, &r.refusedStopped, &r.restoredStop, &r.power, &r.runningJob, &r.startingUp)
+		&r.stoppedAt, &r.stoppedByAdmin, &r.refusedStopped, &r.restoredStop,
+		&r.lockedAt, &r.lockReason, &r.lockedBy, &r.lockedByAdmin, &r.refusedLocked, &r.power, &r.runningJob, &r.startingUp)
 	r.envLost, r.nnp, r.maintenance = lost == 1, nnp == 1, maint == 1
 	r.database = r.engine != ""
 	if r.database { // plan 0042: the older ones too
@@ -1187,6 +1204,12 @@ func (d *svcDeps) outWith(ctx context.Context, r svcRow, mounts []SnapMount) Ser
 		if r.refusedStopped {
 			o.RefusedPush.Reason = RefusedStopped
 		}
+		if r.refusedLocked {
+			o.RefusedPush.Reason = RefusedLocked
+		}
+	}
+	if r.lockedAt.Valid {
+		o.Lock = &LockOut{At: r.lockedAt.String, ByAdmin: r.lockedByAdmin, Reason: r.lockReason, byID: r.lockedBy}
 	}
 	o.MoveID = r.moveID.Int64
 	if r.leftOn.Valid {

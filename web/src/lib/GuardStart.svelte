@@ -15,7 +15,7 @@
 		{ key: 'probes', title: 'Block scanners', text: 'Refuses paths that only scanners ask for, such as /.env and /wp-login.php.' },
 		{ key: 'bans', title: 'Ban addresses that keep scanning', text: '15 minutes the first time, longer each time after that.' },
 		{ key: 'limit', title: 'Limit each visitor to 600 requests a minute', text: 'Starts at once. Leave it off if a proxy of your own stands in front of this server: all visitors would count as one.' },
-		{ key: 'log', title: 'Log errors and refused requests', text: 'Shows who was refused and why, on the Requests tab. It keeps visitor addresses for 7 days.' }
+		{ key: 'log', title: 'Log errors and refused requests', text: 'Shows who was refused and why, on the app’s Monitoring tab. It keeps visitor addresses for 7 days.' }
 	];
 	let on: Record<Key, boolean> = $state({ probes: true, bans: true, limit: true, log: true });
 

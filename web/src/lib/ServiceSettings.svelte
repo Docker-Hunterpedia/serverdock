@@ -685,6 +685,7 @@
 			</form>
 		</section>
 		{/if}
+		{#if !svc.lock}<div class="actions" data-testid="lock-setting"><button type="button" onclick={() => ctx.askLock?.()} aria-disabled={ctx.busy ? 'true' : undefined}>Lock deploys…</button></div>{/if}
 	</div>
 
 	{#if !svc.static}

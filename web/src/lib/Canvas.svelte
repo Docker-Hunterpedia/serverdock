@@ -23,7 +23,9 @@
 	let size = $state<Record<string, { w: number; h: number }>>({});
 	// Larger text makes larger cards: the places ServerDock picks leave room for the largest of them.
 	const cell = $derived({ w: Math.max(CARD_W, ...Object.values(size).map((c) => c.w)), h: Math.max(CARD_H, ...Object.values(size).map((c) => c.h)) });
-	const pos = $derived(place(ctx.list.map((s) => s.name), ctx.links, saved, dragging, cell));
+	/** The board on the screen, less what fit() leaves free. Set when the window's size is first known and changes. */
+	let room = $state.raw<{ w: number; h: number }>();
+	const pos = $derived(place(ctx.list.map((s) => s.name), ctx.links, saved, dragging, cell, room));
 	const at = (name: string): Point => pos.get(name) ?? { x: 0, y: 0 };
 	const sizeOf = (name: string) => size[name] ?? { w: CARD_W, h: CARD_H };
 	/** The layout is never changed inside an observer's callback: Safari reports that as an error of the page. */
@@ -351,10 +353,19 @@
 
 		// The board takes what is left of the window, so the page does not scroll. A zoomed or lying window keeps
 		// some of the page above it.
+		let window_ = '';
 		const size = () => {
 			const below = document.querySelector<HTMLElement>('aside.status')?.offsetHeight ?? 0;
 			const least = Math.min(360, innerHeight * 0.8);
 			root.style.height = `${Math.max(least, innerHeight - (root.getBoundingClientRect().top + scrollY) - below)}px`;
+			// Only another window rearranges: a message above the board must not move the cards.
+			if (window_ === `${root.clientWidth}x${innerHeight}`) return;
+			window_ = `${root.clientWidth}x${innerHeight}`;
+			const was = JSON.stringify([...pos]);
+			room = { w: root.clientWidth - 48, h: root.clientHeight - 140 - topRoom() };
+			if (was === JSON.stringify([...pos])) return;
+			if (!root.contains(document.activeElement)) arranged++;
+			if (count) fit();
 		};
 		size();
 		addEventListener('resize', size);

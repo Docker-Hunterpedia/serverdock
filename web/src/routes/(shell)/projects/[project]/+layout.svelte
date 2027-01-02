@@ -18,6 +18,7 @@
 	import RestoreHold from '../../../../lib/RestoreHold.svelte';
 	import { ApiError, runAction } from '../../../../lib/api';
 	import { isAdmin } from '../../../../lib/me.svelte';
+	import { LOCKED_REFUSAL } from '../../../../lib/lock';
 	import { previewNumber } from '../../../../lib/previews';
 	import { createEntries } from '../../../../lib/projectcreate';
 	import { ProjectCtx, setProject } from '../../../../lib/project.svelte';
@@ -114,6 +115,7 @@
 		},
 		deploy: (s: Service) => {
 			const ref = s.service;
+			if (s.lock) return void (ctx.status = LOCKED_REFUSAL);
 			if (s.git) return void buildAndDeploy(s);
 			const line = builtHere(s.image_ref)
 				? "Runs the image of the newest upload that built. To deploy new code, run serverdock up again in the app's folder."

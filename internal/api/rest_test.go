@@ -506,7 +506,9 @@ func validInput(name string) string {
 	case "auth.passkey_register":
 		return `{"name":"laptop","response":{"credential_id":"AA","client_data_json":"AA","authenticator_data":"AA","public_key":"AA","algorithm":-7}}`
 	// The service actions: bodies that validate, against the fixture's service p/x.
-	case "services.get", "services.runtime", "services.retry_port", "services.deploy", "services.redeploy", "services.restart", "services.stop", "services.start", "services.delete", "services.env_get", "services.files_get", "services.auto_update_off":
+	case "services.lock_deploys":
+		return `{"service":"p/x","reason":"No deploys before the fair"}`
+	case "services.get", "services.unlock_deploys", "services.runtime", "services.retry_port", "services.deploy", "services.redeploy", "services.restart", "services.stop", "services.start", "services.delete", "services.env_get", "services.files_get", "services.auto_update_off":
 		return `{"service":"p/x"}`
 	case "dependencies.findings", "dependencies.check":
 		return `{"service":"p/x"}`

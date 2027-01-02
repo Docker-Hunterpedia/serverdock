@@ -63,7 +63,7 @@ func serveSite(w http.ResponseWriter, r *http.Request, ref SiteRef, _ Visit) err
 	}
 	if root == nil {
 		s := NotRunning()
-		writePage(w, s.Status, []byte(s.Body), "")
+		writeNoApp(w, r, s.Status, []byte(s.Body), "")
 		return nil
 	}
 	defer root.Close()

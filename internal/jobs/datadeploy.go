@@ -114,6 +114,9 @@ func (s *Store) EnqueueDataDeployTx(ctx context.Context, tx *sql.Tx, n NewDataDe
 				return err
 			}
 		}
+		if err := RefuseLocked(ctx, tx, n.ServiceID, KindDataDeploy, false); err != nil {
+			return err
+		}
 		if err := pruneFinished(ctx, tx, now); err != nil {
 			return err
 		}

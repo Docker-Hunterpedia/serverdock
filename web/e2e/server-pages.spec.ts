@@ -110,11 +110,14 @@ test.describe('The pages of the server', () => {
 		await signIn(page, server, admin);
 		await page.goto(`${server.baseURL}/servers/local/services`);
 		await expect(page.getByTestId('jobs-gate').getByRole('button', { name: 'Turn on server buttons' })).toBeVisible();
+		await expect(page.getByTestId('jobs-gate')).toContainText('press Repair ServerDock in the Server menu once, after the buttons are on');
 		await expectNoAxeViolations(page, 'the server buttons are off');
 		expect(bodies(h, 'host.services')).toHaveLength(0);
 		state = { state: 'off', can_enable: false, command: 'sudo serverdock host-jobs enable' };
 		await page.reload();
 		await expect(page.getByTestId('jobs-gate')).toContainText('sudo serverdock host-jobs enable');
+		// Turned off by somebody is not what an update leaves: nothing is said about Repair.
+		await expect(page.getByTestId('jobs-gate')).not.toContainText('Repair ServerDock');
 		await expect(page.getByRole('button', { name: 'Turn on server buttons' })).toHaveCount(0);
 	});
 

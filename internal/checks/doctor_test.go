@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"io/fs"
 	"net"
 	"os"
 	"path/filepath"
@@ -868,6 +869,46 @@ func TestDoctorListsLeftoverAgentToken(t *testing.T) {
 			t.Errorf("%q", x.Detail)
 		}
 	})
+}
+
+// The CA's certificate and fingerprint are public: ServerDock writes them 0644 (a restore
+// 0600). Nothing else about them, and no other file of pki/, is treated that way.
+func TestDoctorPublicCAFiles(t *testing.T) {
+	const u = 990
+	const dir = "/var/lib/serverdock/pki/"
+	for _, c := range []struct {
+		name     string
+		file     string
+		mode     fs.FileMode
+		uid      uint32
+		state    State
+		contains string
+	}{
+		{"the certificate at 0644", "ca.crt", 0o644, u, Ok, "entries checked"},
+		{"the certificate at 0600", "ca.crt", 0o600, u, Ok, "entries checked"},
+		{"the fingerprint at 0644", "ca.fingerprint", 0o644, u, Ok, "entries checked"},
+		{"the fingerprint at 0600", "ca.fingerprint", 0o600, u, Ok, "entries checked"},
+		{"the certificate writable by the group", "ca.crt", 0o664, u, Refuse, "pki/ca.crt has mode 0664"},
+		{"the certificate writable by all", "ca.crt", 0o646, u, Refuse, "pki/ca.crt has mode 0646"},
+		{"the fingerprint writable by all", "ca.fingerprint", 0o666, u, Refuse, "pki/ca.fingerprint has mode 0666"},
+		{"the certificate at 0640", "ca.crt", 0o640, u, Refuse, "pki/ca.crt has mode 0640"},
+		{"the certificate executable", "ca.crt", 0o755, u, Refuse, "pki/ca.crt has mode 0755"},
+		{"the certificate owned by root", "ca.crt", 0o644, 0, Refuse, "pki/ca.crt is owned by user id 0"},
+		{"the CA's key at 0644", "ca.key", 0o644, u, Refuse, "pki/ca.key has mode 0644"},
+		{"the hub's key and chain at 0644", "hub.pem", 0o644, u, Refuse, "pki/hub.pem has mode 0644"},
+		{"the same name elsewhere", "old/ca.crt", 0o644, u, Refuse, "pki/old/ca.crt has mode 0644"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			env, m, _ := doctorEnv()
+			dataTree(m)
+			m.dir(dir+"old", 0o700, u, u)
+			m.file(dir+c.file, "x", c.mode, c.uid, u)
+			x := expectState(t, runOK(t, env), IDDataModes, c.state)
+			if !strings.Contains(x.Detail, c.contains) {
+				t.Errorf("%q lacks %q", x.Detail, c.contains)
+			}
+		})
+	}
 }
 
 // The tunnel's directory (plan 0041) is secret; only the proxy's socket, by its exact name, is

@@ -560,10 +560,10 @@ func (d Deps) update(ctx context.Context, c actions.Call, in UpdateIn) (UpdateOu
 			continue
 		}
 		one := compose.DeployedService{Service: ref}
-		if stopped, serr := deploy.IsStopped(ctx, d.DB.R, ref); serr != nil {
+		if kept, serr := deploy.KeptBack(ctx, d.DB.R, ref); serr != nil {
 			return UpdateOut{}, serr
-		} else if stopped {
-			one.Note = "has another tested build of its image; it is stopped, so it was not deployed"
+		} else if kept != "" {
+			one.Note = "has another tested build of its image; it is " + kept + ", so it was not deployed"
 		} else if !in.Deploy {
 			one.Note = "has another tested build of its image, which is deployed when you update with \"Deploy what changed\""
 		} else if res, err := d.call(deploy.WithPins(ctx, p.t.pins(in.Project)...), c, "services.deploy", map[string]any{"service": ref}); err != nil {

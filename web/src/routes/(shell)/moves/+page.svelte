@@ -62,7 +62,7 @@
 {#if moves === undefined}
 	{#if !loadError}<p class="note">Loading…</p>{/if}
 {:else if moves.length === 0}
-	<p class="note">No app has been moved yet. A move is started on an app's page, under Danger zone.</p>
+	<p class="note">No app has been moved yet. A move is started on an app's page, in the card Another server. The card shows once another server is connected.</p>
 {:else}
 	<Card id="moves" title="Newest first" testid="moves-list">
 		{#if moves.length >= 50}<p>Only the 50 newest moves are shown.</p>{/if}

@@ -1,10 +1,10 @@
 <script lang="ts" module>
 	import type { NavIcon } from './Icon.svelte';
-	export type MoreItem = { href: string; label: string; icon: NavIcon; danger?: boolean };
+	export type MoreItem = { label: string; icon: NavIcon; danger?: boolean } & ({ href: string; onpick?: never } | { href?: never; onpick: () => void });
 </script>
 
 <script lang="ts">
-	// The "⋯" button of a project or a service: links to what is done less often. Escape, a press outside and moving the
+	// The "⋯" button of a project or a service: what is done less often. Escape, a press outside and moving the
 	// focus away close it.
 	import Icon from './Icon.svelte';
 
@@ -17,6 +17,11 @@
 		e.preventDefault();
 		open = false;
 		button?.focus();
+	}
+	function pick(run?: () => void) {
+		open = false;
+		button?.focus(); // a dialog that opens now gives focus back here
+		run?.();
 	}
 	const outside = (e: PointerEvent) => {
 		if (open && !(root && e.composedPath().includes(root))) open = false;
@@ -34,7 +39,9 @@
 		<button type="button" bind:this={button} aria-expanded={open} title="More" onclick={() => (open = !open)}><Icon name="more" /><span class="sr">{label}</span></button>
 		{#if open}
 			<ul role="list">
-				{#each items as it (it.href)}<li><a href={it.href} class={{ danger: it.danger }} onclick={() => (open = false)}><Icon name={it.icon} /> {it.label}</a></li>{/each}
+				{#each items as it (it.label)}
+					<li>{#if it.href}<a href={it.href} class={{ danger: it.danger }} onclick={() => (open = false)}><Icon name={it.icon} /> {it.label}</a>{:else}<button type="button" class={['item', { danger: it.danger }]} onclick={() => pick(it.onpick)}><Icon name={it.icon} /> {it.label}</button>{/if}</li>
+				{/each}
 			</ul>
 		{/if}
 	</div>
@@ -45,7 +52,7 @@
 		position: relative;
 		z-index: 2;
 	}
-	button {
+	.more-menu > button {
 		display: grid;
 		place-items: center;
 		width: var(--target);
@@ -66,7 +73,8 @@
 		background: var(--surface);
 		list-style: none;
 	}
-	a {
+	a,
+	.item {
 		display: flex;
 		align-items: center;
 		gap: 0.625rem;
@@ -76,7 +84,15 @@
 		font-weight: 500;
 		text-decoration: none;
 	}
-	a:hover {
+	.item {
+		width: 100%;
+		border: 0;
+		background: none;
+		color: var(--text);
+		text-align: left;
+	}
+	a:hover,
+	.item:hover {
 		background: var(--surface-2);
 	}
 	.danger {

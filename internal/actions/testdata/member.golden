@@ -49,6 +49,7 @@ app services.env_get
 app services.files_get
 app services.get
 app services.list
+app services.lock_deploys
 app services.promote
 app services.redeploy
 app services.restart
@@ -58,6 +59,7 @@ app services.set_maintenance
 app services.site
 app services.start
 app services.stop
+app services.unlock_deploys
 app services.versions
 app system.host
 app system.info

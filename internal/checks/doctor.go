@@ -6,11 +6,13 @@ import (
 	"fmt"
 	"io/fs"
 	"path"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
 
 	"github.com/Docker-Hunterpedia/serverdock/internal/datadir"
+	"github.com/Docker-Hunterpedia/serverdock/internal/pki"
 	"github.com/Docker-Hunterpedia/serverdock/internal/policy"
 	"github.com/Docker-Hunterpedia/serverdock/internal/release"
 )
@@ -526,8 +528,9 @@ func (r *runner) passwdID(name string) (uid, gid uint32, found bool) {
 const maxWalk = 20000
 
 // checkDataModes checks DATA and everything on datadir.SecretPaths: directories 0700,
-// files 0600, all owned by ServerDock's user, no links. The one exception is certmagic's
-// caddy/locks/*.lock, which it writes 0644 and which hold no secret.
+// files 0600, all owned by ServerDock's user, no links. The exceptions hold no secret:
+// certmagic's caddy/locks/*.lock, which it writes 0644, and pki.PublicFiles, which may be
+// 0644 or 0600.
 func (r *runner) checkDataModes() []Result {
 	res := Result{ID: IDDataModes, Title: "Permissions on ServerDock's data"}
 	fsys := r.env.fs()
@@ -599,7 +602,9 @@ func (w *walker) check(rel string, st FileInfo, wantDir, exempt bool) {
 	if wantDir {
 		want = 0o700
 	}
-	if got := uint32(st.Mode.Perm()); got != want && !exempt {
+	got := uint32(st.Mode.Perm())
+	public := !wantDir && got == 0o644 && slices.Contains(pki.PublicFiles(), rel)
+	if got != want && !exempt && !public {
 		w.problem(rel, fmt.Sprintf("has mode %04o, expected %04o", got, want))
 	}
 }

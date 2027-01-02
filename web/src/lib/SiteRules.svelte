@@ -9,10 +9,12 @@
 	import ConfirmDialog from './ConfirmDialog.svelte';
 	import Dialog from './Dialog.svelte';
 	import Field from './Field.svelte';
+	import GuideLink from './GuideLink.svelte';
 	import PasswordField from './PasswordField.svelte';
 	import StatusIcon from './StatusIcon.svelte';
 	import { loadErrorMessage, notDone } from './services';
 	import type { ServiceCtx } from './servicectx.svelte';
+	import { docUrl } from './site';
 	import { absolute } from './time';
 
 	type Site = components['schemas']['ServicesSiteOutput'];
@@ -164,6 +166,7 @@
 	</Card>
 
 	<Card id="maint" title="Maintenance page" landmark={false}>
+		{#snippet actions()}<GuideLink href={docUrl('guides/when-an-app-is-not-available/')} about="when an app is not available" />{/snippet}
 		<p class="hint">{site.maintenance ? 'On: visitors see this message instead of the app. The app keeps running.' : 'Off. Turn it on to show visitors a message instead of the app while you work on it.'}</p>
 		<Field id="maint-message" label="Message (optional)" bind:value={message} maxlength={500} hint="Shown as plain text. Empty shows “We're doing some maintenance and will be back soon.”" />
 		<div class="actions">
