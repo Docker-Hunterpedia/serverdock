@@ -497,6 +497,10 @@ func TestE2EHostSSH(t *testing.T) {
 	h.sub("refused-before-anything-changes", func() {
 		r.startAs("service")
 		keys := "/home/sdops/.ssh/authorized_keys"
+		// A machine of a cloud has an account of its own with a key, and with it there is a way in: put those away.
+		others := "getent passwd | cut -d: -f6 | sort -u | grep -v '^/home/sdops$' | while read -r d; do for f in authorized_keys authorized_keys2; do "
+		r.sh(others+"[ ! -f \"$d/.ssh/$f\" ] || mv \"$d/.ssh/$f\" \"$d/.ssh/$f.sd-e2e\"; done; done", "the keys of the other accounts away")
+		defer h.rootSh(others + "[ ! -f \"$d/.ssh/$f.sd-e2e\" ] || mv \"$d/.ssh/$f.sd-e2e\" \"$d/.ssh/$f\"; done; done")
 		refused := func(what, password, root, want string) {
 			h.t.Helper()
 			_, reason := r.set(password, root)

@@ -170,8 +170,11 @@
 	.keep :global(:is(a, button, input)) {
 		scroll-margin-top: calc(-1 * var(--room, 0px));
 	}
+	/* A long word breaks rather than making the bar wider than a small phone with large text. */
 	.full {
 		flex-basis: 100%;
+		min-width: 0;
+		overflow-wrap: anywhere;
 	}
 	.clock {
 		font-weight: 700;

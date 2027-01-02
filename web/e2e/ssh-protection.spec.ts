@@ -111,6 +111,9 @@ test.describe('SSH protection', () => {
 		expect((await keys.boundingBox())!.height).toBeGreaterThanOrEqual(44);
 		await page.evaluate(() => (document.documentElement.style.fontSize = '200%'));
 		await noScroll(page);
+		// The system font differs by machine: a wide one must fit too.
+		await page.evaluate(() => document.querySelectorAll<HTMLElement>('body, body *').forEach((e) => (e.style.fontFamily = 'Verdana, DejaVu Sans, sans-serif')));
+		await noScroll(page);
 	});
 
 	test('a change waits; Keep works only after the tick, and says what was kept', async ({ page, server, admin }) => {
