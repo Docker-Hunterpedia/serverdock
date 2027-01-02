@@ -35,6 +35,7 @@ export const GROUPS: Group[] = [
 			{ title: 'Shared variables', text: 'Set a value once for a project or an environment and use it in many services.' },
 			{ title: 'Stop and start', text: 'Stop a service and start it later. It keeps its settings, data and domains, and nothing starts it by itself.' },
 			{ title: 'Deploy lock', text: 'Keep the version that runs: new ones are refused, also from pushes and CI, until somebody lifts the lock.' },
+			{ title: 'Missed pushes', text: 'A push that arrived while ServerDock was down is built after the start where a push was shown to deploy the app, and shown with a Deploy button where not.', next: true, note: 'Not yet tried with the real Git hosts.' },
 			{ title: 'Volumes and limits', text: 'Named volumes, a private network per project, memory and CPU limits, and reported out-of-memory kills.' },
 			{ title: 'Jobs and deploy commands', text: 'Run a command on a schedule, or before and after each deploy.' },
 			{ title: 'Workers and copies', text: 'Several processes from one image, and several copies of an app.' },
@@ -165,7 +166,6 @@ export const GROUPS: Group[] = [
 
 /** From docs/roadmap.md and docs/features.md: none of this is built. */
 export const PLANNED: { phase: string; items: string }[] = [
-	{ phase: 'v0.4.0', items: 'Missed pushes that catch up by themselves.' },
 	{ phase: 'v0.5.0 or later', items: 'Import from Dokploy and Coolify with a check first and a way back, uptime checks and status pages, updates a few servers at a time, and staging with real data.' },
 	{ phase: 'Phase 4: daily comfort and teams', items: 'Idle apps that sleep, Postgres recovery to a point in time, a file browser for volumes, roles per project, single sign-on and audit export.' },
 	{ phase: 'Phase 5: company and scale', items: 'An optional Postgres backend for high availability and a private network between servers.' },

@@ -3226,6 +3226,10 @@
                 "description": "the builder server it was built on; absent: the panel's server",
                 "type": "string"
               },
+              "caught_up": {
+                "description": "ServerDock started it by itself after a restart: no delivery was received",
+                "type": "boolean"
+              },
               "commit": {
                 "type": "string"
               },
@@ -3350,6 +3354,10 @@
                 "builder": {
                   "description": "the builder server it was built on; absent: the panel's server",
                   "type": "string"
+                },
+                "caught_up": {
+                  "description": "ServerDock started it by itself after a restart: no delivery was received",
+                  "type": "boolean"
                 },
                 "commit": {
                   "type": "string"

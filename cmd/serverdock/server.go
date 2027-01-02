@@ -684,6 +684,12 @@ func runServer(ctx context.Context, cfg serverConfig, log *slog.Logger, ready fu
 	var bg sync.WaitGroup
 	defer bg.Wait()
 	cfg.hooks.event("migrated")
+	// Plan 0066 E1: how long ServerDock was away is judged before this start writes
+	// anything, or a second quick restart would not see the absence.
+	proofsErr := deploy.EndStaleProofs(ctx, st, time.Now())
+	if proofsErr != nil {
+		log.Warn("the proofs of missed pushes could not be ended, so nothing is caught up by itself after this start", "err", proofsErr.Error())
+	}
 	installID, err := loadInstallID(ctx, st)
 	if err != nil {
 		return err
@@ -1309,6 +1315,12 @@ func runServer(ctx context.Context, cfg serverConfig, log *slog.Logger, ready fu
 	ups := uploads.New(uploads.Config{Dir: filepath.Join(cfg.Data, "uploads"), Free: uploads.LowestFree(agentupgrade.FreeBytes, docker.DataRoot), InUse: deploy.UploadsInUse(st), Log: log})
 	deploy.RegisterMissedPushes(reg, builds.engine) // plan 0066
 	builds.engine.Started = processStart
+	builds.engine.NoCatchUp = proofsErr != nil
+	builds.engine.Again = func(ctx context.Context, at time.Time) error {
+		err := jobStore.QueueAt(ctx, jobs.KindMissedPushes, at)
+		sched.Notify()
+		return err
+	}
 	builds.engine.Uploads = ups
 	builds.engine.RegisterUploads(reg, ups)
 	builds.engine.RegisterImageHooks(reg, func(a alerts.Alert) { // plan 0045: CI deploys
@@ -1937,7 +1949,7 @@ func runServer(ctx context.Context, cfg serverConfig, log *slog.Logger, ready fu
 		}
 		// Plan 0066: two to three minutes after each start, one look for pushes that were
 		// missed. Set before the scheduler runs, or an overdue row would be picked first.
-		if err := jobStore.QueueAt(schedCtx, jobs.KindMissedPushes, time.Now().Add(2*time.Minute+rand.N(time.Minute))); err != nil {
+		if err := jobStore.QueueApart(schedCtx, jobs.KindMissedPushes, time.Now().Add(2*time.Minute+rand.N(time.Minute)), 10*time.Minute); err != nil {
 			log.Warn("the look for missed pushes could not be queued", "err", err.Error())
 		}
 		sched.Run(schedCtx)

@@ -271,6 +271,9 @@ type NewDeploy struct {
 	// in process only and is in the input of no action.
 	After []int64
 	// preview marks a deploy of the preview path (preview.go).
+	// Low puts the job after what a person or a push asked for (a caught-up build's deploy,
+	// plan 0066).
+	Low     bool
 	preview *PreviewStep
 }
 
@@ -388,7 +391,7 @@ func (s *Store) enqueueDeployTx(ctx context.Context, tx *sql.Tx, n NewDeploy) (E
 	}
 	out.JobID, err = insertJob(ctx, tx, NewJob{
 		Kind: KindDeploy, LockKey: lock, Actor: n.Actor, Confirm: n.Confirm, Payload: payload, adoption: n.Adoption,
-		MaxAttempts: attempts, TimeoutS: timeoutS, low: n.preview != nil,
+		MaxAttempts: attempts, TimeoutS: timeoutS, low: n.preview != nil || n.Low,
 	}, now)
 	if err != nil {
 		return out, err
