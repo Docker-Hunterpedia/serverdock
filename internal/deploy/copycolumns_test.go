@@ -46,6 +46,7 @@ var copyColumns = map[string]map[string]string{
 		"method": copied, "pinned_ref": reset,
 		// Plan 0066: learned about this app's source; the copy learns its own.
 		"repo_id": reset, "check_at": reset, "check_commit": reset, "check_result": reset, "repo_warning": reset, "repo_warning_at": reset,
+		"push_proven_at": reset, "seen_sha": reset,
 	},
 	"databases": {
 		"service_id": reset, "engine": copied, "db_name": copied, "db_user": copied, "schedule_cron": noted, "schedule_tz": reset,

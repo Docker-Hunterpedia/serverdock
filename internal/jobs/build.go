@@ -60,6 +60,8 @@ type NewBuild struct {
 	InTx func(ctx context.Context, tx *sql.Tx) error
 	// Next, when set, is queued by the end of a good build instead of the service's deploy.
 	Next *BuildNext
+	// CommitNamed: who asked chose Commit, so this is not the branch's newest (plan 0066 E4).
+	CommitNamed bool
 	// preview marks a build of the preview path (preview.go).
 	preview *PreviewStep
 }
@@ -166,6 +168,10 @@ func (s *Store) enqueueBuildTx(ctx context.Context, tx *sql.Tx, n NewBuild) (Bui
 		}
 	}
 	if n.SkipSeenCommit && n.Commit != "" {
+		// Plan 0066 E2: a push that queues a build, or names one that exists, is handled.
+		if _, err := tx.ExecContext(ctx, `UPDATE git_sources SET seen_sha = ? WHERE service_id = ?`, n.Commit, n.ServiceID); err != nil {
+			return out, err
+		}
 		var id int64
 		var num int
 		err := tx.QueryRowContext(ctx, `SELECT id, number FROM builds WHERE service_id = ? AND commit_sha = ? AND status IN ('queued', 'running', 'succeeded')
@@ -232,8 +238,9 @@ func (s *Store) enqueueBuildTx(ctx context.Context, tx *sql.Tx, n NewBuild) (Bui
 	case n.StatusRepo != "":
 		repo, inst = n.StatusRepo, n.StatusInstallation
 	}
-	res, err := tx.ExecContext(ctx, `INSERT INTO builds(service_id, number, status, trigger, ref, commit_sha, status_repo, status_installation, status_provider, status_host, actor_kind, actor_id, created_at)
-		VALUES (?, ?, 'queued', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`, n.ServiceID, out.Number, n.Trigger, n.Ref, commit, repo, inst, provider, host, n.Actor.Kind, n.Actor.ID, ts)
+	res, err := tx.ExecContext(ctx, `INSERT INTO builds(service_id, number, status, trigger, ref, commit_sha, status_repo, status_installation, status_provider, status_host, actor_kind, actor_id, created_at, commit_named)
+		VALUES (?, ?, 'queued', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`, n.ServiceID, out.Number, n.Trigger, n.Ref, commit, repo, inst, provider, host, n.Actor.Kind, n.Actor.ID, ts,
+		n.CommitNamed || n.Trigger == TriggerUser && n.Commit != "")
 	if err != nil {
 		return out, err
 	}

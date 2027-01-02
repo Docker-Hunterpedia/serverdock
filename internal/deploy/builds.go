@@ -757,6 +757,12 @@ func (e *BuildEngine) start(ctx context.Context, c actions.Call, d *svcDeps, in 
 			nb.StatusRepo = strings.TrimSuffix(strings.Trim(repo.Path, "/"), ".git")
 		}
 	}
+	// A push names the branch's head. A generic webhook (a CI job) may name any commit.
+	if in.Commit != "" && strings.HasPrefix(c.Actor.ID(), GenericActorPrefix) {
+		if err := d.DB.R.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM webhooks WHERE service_id = ? AND provider = 'generic')`, r.id).Scan(&nb.CommitNamed); err != nil {
+			return BuildStartOut{}, err
+		}
+	}
 	// Asked again with the write: a Stop may have come in since, and the deploy this build
 	// ends in takes start: true as judged here.
 	said := saidStart(ctx)

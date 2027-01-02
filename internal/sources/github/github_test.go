@@ -317,7 +317,8 @@ func TestPushTurnsIntoBuildsOfMatchingServices(t *testing.T) {
 			t.Errorf("case %d: %v %v", i, calls, err)
 		}
 	}
-	calls, err = a.Push(ctx, hdr("44444444-cccc", ghSign(secret, body), "ping"), body)
+	ping := []byte(`{"zen":"ping"}`) // a body that was not received yet
+	calls, err = a.Push(ctx, hdr("44444444-cccc", ghSign(secret, ping), "ping"), ping)
 	if err != nil || len(calls) != 0 {
 		t.Fatalf("ping: %v %v", calls, err)
 	}
@@ -347,6 +348,8 @@ func TestPushSaysHowManyAppsAreLeftOut(t *testing.T) {
 	}
 	body := []byte(`{"ref":"refs/heads/main","after":"` + strings.Repeat("e", 40) + `","repository":{"full_name":"acme/app"},"installation":{"id":9001}}`)
 	push := func(delivery string) []webhook.Call {
+		// Another push has another body; white space keeps it the same JSON.
+		body := append(body[:len(body):len(body)], strings.Repeat(" ", int(delivery[0]-'0'))...)
 		h := http.Header{}
 		h.Set("X-Hub-Signature-256", ghSign([]byte("WEBHOOKSECRET-SENTINEL"), body))
 		h.Set("X-GitHub-Delivery", delivery)
@@ -484,5 +487,50 @@ func TestManifestRefusedWithoutADomain(t *testing.T) {
 	res, err := reg.Invoke(context.Background(), actor, "github.manifest", json.RawMessage(`{}`), actions.Options{})
 	if err != nil || !strings.Contains(res.Out.(ManifestOut).Manifest, "https://panel.example.com/api/v1/hooks/github") {
 		t.Fatalf("%v %v", res.Out, err)
+	}
+}
+
+// Plan 0066 E1: a verified push of the branch proves that pushes reach its apps, also one
+// that asks for no build, which is then handled. The body is remembered as well as the
+// delivery id, which the signature does not cover.
+func TestAPushProvesItsBranchAndIsRememberedByItsBody(t *testing.T) {
+	a, _, st := newApp(t)
+	connect(t, a)
+	exec := func(q string) {
+		if _, err := st.W.Exec(q); err != nil {
+			t.Fatal(err)
+		}
+	}
+	exec(`INSERT INTO projects(id, name, created_at) VALUES (1, 'p', 'x')`)
+	for i, branch := range []string{"main", "next"} {
+		exec(fmt.Sprintf(`INSERT INTO services(id, project_id, name, image_ref, health_kind, health_timeout_s, health_passes, strategy, drain_s, stop_grace_s, created_at, updated_at)
+			VALUES (%d, 1, 'a%d', 'serverdock.invalid/pending:none', 'tcp', 60, 3, 'blue_green', 10, 10, 'x', 'x')`, i+1, i))
+		exec(fmt.Sprintf(`INSERT INTO git_sources(service_id, kind, repo_url, branch, github_installation, github_repo, auto_deploy, created_at, updated_at) VALUES (%d, 'github', 'https://github.com/acme/app', '%s', 9001, 'acme/app', 1, 'x', 'x')`, i+1, branch))
+	}
+	send := func(delivery, message string) ([]webhook.Call, error) {
+		body := []byte(`{"ref":"refs/heads/main","after":"` + strings.Repeat("e", 40) + `","head_commit":{"message":"` + message + `"},"repository":{"full_name":"acme/app"},"installation":{"id":9001}}`)
+		h := http.Header{}
+		h.Set("X-Hub-Signature-256", ghSign([]byte("WEBHOOKSECRET-SENTINEL"), body))
+		h.Set("X-GitHub-Delivery", delivery)
+		h.Set("X-GitHub-Event", "push")
+		return a.Push(context.Background(), h, body)
+	}
+	state := func() (got string) {
+		if err := st.R.QueryRow(`SELECT group_concat((push_proven_at IS NOT NULL) || ' ' || COALESCE(seen_sha, '-'), ', ') FROM (SELECT * FROM git_sources ORDER BY service_id)`).Scan(&got); err != nil {
+			t.Fatal(err)
+		}
+		return got
+	}
+	if calls, err := send("11111111-aaaa", "docs [skip ci]"); err != nil || len(calls) != 0 {
+		t.Fatalf("%v %v", calls, err)
+	}
+	if got := state(); got != "1 "+strings.Repeat("e", 40)+", 0 -" {
+		t.Fatalf("skipped: %s", got)
+	}
+	if calls, err := send("22222222-bbbb", "fix"); err != nil || len(calls) != 1 {
+		t.Fatalf("%v %v", calls, err)
+	}
+	if _, err := send("33333333-cccc", "fix"); !errors.Is(err, webhook.ErrUnauthorized) {
+		t.Fatalf("the same body under another id: %v", err)
 	}
 }

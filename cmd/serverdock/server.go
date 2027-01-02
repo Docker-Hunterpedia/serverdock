@@ -684,6 +684,12 @@ func runServer(ctx context.Context, cfg serverConfig, log *slog.Logger, ready fu
 	var bg sync.WaitGroup
 	defer bg.Wait()
 	cfg.hooks.event("migrated")
+	// Plan 0066 E1: how long ServerDock was away is judged before this start writes
+	// anything, or a second quick restart would not see the absence.
+	proofsErr := deploy.EndStaleProofs(ctx, st, time.Now())
+	if proofsErr != nil {
+		log.Warn("the proofs of missed pushes could not be ended, so nothing is caught up by itself after this start", "err", proofsErr.Error())
+	}
 	installID, err := loadInstallID(ctx, st)
 	if err != nil {
 		return err

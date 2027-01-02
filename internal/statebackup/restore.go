@@ -880,6 +880,9 @@ func prepareRestored(ctx context.Context, path string, now, created time.Time, m
 	if err := KeepVolumesTx(ctx, tx, now); err != nil {
 		return ended, nil, fmt.Errorf("keeping the volumes: %w", err)
 	}
+	if err := endPushProofs(ctx, tx); err != nil {
+		return ended, nil, fmt.Errorf("ending the proofs of missed pushes: %w", err)
+	}
 	if err := markRestored(ctx, tx, now); err != nil {
 		return ended, nil, fmt.Errorf("marking the copy as restored: %w", err)
 	}
@@ -946,6 +949,17 @@ func holdTemplateApps(ctx context.Context, tx *sql.Tx) (closed, unclaimed int64,
 	}
 	unclaimed, err = res.RowsAffected()
 	return closed, unclaimed, err
+}
+
+// endPushProofs makes a restored state catch up no missed push by itself (plan 0066 E1):
+// what it proved and had seen is from another time.
+func endPushProofs(ctx context.Context, tx *sql.Tx) error {
+	var there bool
+	if err := tx.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM pragma_table_info('git_sources') WHERE name = 'push_proven_at')`).Scan(&there); err != nil || !there {
+		return err // an archive from before it
+	}
+	_, err := tx.ExecContext(ctx, `UPDATE git_sources SET push_proven_at = NULL, seen_sha = NULL`)
+	return err
 }
 
 // VolumesRestoredKey is the meta row that says when a state archive was last put back.
