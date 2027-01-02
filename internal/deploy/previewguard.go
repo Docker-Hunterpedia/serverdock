@@ -112,6 +112,8 @@ var previewRules = map[string]previewRule{
 	"reconciler.stop_stopped":     previewAllowed,
 	"jobs.run_stop":               previewAllowed,
 	"jobs.run_start":              previewAllowed,
+	"services.lock_deploys":       previewRefused,
+	"services.unlock_deploys":     previewRefused,
 	"services.stop":               previewRefused,
 	"services.start":              previewRefused,
 	"reconciler.remove_network":   previewAllowed,

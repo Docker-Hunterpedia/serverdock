@@ -46,6 +46,8 @@ const KINDS: Record<string, string> = {
 	public_port_changed: 'public port changed',
 	service_restarted: 'service restarted',
 	service_stopped: 'service stopped',
+	deploys_locked: 'deploys locked',
+	deploys_unlocked: 'deploy lock lifted',
 	service_started: 'service started',
 	// A rollback and a create with a first deploy each leave two items: this audit one (the request) and the deploy
 	// one (what it did). They are labelled so both read sensibly and are not merged.

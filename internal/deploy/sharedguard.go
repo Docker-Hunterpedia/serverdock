@@ -103,6 +103,8 @@ var sharedRules = map[string]sharedRule{
 	"services.files_set":          sharedNone,
 	"services.redeploy":           sharedNone,
 	// Stop and Start change no settings; a Start whose containers are gone goes through redeploy.
+	"services.lock_deploys":         sharedNone,
+	"services.unlock_deploys":       sharedNone,
 	"services.stop":                 sharedNone,
 	"services.start":                sharedNone,
 	"reconciler.stop_stopped":       sharedNone,

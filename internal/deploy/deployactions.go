@@ -770,6 +770,7 @@ func registerDeployActions(r *actions.Registry, d *svcDeps) {
 		},
 	})
 	refTarget := func(in ServiceRefIn) string { return in.Service }
+	registerLockActions(r, d)
 	actions.Register(r, actions.Def[RedeployIn, DeployOut]{
 		Name: "services.redeploy", Summary: "Run the live version's image again without rebuilding: a new deploy with a new address and the service's strategy. It also recreates a container that went missing.",
 		Risk: actions.RiskMutate, Scope: actions.ScopeWrite, Target: func(in RedeployIn) string { return in.Service },

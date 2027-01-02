@@ -76,3 +76,146 @@ func RefuseLocked(ctx context.Context, q RowQuerier, service int64, kind string,
 	}
 	return e
 }
+
+// ReasonLocked is the cancel reason of the work a lock cancels.
+const ReasonLocked = "the service was locked"
+
+const (
+	// LockAdminMessage refuses a member who would change or lift an administrator's lock.
+	LockAdminMessage = "An administrator locked this service; ask one to lift it."
+	// LockBusyMessage refuses a lock while work runs that cannot be left half done.
+	LockBusyMessage = "the service's data is being switched, or it is being moved or adopted: wait until it has ended, then lock it"
+)
+
+// NewLock is a lock to set. The caller has checked Reason.
+type NewLock struct {
+	ServiceID int64
+	Reason    string
+	By        string // the user's id
+	ByAdmin   bool
+}
+
+// Locked is what setting a lock did to the service's work.
+type Locked struct {
+	CancelledDeploys, CancelledBuilds []int // queued work that ended
+	RunningDeploy, RunningBuild       int   // numbers of what goes on; 0: none
+	jobs                              []int64
+}
+
+// LockDeploys sets or changes the lock and cancels the queued builds and deploys, in one write
+// transaction (plan 0074, D4): after it no queued work is left that would need a second look when
+// it starts. A queued rollback stays, it was allowed when it was queued. A running build goes on
+// and its deploy is refused; a running deploy finishes, and so does a retry of it.
+func (s *Store) lockDeploys(ctx context.Context, n NewLock) (Locked, error) {
+	var out Locked
+	lock := LockKey(n.ServiceID)
+	err := s.st.WriteTx(ctx, func(tx *sql.Tx) error {
+		out = Locked{}
+		now := s.now()
+		var admins bool
+		err := tx.QueryRowContext(ctx, `SELECT locked_at IS NOT NULL AND locked_by_admin = 1 FROM services WHERE id = ?`, n.ServiceID).Scan(&admins)
+		if errors.Is(err, sql.ErrNoRows) {
+			return actions.NotFound("the service no longer exists")
+		}
+		if err != nil {
+			return err
+		}
+		// A member never changes an administrator's lock, and so can never make it their own.
+		if admins && !n.ByAdmin {
+			return &actions.DeniedError{Reason: LockAdminMessage}
+		}
+		if pending, err := deletePending(ctx, tx, lock); err != nil {
+			return err
+		} else if pending {
+			return actions.Conflict("the service is being deleted")
+		}
+		var busy bool
+		if err := tx.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM jobs WHERE lock_key = ?1 AND kind = 'data_deploy' AND state IN ('queued', 'running'))
+			OR EXISTS (SELECT 1 FROM app_moves WHERE state IN ('preparing', 'running', 'returning') AND (mode = 'move' AND from_service_id = ?2 OR to_service_id = ?2))
+			OR EXISTS (SELECT 1 FROM jobs WHERE lock_key = ?1 AND kind IN ('adopt', 'adopt_return') AND state IN ('queued', 'running'))`, lock, n.ServiceID).Scan(&busy); err != nil {
+			return err
+		}
+		if busy {
+			return actions.Conflict("%s", LockBusyMessage)
+		}
+		rows, err := tx.QueryContext(ctx, `SELECT j.id, j.state, j.kind, COALESCE(d.number, 0), COALESCE(b.number, 0), COALESCE(d.kind, '')
+			FROM jobs j LEFT JOIN deploys d ON d.job_id = j.id LEFT JOIN builds b ON b.job_id = j.id
+			WHERE j.lock_key = ? AND j.kind IN ('deploy', 'build') AND j.state IN ('queued', 'running') ORDER BY j.id`, lock)
+		if err != nil {
+			return err
+		}
+		defer rows.Close()
+		for rows.Next() {
+			var (
+				id                    int64
+				state, kind, rollback string
+				deploy, build         int
+			)
+			if err := rows.Scan(&id, &state, &kind, &deploy, &build, &rollback); err != nil {
+				return err
+			}
+			switch {
+			case state == StateRunning && kind == KindBuild:
+				out.RunningBuild = build
+			case state == StateRunning:
+				out.RunningDeploy = deploy
+			case rollback == "rollback":
+			default:
+				out.jobs = append(out.jobs, id)
+				if kind == KindBuild {
+					out.CancelledBuilds = append(out.CancelledBuilds, build)
+				} else {
+					out.CancelledDeploys = append(out.CancelledDeploys, deploy)
+				}
+			}
+		}
+		if err := rows.Err(); err != nil {
+			return err
+		}
+		rows.Close()
+		for _, id := range out.jobs {
+			if err := cancelQueuedTx(ctx, tx, id, ReasonLocked, now); err != nil {
+				return err
+			}
+		}
+		// locked_at stays as it was when only the reason or who holds it changes.
+		_, err = tx.ExecContext(ctx, `UPDATE services SET locked_at = COALESCE(locked_at, ?), lock_reason = ?, locked_by = ?, locked_by_admin = ? WHERE id = ?`,
+			FormatTime(now), n.Reason, n.By, n.ByAdmin, n.ServiceID)
+		return err
+	})
+	if err != nil {
+		return Locked{}, err
+	}
+	return out, nil
+}
+
+// LockDeploys locks the deploys of a service and says what ended with it.
+func (s *Scheduler) LockDeploys(ctx context.Context, n NewLock) (Locked, error) {
+	out, err := s.cfg.Store.lockDeploys(ctx, n)
+	if err != nil {
+		return out, err
+	}
+	s.ended(ctx, out.jobs...)
+	s.Notify()
+	return out, nil
+}
+
+// UnlockDeploys lifts the lock. What an administrator locked, only an administrator lifts; it
+// is read again here, so a member whose page is older than the lock is refused. Nothing is
+// queued.
+func UnlockDeploys(ctx context.Context, tx *sql.Tx, service int64, byAdmin bool) error {
+	var locked, admins bool
+	err := tx.QueryRowContext(ctx, `SELECT locked_at IS NOT NULL, locked_by_admin FROM services WHERE id = ?`, service).Scan(&locked, &admins)
+	switch {
+	case errors.Is(err, sql.ErrNoRows):
+		return actions.NotFound("the service no longer exists")
+	case err != nil:
+		return err
+	case !locked:
+		return actions.Conflict("the service is not locked")
+	case admins && !byAdmin:
+		return &actions.DeniedError{Reason: LockAdminMessage}
+	}
+	_, err = tx.ExecContext(ctx, `UPDATE services SET locked_at = NULL, lock_reason = NULL, locked_by = NULL, locked_by_admin = 0 WHERE id = ?`, service)
+	return err
+}
