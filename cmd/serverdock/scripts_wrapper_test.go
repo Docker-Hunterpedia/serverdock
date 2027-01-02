@@ -313,6 +313,10 @@ func TestWrapperMatchesKeyNamesExactly(t *testing.T) {
 	forEachImage(t, func(t *testing.T, img string) {
 		rel := newTestRelease(t, releaseOpts{})
 		id := keyIDOf(t, rel.key)
+		for id == strings.ToUpper(id) { // a name of digits only (1 in 1845) has no upper case to refuse
+			rel = newTestRelease(t, releaseOpts{})
+			id = keyIDOf(t, rel.key)
+		}
 		h := newHostTree(t)
 		h.pair(rel)
 		h.binary(rel.read("serverdock-linux-" + hostArch()))
