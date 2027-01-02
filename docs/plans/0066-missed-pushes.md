@@ -166,7 +166,7 @@ P0, P1 and P2 can start now; the job of P2 is finished with P1's package. The "s
 
 - repository, branch or the automatic-builds switch is changed, the webhook is made anew or deleted, the app is copied or moved, or ServerDock is restored (`prepareRestored`);
 - a caught-up build is queued: a webhook deleted at the host then causes one surprise at most;
-- ServerDock was away for more than **24 hours**, or its last sign of life is over 10 minutes in the future. That is the newest time in `metrics_10m`, `jobs` and the audit log, read before the boot pass writes. One update then clears every proof, so a second quick restart cannot get around it.
+- ServerDock was away for more than **24 hours**, or its last sign of life is over 10 minutes in the future. That is the newest time in `metrics_10m` and of a job queued or started, read before the boot pass writes. (Changed after the security review: the audit log and the end of a job do not count, because console commands on a stopped server write them.) One update then clears every proof, so a second quick restart cannot get around it.
 
 ### E2. What "handled" means
 
