@@ -82,10 +82,6 @@
 		gap: 0.5rem;
 		min-width: 0;
 	}
-	/* Large text on a narrow screen: a state that does not fit beside the name goes under it. A badge never breaks a word. */
-	.top:not(:has(.menu)) {
-		flex-wrap: wrap;
-	}
 	.name {
 		flex: 1 1 0;
 		min-width: 4rem;
