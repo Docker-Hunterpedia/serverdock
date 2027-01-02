@@ -672,6 +672,7 @@ func apply(ctx context.Context, d Deps, c actions.Call, in StackIn, from Origin)
 const (
 	noteUpToDate = "already up to date"
 	noteStopped  = "stopped, so it was not deployed: the settings are saved"
+	noteLocked   = "locked, so it was not deployed: the settings are saved"
 )
 
 // queueDeploys queues the deploy of every applied service that has something to deploy, in the
@@ -697,13 +698,17 @@ func queueDeploys(d Deps, s *stepper, out *DeployOut, sp *stackPlan, deploys []i
 			after = append(after, waits[dep]...)
 		}
 		s.ctx = base
-		// Plan 0052: the settings are saved, and a stopped service stays stopped.
-		stopped, err := deploy.IsStopped(s.ctx, d.DB.R, ds.Service)
+		// Plans 0052 and 0074: the settings are saved, and a stopped or locked service stays as
+		// it is.
+		kept, err := deploy.KeptBack(s.ctx, d.DB.R, ds.Service)
 		if err != nil {
 			return partial(err, *out, ds.Service, DeployedService{})
 		}
-		if stopped {
+		if kept != "" {
 			ds.Note, waits[svc.Name] = noteStopped, after
+			if kept == deploy.KeptLocked {
+				ds.Note = noteLocked
+			}
 			continue
 		}
 		done, err := upToDate(d, s, ds)

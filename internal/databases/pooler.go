@@ -454,13 +454,16 @@ func (p *Pooler) set(ctx context.Context, c actions.Call, in PoolerSetIn) (Poole
 	}}, ""); err != nil {
 		return fail("writing its files", err)
 	}
-	stopped, err := deploy.IsStopped(ctx, p.d.DB.R, ref)
+	kept, err := deploy.KeptBack(ctx, p.d.DB.R, ref)
 	if err != nil {
-		return fail("reading whether it is stopped", err)
+		return fail("reading whether it is stopped or locked", err)
 	}
-	if stopped {
+	switch kept {
+	case deploy.KeptStopped:
 		out.Notice = "Saved. The pooler is stopped, so it was not deployed and stays stopped."
-	} else {
+	case deploy.KeptLocked:
+		out.Notice = "Saved. The pooler is locked, so it was not deployed. Deploy it when the lock is lifted."
+	default:
 		res, err = p.call(ctx, c, "services.deploy", map[string]any{"service": ref}, "")
 		if err != nil {
 			return fail("queuing its deploy", err)

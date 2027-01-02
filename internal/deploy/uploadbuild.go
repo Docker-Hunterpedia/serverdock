@@ -188,6 +188,10 @@ func (e *BuildEngine) uploadBegin(ctx context.Context, c actions.Call, store *up
 	if err != nil {
 		return UploadBeginOut{}, err
 	}
+	// Plan 0074: refused before the folder is received, and again when the build is queued.
+	if err := jobs.RefuseLocked(ctx, e.DB.R, r.id, jobs.KindBuild, false); err != nil {
+		return UploadBeginOut{}, err
+	}
 	id, until, err := store.Begin(ctx, uploads.OwnerOf(c.Actor), r.id, in.Bytes, in.UnpackedBytes)
 	if err != nil {
 		return UploadBeginOut{}, uploadError(err)

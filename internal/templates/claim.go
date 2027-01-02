@@ -214,13 +214,16 @@ func (d Deps) claimed(ctx context.Context, c actions.Call, in ClaimIn) (ClaimedO
 		}
 		changes = append(changes, one)
 	}
-	// Plan 0052: a stopped service cannot take the closed sign-up, so nothing is changed or
-	// reported closed.
+	// Plans 0052 and 0074: a stopped or locked service cannot take the closed sign-up, so nothing
+	// is changed or reported closed.
 	for _, x := range changes {
-		if stopped, err := deploy.IsStopped(ctx, d.DB.R, x.ref); err != nil {
+		switch kept, err := deploy.KeptBack(ctx, d.DB.R, x.ref); {
+		case err != nil:
 			return out, err
-		} else if stopped {
+		case kept == deploy.KeptStopped:
 			return out, actions.Conflict("%s is stopped, so sign-up cannot be closed: start it and press again", x.ref)
+		case kept == deploy.KeptLocked:
+			return out, actions.Conflict("%s is locked, so sign-up cannot be closed: lift the lock and press again", x.ref)
 		}
 	}
 	for _, x := range changes {

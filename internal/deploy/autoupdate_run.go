@@ -363,6 +363,14 @@ func (h *Housekeeping) attempt(ctx context.Context, p *autoupdate.Policy) (a Aut
 	if err := mayRunUnattended(ctx, h.DB.R, h.Hooks, svc.id, 0); err != nil {
 		return skipped(refusal(err))
 	}
+	// Plan 0074: the same for a locked one. The policy stays on and nothing counts as a failure.
+	var locked *jobs.LockedError
+	switch err := jobs.RefuseLocked(ctx, h.DB.R, svc.id, jobs.KindAutoUpdateDeploy, false); {
+	case errors.As(err, &locked):
+		return skipped(jobs.LockedMessage)
+	case err != nil:
+		return skipped("whether the service is locked could not be read")
+	}
 	// D9 step 5: the base must be unchanged.
 	if svc.activeDeploy != p.CandidateBaseDeploy || (p.CandidateBaseDigest != "" && svc.activeDigest != p.CandidateBaseDigest) {
 		return skipped(detailBaseMoved)
@@ -625,7 +633,10 @@ func (h *Housekeeping) queueAutoUpdateDeploy(ctx context.Context, p *autoupdate.
 			return err
 		},
 	})
+	var locked *jobs.LockedError
 	switch {
+	case errors.As(err, &locked): // locked since the look above
+		return 0, fmt.Errorf("%w: %s", errAutoUpdateSkip, jobs.LockedMessage)
 	case errors.Is(err, jobs.ErrServiceBusy):
 		return 0, fmt.Errorf("%w: %s", errAutoUpdateSkip, detailManual)
 	case errors.Is(err, jobs.ErrServiceDeleting):

@@ -191,6 +191,7 @@ const (
 	stopRunningTask    = "a scheduled job or a one-off command of this service is running: wait for it, or stop it"
 	stopBusyData       = "the service's data is being restored or switched: stop it when that has ended"
 	memberNoDatabase   = "only an administrator stops or starts a database"
+	startNeedsUnlock   = "Its containers are gone, so Start would have to deploy. Lift the lock first."
 )
 
 func (d *svcDeps) powerQueue() (PowerQueue, error) {
@@ -336,6 +337,14 @@ func (d *svcDeps) start(ctx context.Context, c actions.Call, in ServiceRefIn) (P
 	// Containers that are gone (removed by hand, pruned) cannot be started: the live version
 	// is deployed again.
 	if d.state(r) == ServiceMissing && !isStatic(ctx, d.DB.R, r.id) && !r.server.Valid {
+		// Plan 0074: that would be a deploy, and one would also apply the saved changes.
+		var locked *jobs.LockedError
+		switch err := jobs.RefuseLocked(ctx, d.DB.R, r.id, "redeploy", false); {
+		case errors.As(err, &locked):
+			return PowerOut{}, actions.Conflict("%s", startNeedsUnlock)
+		case err != nil:
+			return PowerOut{}, err
+		}
 		out, err := d.redeploy(withStart(ctx, true), c, RedeployIn{Service: in.Service})
 		if err != nil {
 			return PowerOut{}, err
