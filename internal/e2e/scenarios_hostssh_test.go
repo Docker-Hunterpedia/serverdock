@@ -468,7 +468,7 @@ func TestE2EHostSSH(t *testing.T) {
 				if at == "after the load" {
 					wait = "since=$(date +%s); until journalctl -q -u ssh.service --since=@$since | grep -q 'Server listening'; do sleep 0.05; done; sleep 0.3"
 				}
-				r.sh("rm -f "+sshWork+"/killed; nohup sh -c \""+strings.ReplaceAll(wait, "$", "\\$")+"; systemctl kill -s KILL 'serverdock-host-job@*.service' && touch "+sshWork+"/killed\" >/dev/null 2>&1 &", "a killer")
+				r.sh("rm -f "+sshWork+"/killed; nohup sh -c \""+strings.ReplaceAll(wait, "$", "\\$")+"; systemctl kill -s KILL 'serverdock-host-job@*.service' 2>"+sshWork+"/kill.err; touch "+sshWork+"/killed\" >/dev/null 2>&1 &", "a killer")
 				seen := r.protection().Seen
 				r.n++
 				b, err := json.Marshal(map[string]any{"id": jobID(r.n), "job": "ssh.set", "values": map[string]string{"password": "off", "root": "own", "seen": seen, "session": sshSession}})
@@ -477,8 +477,14 @@ func TestE2EHostSSH(t *testing.T) {
 				}
 				a, _ := h.send("serverdock", jobSocket, string(b), false)
 				r.h.rootSh("rm -rf /etc/systemd/system/ssh.service.d/zz-sd-e2e.conf; systemctl daemon-reload")
+				// The helper's end is seen here before systemctl has had its answer. What systemctl says
+				// does not count: inside a container it kills the helper and still reports an error for
+				// "auxiliary processes". A helper that ended without an answer, after the kill, does.
+				for i := 0; i < 20 && !h.exists(sshWork+"/killed"); i++ {
+					time.Sleep(500 * time.Millisecond)
+				}
 				if a.State != "" || !h.exists(sshWork+"/killed") || !r.pending() {
-					h.t.Fatalf("%s: the helper was not killed: %+v, waiting %v", at, a, r.pending())
+					h.t.Fatalf("%s: the helper was not killed: %+v, waiting %v, systemctl: %s", at, a, r.pending(), h.rootSh("cat "+sshWork+"/kill.err").Out)
 				}
 				r.want(at+": keep", r.keep(jobID(r.n)), "ssh_gone")
 				h.waitFor("the timer", 4*time.Minute, 3*time.Second, func() bool { return !r.pending() })
