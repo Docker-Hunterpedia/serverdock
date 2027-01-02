@@ -20,6 +20,8 @@
 	let dialog: ConfirmDialog | undefined = $state();
 
 	const folder = $derived(!isAdmin() && usesServerFolder(ctx.service));
+	// Only an administrator rolls a locked service back (plan 0074).
+	const lockedOut = $derived(!isAdmin() && !!ctx.service?.lock);
 	const columns = [
 		{ key: 'number', label: 'Deploy' },
 		{ key: 'result', label: 'Result' },
@@ -92,7 +94,7 @@
 				{:else if key === 'actions'}
 					<span class="acts row-acts">
 						<a href={deployPath(ctx.project, ctx.name, r.number)} aria-label="Details of deploy #{r.number}">Details</a>
-						{#if folder && canRollBackTo(r) && !ctx.noStart}
+						{#if (folder || lockedOut) && canRollBackTo(r) && !ctx.noStart}
 							<span class="gone">Needs an administrator<span class="sr"> to roll back to #{r.number}</span></span>
 						{:else if canRollBackTo(r) && !ctx.noStart}
 							<button type="button" onclick={() => rollBack(r)} aria-disabled={ctx.busy ? 'true' : undefined}>Roll back<span class="sr"> to #{r.number}</span></button>

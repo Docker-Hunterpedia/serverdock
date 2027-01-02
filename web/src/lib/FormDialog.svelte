@@ -29,6 +29,10 @@
 		option?: { label: string; hint: string };
 		/** Lines after the checkbox (what the confirm needs next). */
 		after?: string[];
+		/** A page that the question offers, after the lines. */
+		link?: { href: string; text: string };
+		/** The guide of what is asked, beside the buttons. */
+		guide?: { href: string; about: string };
 	};
 </script>
 
@@ -41,6 +45,7 @@
 	// keeps the dialog open with the typed text. `{ note }` keeps it open too, for what is not a fault of the field (a
 	// code that was not entered): it is said, and the field is not marked.
 	import Field from './Field.svelte';
+	import GuideLink from './GuideLink.svelte';
 	import { closeOnLeave } from './leave';
 	import { currentOpener, trackOpener } from './opener';
 	import { onMount, tick } from 'svelte';
@@ -155,6 +160,7 @@
 		<div id="form-body-{uid}">
 			{#each spec.lines as line, i (i)}<p>{line}</p>{/each}
 			{#each spec.warnings ?? [] as w, i (i)}<p class="warn"><StatusIcon name="warn" /> {w}</p>{/each}
+			{#if spec.link}<p><a href={spec.link.href}>{spec.link.text}</a></p>{/if}
 			{#if spec.list}
 				<p>{spec.list.heading}</p>
 				<ul class="vols">{#each spec.list.items as item, i (i)}<li>{item}</li>{/each}</ul>
@@ -176,6 +182,7 @@
 		<div class="actions">
 			<button type="button" bind:this={cancelButton} aria-disabled={busy ? 'true' : undefined} onclick={() => !busy && finish(false)}>Cancel</button>
 			<button type="submit" class={spec.danger ? 'danger-confirm' : 'primary'} aria-disabled={busy || !matches ? 'true' : undefined} aria-describedby={!matches && spec.confirmHint ? `form-hint-${uid}` : undefined}>{busy ? 'Working…' : checked && spec.check ? spec.check.confirmChecked : spec.confirm}</button>
+			{#if spec.guide}<GuideLink {...spec.guide} />{/if}
 		</div>
 		{#if spec.confirmHint}<p id="form-hint-{uid}" class="hint">{spec.confirmHint}</p>{/if}
 	</form>

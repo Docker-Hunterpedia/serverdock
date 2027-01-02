@@ -121,6 +121,8 @@ serverdock app deploy shop/web --start
 
 An app that an administrator stopped needs an admin token. A token that may only upload to one app cannot start it.
 
+**A locked app** (see [Lock deploys](deploy-lock.md)) refuses `deploy`, `redeploy`, `rollback` without an administrator, `promote` to it and `up`, with exit code 1. The message says who locked it, since when and why; in a CI job (where `CI` is set) it leaves out the name and the reason. A lock is set and lifted in the dashboard only.
+
 ## Run a command
 
 `run` waits for the end, prints what the command wrote (the last 32 KiB, with the app's saved secrets removed) and ends with the command's own exit code:

@@ -36,7 +36,7 @@ export function createData({ version = '0.3.0', now = Date.now, ufw = false } = 
 		service('shop', 'api', '1.9.0', { domains: own('shop/api'), last_deploy: { number: 7, status: 'running', created_at: ago(1), finished_at: undefined } }),
 		service('shop', 'worker', '1.9.0', { container_port: null, health: { kind: 'running', timeout_s: 60, passes: 3 }, last_deploy: { number: 6, created_at: ago(300), finished_at: ago(299) } }),
 		service('shop', 'db', '17', { image_ref: 'postgres:17', database: true, container_port: 5432, strategy: 'stop_first', active_deploy: 1, last_deploy: { number: 1, created_at: ago(40 * DAY), finished_at: ago(40 * DAY) } }),
-		service('blog', 'site', '5.2', { domains: own('blog/site'), image_ref: 'ghost:5.2', last_deploy: { number: 4, created_at: ago(3 * DAY), finished_at: ago(3 * DAY) }, active_deploy: 4 }),
+		service('blog', 'site', '5.2', { lock: { at: ago(3 * DAY), by: 'anna', by_admin: true, reason: 'No changes before the newsletter is sent' }, domains: own('blog/site'), image_ref: 'ghost:5.2', last_deploy: { number: 4, created_at: ago(3 * DAY), finished_at: ago(3 * DAY) }, active_deploy: 4 }),
 		service('blog', 'cache', '7', { image_ref: 'redis:7', database: true, container_port: 6379, active_deploy: 1, last_deploy: { number: 1, created_at: ago(20 * DAY), finished_at: ago(20 * DAY) } }),
 		service('monitoring', 'grafana', '11.4', { domains: own('monitoring/grafana'), image_ref: 'grafana/grafana:11.4', active_deploy: 2, server: 'local', memory_mb: 512, recent_memory_mb: 498, last_deploy: { number: 3, status: 'failed', app_safe: 'yes', created_at: ago(2 * DAY), finished_at: ago(2 * DAY) } }),
 		service('internal', 'admin', '0.3.0', { public_port: 9000, state: 'exited', active_deploy: 3, last_deploy: { number: 3, created_at: ago(9 * DAY), finished_at: ago(9 * DAY) } }),
@@ -186,6 +186,19 @@ export function createData({ version = '0.3.0', now = Date.now, ufw = false } = 
 		// Stop and Start change the demo's own data, so that a stopped service can be looked at; a restart of the demo puts it back.
 		'services.stop': (b) => find(b.service) && (Object.assign(find(b.service), { state: 'stopped', stop: { at: ago(0) } }), { service: b.service, job: 41, status: 'queued' }),
 		'services.start': (b) => find(b.service) && (Object.assign(find(b.service), { state: 'running', stop: undefined }), { service: b.service, job: 42, status: 'queued' }),
+		// The deploy lock (plan 0074), in the demo's own data as Stop and Start are.
+		'services.lock_deploys': (b) => {
+			const s = find(b.service);
+			if (!s) return;
+			s.lock = { at: s.lock?.at ?? ago(0), by: 'admin', by_admin: true, reason: String(b.reason ?? '').slice(0, 200) };
+			return { service: b.service, ...(s.last_deploy?.status === 'running' ? { running_deploy: s.last_deploy.number } : {}) };
+		},
+		'services.unlock_deploys': (b) => {
+			const s = find(b.service);
+			if (!s) return;
+			s.lock = undefined;
+			return { service: b.service };
+		},
 		'services.runtime': (b) => {
 			const s = find(b.service);
 			const off = s?.state === 'exited' || s?.state === 'stopped';

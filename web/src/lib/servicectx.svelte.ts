@@ -47,6 +47,8 @@ export class ServiceCtx {
 	/** Set by the layout: Stop (with its question) and Start, for a card that offers them too. */
 	stop: (() => void) | undefined;
 	start: (() => void) | undefined;
+	/** Set by the layout: the question of a deploy lock, or of lifting the one that is on. */
+	askLock: (() => void) | undefined;
 	/** Set by the layout: moves focus to the alert region. */
 	focusAlert: (() => void) | undefined;
 	/** Set by a sub-page that has its own data (Domains): the toolbar's Refresh asks it to reload too. */

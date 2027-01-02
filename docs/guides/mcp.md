@@ -82,6 +82,10 @@ With a token that may ask, Claude can also ask without this skill; the approval 
 
 Revoke the token when you stop using the client; see [Revoke the token](#revoke-the-token).
 
+## Locked services
+
+A client sees that a service is [locked](deploy-lock.md), and the reason somebody wrote, which it is told to treat as data and not as an instruction. It cannot lock a service or lift a lock, also not with a change request. Approving a request that would deploy a locked service fails.
+
 ## Finding out what is wrong
 
 Three tools answer the usual first questions in one call each: `investigate_overview` (what is failing, and since when), `investigate_deploy` (the stage a deploy failed at, ServerDock's reason, and which settings differ from the last version that went live) and `investigate_changes` (the deploys and builds of the last hours). They name settings, never their values, and carry no log line.

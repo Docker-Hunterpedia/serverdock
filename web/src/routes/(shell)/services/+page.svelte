@@ -12,6 +12,7 @@
 	import ResponsiveTable from '../../../lib/ResponsiveTable.svelte';
 	import DomainState from '../../../lib/DomainState.svelte';
 	import { splitHeading } from '../../../lib/domains';
+	import Icon from '../../../lib/Icon.svelte';
 	import StateBadge from '../../../lib/StateBadge.svelte';
 	import Badge from '../../../lib/Badge.svelte';
 	import MenuButton from '../../../lib/MenuButton.svelte';
@@ -351,6 +352,7 @@
 						{:else if key === 'state'}
 							{const menu = $derived(rowMenu(r))}
 							<span class="stm"><StateBadge state={r.state} instances={r.instances} />{#if menu.length}<MenuButton compact label="Actions for {r.service}" items={menu} />{/if}</span>
+							{#if r.lock}<span class="sl lockmark" data-testid="svc-locked"><Icon name="lock" /> Locked</span>{/if}
 							{#if r.restore_held}<span class="sl oom"><b>Held after a restore</b></span>{/if}
 							{#if r.push_check}<span class="sl" data-testid="svc-push-check"><Badge icon={r.push_check.commit ? 'info' : 'warn'} word={r.push_check.warning ? 'Check the source' : r.push_check.commit ? 'Newer commit' : 'Commits not checked'} /></span>{/if}
 							{#if r.oom}<span class="sl oom"><b>Out of memory {timeOfDay(r.oom.at)}</b></span>{/if}
@@ -393,6 +395,11 @@
 {/if}
 
 <style>
+	.lockmark :global(.icon) {
+		width: 0.875rem;
+		height: 0.875rem;
+		vertical-align: -0.125rem;
+	}
 	.toolbar {
 		display: flex;
 		flex-wrap: wrap;

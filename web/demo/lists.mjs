@@ -7,6 +7,8 @@ export const PLAYING = new Set([
 	'services.restart',
 	'services.stop',
 	'services.start',
+	'services.lock_deploys',
+	'services.unlock_deploys',
 	'host.service_control',
 	'host.service_control_important',
 	'host.updates_upgrade',

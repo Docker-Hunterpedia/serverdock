@@ -98,6 +98,10 @@ A **Deploy**, **Redeploy** or rollback by a person also starts a stopped service
 - Members cannot stop or start databases and poolers.
 - An **API token** needs the write scope, and has to say `"start": true` to deploy a stopped service. A token without it is refused and nothing is queued.
 
+## Stopped and locked
+
+To keep new versions away from a service that keeps running, or while it is stopped, [lock its deploys](deploy-lock.md). A locked service can still be restarted, stopped and started. Only if its containers are gone must the lock be lifted before **Start**, because it would have to deploy.
+
 ## Not available
 
 - After restoring a backup of ServerDock, a service that the backup says was stopped, but which runs, is left running. The page offers both **Start** (keep it running) and **Retry stop**.

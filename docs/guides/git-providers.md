@@ -82,6 +82,8 @@ Push a commit to the branch. The build appears under **Builds** on the same page
 
 For a push that arrives while ServerDock is down, ServerDock [shows it after the next start](missed-pushes.md).
 
+A [locked](deploy-lock.md) app builds nothing and deploys nothing on a push. The push is noted on the app's page. Your provider's webhook log shows how ServerDock answered.
+
 ## Previews and private repositories
 
 A preview builds what anyone who may push a branch has written, and that can name other repositories as submodules. Use a token limited to this repository.

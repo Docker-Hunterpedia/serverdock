@@ -71,6 +71,9 @@ type apiError struct {
 	Status  int
 	Code    string
 	Message string
+	// Service and Public are set on a refusal by a deploy lock: the app, and the words that
+	// hold neither the reason nor who locked it.
+	Service, Public string
 }
 
 func (e *apiError) Error() string { return e.Message }
@@ -132,8 +135,10 @@ func (c *client) raw(ctx context.Context, action string, in any) (json.RawMessag
 		return nil, errors.New("the panel's answer is too large")
 	}
 	var env struct {
-		Data  json.RawMessage `json:"data"`
-		Error *struct {
+		Data    json.RawMessage `json:"data"`
+		Service string          `json:"service"`
+		Public  string          `json:"public"`
+		Error   *struct {
 			Code    string `json:"code"`
 			Message string `json:"message"`
 		} `json:"error"`
@@ -141,7 +146,8 @@ func (c *client) raw(ctx context.Context, action string, in any) (json.RawMessag
 	jerr := json.Unmarshal(b, &env)
 	switch {
 	case jerr == nil && env.Error != nil:
-		return nil, &apiError{Status: resp.StatusCode, Code: env.Error.Code, Message: agent.CleanLogText(env.Error.Message, 2048)}
+		return nil, &apiError{Status: resp.StatusCode, Code: env.Error.Code, Message: agent.CleanLogText(env.Error.Message, 2048),
+			Service: agent.CleanText(env.Service, 200), Public: agent.CleanText(env.Public, 200)}
 	case jerr != nil || resp.StatusCode != http.StatusOK:
 		return nil, &apiError{Status: resp.StatusCode, Code: "not_a_panel", Message: fmt.Sprintf("%s did not answer like a ServerDock panel (HTTP %d)", c.p.URL, resp.StatusCode)}
 	}

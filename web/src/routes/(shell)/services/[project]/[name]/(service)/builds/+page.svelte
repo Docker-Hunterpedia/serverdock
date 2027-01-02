@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { LOCKED_REFUSAL } from '../../../../../../../lib/lock';
 	import StatusIcon from '../../../../../../../lib/StatusIcon.svelte';
 	// Service > Builds (plan 0007): the git source, the builds with a live log, and the webhook.
 	// Loaded on opening and by Refresh; nothing polls except the log of a running build (BuildLog).
@@ -239,6 +240,7 @@
 
 	async function startBuild() {
 		if (!git || !ctx.idle()) return;
+		if (svc.lock) return ctx.alert(LOCKED_REFUSAL);
 		const ref = ctx.ref;
 		const check = svc.push_check;
 		if (check?.warning) {
@@ -419,7 +421,7 @@
 {#if git || uploaded}
 	<div class="stack"><Card landmark={false} id="c-builds" title="Builds" testid="card-builds">
 		{#snippet actions()}
-			{#if git && !folder && !ctx.noStart}<button type="button" class="primary" onclick={startBuild} aria-disabled={ctx.busy ? 'true' : undefined}>Build now</button>{/if}
+			{#if git && !folder && !ctx.noStart}<button type="button" class="primary" onclick={startBuild} aria-disabled={ctx.busy || ctx.service?.lock ? 'true' : undefined} aria-describedby={ctx.service?.lock ? 'lock-text' : undefined}>Build now</button>{/if}
 		{/snippet}
 		{#if folder}<p class="hint">{FOLDER_REASON}</p>{/if}
 		{#if ctx.changeRefusal}<p class="hint" data-testid="moved-reason">{ctx.changeRefusal}</p>{/if}

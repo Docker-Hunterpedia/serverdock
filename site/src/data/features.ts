@@ -34,6 +34,7 @@ export const GROUPS: Group[] = [
 			{ title: 'Variables and secrets', text: 'Secrets are stored encrypted. Showing one needs a signed-in person, and is recorded. A rollback restores the variables of that version.' },
 			{ title: 'Shared variables', text: 'Set a value once for a project or an environment and use it in many services.' },
 			{ title: 'Stop and start', text: 'Stop a service and start it later. It keeps its settings, data and domains, and nothing starts it by itself.' },
+			{ title: 'Deploy lock', text: 'Keep the version that runs: new ones are refused, also from pushes and CI, until somebody lifts the lock.' },
 			{ title: 'Volumes and limits', text: 'Named volumes, a private network per project, memory and CPU limits, and reported out-of-memory kills.' },
 			{ title: 'Jobs and deploy commands', text: 'Run a command on a schedule, or before and after each deploy.' },
 			{ title: 'Workers and copies', text: 'Several processes from one image, and several copies of an app.' },

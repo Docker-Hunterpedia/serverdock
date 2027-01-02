@@ -2,6 +2,7 @@
 // (a rollback takes its target's variables) and warns when that differs from the variables now, or when the
 // target ran with none; the config files the same way (plan 0038 E). Three reads, on demand, when the dialog is about to open; nothing is polled.
 import { runAction } from './api';
+import { ROLLBACK_LOCKED } from './lock';
 import { hasShape, shapeWords, type Shape } from './processes';
 import type { EnvGet } from './env';
 import { getDeploy, getService, rollbackConsequence } from './services';
@@ -9,7 +10,7 @@ import { registryHost } from './versions';
 
 export type RollbackSpec = { title: string; lines: string[]; warnings: string[]; confirm: string };
 
-export async function rollbackSpec(ref: string, target: { number: number; image_ref?: string; strategy?: string; rollback?: string; schema_ahead?: number }, fallbackStrategy: string, known?: Shape): Promise<RollbackSpec> {
+export async function rollbackSpec(ref: string, target: { number: number; image_ref?: string; strategy?: string; rollback?: string; schema_ahead?: number }, fallbackStrategy: string, known?: Shape & { lock?: unknown }): Promise<RollbackSpec> {
 	const n = target.number;
 	// The target's env version (what its snapshot froze) and the current one: if either read fails, the dialog says so and the server still decides.
 	const [t, c, files, today] = await Promise.all([
@@ -34,6 +35,7 @@ export async function rollbackSpec(ref: string, target: { number: number; image_
 		'Only deploys that were once live can be rolled back to. If the image is no longer on this server, the rollback fails and the live version keeps serving.'
 	];
 	const warnings: string[] = [];
+	if (today && 'lock' in today && today.lock) lines.push(ROLLBACK_LOCKED);
 	// The server's words for a rollback past a release step (internal/deploy/release.go).
 	const ahead = target.schema_ahead;
 	if (ahead) warnings.push(`${ahead} ${ahead === 1 ? 'release' : 'releases'} after #${n} ran a command that may have changed the database. A rollback doesn't undo that. Version #${n} must work with the database as it is now.`);

@@ -14,6 +14,7 @@ This release helps you look after what already runs: why a database is slow, dat
 - Visitors see a readable page that comes back by itself while an app is away.
 
 ### New
+- **Lock deploys.** Keep the version that runs: a locked service refuses new ones from people, pushes, CI jobs and automatic updates until somebody lifts the lock. Restart, Stop and Start still work, and an administrator can still roll back. [Guide](https://serverdock.oday-bakkour.com/docs/guides/deploy-lock/).
 - A database has a **Health** page: connections, size, cache hits, long and slow queries, and a plain sentence for what stands out. It is read when you open it, never in the background. [Guide](https://serverdock.oday-bakkour.com/docs/guides/database-health/).
 - For PostgreSQL, **Turn on slow queries** adds `pg_stat_statements` to what the database already loads and deploys it again; a database that does not start with it is started as before. [Guide](https://serverdock.oday-bakkour.com/docs/guides/database-health/).
 - Query texts are hidden until an administrator asks, with comments and quoted values removed as far as ServerDock can tell. [Guide](https://serverdock.oday-bakkour.com/docs/guides/database-health/).
@@ -42,6 +43,7 @@ None that we know of.
 
 ### Before you upgrade
 - Make a backup with **Back up now**. This version changes the database of ServerDock, and the copy that the update makes for itself is deleted once the new version works: to go back to v0.3.0 later you need a backup of your own. [Guide](https://serverdock.oday-bakkour.com/docs/guides/update-serverdock/).
+- Going back to an older version: it refuses the new database. After restoring the backup from before the update there is no deploy lock, and pushes deploy again. [Guide](https://serverdock.oday-bakkour.com/docs/guides/deploy-lock/#good-to-know).
 - If **ShieldDock › Vulnerabilities** says that the service file is old, press **Repair ServerDock** once. [Guide](https://serverdock.oday-bakkour.com/docs/guides/vulnerabilities/).
 
 ## v0.3.0 — 2027-01-01
