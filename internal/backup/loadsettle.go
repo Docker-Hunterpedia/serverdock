@@ -313,7 +313,9 @@ func (x *loadRun) giveUp(why string, before *agentops.LoadInfo, cause error) out
 }
 
 // end starts the apps the load stopped, unless the database is left incomplete. ok false:
-// ServerDock is stopping.
+// ServerDock is stopping; the row stays running at its stage, and the next start settles it,
+// apps included. A load that is written as over is not looked at again, so one with apps still
+// down is not finished while a start cannot be asked for.
 func (x *loadRun) end(o outcome, stopped []StoppedApp) (outcome, bool) {
 	if o.state == loads.Incomplete {
 		return o, true
@@ -324,7 +326,14 @@ func (x *loadRun) end(o outcome, stopped []StoppedApp) (outcome, bool) {
 		return outcome{}, false
 	}
 	if len(stopped) > 0 {
-		o.report.NotStarted = x.startApps(x.r.stopping(), stopped)
+		ctx := x.r.stopping()
+		if ctx.Err() != nil {
+			return outcome{}, false
+		}
+		o.report.NotStarted = x.startApps(ctx, stopped)
+		if len(o.report.NotStarted) > 0 && ctx.Err() != nil {
+			return outcome{}, false
+		}
 	}
 	return o, true
 }
@@ -414,6 +423,9 @@ func (r *Runner) settleCut(l loads.Load) {
 	if o.state != loads.Incomplete && len(stopped) > 0 {
 		actor, err := r.jobActor(r.stopping(), l.Job)
 		if err != nil {
+			if r.stopping().Err() != nil { // stopped again: the next start starts them
+				return
+			}
 			for _, s := range stopped {
 				o.report.NotStarted = append(o.report.NotStarted, s.Ref)
 			}

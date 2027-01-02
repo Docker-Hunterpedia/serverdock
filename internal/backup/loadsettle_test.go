@@ -247,3 +247,55 @@ func TestWhatALoadSaysEndsWhenItIsNotSoAnyMore(t *testing.T) {
 		t.Error("said to wait after the switch")
 	}
 }
+
+// A restart of ServerDock during the backup before a load, and a second one while the next
+// start settles it: the row stays running until the apps can be started.
+func TestARestartDuringALoadStartsTheAppsAtTheNextStart(t *testing.T) {
+	g := newLoadRig(t, databases.MySQL)
+	g.app()
+	g.target()
+	g.f.inspect = []agentops.LoadInfo{full}
+	id := g.upload(mysqlDump)
+	q, err := g.call(person(true), "databases.load", map[string]any{"service": "shop/db", "upload": id, "stop": []string{"shop/web"}}, "shop/db")
+	if err != nil {
+		t.Fatal(err)
+	}
+	job := q.(QueuedOut).Job
+	defer g.powerJobs()()
+	stopping, stop := context.WithCancel(context.Background())
+	jctx, cancel := context.WithCancel(context.Background())
+	defer stop()
+	defer cancel()
+	g.deps.Stopping = stopping
+	// ServerDock stops first, then the scheduler cancels the job.
+	g.ops.during = func() { stop(); cancel() }
+	g.ops.runErr = context.Canceled
+	g.st.W.Exec(`UPDATE jobs SET state = 'running' WHERE id = ?`, job)
+	if err := g.runJobCtx(jctx, job); err == nil {
+		t.Fatal("the job did not fail")
+	}
+	if _, err := g.st.W.Exec(`UPDATE jobs SET state = 'failed' WHERE id = ?`, job); err != nil {
+		t.Fatal(err)
+	}
+	check := func(when string, l loads.Load, state string, starts int) {
+		t.Helper()
+		if l.State != state || g.starts(2) != starts {
+			t.Fatalf("%s: %s %q, %d starts", when, l.State, l.Error, g.starts(2))
+		}
+	}
+	l, err := g.store.Get(context.Background(), id)
+	if err != nil || l.Stage != stageStopping {
+		t.Fatal(err, l.Stage)
+	}
+	check("after the first stop", l, loads.Running, 0)
+	check("stopped again while settling", g.settle(id), loads.Running, 0)
+	g.deps.Stopping = context.Background()
+	l = g.settle(id)
+	check("after the start", l, loads.Failed, 1)
+	if !strings.Contains(l.Error, "restarted during the load") || !strings.Contains(l.Error, "Nothing was changed") {
+		t.Error(l.Error)
+	}
+	if slices.Contains(g.f.did(), "prepare") {
+		t.Error(g.f.did())
+	}
+}

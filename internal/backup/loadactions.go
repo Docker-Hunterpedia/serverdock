@@ -217,7 +217,7 @@ func (r *Runner) runLoad(ctx context.Context, job int64, actor actions.Actor) (r
 	end := func(o outcome) (runOut, error) {
 		// The row stays, for the next start to settle.
 		if o.state == "" || !x.finish(o) {
-			return runOut{}, errors.New("the end of the load could not be written: it is settled at the next start")
+			return runOut{}, errors.New("the load was not ended: it is settled at the next start")
 		}
 		if d.Restored != nil {
 			d.Restored(p.Service)
