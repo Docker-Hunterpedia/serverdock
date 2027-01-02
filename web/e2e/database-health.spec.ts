@@ -62,7 +62,7 @@ test('a reading: figures, what stands out, no text until it is asked for', async
 	await expect(main).toContainText('SELECT for 6 min 40 s');
 	await expect(main.getByText('Query 1 (text hidden)').filter({ visible: true })).toBeVisible();
 	expect(texts).toHaveLength(0);
-	await expect(page.getByRole('link', { name: /Guide/ })).toHaveAttribute('href', /\/docs\/guides\/database-health\/$/);
+	await expect(page.locator('#main').getByRole('link', { name: /Guide/ })).toHaveAttribute('href', /\/docs\/guides\/database-health\/$/);
 	await sound(page, 'the health of a database');
 
 	const show = page.getByRole('button', { name: 'Show query texts' });

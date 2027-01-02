@@ -89,7 +89,7 @@ test.describe('Restore ServerDock', () => {
 		await signIn(page, server, admin);
 		await page.goto(`${server.baseURL}/settings/backups/restore`);
 		await expect(page.getByRole('heading', { level: 1, name: 'Restore ServerDock' })).toBeVisible();
-		await expect(page.getByRole('link', { name: /Guide/ })).toHaveAttribute('href', /\/docs\/guides\/restore-from-s3\/$/);
+		await expect(page.locator('#main').getByRole('link', { name: /Guide/ })).toHaveAttribute('href', /\/docs\/guides\/restore-from-s3\/$/);
 		await expect(page.getByRole('radio', { name: /Storage/ })).toBeDisabled();
 		await expect(page.getByRole('button', { name: 'Restore…' })).toHaveCount(0);
 		await page.getByLabel('Backup passphrase').fill('correct horse battery staple');

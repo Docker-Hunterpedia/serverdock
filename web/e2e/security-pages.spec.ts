@@ -34,7 +34,7 @@ test.describe('The security pages', () => {
 			await page.goto(`${server.baseURL}/shield/${path}`);
 			await expect(page.getByRole('heading', { level: 1, name: heading })).toBeVisible();
 			await expect(page.getByText(seen).filter({ visible: true }).first()).toBeVisible();
-			await expect(page.getByRole('link', { name: /Guide/ })).toHaveAttribute('href', new RegExp(`/docs/guides/${guide}/$`));
+			await expect(page.locator('#main').getByRole('link', { name: /Guide/ })).toHaveAttribute('href', new RegExp(`/docs/guides/${guide}/$`));
 			await noScroll(page);
 			await expectNoAxeViolations(page, path);
 		});

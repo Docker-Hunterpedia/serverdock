@@ -717,8 +717,10 @@ test.describe('step 13 review fixes', () => {
 		await openSecurity(page, server, 'sessions');
 		const btn = page.getByRole('button', { name: /^Sign out this device/ });
 		await expect(btn.first()).toHaveAccessibleName('Sign out this device');
-		await expect(page.locator('ul.lines').first()).toHaveAttribute('role', 'list');
-		await expect(page.locator('ul.lines li').first()).not.toHaveAttribute('role', /.+/); // a li in a list is already a list item
+		// Lines on a phone; a table on a wide screen, with the cards list kept for a window too narrow for it.
+		const list = page.locator('ul.lines, ul.cards').first();
+		await expect(list).toHaveAttribute('role', 'list');
+		await expect(list.locator('li').first()).not.toHaveAttribute('role', /.+/); // a li in a list is already a list item
 		await openSecurity(page, server);
 		await expect(page.locator('.cert-status')).toHaveAttribute('role', 'status'); // present before the certificate is known
 		await openSecurity(page, server, 'sign-in');

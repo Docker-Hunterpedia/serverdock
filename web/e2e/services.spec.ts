@@ -154,7 +154,7 @@ test.describe('Services list screen states', () => {
 		expect(box!.height).toBeGreaterThanOrEqual(target(page) - 0.5);
 	});
 
-	test('the four columns have the same x and width in every project, at 920 and 1456 px', async ({ page, server, admin }, testInfo) => {
+	test('the five columns have the same x and width in every project, at 920 and 1456 px', async ({ page, server, admin }, testInfo) => {
 		test.skip(!['desktop', 'webkit'].includes(testInfo.project.name), 'one wide layout is enough');
 		await mockServices(page, [
 			serviceFixture({ project: 'shop', name: 'web', state: 'running', public_port: 8080, active_deploy: 1 }),
@@ -172,8 +172,8 @@ test.describe('Services list screen states', () => {
 					return [r.x, r.width];
 				}));
 			const [shop, blog] = [await cols('Services in shop'), await cols('Services in blog')];
-			expect(shop).toHaveLength(4);
-			for (let i = 0; i < 4; i++) {
+			expect(shop).toHaveLength(5); // the fifth holds Stop or Start
+			for (let i = 0; i < 5; i++) {
 				expect(Math.abs(shop[i][0] - blog[i][0]), `x of column ${i} at ${width} px`).toBeLessThanOrEqual(1);
 				expect(Math.abs(shop[i][1] - blog[i][1]), `width of column ${i} at ${width} px`).toBeLessThanOrEqual(1);
 			}
@@ -803,9 +803,9 @@ test.describe('Services list, plan 0020 D1', () => {
 	});
 	const rows = (page: Page) => page.locator('[data-row]:visible');
 
-	test('four columns in order, none of Memory or Live deploy; the OOM line; relative times with their hidden full time', async ({ page }) => {
+	test('five columns in order, none of Memory or Live deploy; the OOM line; relative times with their hidden full time', async ({ page }) => {
 		test.skip(isPhone(page), 'the table layout');
-		await expect(page.getByRole('table', { name: 'Services in shop' }).locator('thead th')).toHaveText(['Service', 'State', 'Address', 'Last deploy']);
+		await expect(page.getByRole('table', { name: 'Services in shop' }).locator('thead th')).toHaveText(['Service', 'State', 'Address', 'Last deploy', 'Action']);
 		await expect(page.getByRole('columnheader', { name: /Memory|Live deploy/ })).toHaveCount(0);
 		const worker = page.locator('[data-row="shop/worker"]:visible');
 		await expect(worker).toContainText('Out of memory 02:23 UTC');

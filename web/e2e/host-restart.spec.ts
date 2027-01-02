@@ -93,7 +93,8 @@ test.describe('Restart needed', () => {
 		const guide = entry.getByRole('link', { name: GUIDE_NAME, exact: true });
 		await expect(guide).toHaveAttribute('href', GUIDE);
 		await expect(guide).toHaveAttribute('rel', 'noopener noreferrer');
-		await expect(entry.getByRole('button')).toHaveCount(0);
+		// No Dismiss: the only button hides it until it changes.
+		await expect(entry.getByRole('button')).toHaveAccessibleName(/^Hide until it changes/);
 		for (const l of await entry.getByRole('link').all()) expect((await l.boundingBox())!.height).toBeGreaterThanOrEqual(target(page));
 		await expectNoHorizontalScroll(page);
 		await expectNoAxeViolations(page, 'Overview, Restart needed entry');

@@ -9,7 +9,7 @@ const INFO = '**/api/v1/actions/system.info';
 async function openOverview(page: Page) {
 	await page.goto('/');
 	await expect(page.getByRole('heading', { level: 1, name: 'Home' })).toBeVisible();
-	await expect(page).toHaveTitle('Projects · ServerDock');
+	await expect(page).toHaveTitle('Home · ServerDock');
 }
 // ServerDock's own figures: the root of SelfStatus (plan 0016 D7, R14), at the end of the page.
 const footer = (page: Page) => page.getByTestId('self-status');
@@ -20,7 +20,7 @@ const INFRA = ['Servers', 'Docker', 'ShieldDock', 'Monitoring'];
 const settingsHome = (page: Page) => (isPhone(page) ? 'All settings' : 'Settings');
 /** What the navigation lists on the home page. */
 const onHome = (page: Page) => [...PROJECTS, ...INFRA, settingsHome(page)];
-/** The account menu from the keyboard: Security, Devices, the theme (one stop, a radio group), Sign out; Escape goes back. */
+/** The account menu from the keyboard: Security, Sessions, Devices, the theme (one stop, a radio group), Sign out; Escape goes back. */
 async function walkAccountMenu(page: Page) {
 	// On a phone the account is at the end of the menu, which is opened first.
 	if (narrow(page)) await page.getByRole('banner').getByRole('button', { name: 'Menu', exact: true }).click();
@@ -29,7 +29,7 @@ async function walkAccountMenu(page: Page) {
 	await account.focus();
 	await page.keyboard.press('Enter');
 	await expect(account).toHaveAttribute('aria-expanded', 'true');
-	for (const name of ['Security', 'Devices']) {
+	for (const name of ['Security', 'Sessions', 'Devices']) {
 		await tab(page);
 		await expect(at.getByRole('link', { name })).toBeFocused();
 	}
@@ -695,7 +695,7 @@ test.describe('sidebar, top bar and self figures (plan 0016 D3, D6, D7, D23)', (
 		await expectNoAxeViolations(page, 'sidebar at 1000 x 400');
 	});
 
-	test('keyboard walk, wide: skip link, the top bar, the sidebar, then main; the account menu by keyboard', async ({ page }) => {
+	test('keyboard walk, wide: skip link, the brand, the sidebar, the top bar, then main; the account menu by keyboard', async ({ page }) => {
 		test.skip(isPhone(page), 'the sidebar layout');
 		await openOverview(page);
 		await tab(page);
@@ -706,13 +706,27 @@ test.describe('sidebar, top bar and self figures (plan 0016 D3, D6, D7, D23)', (
 			await tab(page);
 			await expect(mainNav(page).getByRole('link', { name, exact: true })).toBeFocused();
 		}
-		// The groups of Settings are buttons after its home; then the account and the close button, at the bottom.
-		for (const name of ['Account', 'Server', 'Apps and builds', 'Maintenance', 'Account menu', 'Close sidebar']) {
+		// The groups of Settings are buttons after its home.
+		for (const name of ['Account', 'Server', 'Apps and builds', 'Maintenance']) {
+			await tab(page);
+			await expect(page.getByRole('button', { name, exact: true })).toBeFocused();
+		}
+		// At the bottom: Guides, Support, the account and the close button.
+		for (const name of [/^Guides/, /^Support/]) {
+			await tab(page);
+			await expect(page.getByRole('banner').getByRole('link', { name })).toBeFocused();
+		}
+		for (const name of ['Account menu', 'Close sidebar']) {
 			await tab(page);
 			await expect(page.getByRole('button', { name, exact: name !== 'Account menu' })).toBeFocused(); // that one's name has the username after it
 		}
+		// Then the bar above the page: search and the notices.
+		for (const name of [/^Search or jump to/, /^Notices/]) {
+			await tab(page);
+			await expect(page.getByRole('region', { name: 'Top bar' }).getByRole('button', { name })).toBeFocused();
+		}
 		await tab(page);
-		expect(await page.evaluate(() => !!document.activeElement?.closest('main'))).toBe(true); // out of the sidebar, into the page
+		expect(await page.evaluate(() => !!document.activeElement?.closest('main'))).toBe(true); // out of the shell, into the page
 		await walkAccountMenu(page);
 	});
 
