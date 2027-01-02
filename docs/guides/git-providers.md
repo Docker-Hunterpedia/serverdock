@@ -97,6 +97,7 @@ A commit status is the small result mark that your git host shows beside a commi
 - The status is sent only to the repository's own host (for Bitbucket, its API).
 - Bitbucket needs a link, so a panel domain must be set.
 - A git server on a private address gets no status.
+- A git server of your own needs a certificate from a public authority, such as Let's Encrypt. With one from your own certificate authority the build fails with "unable to get local issuer certificate".
 
 ## If something goes wrong
 
